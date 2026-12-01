@@ -41,6 +41,7 @@ DEFAULTS = {"min_score": 45, "max_discover": 30, "per_query": 8, "max_emails_per
             "company_blocklist": ["jobgether"], "max_years_tolerance": 1, "polish_model": "", "max_lookups": 15,
             "career_resolve": True, "career_resolve_max_per_run": 15, "career_resolve_firecrawl": True}
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+FORM_TIMEOUT_SEC = 25 * 60  # the launcher kills the whole run at 2700 s; leave time for the email phase after forms
 
 
 def cfg(profile: dict) -> dict:
@@ -392,7 +393,7 @@ def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -
     try:
         r = subprocess.run([core.PY, str(core.ROOT / "hub" / "career_apply.py"),
                             json.dumps({"dry": dry, "limit": len(jobs), "job_ids": [j["id"] for j in jobs] if job_ids else None})],
-                           capture_output=True, text=True, timeout=45 * 60, cwd=str(core.ROOT))
+                           capture_output=True, text=True, timeout=FORM_TIMEOUT_SEC, cwd=str(core.ROOT))
     except subprocess.TimeoutExpired:
         return {"error": "career form run timed out"}
     out = r.stdout
@@ -626,15 +627,32 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
     return out
 
 
-def sync_existing_job_contacts() -> int:
-    added = 0
+def sync_existing_job_contacts(limit: int = 40) -> int:
+    """Copy addresses saved on jobs into hr_contacts. Addresses already there are skipped without a new lookup,
+    and at most `limit` new ones are verified per run (each check is DNS + SMTP); the rest wait for the next run."""
+    added, checked, mx = 0, 0, {}
     with core.db() as c:
-        rows = c.execute("SELECT id, source, title, company, location, recruiter, jd_emails, contact FROM jobs").fetchall()
+        known = {r[0].lower() for r in c.execute("SELECT email FROM hr_contacts WHERE email IS NOT NULL")}
+        rows = c.execute("SELECT id, source, title, company, location, recruiter, jd_emails, contact FROM jobs"
+                         " WHERE (jd_emails IS NOT NULL AND jd_emails NOT IN ('', '[]')) OR (contact IS NOT NULL AND contact != '')").fetchall()
+
+    def new_with_mx(e: str) -> bool:
+        nonlocal checked
+        if e.lower() in known or checked >= limit:
+            return False
+        known.add(e.lower())
+        dom = contacts.domain_of(e)
+        if dom not in mx:
+            mx[dom] = bool(contacts.mx_hosts(dom))
+        if mx[dom]:
+            checked += 1
+        return mx[dom]
+
     for j in rows:
         jd_emails = json.loads(j["jd_emails"] or "[]")
         for e in jd_emails:
             dom = contacts.domain_of(e)
-            if contacts.mx_hosts(dom):
+            if new_with_mx(e):
                 v = contacts.verify_email(e)
                 with core.db() as c:
                     cur = c.execute(
@@ -648,7 +666,7 @@ def sync_existing_job_contacts() -> int:
         if j["contact"]:
             e = j["contact"]
             dom = contacts.domain_of(e)
-            if contacts.mx_hosts(dom):
+            if new_with_mx(e):
                 v = contacts.verify_email(e)
                 with core.db() as c:
                     cur = c.execute(
@@ -671,6 +689,10 @@ def run(opts: dict) -> dict:
     summary = {"dry_run": dry, "platforms": platforms}
     if stopped():
         return {"stopped": f"kill-switch file exists: {STOP_FILE}"}
+    # an email-only run (discover and apply off) skips the scanners and the browser form phase unless asked for
+    if not opts.get("discover", True) and not opts.get("apply", True):
+        for k in ("posts", "career", "careerops", "form"):
+            opts.setdefault(k, False)
     if opts.get("discover", True):
         budget = opts.get("max_discover", c["max_discover"])
         found = {}
@@ -699,7 +721,9 @@ def run(opts: dict) -> dict:
                                                   "profile": p}, log=log)
         except Exception as e:  # noqa: BLE001 - a scanner failure must not stop scoring / applying
             summary["careerops"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
+    log("phase: scoring")
     summary["scoring"] = score_new(p, c)
+    log("phase: sync contacts")
     summary["synced_contacts"] = sync_existing_job_contacts()
     if opts.get("apply", True) and not stopped():
         summary["platform_apply"] = [apply_platform(p, c, pl, dry) for pl in platforms]
@@ -711,11 +735,14 @@ def run(opts: dict) -> dict:
                        f"WHERE id IN ({q}) AND status IN ('skip','no_contact','error','new')", job_ids)
     if opts.get("form", True) and c.get("career_resolve", True) and not stopped():
         import career_resolve
+        log("phase: career resolve")
         summary["career_resolve"] = career_resolve.resolve_phase(
             job_ids or None, int(c.get("career_resolve_max_per_run", 15)), use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))
     if opts.get("form", True) and not stopped():
+        log("phase: career forms")
         summary["career_apply"] = form_phase(p, c, dry, job_ids or None)
     if opts.get("email", True) and not stopped():
+        log("phase: email")
         summary["email"] = email_phase(p, c, dry, job_ids or None)
     return summary
 

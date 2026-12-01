@@ -632,7 +632,7 @@ def sync_existing_job_contacts(limit: int = 40) -> int:
     and at most `limit` new ones are verified per run (each check is DNS + SMTP); the rest wait for the next run."""
     added, checked, mx = 0, 0, {}
     with core.db() as c:
-        known = {r[0].lower() for r in c.execute("SELECT email FROM hr_contacts")}
+        known = {r[0].lower() for r in c.execute("SELECT email FROM hr_contacts WHERE email IS NOT NULL")}
         rows = c.execute("SELECT id, source, title, company, location, recruiter, jd_emails, contact FROM jobs"
                          " WHERE (jd_emails IS NOT NULL AND jd_emails NOT IN ('', '[]')) OR (contact IS NOT NULL AND contact != '')").fetchall()
 

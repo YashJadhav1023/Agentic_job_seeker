@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 import core
 
 PASS = [sys.executable, "-c", "pass"]
@@ -106,6 +108,7 @@ def test_child_of_a_running_parent_is_not_blocked_by_it(monkeypatch):
     assert stranger["queued"] is True
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="creates symlinks, which need admin rights on Windows")
 def test_stale_browser_locks_are_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "ROOT", tmp_path)
     prof = tmp_path / ".profiles" / "linkedin"
@@ -120,6 +123,7 @@ def test_stale_browser_locks_are_removed(tmp_path, monkeypatch):
     assert keep.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="creates symlinks, which need admin rights on Windows")
 def test_locks_of_a_running_browser_are_kept(tmp_path, monkeypatch):
     import subprocess
     monkeypatch.setattr(core, "ROOT", tmp_path)

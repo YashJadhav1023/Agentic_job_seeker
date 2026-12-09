@@ -235,6 +235,7 @@ def test_link_when_already_linked_and_when_not_configured(env, monkeypatch):
     assert whatsapp.status()["configured"] is False and "hint" in whatsapp.status()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="checks POSIX 0600 file modes")
 def test_secret_files_are_private_and_stable(env):
     t = whatsapp.instance_token()
     assert t == whatsapp.instance_token() and len(t) >= 32

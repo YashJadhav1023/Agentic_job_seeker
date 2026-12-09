@@ -39,7 +39,7 @@ TOOLS = {
     "apply_jobs": ("Search + auto-apply on naukri|indeed|linkedin (Easy Apply) using profile.yaml and your saved login session. "
                    "DRY-RUN by default (logs what it would apply to). Runs in background; poll run_status.",
                    _s("", platform={"type": "string", "enum": ["naukri", "indeed", "linkedin"]},
-                      limit={"type": "integer", "minimum": 1, "maximum": 30},
+                      limit={"type": "integer", "minimum": 1, "maximum": 100},
                       dry_run={"type": "boolean", "default": True},
                       headless={"type": "boolean", "default": True,
                                 "description": "Run hidden in the background (default). false = show the browser."},
@@ -53,7 +53,7 @@ TOOLS = {
                        location={"type": "string", "description": "any city or Remote (default: first profile location)"},
                        days={"type": "integer", "enum": [1, 7, 14, 30]}, limit={"type": "integer", "minimum": 1, "maximum": 30},
                        save={"type": "boolean", "default": False}, auto_apply={"type": "boolean", "default": False},
-                       apply_limit={"type": "integer", "minimum": 1, "maximum": 30, "default": 10}, dry_run={"type": "boolean"})),
+                       apply_limit={"type": "integer", "minimum": 1, "maximum": 100, "default": 10}, dry_run={"type": "boolean"})),
     "job_detail": ("Full description of a LinkedIn job id/url from search_jobs (for fit check / tailoring).",
                    _s("", id={"type": "string"})),
     "tailor_application": ("Return the ai-job-search workspace + exact workflow files an agent should follow to evaluate fit and "
@@ -111,7 +111,7 @@ TOOLS = {
                                                         status={"type": "string"}, limit={"type": "integer"})),
     "send_hr_emails": ("Email the best eligible HR contacts from your Gmail (profile hr_outreach.gmail_user) with resume attached. DRY-RUN by "
                        "default (returns the drafts). Respects daily cap, one-per-company window, min confidence.",
-                       _s("", limit={"type": "integer", "minimum": 1, "maximum": 20}, dry_run={"type": "boolean", "default": True})),
+                       _s("", limit={"type": "integer", "minimum": 1, "maximum": 100}, dry_run={"type": "boolean", "default": True})),
     "send_email": ("Send one custom email from the Gmail account. DRY-RUN by default.",
                    _s("", to={"type": "string"}, subject={"type": "string"}, body={"type": "string"},
                       attach_resume={"type": "boolean", "default": True}, dry_run={"type": "boolean", "default": True})),
@@ -239,7 +239,7 @@ TOOLS = {
                                     "description": "only jobs posted in the last N hours (24 = fresh, highest reply rate)"},
                          per_search={"type": "integer", "minimum": 5, "maximum": 50, "default": 20},
                          auto_apply={"type": "boolean", "default": False},
-                         apply_limit={"type": "integer", "minimum": 1, "maximum": 30, "default": 10},
+                         apply_limit={"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
                          dry_run={"type": "boolean"})),
     "search_results": ("Ranked jobs found by a finished global_search run (score, matched skills, status, apply link).",
                        _s("", run_id={"type": "string"})),
@@ -477,7 +477,7 @@ def apply_jobs(a):
         if remaining <= 0:
             return {"error": "daily application cap reached"}
     limit = max(1, min(a.get("limit", p["limits"]["max_applies_per_run_per_platform"]),
-                       p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 30))
+                       p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 100))
     headless = bool(a.get("headless", (p.get("browser") or {}).get("headless", True)))
     import attention
     if platform == "naukri" and "headless" not in a and attention.available(p):
@@ -910,12 +910,26 @@ def send_hr_emails(a):
             return {"error": "outside send window: " + autopilot.send_window_text(autopilot.cfg(p))}
         if remaining <= 0:
             return {"error": "daily email cap reached"}
+        if not os.environ.get("JOBHUB_RUN_ID"):
+            # Live sends wait 45-90 s between mails, far past the app's and Caddy's 300 s timeouts: run them in the
+            # background (log + queue; two email runs never overlap) and send from there.
+            # the child sends at most what its time limit covers (it recounts the daily remaining itself)
+            args = {**a, "dry_run": False, "limit": min(a.get("limit", 5), remaining)}
+            r = core.spawn("task-send_hr_emails", [core.PY, str(core.ROOT / "hub" / "toolrun.py"), "send_hr_emails",
+                                                   json.dumps(args)], core.ROOT,
+                           {"PYTHONUNBUFFERED": "1", "JOBHUB_RUN_TIMEOUT": core.email_run_timeout(p, args["limit"])},
+                           False, args)
+            r["note"] = "Sending in the background; follow it with run_status."
+            return r
     n = min(a.get("limit", 5), max(remaining, 0) if not dry else a.get("limit", 5))
     contacts = core.eligible_contacts(p, n)
     if not contacts:
         return {"result": "no eligible contacts (run find_hr_emails first, or lower min_confidence in profile.yaml)"}
     out = []
     for i, ct in enumerate(contacts):
+        if not dry and not autopilot.in_send_window(autopilot.cfg(p)):  # a long run can outlast the window
+            return {"dry_run": dry, "results": out,
+                    "stopped": "send window closed: " + autopilot.send_window_text(autopilot.cfg(p))}
         role_title = ct.get("role") or (p["search"].get("keywords") or ["open position"])[0]
         mail = composer.compose(p, {"title": role_title, "company": ct.get("company", ""), "description": ""},
                                 recruiter=ct.get("name", ""), cold=True)

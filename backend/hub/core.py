@@ -240,6 +240,8 @@ def _profile_groups(kind: str) -> set:
         return {"autopilot", "naukri", "linkedin"}
     if k.startswith(("career-apply", "autopilot-selected")):
         return {"career-apply"}
+    if k.startswith("task-send_hr_emails"):
+        return {"hr-email"}  # two email runs would pick the same contacts and each count the daily cap from scratch
     out = {site for site in ("linkedin", "naukri", "indeed") if site in k}
     if k.startswith(("posts", "prepare-linkedin")):
         out.add("linkedin")
@@ -249,6 +251,12 @@ def _profile_groups(kind: str) -> set:
 def _profile_group(kind: str) -> str:  # kept for callers/tests that expect one name
     g = _profile_groups(kind)
     return sorted(g)[0] if len(g) == 1 else "+".join(sorted(g))
+
+
+def email_run_timeout(profile: dict, n: int) -> str:
+    """JOBHUB_RUN_TIMEOUT for a background run that sends n emails: launcher.py kills runs after 2700 s by default, and
+    each mail can wait up to send_delay_sec[1] seconds."""
+    return str(max(2700, int(n) * int(profile["hr_outreach"]["send_delay_sec"][1]) + 900))
 
 
 def running_conflict(kind: str, exclude: str = "") -> str:

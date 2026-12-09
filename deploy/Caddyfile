@@ -26,11 +26,6 @@
 		reverse_proxy jobhub:6080
 	}
 
-	# Mailflare: AI Email Assistant & Webmail UI
-	handle_path /mail/* {
-		reverse_proxy mailflare:3000
-	}
-
 	# API + MCP (bearer-token auth enforced by the app). Long timeouts for slow tools like search_jobs.
 	handle {
 		request_body {
@@ -43,27 +38,6 @@
 			}
 		}
 	}
-
-	log {
-		output stdout
-		format console
-	}
-}
-
-# Dedicated subdomain for Mailflare (automatic HTTPS Let's Encrypt, pure AWS). MAILFLARE_HOST is the mail domain's
-# A record (mail.yashjadhavcicd.cc.cd); compose gives it a default, so it is never empty. One address only, so it can
-# never repeat another site's address.
-{$MAILFLARE_HOST} {
-	encode zstd gzip
-
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
-		-Server
-	}
-
-	reverse_proxy mailflare:3000
 
 	log {
 		output stdout

@@ -3,7 +3,7 @@ name: Deploy
 # Continuous deployment: after CI passes on main, SSH to the Nirvana Labs VM, check out the commit in /opt/ajs and
 # rebuild the containers. Uses repository secrets NIRVANA_HOST, NIRVANA_USER and NIRVANA_SSH_KEY (private key of the
 # VM's deploy key). Skips cleanly when the secrets are not set yet.
-# Only jobhub is built here, with the build cache cleared before and after it; mailflare is built by CI and pulled.
+# Only jobhub is built here, with the build cache cleared before and after it.
 # Only after the health check passes, every image no container uses (old builds) is removed, so a failed deploy
 # still has the previous images to roll back to.
 
@@ -64,7 +64,6 @@ jobs:
           git checkout --force "$SHA"
           cd deploy
           docker builder prune -af
-          docker compose pull mailflare
           docker compose build jobhub
           docker compose up -d --no-deps jobhub
           docker builder prune -af

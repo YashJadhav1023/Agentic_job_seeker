@@ -59,7 +59,8 @@ jobs:
           [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::firewall rule was not created"; exit 1; }
           echo "rule=$ID" >> "$GITHUB_OUTPUT"
           for i in $(seq 1 30); do
-            S=$(curl -sS --max-time 15 "$FW_RULES_URL/$ID" -H "Authorization: Bearer $NIRVANA_API_KEY" | jq -r '.status // empty')
+            # the rule 404s for a few seconds after create; a non-JSON body or a network blip must not end the poll
+            S=$(curl -sS --max-time 15 "$FW_RULES_URL/$ID" -H "Authorization: Bearer $NIRVANA_API_KEY" | jq -r '.status // empty' 2>/dev/null || true)
             [ "$S" = ready ] && { echo "port 22 open for this runner"; exit 0; }
             sleep 3
           done

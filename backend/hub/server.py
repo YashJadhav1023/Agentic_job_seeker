@@ -910,6 +910,14 @@ def send_hr_emails(a):
             return {"error": "outside send window: " + autopilot.send_window_text(autopilot.cfg(p))}
         if remaining <= 0:
             return {"error": "daily email cap reached"}
+        if not os.environ.get("JOBHUB_RUN_ID"):
+            # Live sends wait 45-90 s between mails, far past the app's and Caddy's 300 s timeouts: run them in the
+            # background (log + queue; two email runs never overlap) and send from there.
+            args = {**a, "dry_run": False}
+            r = core.spawn("task-send_hr_emails", [core.PY, str(core.ROOT / "hub" / "toolrun.py"), "send_hr_emails",
+                                                   json.dumps(args)], core.ROOT, {"PYTHONUNBUFFERED": "1"}, False, args)
+            r["note"] = "Sending in the background; follow it with run_status."
+            return r
     n = min(a.get("limit", 5), max(remaining, 0) if not dry else a.get("limit", 5))
     contacts = core.eligible_contacts(p, n)
     if not contacts:

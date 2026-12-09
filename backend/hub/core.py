@@ -240,6 +240,8 @@ def _profile_groups(kind: str) -> set:
         return {"autopilot", "naukri", "linkedin"}
     if k.startswith(("career-apply", "autopilot-selected")):
         return {"career-apply"}
+    if k.startswith("task-send_hr_emails"):
+        return {"hr-email"}  # two email runs would pick the same contacts and each count the daily cap from scratch
     out = {site for site in ("linkedin", "naukri", "indeed") if site in k}
     if k.startswith(("posts", "prepare-linkedin")):
         out.add("linkedin")

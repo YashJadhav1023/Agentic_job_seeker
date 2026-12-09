@@ -914,8 +914,11 @@ def send_hr_emails(a):
             # Live sends wait 45-90 s between mails, far past the app's and Caddy's 300 s timeouts: run them in the
             # background (log + queue; two email runs never overlap) and send from there.
             args = {**a, "dry_run": False}
+            # launcher.py kills a run after JOBHUB_RUN_TIMEOUT (default 2700 s): give it the worst-case send time
+            timeout = max(2700, int(min(a.get("limit", 5), remaining) * h["send_delay_sec"][1]) + 900)
             r = core.spawn("task-send_hr_emails", [core.PY, str(core.ROOT / "hub" / "toolrun.py"), "send_hr_emails",
-                                                   json.dumps(args)], core.ROOT, {"PYTHONUNBUFFERED": "1"}, False, args)
+                                                   json.dumps(args)], core.ROOT,
+                           {"PYTHONUNBUFFERED": "1", "JOBHUB_RUN_TIMEOUT": str(timeout)}, False, args)
             r["note"] = "Sending in the background; follow it with run_status."
             return r
     n = min(a.get("limit", 5), max(remaining, 0) if not dry else a.get("limit", 5))
@@ -924,6 +927,9 @@ def send_hr_emails(a):
         return {"result": "no eligible contacts (run find_hr_emails first, or lower min_confidence in profile.yaml)"}
     out = []
     for i, ct in enumerate(contacts):
+        if not dry and not autopilot.in_send_window(autopilot.cfg(p)):  # a long run can outlast the window
+            return {"dry_run": dry, "results": out,
+                    "stopped": "send window closed: " + autopilot.send_window_text(autopilot.cfg(p))}
         role_title = ct.get("role") or (p["search"].get("keywords") or ["open position"])[0]
         mail = composer.compose(p, {"title": role_title, "company": ct.get("company", ""), "description": ""},
                                 recruiter=ct.get("name", ""), cold=True)

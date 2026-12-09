@@ -52,3 +52,34 @@ def test_live_send_inside_a_background_run_sends_inline(monkeypatch):
 def test_two_email_runs_never_overlap():
     g = core._profile_groups("task-send_hr_emails")
     assert g and g & core._profile_groups("task-send_hr_emails")
+
+
+def test_background_email_run_gets_enough_time(monkeypatch):
+    # launcher.py kills a run after JOBHUB_RUN_TIMEOUT (default 2700 s); 100 mails at up to 90 s each need ~2.5 h
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (True, ""))
+    monkeypatch.delenv("JOBHUB_RUN_ID", raising=False)
+    prof = core.load_profile()
+    prof["hr_outreach"]["max_emails_per_day"] = 100  # the owner's cap; the run is sized by min(limit, remaining)
+    monkeypatch.setattr(core, "load_profile", lambda: prof)
+    seen = {}
+    monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, *a, **k: seen.update(env) or {"run_id": "r1"})
+    server.send_hr_emails({"limit": 100, "dry_run": False})
+    hi = core.load_profile()["hr_outreach"]["send_delay_sec"][1]
+    assert int(seen["JOBHUB_RUN_TIMEOUT"]) >= 100 * hi
+
+
+def test_inline_send_stops_when_the_send_window_closes(monkeypatch):
+    import autopilot
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (True, ""))
+    monkeypatch.setenv("JOBHUB_RUN_ID", "task-send_hr_emails-1")
+    cts = [{"email": f"hr{i}@c{i}.example", "company": f"C{i}", "domain": f"c{i}.example", "confidence": "high"}
+           for i in range(3)]
+    monkeypatch.setattr(core, "eligible_contacts", lambda *a, **k: cts)
+    sent = []
+    monkeypatch.setattr(core, "send_via_gmail", lambda p, to, *a, **k: sent.append(to))
+    monkeypatch.setattr(server.time, "sleep", lambda s: None)
+    checks = iter([True, True, False])  # open for the up-front check and the first mail, then it closes
+    monkeypatch.setattr(autopilot, "in_send_window", lambda c, *a: next(checks, False))
+    res = server.send_hr_emails({"limit": 3, "dry_run": False})
+    assert sent == ["hr0@c0.example"]
+    assert res["stopped"].startswith("send window closed")

@@ -84,8 +84,6 @@ services:
     depends_on: [jobhub]
     env_file: .env
     ports: ["80:80", "443:443", "443:443/udp"]
-    environment:
-      MAILFLARE_HOST: "${MAILFLARE_HOST:-mail.yashjadhavcicd.cc.cd}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -101,38 +99,6 @@ services:
       resources:
         limits: {memory: 800m}
 
-  # Mailflare AI Email Suite: self-hosted webmail, JMAP, and AI assistant
-  # Connects to yash.j.devops@gmail.com for SMTP outreach and uses Ollama/Cloud LLM for recruiter classification
-  mailflare:
-    profiles: ["mailflare"]
-    # Built by CI (.github/workflows/ci.yml, job mailflare) from upstream hieunc229/mailflare at this commit; the
-    # server only pulls it. Bump the commit here to update.
-    # 94b2210: "I've set it up" activates a Skip-DNS domain (upstream #335); before it, mail to such a domain was dropped.
-    image: ghcr.io/yashjadhav1023/mailflare:94b2210cff9da8ea15f265cf7871ec0ffa0803c6
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      NODE_ENV: "production"
-      MAILFLARE_HOST: "${MAILFLARE_HOST:-mail.yashjadhavcicd.cc.cd}"
-      APP_URL: "https://${MAILFLARE_HOST:-mail.yashjadhavcicd.cc.cd}"
-      DATA_DIR: "/data"
-      DATABASE_URL: "file:/data/mailflare.db"
-      # Inbound mail: MX yashjadhavcicd.cc.cd -> mail.yashjadhavcicd.cc.cd -> this host. Needs the security group's
-      # port 25 (Terraform enable_inbound_smtp). EC2 blocks OUTBOUND 25, so sending stays on SMTP_URL.
-      SMTP_INBOUND_PORT: "25"
-      MAIL_HOSTNAME: "${MAILFLARE_HOST:-mail.yashjadhavcicd.cc.cd}"
-      SMTP_URL: "smtps://yash.j.devops%40gmail.com:${JOBHUB_SECRET_GMAIL_APP_PASSWORD:-}@smtp.gmail.com:465"
-      AI_BASE_URL: "${MAILFLARE_AI_BASE_URL:-http://ollama:11434/v1}"
-      AI_API_KEY: "${MAILFLARE_AI_API_KEY:-ollama}"
-      AI_MODEL: "${MAILFLARE_AI_MODEL:-llama3.2}"
-    volumes:
-      - mailflare-data:/data
-    expose: ["3000"]
-    ports: ["25:25"]
-    deploy:
-      resources:
-        limits: {memory: 512m}
-
 volumes:
   jobhub-data:
   jobhub-runs:
@@ -142,4 +108,3 @@ volumes:
   caddy-data:
   caddy-config:
   ollama-data:
-  mailflare-data:

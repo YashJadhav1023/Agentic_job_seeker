@@ -72,7 +72,8 @@ jobs:
         env:
           IMAGE: ghcr.io/yashjadhav1023/mailflare:${{ steps.ref.outputs.ref }}
         # An image built only for arm64 (the old AWS server) does not count: it must have an amd64 build.
-        run: if docker manifest inspect "$IMAGE" 2>/dev/null | grep -q '"architecture": "amd64"'; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+        run: |
+          if docker manifest inspect "$IMAGE" 2>/dev/null | grep -q '"architecture": "amd64"'; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
       - uses: docker/setup-buildx-action@v3
         if: steps.have.outputs.yes != '1'
       - name: Build and push

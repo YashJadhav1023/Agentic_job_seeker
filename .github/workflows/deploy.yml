@@ -2,7 +2,8 @@ name: Deploy
 
 # Continuous deployment: after CI passes on main, SSH to the Nirvana Labs VM, check out the commit in /opt/ajs and
 # rebuild the containers. Uses repository secrets NIRVANA_HOST, NIRVANA_USER and NIRVANA_SSH_KEY (private key of the
-# VM's deploy key). Skips cleanly when the secrets are not set yet.
+# VM's deploy key), and NIRVANA_API_KEY to open port 22 for this run's address only. Skips cleanly when the secrets
+# are not set yet.
 # Only jobhub is built here, with the build cache cleared before and after it.
 # Only after the health check passes, every image no container uses (old builds) is removed, so a failed deploy
 # still has the previous images to roll back to.
@@ -39,7 +40,31 @@ jobs:
       # The VM's public SSH host key (not a secret), pinned so a run never trusts an unknown host.
       HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZL7aP27Zbo2AbGGzTILKYFs3tKIfQHbKtXpfm8fKtf
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      # Port 22 is not open to the internet: each run opens it for its own address only, and closes it afterwards.
+      NIRVANA_API_KEY: ${{ secrets.NIRVANA_API_KEY }}
+      FW_RULES_URL: https://api.nirvanalabs.io/v1/networking/vpcs/4eb9ea54-1d81-4899-8687-86cbd95355c4/firewall_rules
+      SUBNET_CIDR: 10.128.148.128/25
     steps:
+      - name: Open SSH for this runner only
+        id: fw
+        run: |
+          set -euo pipefail
+          if [ -z "$NIRVANA_API_KEY" ]; then echo "::notice::NIRVANA_API_KEY not set - SSH must already be reachable"; exit 0; fi
+          IP=$(curl -fsS --max-time 15 https://api.ipify.org)
+          [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "::error::could not read the runner's public IP"; exit 1; }
+          BODY=$(jq -n --arg n "gh-deploy-$GITHUB_RUN_ID" --arg s "$IP/32" --arg d "$SUBNET_CIDR" \
+            '{name: $n, protocol: "tcp", source_address: $s, destination_address: $d, destination_ports: ["22"]}')
+          ID=$(curl -fsS --max-time 30 -X POST "$FW_RULES_URL" -H "Authorization: Bearer $NIRVANA_API_KEY" \
+                 -H 'Content-Type: application/json' -d "$BODY" | jq -r '.resource_id')
+          [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::firewall rule was not created"; exit 1; }
+          echo "rule=$ID" >> "$GITHUB_OUTPUT"
+          for i in $(seq 1 30); do
+            S=$(curl -sS --max-time 15 "$FW_RULES_URL/$ID" -H "Authorization: Bearer $NIRVANA_API_KEY" | jq -r '.status // empty')
+            [ "$S" = ready ] && { echo "port 22 open for this runner"; exit 0; }
+            sleep 3
+          done
+          echo "::error::firewall rule did not become ready"; exit 1
+
       - name: Set up SSH
         id: ssh
         run: |
@@ -83,3 +108,11 @@ jobs:
       - name: Clean up key
         if: always()
         run: rm -f ~/.ssh/deploy_key
+
+      - name: Close SSH again
+        if: always() && steps.fw.outputs.rule != ''
+        env:
+          RULE: ${{ steps.fw.outputs.rule }}
+        run: |
+          curl -fsS --max-time 30 -X DELETE "$FW_RULES_URL/$RULE" -H "Authorization: Bearer $NIRVANA_API_KEY" >/dev/null \
+            && echo "port 22 closed again" || echo "::warning::could not delete firewall rule $RULE - remove it in the Nirvana console"

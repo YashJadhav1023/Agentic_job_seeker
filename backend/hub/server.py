@@ -39,7 +39,7 @@ TOOLS = {
     "apply_jobs": ("Search + auto-apply on naukri|indeed|linkedin (Easy Apply) using profile.yaml and your saved login session. "
                    "DRY-RUN by default (logs what it would apply to). Runs in background; poll run_status.",
                    _s("", platform={"type": "string", "enum": ["naukri", "indeed", "linkedin"]},
-                      limit={"type": "integer", "minimum": 1, "maximum": 30},
+                      limit={"type": "integer", "minimum": 1, "maximum": 100},
                       dry_run={"type": "boolean", "default": True},
                       headless={"type": "boolean", "default": True,
                                 "description": "Run hidden in the background (default). false = show the browser."},
@@ -53,7 +53,7 @@ TOOLS = {
                        location={"type": "string", "description": "any city or Remote (default: first profile location)"},
                        days={"type": "integer", "enum": [1, 7, 14, 30]}, limit={"type": "integer", "minimum": 1, "maximum": 30},
                        save={"type": "boolean", "default": False}, auto_apply={"type": "boolean", "default": False},
-                       apply_limit={"type": "integer", "minimum": 1, "maximum": 30, "default": 10}, dry_run={"type": "boolean"})),
+                       apply_limit={"type": "integer", "minimum": 1, "maximum": 100, "default": 10}, dry_run={"type": "boolean"})),
     "job_detail": ("Full description of a LinkedIn job id/url from search_jobs (for fit check / tailoring).",
                    _s("", id={"type": "string"})),
     "tailor_application": ("Return the ai-job-search workspace + exact workflow files an agent should follow to evaluate fit and "
@@ -111,7 +111,7 @@ TOOLS = {
                                                         status={"type": "string"}, limit={"type": "integer"})),
     "send_hr_emails": ("Email the best eligible HR contacts from your Gmail (profile hr_outreach.gmail_user) with resume attached. DRY-RUN by "
                        "default (returns the drafts). Respects daily cap, one-per-company window, min confidence.",
-                       _s("", limit={"type": "integer", "minimum": 1, "maximum": 20}, dry_run={"type": "boolean", "default": True})),
+                       _s("", limit={"type": "integer", "minimum": 1, "maximum": 100}, dry_run={"type": "boolean", "default": True})),
     "send_email": ("Send one custom email from the Gmail account. DRY-RUN by default.",
                    _s("", to={"type": "string"}, subject={"type": "string"}, body={"type": "string"},
                       attach_resume={"type": "boolean", "default": True}, dry_run={"type": "boolean", "default": True})),
@@ -239,7 +239,7 @@ TOOLS = {
                                     "description": "only jobs posted in the last N hours (24 = fresh, highest reply rate)"},
                          per_search={"type": "integer", "minimum": 5, "maximum": 50, "default": 20},
                          auto_apply={"type": "boolean", "default": False},
-                         apply_limit={"type": "integer", "minimum": 1, "maximum": 30, "default": 10},
+                         apply_limit={"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
                          dry_run={"type": "boolean"})),
     "search_results": ("Ranked jobs found by a finished global_search run (score, matched skills, status, apply link).",
                        _s("", run_id={"type": "string"})),
@@ -477,7 +477,7 @@ def apply_jobs(a):
         if remaining <= 0:
             return {"error": "daily application cap reached"}
     limit = max(1, min(a.get("limit", p["limits"]["max_applies_per_run_per_platform"]),
-                       p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 30))
+                       p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 100))
     headless = bool(a.get("headless", (p.get("browser") or {}).get("headless", True)))
     import attention
     if platform == "naukri" and "headless" not in a and attention.available(p):

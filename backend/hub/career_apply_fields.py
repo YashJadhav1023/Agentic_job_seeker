@@ -1,0 +1,326 @@
+"""Career-page form filler (career_apply.py): page regexes, facts about the candidate and field understanding.
+
+Pure functions (unit tested). career_apply re-exports every name.
+"""
+from __future__ import annotations
+
+import re
+
+
+APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for this (job|position|role)| to this (job|position|role)| online| with resume)?|i'?m interested|"
+                      r"start (your )?application|submit (your )?application|quick apply|apply on (the )?(company|employer)(?:'s)? (site|website))\W*$", re.I)
+NEXT_RX = re.compile(r"^(next|continue|save (and|&) continue|proceed|review( application)?|next step)\b", re.I)
+SUBMIT_RX = re.compile(r"^(submit( (my |your )?application)?|send( (my |your )?application)?|apply( now)?|finish|"
+                       r"complete( application)?|confirm( and submit)?)\W*$", re.I)
+COOKIE_RX = re.compile(r"^(accept( all)?( cookies)?|allow all( cookies)?|i agree|agree|got it|ok(ay)?)\W*$", re.I)
+SUCCESS_RX = re.compile(r"thank you|thanks for (applying|your interest)|application (has been |was |is )?(received|submitted|sent|complete)|"
+                        r"successfully (submitted|applied|sent)|(we(?:'ve| have)|has been) received your application|"
+                        r"application (is )?under review|you have applied|your response has been recorded", re.I)
+LOGIN_WALL_RX = re.compile(r"(sign|log) ?in to (apply|continue)|create (an )?account to apply|register to apply|"
+                           r"you (must|need to) (be )?(log|sign)ged? ?in", re.I)
+CLOSED_RX = re.compile(r"no longer (accepting|available|open|active)|position (has been |is )?(filled|closed)|job (is |has been )?(closed|expired|removed)|"
+                       r"this (job|position|role|posting) (is|has) (closed|expired|been (filled|removed))|(page|job) not found|404", re.I)
+SUCCESS_URL_RX = re.compile(r"thank|confirm|success|submitted|applied|complete|formresponse", re.I)
+# Hosted form builders: the form is the whole page and rarely repeats the job title (posts link straight to them).
+FORM_HOST_RX = re.compile(r"^(forms\.gle|docs\.google\.com/forms|forms\.office\.com|[\w-]+\.typeform\.com|form\.jotform\.com|"
+                          r"forms\.zohopublic\.\w+|tally\.so|airtable\.com/app\w+/shr|[\w-]+\.paperform\.co)", re.I)
+GENDER_RX = re.compile(r"gender|\bsex\b", re.I)
+
+
+def is_form_host(url: str) -> bool:
+    return bool(FORM_HOST_RX.match(re.sub(r"^https?://(www\.)?", "", url or "")))
+
+
+# ---------------------------------------------------------------- facts about the candidate
+STOPWORDS = {"and", "the", "for", "with", "of", "in", "at", "a", "an", "to", "ii", "i", "iii", "-", "|", "/", "&"}
+
+
+def title_matches(title: str, page_text: str, need: float = 0.5) -> bool:
+    """Most core words of the job title appear on the page (guards against applying through a wrong or generic page)."""
+    clean_title = re.sub(r"\b(walk[\s-]*in|urgent|hiring|immediate\s+opening|apply\s+now)\b", "", title, flags=re.I)
+    clean_title = re.sub(r"(@|at)\s+[\w\s.-]+$", "", clean_title, flags=re.I)
+    clean_title = re.sub(r"\([^)]*\)", "", clean_title)
+    words = [w for w in re.findall(r"[a-z0-9+#.]+", norm(clean_title or title)) if w not in STOPWORDS and len(w) > 1]
+    if not words:
+        return True
+    t = norm(page_text)
+    return sum(1 for w in words if w in t) / len(words) >= need
+
+
+def digits(s) -> str:
+    return re.sub(r"\D", "", str(s or ""))
+
+
+def _as_dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def education_from_text(text) -> dict:
+    """The resume import stores education as one line, e.g. "B.Tech Computer Science, VVP Institute, Solapur
+    (2022-2025), CGPA 6.84". Split it into the fields the form filler uses."""
+    s = " ".join(str(x) for x in text) if isinstance(text, list) else str(text or "")
+    if not s.strip():
+        return {}
+    parts = [p.strip() for p in re.split(r",|\|", s) if p.strip()]
+    years = re.findall(r"\b(?:19|20)\d{2}\b", s)
+    gpa = re.search(r"(?:c?gpa|cpi|percentage)[:\s]*([\d.]+%?)", s, re.I)
+    low = s.lower()
+    level = ("Doctorate" if re.search(r"\bph\.?d", low) else
+             "Master's" if re.search(r"\b(m\.?tech|m\.?e\b|m\.?sc|mca|mba|master)", low) else
+             "Bachelor's" if re.search(r"\b(b\.?tech|b\.?e\b|b\.?sc|bca|bachelor|b\.?com)", low) else
+             "Diploma" if "diploma" in low else "")
+    uni = next((p for p in parts[1:] if re.search(r"institut|universit|college|iit|nit|school", p, re.I)),
+               parts[1] if len(parts) > 1 else "")
+    return {"highest_level": level, "degree": parts[0] if parts else "", "university": re.sub(r"\(.*?\)", "", uni).strip(),
+            "graduation_year": years[-1] if years else "", "gpa": gpa.group(1) if gpa else ""}
+
+
+DEGREE_ALIASES = [
+    (r"\bb\.?\s?tech\b|bachelor of technology", ["B.Tech", "BTech", "B. Tech", "Bachelor of Technology"]),
+    (r"\bb\.?\s?e\b\.?|bachelor of engineering", ["BE", "B.E", "B.E.", "Bachelor of Engineering"]),
+    (r"\bm\.?\s?tech\b|master of technology", ["M.Tech", "MTech", "Master of Technology"]),
+    (r"\bm\.?\s?e\b\.?|master of engineering", ["ME", "M.E", "Master of Engineering"]),
+    (r"\bb\.?\s?sc\b|bachelor of science", ["B.Sc", "BSc", "Bachelor of Science"]),
+    (r"\bm\.?\s?sc\b|master of science", ["M.Sc", "MSc", "Master of Science"]),
+    (r"\bbca\b", ["BCA"]), (r"\bmca\b", ["MCA"]), (r"\bmba\b", ["MBA"]),
+    (r"\bb\.?\s?com\b", ["B.Com", "BCom"]), (r"diploma", ["Diploma"]),
+]
+
+
+def degree_wants(degree: str) -> list:
+    """Ways a form may list the candidate's degree: 'B.Tech Computer Science' -> ['B.Tech Computer Science', 'B.Tech', ...]."""
+    out = [degree] if degree else []
+    for rx, names in DEGREE_ALIASES:
+        if re.search(rx, degree or "", re.I):
+            out += names
+            break
+    return out
+
+
+def branch_of(degree: str) -> str:
+    """'B.Tech Computer Science' -> 'Computer Science'; 'Bachelor of Engineering (Computer)' -> 'Computer'."""
+    s = degree or ""
+    for rx, _ in DEGREE_ALIASES:
+        s = re.sub(rx, " ", s, flags=re.I)
+    s = re.sub(r"[()\[\],:|-]", " ", s)
+    s = re.sub(r"^\s*(in|of)\b", " ", s.strip(), flags=re.I)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def best_overlap(options: list, value: str):
+    """Option sharing the most words with value (at least one), fewest extra words on a tie. For branch / stream lists."""
+    want = {w for w in re.findall(r"[a-z]+", norm(value)) if len(w) > 2 and w not in STOPWORDS and w != "engineering"}
+    best, key = None, None
+    for i, o in enumerate(options):
+        if o.get("placeholder"):
+            continue
+        words = set(re.findall(r"[a-z]+", norm(o.get("text", ""))))
+        hit = len(want & words)
+        if hit and (key is None or (hit, -len(words)) > key):
+            best, key = i, (hit, -len(words))
+    return best
+
+
+def facts(profile: dict, resume_text: str = "") -> dict:
+    """Everything a form may ask for, taken from profile.yaml. Missing facts are simply absent (-> field unresolved)."""
+    a = _as_dict(profile.get("applicant"))
+    comp = _as_dict(profile.get("compensation"))
+    exp = _as_dict(profile.get("experience"))
+    loc = _as_dict(a.get("location"))
+    edu = a.get("education")
+    edu = edu if isinstance(edu, dict) else education_from_text(edu)
+    name = (a.get("name") or "").strip()
+    parts = name.split()
+    f = {
+        "name": name, "first": parts[0] if parts else "", "last": " ".join(parts[1:]) if len(parts) > 1 else "",
+        "email": a.get("email", ""), "phone": str(a.get("phone", "")), "linkedin": a.get("linkedin", ""),
+        "github": a.get("github", ""), "portfolio": a.get("portfolio") or a.get("website", ""),
+        "city": loc.get("city") or a.get("current_location", ""),
+        "state": loc.get("state", ""), "country": loc.get("country", ""), "postal_code": loc.get("postal_code", ""),
+        "headline": a.get("headline", ""), "years": a.get("experience_years", ""),
+        "relocate": str(a.get("willing_to_relocate", "")), "company": exp.get("current_company", ""),
+        "title": exp.get("current_title", ""), "expected_ctc": comp.get("expected_ctc_inr"),
+        "current_ctc": comp.get("current_ctc_inr"), "notice_days": comp.get("notice_period_days"),
+        "serving_notice": comp.get("serving_notice", "No"),
+        "work_auth": a.get("work_authorization", "Yes"),
+        "sponsorship": a.get("requires_sponsorship", "No"),
+        "degree_level": edu.get("highest_level", ""), "degree": edu.get("degree", ""), "university": edu.get("university", ""),
+        "grad_year": edu.get("graduation_year", ""), "gpa": edu.get("gpa", ""),
+        "branch": edu.get("branch") or branch_of(edu.get("degree", "")), "gender": str(a.get("gender") or "").strip(),
+        "disability": str(a.get("disability") or "").strip(), "veteran": str(a.get("veteran") or "").strip(),
+        "resume_path": a.get("resume_path", ""), "cover_note": (a.get("cover_note") or "").strip(),
+        "skills": ", ".join((profile.get("search") or {}).get("skills") or []), "resume_text": resume_text,
+    }
+    if not f["cover_note"] and name:
+        bits = [f"Hello, I am {name}" + (f", a {f['headline']}" if f["headline"] else "") +
+                (f" with {f['years']} years of experience" if f["years"] else "") + "."]
+        if f["skills"]:
+            bits.append(f"My skills include {f['skills']}.")
+        bits.append("I would be glad to contribute to your team. My resume is attached.")
+        f["cover_note"] = " ".join(bits)
+    return f
+
+
+# ---------------------------------------------------------------- field understanding (pure functions: unit tested)
+def norm(s) -> str:
+    return re.sub(r"\s+", " ", str(s or "").lower()).strip()
+
+
+def blob(d: dict) -> str:
+    return norm(" ".join([d.get("label", ""), d.get("name", ""), d.get("id", ""), d.get("autocomplete", "")]))
+
+
+SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working with)\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
+                          r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
+NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expected_ctc", "current_ctc", "notice", "grad_year",
+          "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch"}
+
+
+DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|race|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
+                            r"date of birth|\bdob\b|\bage\b|nationality|citizenship status|transgender", re.I)
+DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|want) to|rather not|choose not|not to (say|answer|disclose|identify)|"
+                        r"no response|not specified|undisclosed", re.I)
+MARKETING_RX = re.compile(r"newsletter|marketing|promotion|subscribe|sms|text messages|talent (community|network|pool)|"
+                          r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates", re.I)
+CONSENT_RX = re.compile(r"agree|consent|privacy|terms|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
+                        r"gdpr|data (processing|protection)|policy|i confirm|i declare|authori[sz]e", re.I)
+
+# Ordered rules: first match wins. Intent names are consumed by value_for().
+RULES = [
+    ("demographic", DEMOGRAPHIC_RX),
+    ("resume", re.compile(r"resume|\bcv\b|curriculum")),
+    ("cover_file", re.compile(r"cover ?letter.*(upload|file|attach)|(upload|file|attach).*cover ?letter")),
+    ("first", re.compile(r"first[\s_-]*name|given[\s_-]*name|\bfname\b|forename")),
+    ("last", re.compile(r"last[\s_-]*name|sur[\s_-]*name|family[\s_-]*name|\blname\b")),
+    ("email", re.compile(r"e-?mail")),
+    ("linkedin", re.compile(r"linked ?in")),
+    ("github", re.compile(r"git ?hub")),
+    ("website", re.compile(r"portfolio|personal (site|website)|website|\burl\b|\blink\b")),
+    ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell")),
+    ("current_company", re.compile(r"current (company|employer|organi[sz]ation)|present (company|employer)|employer name|company name")),
+    ("current_title", re.compile(r"current (job )?(title|role|position|designation)|present (title|role|designation)|job title|designation")),
+    ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
+    ("current_ctc", re.compile(r"current (\w+ ){0,2}(ctc|salary|compensation|pay)|present (ctc|salary)|last drawn|current annual")),
+    ("notice", re.compile(r"notice|how soon|earliest (start|join)|availability to (start|join)|when can you (start|join)")),
+    ("years", re.compile(r"(total|overall|relevant|years of|how many years).*(experience|exp)|experience.*(years|yrs)|\byears of exp")),
+    ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
+    ("sponsorship", re.compile(r"sponsor|visa")),
+    ("relocate", re.compile(r"relocat")),
+    ("adult", re.compile(r"(at least|over|above) 18|18 years|legal age")),
+    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|current(ly)? (an )?employee|former employee")),
+    ("hear", re.compile(r"how did you (hear|find|learn)|where did you (hear|find)|source of|referr?ed by|referral")),
+    ("degree_level", re.compile(r"highest (level of )?(education|qualification|degree)|education level|qualification")),
+    ("branch", re.compile(r"\bbranch\b|speciali[sz]ation|\bstream\b|\bmajor\b|field of study|discipline")),
+    ("degree", re.compile(r"degree|course")),
+    ("university", re.compile(r"universit|college|school|institut")),
+    ("grad_year", re.compile(r"graduat|passing year|year of (passing|completion)")),
+    ("gpa", re.compile(r"gpa|cgpa|percentage|grade")),
+    ("state", re.compile(r"\bstate\b|province")),
+    ("country", re.compile(r"country")),
+    ("city", re.compile(r"\bcity\b|current location|location|where are you (based|located)|residence|town")),
+    ("name", re.compile(r"full[\s_-]*name|your name|candidate name|applicant name|^name\b|\bname\b(?!.*(company|employer|school|college|universit|reference|referr))")),
+    ("skills", re.compile(r"skills|technolog|tools|tech stack")),
+    ("cover", re.compile(r"cover ?letter|why .*(join|interested|want|apply|this role|us)|motivat|tell us about yourself|about yourself|additional information|anything else|message to|note to")),
+]
+
+
+def intent(d: dict) -> str | None:
+    b = blob(d)
+    if d.get("kind") == "checkbox":
+        if MARKETING_RX.search(b):
+            return "marketing"
+        return "consent" if CONSENT_RX.search(b) else None
+    for name, rx in RULES:
+        if name == "email" and d.get("type") == "email":
+            return name
+        if rx.search(b):
+            return name
+    if d.get("type") == "email":
+        return "email"
+    if d.get("type") == "tel":
+        return "phone"
+    return None
+
+
+def parse_days(text: str):
+    t = norm(text)
+    if re.search(r"immediate|asap|right away|now\b|no notice", t):
+        return 0
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(day|week|month|mo\b|yr|year)", t)
+    if not m:
+        m2 = re.fullmatch(r"\D*(\d+)\D*", t)
+        return int(m2.group(1)) if m2 else None
+    n, unit = float(m.group(1)), m.group(2)
+    return n * {"day": 1, "week": 7, "month": 30, "mo": 30, "yr": 365, "year": 365}[unit]
+
+
+def parse_years_range(text: str):
+    t = norm(text)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:-|to|–)\s*(\d+(?:\.\d+)?)", t)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    m = re.search(r"(?:more than|over|above|>)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*\+", t)
+    if m:
+        return float(m.group(1) or m.group(2)), 99.0
+    m = re.search(r"(?:less than|under|below|<)\s*(\d+(?:\.\d+)?)", t)
+    if m:
+        return 0.0, float(m.group(1))
+    m = re.fullmatch(r"\D*(\d+(?:\.\d+)?)\D*", t)
+    if m:
+        return float(m.group(1)), float(m.group(1))
+    return None
+
+
+def pick_option(options: list, wants: list):
+    """Index of the option that best matches the first want. Options: [{'text','value'?,'placeholder'?}]."""
+    texts = [norm(o.get("text", "")) for o in options]
+    ok = [i for i, o in enumerate(options) if not o.get("placeholder") and texts[i]]
+    for w in wants:
+        w = norm(w)
+        if not w:
+            continue
+        cw = re.sub(r"[^a-z0-9]", "", w)
+        for test in (lambda t: t == w, lambda t: bool(cw) and re.sub(r"[^a-z0-9]", "", t) == cw,
+                     lambda t: t.startswith(w + " ") or t.startswith(w + ",") or t.startswith(w + "-"),
+                     lambda t: re.search(r"\b" + re.escape(w) + r"\b", t) is not None):
+            for i in ok:
+                if test(texts[i]):
+                    return i
+    return None
+
+
+def nearest_numeric(options: list, value: float, parse):
+    best, best_gap = None, None
+    for i, o in enumerate(options):
+        if o.get("placeholder"):
+            continue
+        r = parse(o.get("text", ""))
+        if r is None:
+            continue
+        lo, hi = (r if isinstance(r, tuple) else (r, r))
+        gap = 0 if lo <= value <= hi else min(abs(value - lo), abs(value - hi))
+        if best_gap is None or gap < best_gap:
+            best, best_gap = i, gap
+    return best
+
+
+def money(value, label: str):
+    """INR amount formatted the way the question asks (LPA / monthly / plain rupees). None when the currency is not INR."""
+    if value in (None, ""):
+        return None
+    b = norm(label)
+    if re.search(r"usd|\$|eur|gbp|dollar", b):
+        return None
+    v = float(value)
+    if not re.search(r"lpa|lakh|lac|month|inr|\brs\b|₹|rupee|annum|annual|yearly|per year|p\.a", b):
+        return None  # unit unclear: do not guess
+    if re.search(r"lpa|lakh|lac", b):
+        x = v / 100000
+        return str(int(x)) if x == int(x) else f"{x:.1f}"
+    if "month" in b:
+        return str(int(v / 12))
+    return str(int(v))
+
+
+def yesno(text_options: list, yes: bool):
+    return pick_option(text_options, ["yes", "y", "true"] if yes else ["no", "n", "false"])

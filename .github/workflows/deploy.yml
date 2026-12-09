@@ -1,13 +1,11 @@
 name: Deploy
 
-# Continuous deployment: after CI passes on main, pull the commit on the EC2 host and rebuild the containers
-# through SSM Run Command (no SSH port, no inbound access). Uses repository secrets
-# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY. The instance is found by its Project tag (created by Terraform), so
-# there is nothing else to configure. Skips cleanly when the secrets or the instance do not exist yet.
-# The 30 GB root disk stores every image twice (containerd snapshotter): only jobhub is built here, with the build
-# cache cleared before and after it; mailflare is built by CI and pulled (pre-built images need no build cache).
-# Only after the health check passes, every image no container uses (old jobhub/mailflare builds) is removed, so a
-# failed deploy still has the previous images to roll back to.
+# Continuous deployment: after CI passes on main, SSH to the Nirvana Labs VM, check out the commit in /opt/ajs and
+# rebuild the containers. Uses repository secrets NIRVANA_HOST, NIRVANA_USER and NIRVANA_SSH_KEY (private key of the
+# VM's deploy key). Skips cleanly when the secrets are not set yet.
+# Only jobhub is built here, with the build cache cleared before and after it; mailflare is built by CI and pulled.
+# Only after the health check passes, every image no container uses (old builds) is removed, so a failed deploy
+# still has the previous images to roll back to.
 
 on:
   workflow_run:
@@ -23,70 +21,55 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
-env:
-  PROJECT: agentic-job-seeker
-
 jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 40
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      HOST: ${{ secrets.NIRVANA_HOST }}
+      USER: ${{ secrets.NIRVANA_USER }}
+      SSH_KEY: ${{ secrets.NIRVANA_SSH_KEY }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
-      - name: Find instance
-        id: find
+      - name: Set up SSH
+        id: ssh
         run: |
-          if [ -z "$AWS_ACCESS_KEY_ID" ]; then echo "::notice::AWS secrets not set - skipping deploy"; exit 0; fi
-          ID=$(aws ec2 describe-instances \
-                 --filters "Name=tag:Project,Values=$PROJECT" "Name=instance-state-name,Values=running" \
-                 --query 'Reservations[0].Instances[0].InstanceId' --output text 2>/dev/null || true)
-          if [ -z "$ID" ] || [ "$ID" = "None" ]; then echo "::notice::no running instance tagged Project=$PROJECT - run the Terraform workflow first"; exit 0; fi
-          echo "instance=$ID" >> "$GITHUB_OUTPUT"
+          if [ -z "$HOST" ] || [ -z "$SSH_KEY" ]; then echo "::notice::NIRVANA_* secrets not set - skipping deploy"; exit 0; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -T 15 -t ed25519 "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          echo "ready=1" >> "$GITHUB_OUTPUT"
 
-      - name: Pull + rebuild on the instance
-        id: send
-        if: steps.find.outputs.instance != ''
-        env:
-          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-          INSTANCE: ${{ steps.find.outputs.instance }}
+      - name: Pull + rebuild on the VM
+        if: steps.ssh.outputs.ready == '1'
         run: |
           set -euo pipefail
-          CMD_ID=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
-            --comment "deploy ${SHA::7}" --timeout-seconds 1800 \
-            --parameters "commands=[
-              \"set -eu\",
-              \"cd /opt/ajs\",
-              \"OLDC=\$(sha256sum deploy/Caddyfile | cut -d' ' -f1)\",
-              \"git fetch --depth 1 origin ${SHA}\",
-              \"git checkout --force ${SHA}\",
-              \"cd deploy && docker builder prune -af\",
-              \"docker compose pull mailflare\",
-              \"docker compose build jobhub && docker compose up -d --no-deps jobhub\",
-              \"docker builder prune -af && docker image prune -f\",
-              \"docker compose up -d --remove-orphans\",
-              \"[ \$OLDC = \$(sha256sum Caddyfile | cut -d' ' -f1) ] || docker compose up -d --force-recreate --no-deps caddy\",
-              \"docker image prune -f\",
-              \"for i in \$(seq 1 30); do docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health && { docker image prune -af; docker system df; exit 0; }; sleep 5; done; docker compose logs --tail 80 jobhub; exit 1\"
-            ]" --query Command.CommandId --output text)
-          echo "id=$CMD_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Wait for result
-        if: steps.send.outputs.id != ''
-        env:
-          INSTANCE: ${{ steps.find.outputs.instance }}
-          CMD_ID: ${{ steps.send.outputs.id }}
-        run: |
-          set -uo pipefail
-          for i in $(seq 1 180); do
-            STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE" \
-                     --query Status --output text 2>/dev/null || echo Pending)
-            case "$STATUS" in Success|Failed|Cancelled|TimedOut) break ;; esac
-            sleep 10
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ServerAliveInterval=30 "${USER:-ubuntu}@$HOST" bash -s -- "$SHA" <<'REMOTE'
+          set -eu
+          SHA="$1"
+          cd /opt/ajs
+          OLDC=$(sha256sum deploy/Caddyfile | cut -d' ' -f1)
+          git fetch --depth 1 origin "$SHA"
+          git checkout --force "$SHA"
+          cd deploy
+          docker builder prune -af
+          docker compose pull mailflare
+          docker compose build jobhub && docker compose up -d --no-deps jobhub
+          docker builder prune -af && docker image prune -f
+          docker compose up -d --remove-orphans
+          [ "$OLDC" = "$(sha256sum Caddyfile | cut -d' ' -f1)" ] || docker compose up -d --force-recreate --no-deps caddy
+          for i in $(seq 1 30); do
+            if docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health; then
+              docker image prune -af; docker system df; exit 0
+            fi
+            sleep 5
           done
-          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE" \
-            --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -n 60
-          echo "status: $STATUS"
-          [ "$STATUS" = "Success" ]
+          docker compose logs --tail 80 jobhub
+          exit 1
+          REMOTE
+
+      - name: Clean up key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

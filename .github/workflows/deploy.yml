@@ -23,30 +23,39 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only a push to this repo's main (never a fork PR whose branch is also called main) may deploy.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 40
     env:
       HOST: ${{ secrets.NIRVANA_HOST }}
-      USER: ${{ secrets.NIRVANA_USER }}
+      SSH_USER: ${{ secrets.NIRVANA_USER }}
       SSH_KEY: ${{ secrets.NIRVANA_SSH_KEY }}
+      # The VM's public SSH host key (not a secret), pinned so a run never trusts an unknown host.
+      HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZL7aP27Zbo2AbGGzTILKYFs3tKIfQHbKtXpfm8fKtf
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Set up SSH
         id: ssh
         run: |
           if [ -z "$HOST" ] || [ -z "$SSH_KEY" ]; then echo "::notice::NIRVANA_* secrets not set - skipping deploy"; exit 0; fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::unexpected commit id"; exit 1; }
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -T 15 -t ed25519 "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s %s\n' "$HOST" "$HOST_KEY" > ~/.ssh/known_hosts
           echo "ready=1" >> "$GITHUB_OUTPUT"
 
       - name: Pull + rebuild on the VM
         if: steps.ssh.outputs.ready == '1'
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ServerAliveInterval=30 "${USER:-ubuntu}@$HOST" bash -s -- "$SHA" <<'REMOTE'
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+            "${SSH_USER:-ubuntu}@$HOST" bash -s -- "$SHA" <<'REMOTE'
           set -eu
           SHA="$1"
           cd /opt/ajs
@@ -56,8 +65,10 @@ jobs:
           cd deploy
           docker builder prune -af
           docker compose pull mailflare
-          docker compose build jobhub && docker compose up -d --no-deps jobhub
-          docker builder prune -af && docker image prune -f
+          docker compose build jobhub
+          docker compose up -d --no-deps jobhub
+          docker builder prune -af
+          docker image prune -f
           docker compose up -d --remove-orphans
           [ "$OLDC" = "$(sha256sum Caddyfile | cut -d' ' -f1)" ] || docker compose up -d --force-recreate --no-deps caddy
           for i in $(seq 1 30); do

@@ -253,6 +253,12 @@ def _profile_group(kind: str) -> str:  # kept for callers/tests that expect one 
     return sorted(g)[0] if len(g) == 1 else "+".join(sorted(g))
 
 
+def email_run_timeout(profile: dict, n: int) -> str:
+    """JOBHUB_RUN_TIMEOUT for a background run that sends n emails: launcher.py kills runs after 2700 s by default, and
+    each mail can wait up to send_delay_sec[1] seconds."""
+    return str(max(2700, int(n) * int(profile["hr_outreach"]["send_delay_sec"][1]) + 900))
+
+
 def running_conflict(kind: str, exclude: str = "") -> str:
     """Run id of an active run that would collide with `kind`, else ''. `exclude` is a parent run that is waiting
     for this one (the autopilot waits for its own platform bots), so it must not count as a conflict."""

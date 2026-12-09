@@ -83,3 +83,23 @@ def test_inline_send_stops_when_the_send_window_closes(monkeypatch):
     res = server.send_hr_emails({"limit": 3, "dry_run": False})
     assert sent == ["hr0@c0.example"]
     assert res["stopped"].startswith("send window closed")
+
+
+def test_scheduled_bulk_email_run_gets_enough_time(monkeypatch):
+    import scheduler
+    seen = {}
+    monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, *a, **k: seen.update(env) or {"run_id": "r1"})
+    scheduler.run_alarm({"tasks": ["bulk_email"], "bulk_limit": 100})
+    hi = core.load_profile()["hr_outreach"]["send_delay_sec"][1]
+    assert int(seen["JOBHUB_RUN_TIMEOUT"]) >= 100 * hi
+
+
+def test_background_run_is_limited_to_what_its_time_covers(monkeypatch):
+    # the child recounts the daily remaining; if it waits past midnight it must not send more than the timeout covers
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (True, ""))
+    monkeypatch.delenv("JOBHUB_RUN_ID", raising=False)
+    seen = {}
+    monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, dry, args: seen.update(args) or {"run_id": "r1"})
+    cap = core.load_profile()["hr_outreach"]["max_emails_per_day"]
+    server.send_hr_emails({"limit": 100, "dry_run": False})
+    assert seen["limit"] == min(100, cap)

@@ -216,8 +216,11 @@ def run_alarm(al: dict) -> list:
         tool, args, via_run = _task_call(task, al, p)
         try:
             if via_run:
+                env = {"PYTHONUNBUFFERED": "1"}
+                if tool == "send_hr_emails":
+                    env["JOBHUB_RUN_TIMEOUT"] = core.email_run_timeout(p, args.get("limit", 5))
                 res = core.spawn("task-" + tool, [core.PY, str(core.ROOT / "hub" / "toolrun.py"), tool, json.dumps(args)],
-                                 core.ROOT, {"PYTHONUNBUFFERED": "1"}, bool(args.get("dry_run", p["safety"]["dry_run_default"])), args)
+                                 core.ROOT, env, bool(args.get("dry_run", p["safety"]["dry_run_default"])), args)
             else:
                 res = server.HANDLERS[tool](args)
         except Exception as e:  # noqa: BLE001 - one broken task must not stop the others

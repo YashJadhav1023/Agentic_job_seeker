@@ -913,12 +913,12 @@ def send_hr_emails(a):
         if not os.environ.get("JOBHUB_RUN_ID"):
             # Live sends wait 45-90 s between mails, far past the app's and Caddy's 300 s timeouts: run them in the
             # background (log + queue; two email runs never overlap) and send from there.
-            args = {**a, "dry_run": False}
-            # launcher.py kills a run after JOBHUB_RUN_TIMEOUT (default 2700 s): give it the worst-case send time
-            timeout = max(2700, int(min(a.get("limit", 5), remaining) * h["send_delay_sec"][1]) + 900)
+            # the child sends at most what its time limit covers (it recounts the daily remaining itself)
+            args = {**a, "dry_run": False, "limit": min(a.get("limit", 5), remaining)}
             r = core.spawn("task-send_hr_emails", [core.PY, str(core.ROOT / "hub" / "toolrun.py"), "send_hr_emails",
                                                    json.dumps(args)], core.ROOT,
-                           {"PYTHONUNBUFFERED": "1", "JOBHUB_RUN_TIMEOUT": str(timeout)}, False, args)
+                           {"PYTHONUNBUFFERED": "1", "JOBHUB_RUN_TIMEOUT": core.email_run_timeout(p, args["limit"])},
+                           False, args)
             r["note"] = "Sending in the background; follow it with run_status."
             return r
     n = min(a.get("limit", 5), max(remaining, 0) if not dry else a.get("limit", 5))

@@ -114,6 +114,7 @@ def test_parse_json_tolerates_ansi_fences_and_think_tags():
         llm.parse_json("no json here")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a POSIX shell script as the fake kiro-cli")
 def test_kiro_provider_runs_toolless_agent_via_stdin(tmp_path, monkeypatch):
     fake = tmp_path / "kiro-cli"
     fake.write_text("#!/bin/sh\n"

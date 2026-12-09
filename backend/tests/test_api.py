@@ -126,6 +126,7 @@ def test_resume_upload(client, tmp_profile, tmp_path):
     assert bad.status_code == 422
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="checks POSIX 0600 file modes")
 def test_secrets_are_write_only(client, tmp_profile, tmp_path):
     r = client.put("/api/v1/secrets/gmail_app_password", headers=H, json={"value": "abcd efgh"})
     assert r.status_code == 200 and "abcd" not in r.text

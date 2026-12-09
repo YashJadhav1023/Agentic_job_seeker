@@ -1,4 +1,7 @@
 import json, os
+import sys
+
+import pytest
 from datetime import datetime, timedelta
 
 import autopilot, composer, contacts, core
@@ -125,6 +128,7 @@ def test_kill_switch(monkeypatch, tmp_path):
 
 
 # ---- runner
+@pytest.mark.skipif(sys.platform == "win32", reason="cancels a run with POSIX process signals")
 def test_spawn_records_exit_code_and_cancel(tmp_path):
     r = core.spawn("t", ["/bin/sh", "-c", "echo hi; exit 3"], tmp_path, {}, True, {})
     for _ in range(50):

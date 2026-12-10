@@ -55,7 +55,13 @@ from pathlib import Path
 if __package__:
     from .job_key import canonical_posting_url, make_identity, same_posting_identity
 else:
-    from job_key import canonical_posting_url, make_identity, same_posting_identity
+    try:
+        from job_key import canonical_posting_url, make_identity, same_posting_identity
+    except ModuleNotFoundError as exc:
+        if exc.name != "job_key":
+            raise
+        # importlib-based callers load this file with no package context.
+        from tools.job_key import canonical_posting_url, make_identity, same_posting_identity
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"

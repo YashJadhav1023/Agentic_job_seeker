@@ -50,7 +50,9 @@ class _ApplicationOutcomeReviewState
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
             title: Text(
-              applied ? 'Record an existing submission?' : 'Record no submission?',
+              applied
+                  ? 'Record an existing submission?'
+                  : 'Record no submission?',
             ),
             scrollable: true,
             content: Column(
@@ -109,7 +111,9 @@ class _ApplicationOutcomeReviewState
       if (!mounted || note == null) return;
       final client = ref.read(clientProvider);
       if (client == null) {
-        throw ApiException('Connect to your server before updating an outcome.');
+        throw ApiException(
+          'Connect to your server before updating an outcome.',
+        );
       }
       final result = await client.call('review_application', {
         'job_id': widget.jobId,
@@ -122,7 +126,8 @@ class _ApplicationOutcomeReviewState
           result.result is! Map ||
           (result.result as Map)['reviewed'] != true) {
         throw ApiException(
-          result.error ?? 'The outcome was not saved. Refresh and review it again.',
+          result.error ??
+              'The outcome was not saved. Refresh and review it again.',
         );
       }
       setState(() => _recorded = true);
@@ -174,7 +179,9 @@ class _ApplicationOutcomeReviewState
             label: const Text('I found a submitted application'),
           ),
           OutlinedButton.icon(
-            onPressed: _busy || _recorded ? null : () => _record('not_submitted'),
+            onPressed: _busy || _recorded
+                ? null
+                : () => _record('not_submitted'),
             icon: const Icon(Icons.assignment_return_outlined),
             label: const Text('I confirmed it was not submitted'),
           ),

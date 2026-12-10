@@ -328,3 +328,53 @@ def test_autopilot_native_phase_uses_only_ranked_saved_postings(candidate, monke
     result = autopilot.apply_platform(candidate, autopilot.cfg(candidate), "linkedin", True)
     assert seen == [([wanted], True)]
     assert result["run_id"] == "ranked-1"
+
+
+def uncertain_attempt(candidate):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    selected_apply.run(queued["task_id"], profile=candidate,
+                       execute=lambda *a: {"status": "unconfirmed", "submission_attempted": True, "submission_confirmed": False},
+                       emit=lambda *a, **kw: None)
+    return jid, tasks()[0]["id"]
+
+
+def test_user_review_can_allow_a_separately_requested_retry_without_replaying(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    before = len(candidate["_spawned"])
+    result = server.review_application({"job_id": jid, "task_id": tid, "outcome": "not_submitted", "note": "Checked employer history"})
+    assert result["reviewed"] and result["can_start_new_application"]
+    assert len(candidate["_spawned"]) == before
+    assert tasks()[0]["state"] == "reviewed_not_submitted"
+    assert json.loads(tasks()[0]["result"])["previous_outcome"]["status"] == "unconfirmed"
+    with core.db() as db:
+        assert db.execute("SELECT count(*) FROM form_attempts").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM applications WHERE status='unconfirmed'").fetchone()[0] == 0
+    assert selected_apply.enqueue(candidate, [jid], False)["jobs"] == 1
+
+
+def test_user_verified_application_is_historical_and_blocks_duplicates(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    result = selected_apply.review(jid, tid, "applied")
+    assert not result["can_start_new_application"]
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0] == "applied"
+        assert db.execute("SELECT status FROM applications").fetchone()[0] == "already_applied"
+        assert db.execute("SELECT count(*) FROM applications WHERE status='applied'").fetchone()[0] == 0
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+
+def test_stale_review_cannot_clear_a_newer_attempt(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    with pytest.raises(ValueError, match="changed"):
+        selected_apply.review(jid, tid + 1, "not_submitted")
+    assert tasks()[0]["state"] == "form_unconfirmed"
+
+
+def test_user_review_cannot_clear_confirmed_submission_evidence(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    with core.db() as db:
+        db.execute("UPDATE applications SET status='applied'")
+    with pytest.raises(ValueError, match="confirmed application"):
+        selected_apply.review(jid, tid, "not_submitted")
+    assert tasks()[0]["state"] == "form_unconfirmed"

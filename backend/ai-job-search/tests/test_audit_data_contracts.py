@@ -112,6 +112,15 @@ class RankDataContractTests(unittest.TestCase):
                                "--today", "2026-12-10"], capture_output=True, text=True,
                               encoding="utf-8", timeout=20)
 
+    def test_direct_importlib_load_does_not_depend_on_other_tests_path_changes(self):
+        code = ("import importlib.util,sys; "
+                "spec=importlib.util.spec_from_file_location('isolated_rank_state',sys.argv[1]); "
+                "module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
+                "assert callable(module.tracker_index)")
+        imported = subprocess.run([sys.executable, "-c", code, str(RANK)], cwd=ROOT,
+                                  capture_output=True, text=True, encoding="utf-8", timeout=10)
+        self.assertEqual(0, imported.returncode, imported.stderr)
+
     def test_invalid_state_shapes_fail_without_changing_the_document(self):
         for document in ([], {"seen": []}, {"seen": {"a": None}},
                          {"seen": {"a": posting(company=[])}}):

@@ -1571,7 +1571,7 @@ def main(params: dict) -> dict:
             params.get("job_ids"), int(c.get("career_resolve_max_per_run", 15)),
             use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))
         jobs, why = eligible(profile, params.get("job_ids"), params.get("limit"), dry)
-    summary = {"dry_run": dry, "selected": len(jobs), "applied": 0, "dry_filled": 0, "failed": 0, "results": []}
+    summary = {"dry_run": dry, "selected": len(jobs), "applied": 0, "already_applied": 0, "dry_filled": 0, "failed": 0, "results": []}
     if resolution is not None:
         summary["career_resolve"] = resolution
     if not jobs:
@@ -1583,7 +1583,7 @@ def main(params: dict) -> dict:
         j = by_id[r["job_id"]]
         if r["status"] in ("applied", "unconfirmed") and not dry:
             alert(profile, j, r)
-        key = {"applied": "applied", "dry_filled": "dry_filled"}.get(r["status"], "failed")
+        key = {"applied": "applied", "already_applied": "already_applied", "dry_filled": "dry_filled"}.get(r["status"], "failed")
         summary[key] += 1
         summary["results"].append({"job": f"{j.get('title')} @ {j.get('company')}", "status": r["status"], "reason": r["reason"],
                                    "filled": r["filled"]})

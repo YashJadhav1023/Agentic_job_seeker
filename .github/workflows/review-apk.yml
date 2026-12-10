@@ -1,0 +1,43 @@
+name: Review APK
+
+on:
+  push:
+    branches: ["codex/application-flow-ui-20261210"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.8"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Build development-signed review APK
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentic-job-seeker-review-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

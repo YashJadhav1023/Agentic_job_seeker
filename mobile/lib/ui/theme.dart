@@ -70,59 +70,65 @@ class AppTheme {
     return base.copyWith(
       scaffoldBackgroundColor: background,
       canvasColor: background,
-      textTheme: base.textTheme.copyWith(
-        displaySmall: const TextStyle(
-          fontSize: 36,
-          height: 1.12,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -1.2,
-          color: textPrimary,
-        ),
-        headlineMedium: const TextStyle(
-          fontSize: 28,
-          height: 1.2,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.8,
-          color: textPrimary,
-        ),
-        headlineSmall: const TextStyle(
-          fontSize: 24,
-          height: 1.25,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.6,
-          color: textPrimary,
-        ),
-        titleLarge: const TextStyle(
-          fontSize: 20,
-          height: 1.3,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
-          color: textPrimary,
-        ),
-        titleMedium: const TextStyle(
-          fontSize: 16,
-          height: 1.4,
-          fontWeight: FontWeight.w600,
-          color: textPrimary,
-        ),
-        bodyLarge: const TextStyle(
-          fontSize: 16,
-          height: 1.5,
-          color: textPrimary,
-        ),
-        bodyMedium: const TextStyle(
-          fontSize: 14,
-          height: 1.5,
-          color: textSecondary,
-        ),
-        bodySmall: const TextStyle(fontSize: 12, height: 1.5, color: textMuted),
-        labelLarge: const TextStyle(
-          fontSize: 14,
-          height: 1.3,
-          fontWeight: FontWeight.w600,
-          color: textPrimary,
-        ),
-      ).apply(fontFamily: 'Roboto'),
+      textTheme: base.textTheme
+          .copyWith(
+            displaySmall: const TextStyle(
+              fontSize: 36,
+              height: 1.12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -1.2,
+              color: textPrimary,
+            ),
+            headlineMedium: const TextStyle(
+              fontSize: 28,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.8,
+              color: textPrimary,
+            ),
+            headlineSmall: const TextStyle(
+              fontSize: 24,
+              height: 1.25,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.6,
+              color: textPrimary,
+            ),
+            titleLarge: const TextStyle(
+              fontSize: 20,
+              height: 1.3,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+              color: textPrimary,
+            ),
+            titleMedium: const TextStyle(
+              fontSize: 16,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+              color: textPrimary,
+            ),
+            bodyLarge: const TextStyle(
+              fontSize: 16,
+              height: 1.5,
+              color: textPrimary,
+            ),
+            bodyMedium: const TextStyle(
+              fontSize: 14,
+              height: 1.5,
+              color: textSecondary,
+            ),
+            bodySmall: const TextStyle(
+              fontSize: 12,
+              height: 1.5,
+              color: textMuted,
+            ),
+            labelLarge: const TextStyle(
+              fontSize: 14,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+              color: textPrimary,
+            ),
+          )
+          .apply(fontFamily: 'Roboto'),
       appBarTheme: const AppBarTheme(
         backgroundColor: background,
         foregroundColor: textPrimary,
@@ -181,7 +187,11 @@ class AppTheme {
             borderRadius: BorderRadius.circular(14),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          textStyle: const TextStyle(
+            fontFamily: 'Roboto',
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -199,15 +209,27 @@ class AppTheme {
         style: TextButton.styleFrom(
           foregroundColor: primaryLight,
           minimumSize: const Size(48, 48),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontFamily: 'Roboto',
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: surface,
         selectedColor: primaryContainer,
         secondarySelectedColor: primaryContainer,
-        labelStyle: const TextStyle(color: textSecondary, fontSize: 13),
-        secondaryLabelStyle: const TextStyle(color: primaryLight, fontSize: 13),
+        labelStyle: const TextStyle(
+          fontFamily: 'Roboto',
+          color: textSecondary,
+          fontSize: 13,
+        ),
+        secondaryLabelStyle: const TextStyle(
+          fontFamily: 'Roboto',
+          color: primaryLight,
+          fontSize: 13,
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),

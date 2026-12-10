@@ -17,10 +17,14 @@ int? jobId(Map<String, dynamic> job) => int.tryParse('${job['id'] ?? ''}');
 
 String jobState(Map<String, dynamic> job) {
   final status = jobText(job, 'status', 'new');
-  if (const {'applied', 'form_unconfirmed'}.contains(status)) {
+  final state = jobText(job, 'application_state');
+  if (status == 'applied') return status;
+  if (const {'already_applied', 'reviewed_not_submitted'}.contains(state)) {
+    return state;
+  }
+  if (status == 'form_unconfirmed') {
     return status;
   }
-  final state = jobText(job, 'application_state');
   return state.isNotEmpty ? state : status;
 }
 
@@ -67,7 +71,6 @@ String jobSource(Map<String, dynamic> job) {
   };
 }
 
-
 void showApplicationLaunchFeedback(
   BuildContext context,
   ApplicationLaunch launch,
@@ -90,7 +93,9 @@ void showApplicationLaunchFeedback(
                 showDialog<void>(
                   context: context,
                   builder: (dialogContext) => AlertDialog(
-                    title: Text('${launch.skipped.length} skipped application(s)'),
+                    title: Text(
+                      '${launch.skipped.length} skipped application(s)',
+                    ),
                     scrollable: true,
                     content: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -98,16 +103,23 @@ void showApplicationLaunchFeedback(
                         for (final skipped in launch.skipped) ...[
                           Text(
                             jobs
-                                .where((job) =>
-                                    jobId(job)?.toString() ==
-                                    skipped['job_id']?.toString())
-                                .map((job) => jobText(job, 'title', 'Application'))
-                                .firstOrNull ??
+                                    .where(
+                                      (job) =>
+                                          jobId(job)?.toString() ==
+                                          skipped['job_id']?.toString(),
+                                    )
+                                    .map(
+                                      (job) =>
+                                          jobText(job, 'title', 'Application'),
+                                    )
+                                    .firstOrNull ??
                                 'Application',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: 6),
-                          Text('${skipped['reason'] ?? 'Needs review before continuing.'}'),
+                          Text(
+                            '${skipped['reason'] ?? 'Needs review before continuing.'}',
+                          ),
                           const SizedBox(height: 18),
                         ],
                         const Text(
@@ -126,15 +138,15 @@ void showApplicationLaunchFeedback(
               },
             )
           : runId != null
-              ? SnackBarAction(
-                  label: 'View progress',
-                  onPressed: () {
-                    if (context.mounted) {
-                      context.push('/runs/${Uri.encodeComponent(runId)}');
-                    }
-                  },
-                )
-              : null,
+          ? SnackBarAction(
+              label: 'View progress',
+              onPressed: () {
+                if (context.mounted) {
+                  context.push('/runs/${Uri.encodeComponent(runId)}');
+                }
+              },
+            )
+          : null,
     ),
   );
 }
@@ -479,7 +491,10 @@ Future<void> showJobDetails(
         if (jobId(job) != null &&
             int.tryParse(jobText(job, 'application_task_id')) != null &&
             jobText(job, 'active_run_id').isEmpty &&
-            const {'form_unconfirmed', 'needs_review'}.contains(jobState(job))) ...[
+            const {
+              'form_unconfirmed',
+              'needs_review',
+            }.contains(jobState(job))) ...[
           ApplicationOutcomeReview(
             jobId: jobId(job)!,
             taskId: int.parse(jobText(job, 'application_task_id')),

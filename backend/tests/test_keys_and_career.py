@@ -444,6 +444,18 @@ def test_main_dry_run_never_alerts_or_marks_applied(prof, monkeypatch):
         assert c.execute("SELECT COUNT(*) FROM applications").fetchone()[0] == 0
 
 
+def test_main_reports_historical_application_separately(prof, monkeypatch):
+    add_job("https://acme.com/historical")
+    def batch(profile, jobs, dry, on_result=None, **k):
+        result = {"job_id": jobs[0]["id"], "status": "already_applied", "reason": "historical confirmation", "filled": 0}
+        on_result(jobs[0], result)
+        return [result]
+    monkeypatch.setattr(ca, "run_batch", batch)
+    monkeypatch.setattr(ca, "alert", lambda *a: pytest.fail("historical applications are not new-submission alerts"))
+    out = ca.main({"dry": False})
+    assert out["already_applied"] == 1 and out["applied"] == out["failed"] == 0
+
+
 def test_email_phase_skips_jobs_the_form_already_handled(prof):
     # statuses the email phase picks up are scored/queued only
     for st in ("applied", "form_unconfirmed"):

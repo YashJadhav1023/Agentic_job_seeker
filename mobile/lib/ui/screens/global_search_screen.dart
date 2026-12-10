@@ -256,7 +256,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         _picked.removeAll(launch.acceptedIds);
         _jobs = _jobs
             .map(
-              (job) => result.runId != null &&
+              (job) =>
+                  result.runId != null &&
                       launch.acceptedIds.contains(jobId(job))
                   ? {
                       ...job,

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
-                                 intent, is_form_host, title_matches, norm)
+                                 digits, intent, is_form_host, title_matches, norm)
 from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS
 
 CONFIRMATION_WAIT_MS = 12000

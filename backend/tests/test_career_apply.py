@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import career_apply as ca
+import career_apply_browser as cb
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +31,8 @@ def isolated_form_environment(monkeypatch, tmp_path):
     import core
     import notify
     monkeypatch.setattr(ca, "ROOT", tmp_path)
-    monkeypatch.setattr(ca, "CONFIRMATION_WAIT_MS", 700)
+    monkeypatch.setattr(cb, "ROOT", tmp_path)
+    monkeypatch.setattr(cb, "CONFIRMATION_WAIT_MS", 700)
     monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
     monkeypatch.setattr(notify, "telegram", lambda *a, **k: False)
 
@@ -774,17 +776,17 @@ def test_native_validation_failure_stops_before_submit(browser, site, F, tmp_pat
 
 
 def test_required_control_failure_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
-    original = ca._apply_action
-    monkeypatch.setattr(ca, "_apply_action", lambda sc, d, act, val: False if d.get("name") == "email" else original(sc, d, act, val))
+    original = cb._apply_action
+    monkeypatch.setattr(cb, "_apply_action", lambda sc, d, act, val: False if d.get("name") == "email" else original(sc, d, act, val))
     r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
     assert r["status"] == "unresolved" and r["field_failures"] and not r["submission_attempted"], r
 
 
 def test_exception_after_click_remains_unconfirmed(browser, site, F, tmp_path, monkeypatch):
-    click = ca._click_button
+    click = cb._click_button
     def fails_after_dispatch(scope, button):
         click(scope, button)
         raise RuntimeError("browser disconnected after click")
-    monkeypatch.setattr(ca, "_click_button", fails_after_dispatch)
+    monkeypatch.setattr(cb, "_click_button", fails_after_dispatch)
     r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
     assert r["status"] == "unconfirmed" and r["submission_attempted"] and not r["submission_confirmed"], r

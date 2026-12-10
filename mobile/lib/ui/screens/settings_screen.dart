@@ -557,7 +557,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               fontSize: 12,
                               color: _testSuccess
                                   ? AppTheme.successLight
-                                  : const Color(0xFFFCA5A5),
+                                  : AppTheme.errorLight,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -620,13 +620,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   leading: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF38BDF8).withValues(alpha: 0.12),
+                      color: AppTheme.primary.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Icon(
                       Icons.picture_as_pdf_rounded,
                       size: 20,
-                      color: Color(0xFF38BDF8),
+                      color: AppTheme.primaryLight,
                     ),
                   ),
                   title: Text(

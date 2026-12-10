@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 
-/// Shared colors and typography for the job-search workspace.
+/// Professional slate surfaces, restrained blue accents and semantic statuses.
 class AppTheme {
   AppTheme._();
 
-  static const primary = Color(0xFF237D68);
-  static const primaryLight = Color(0xFF9BE3CB);
-  static const primaryContainer = Color(0xFF173D35);
-  static const heroGradientStart = Color(0xFF152E2C);
-  static const secondary = Color(0xFFADBDF4);
-  static const secondaryLight = Color(0xFFC7D2FC);
-  static const secondaryContainer = Color(0xFF303950);
-  static const success = Color(0xFF75CBA0);
-  static const successLight = Color(0xFFA5E7C2);
-  static const successContainer = Color(0xFF1D3C30);
+  static const primary = Color(0xFF315FC4);
+  static const primaryLight = Color(0xFF9BB8F5);
+  static const primaryContainer = Color(0xFF233653);
+  static const heroGradientStart = Color(0xFF1A263A);
+  static const secondary = Color(0xFFB0BDCF);
+  static const secondaryLight = Color(0xFFD3DDEB);
+  static const secondaryContainer = Color(0xFF2B3545);
+  static const success = Color(0xFF73BE9A);
+  static const successLight = Color(0xFFACE0C6);
+  static const successContainer = Color(0xFF203B31);
   static const warning = Color(0xFFE4B365);
   static const warningLight = Color(0xFFF2D29D);
   static const warningContainer = Color(0xFF463722);
@@ -31,32 +31,44 @@ class AppTheme {
   static const space24 = 24.0;
   static const space32 = 32.0;
 
-  static const background = Color(0xFF101817);
-  static const surface = Color(0xFF15201E);
-  static const card = Color(0xFF1B2825);
-  static const cardElevated = Color(0xFF253530);
-  static const border = Color(0xFF52675F);
-  static const borderSubtle = Color(0xFF34463F);
-  static const textPrimary = Color(0xFFF1F5EE);
-  static const textSecondary = Color(0xFFBBC9C0);
-  static const textMuted = Color(0xFFA0B2A7);
+  static const background = Color(0xFF10141C);
+  static const surface = Color(0xFF171D27);
+  static const card = Color(0xFF1D2531);
+  static const cardElevated = Color(0xFF293344);
+  static const border = Color(0xFF66758B);
+  static const borderSubtle = Color(0xFF344154);
+  static const textPrimary = Color(0xFFF1F5F9);
+  static const textSecondary = Color(0xFFC1CBD9);
+  static const textMuted = Color(0xFFA3B0C3);
 
   static ThemeData get darkTheme {
     final scheme = ColorScheme.dark(
       primary: primaryLight,
-      onPrimary: const Color(0xFF102A21),
+      onPrimary: const Color(0xFF14243F),
       primaryContainer: primaryContainer,
       onPrimaryContainer: primaryLight,
       secondary: secondary,
-      onSecondary: const Color(0xFF1D2946),
+      onSecondary: const Color(0xFF202C3D),
       secondaryContainer: secondaryContainer,
       onSecondaryContainer: secondaryLight,
+      tertiary: info,
+      onTertiary: const Color(0xFF172A40),
+      tertiaryContainer: infoContainer,
+      onTertiaryContainer: info,
       surface: surface,
       onSurface: textPrimary,
       onSurfaceVariant: textSecondary,
+      surfaceContainerLowest: background,
+      surfaceContainerLow: surface,
+      surfaceContainer: card,
+      surfaceContainerHigh: cardElevated,
       surfaceContainerHighest: cardElevated,
+      surfaceTint: Colors.transparent,
       outline: border,
       outlineVariant: borderSubtle,
+      inverseSurface: textPrimary,
+      onInverseSurface: background,
+      inversePrimary: primary,
       error: error,
       onError: const Color(0xFF3E141D),
       errorContainer: errorContainer,
@@ -132,6 +144,7 @@ class AppTheme {
       appBarTheme: const AppBarTheme(
         backgroundColor: background,
         foregroundColor: textPrimary,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
@@ -145,10 +158,11 @@ class AppTheme {
       ),
       cardTheme: CardThemeData(
         color: card,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: borderSubtle),
         ),
       ),
@@ -160,19 +174,19 @@ class AppTheme {
           vertical: 18,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: primaryLight, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: error),
         ),
         labelStyle: const TextStyle(color: textSecondary),
@@ -184,7 +198,7 @@ class AppTheme {
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 48),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
           textStyle: const TextStyle(
@@ -200,7 +214,7 @@ class AppTheme {
           minimumSize: const Size(48, 48),
           side: const BorderSide(color: border),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         ),

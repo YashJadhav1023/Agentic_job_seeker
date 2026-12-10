@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../api/client.dart';
 import '../../models/tool_spec.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/schema_form.dart';
 import 'resume_ats_screen.dart';
@@ -183,7 +184,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
             r.isError ? Icons.error_outline : Icons.check_circle_outline,
             color: r.isError
                 ? Theme.of(context).colorScheme.error
-                : Colors.green,
+                : AppTheme.primaryLight,
           ),
           const SizedBox(width: 8),
           Expanded(

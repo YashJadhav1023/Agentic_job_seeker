@@ -107,7 +107,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                   avatar: const Icon(
                     Icons.verified_rounded,
                     size: 14,
-                    color: AppTheme.successLight,
+                    color: AppTheme.primaryLight,
                   ),
                   label: const Text('High Fit'),
                   selected: _filterConfidence == 'high',
@@ -260,11 +260,7 @@ class _ContactCard extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF4338CA), Color(0xFF312E81)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: AppTheme.primaryContainer,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: AppTheme.primaryLight.withValues(alpha: 0.3),

@@ -158,13 +158,10 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = label.toLowerCase();
     final (Color bg, Color fg, Color dot) = switch (l) {
-      'ok' ||
       'applied' ||
       'emailed' ||
       'sent' ||
       'valid' ||
-      'high' ||
-      'active' ||
       'logged in' ||
       'replied' => (
         AppTheme.success.withValues(alpha: 0.14),
@@ -176,14 +173,14 @@ class StatusChip extends StatelessWidget {
         AppTheme.primaryLight,
         AppTheme.primaryLight,
       ),
-      'new' || 'queued' => (
+      'new' || 'queued' || 'ok' || 'high' || 'active' => (
         AppTheme.secondary.withValues(alpha: 0.15),
         AppTheme.secondaryLight,
         AppTheme.secondary,
       ),
       'failed' || 'error' || 'invalid' || 'blocked' => (
         AppTheme.error.withValues(alpha: 0.15),
-        const Color(0xFFFCA5A5),
+        AppTheme.errorLight,
         AppTheme.error,
       ),
       'dry_run' ||

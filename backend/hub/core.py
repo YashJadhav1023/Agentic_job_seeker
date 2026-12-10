@@ -1,5 +1,6 @@
 """job-hub core: profile, tracker DB, background runner, Gmail mailer. Stdlib + PyYAML only."""
 import json, os, random, re, smtplib, sqlite3, ssl, subprocess, sys, threading, time, uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -280,7 +281,7 @@ def running_conflict(kind: str, exclude: str = "") -> str:
     if not groups:
         return ""
     with db() as c:
-        rows = c.execute("SELECT id, kind FROM runs ORDER BY started DESC LIMIT 30").fetchall()
+        rows = c.execute("SELECT id, kind FROM runs ORDER BY started DESC").fetchall()
     for r in rows:
         if r["id"] != exclude and _profile_groups(r["kind"]) & groups and run_status(r["id"], 1).get("running"):
             return r["id"]
@@ -290,11 +291,70 @@ def running_conflict(kind: str, exclude: str = "") -> str:
 # At most this many runs execute at once; further runs wait in a FIFO queue and start by themselves.
 MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "6"))
 _SPAWN_LOCK = threading.RLock()
+DISPATCH_LOCK_TIMEOUT = 10.0
+
+
+@contextmanager
+def _dispatcher_guard(timeout: float | None = None):
+    """Serialize queue decisions across threads and processes sharing this DB.
+
+    The OS releases the advisory lock even when its owner crashes. Keep the lock
+    file in place: unlinking it could give another process a different lock inode.
+    """
+    import errno
+    duration = DISPATCH_LOCK_TIMEOUT if timeout is None else max(0.0, timeout)
+    deadline = time.monotonic() + duration
+    message = "The run dispatcher is busy; retry shortly."
+    if not _SPAWN_LOCK.acquire(timeout=duration):
+        raise TimeoutError(message)
+    handle = None
+    locked = False
+    try:
+        lock_path = DB_PATH.with_name(DB_PATH.name + ".dispatch.lock")
+        handle = lock_path.open("a+b")
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        while True:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(message) from exc
+                time.sleep(min(0.025, remaining))
+        yield
+    finally:
+        try:
+            if handle is not None:
+                try:
+                    if locked:
+                        handle.seek(0)
+                        if os.name == "nt":
+                            import msvcrt
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                finally:
+                    handle.close()
+        finally:
+            _SPAWN_LOCK.release()
 
 
 def running_runs() -> list:
     with db() as c:
-        rows = c.execute("SELECT id FROM runs ORDER BY started DESC LIMIT 50").fetchall()
+        rows = c.execute("SELECT id FROM runs ORDER BY started DESC").fetchall()
     return [r["id"] for r in rows if run_status(r["id"], 1).get("running")]
 
 
@@ -362,9 +422,21 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
                 Path(str(log) + ".pid.json").write_text(json.dumps({"pid": proc.pid, "created": created}), encoding="utf-8")
             except OSError:
                 pass  # Status remains queryable; cancellation will refuse an unverifiable PID.
-    with db() as c:
-        c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
-                  (rid, kind, json.dumps(args), now_iso(), str(log), proc.pid, int(dry_run)))
+    try:
+        with db() as c:
+            c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                      (rid, kind, json.dumps(args), now_iso(), str(log), proc.pid, int(dry_run)))
+    except BaseException:
+        # An unregistered process must never keep doing work after its caller
+        # reports a launch failure. The launcher owns and cleans its descendants.
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        raise
     return {"run_id": rid, "pid": proc.pid, "log": str(log), "dry_run": dry_run}
 
 
@@ -393,40 +465,69 @@ def reconcile_stale_runs() -> list:
     return reconciled
 
 
-def dispatch_queue() -> list:
-    """Start queued runs, oldest first, while there is a free slot. A run that would share a browser profile with a
-    running run (or with an older waiting run) keeps waiting, so a later unrelated run may start before it.
-    Returns the ids started. Safe to call often."""
+def _dispatch_queue_locked() -> list:
+    """Dispatch with _dispatcher_guard held through process registration."""
     reconcile_stale_runs()
     started = []
-    with _SPAWN_LOCK:
+    with db() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM run_queue ORDER BY n")]
+    if not rows:
+        return started
+    active = set(running_runs())
+    waiting = []
+    for r in rows:
+        # A process may have registered successfully before its dispatcher died
+        # while removing the queue entry. Never launch that run a second time.
         with db() as c:
-            rows = [dict(r) for r in c.execute("SELECT * FROM run_queue ORDER BY n")]
-        if not rows:
-            return started
-        active = len(running_runs())
-        waiting_groups = set()
-        for r in rows:
-            if active + len(started) >= MAX_PARALLEL:
-                break
-            groups = _profile_groups(r["kind"])
-            if groups and (groups & waiting_groups or running_conflict(r["kind"], r["parent"] or "")):
-                waiting_groups |= groups
-                continue
-            with db() as c:
+            registered = c.execute("SELECT 1 FROM runs WHERE id=?", (r["id"],)).fetchone()
+            if registered:
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
-            try:
-                _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], json.loads(r["env"]),
-                        bool(r["dry_run"]), json.loads(r["args"]))
-                started.append(r["id"])
-            except OSError as e:  # could not exec: record a failed run so the caller sees why
-                log = RUNS / f"{r['id']}.log"
-                log.write_text(f"could not start: {e}\n")
-                Path(str(log) + ".exit").write_text("127")
-                with db() as c:
-                    c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
-                              (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+        if registered:
+            continue
+        parent = r["parent"] or ""
+        # A waiting coordinator is not another working slot while its child
+        # runs. Let that child borrow its parent's slot, including at limit=1.
+        # Keep scanning: a capacity-blocked outsider may precede such a child.
+        if len(active) + len(started) - int(parent in active) >= MAX_PARALLEL:
+            continue
+        groups = _profile_groups(r["kind"])
+        conflict = running_conflict(r["kind"], parent)
+        blockers = {conflict} if conflict else set()
+        for prior_groups, prior_blockers in waiting:
+            if groups & prior_groups and (not parent or parent not in prior_blockers):
+                blockers.update(prior_blockers)
+        if blockers:
+            # A child may pass an older waiter held by its own running parent.
+            # It still waits for running siblings and unrelated FIFO blockers.
+            waiting.append((groups, blockers))
+            continue
+        try:
+            _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], json.loads(r["env"]),
+                    bool(r["dry_run"]), json.loads(r["args"]))
+            started.append(r["id"])
+        except OSError as e:  # could not exec: record a failed run so the caller sees why
+            log = RUNS / f"{r['id']}.log"
+            log.write_text(f"could not start: {e}\n")
+            Path(str(log) + ".exit").write_text("127")
+            with db() as c:
+                c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                          (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+        # Keep the queue row visible until its run is registered: readers must
+        # always see either queued work or a running/completed process.
+        with db() as c:
+            c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
     return started
+
+
+def dispatch_queue() -> list:
+    """Start eligible queued runs once, within shared capacity/profile limits."""
+    try:
+        with _dispatcher_guard():
+            return _dispatch_queue_locked()
+    except TimeoutError:
+        # Another process owns dispatch. Its queue entries remain durable and
+        # the next scheduler tick will retry; never launch without the lock.
+        return []
 
 
 def queue_position(rid: str) -> int:
@@ -440,7 +541,7 @@ def queue_state() -> dict:
     dispatch_queue()
     with db() as c:
         waiting = [dict(r) for r in c.execute("SELECT id, kind, queued_at, dry_run FROM run_queue ORDER BY n")]
-        run_ids = [(r["id"], r["kind"]) for r in c.execute("SELECT id, kind FROM runs ORDER BY started DESC LIMIT 50")]
+        run_ids = [(r["id"], r["kind"]) for r in c.execute("SELECT id, kind FROM runs ORDER BY started DESC")]
     running = [{"run_id": i, "kind": k} for i, k in run_ids if run_status(i, 1).get("running")]
     return {"max_parallel": MAX_PARALLEL, "running": running,
             "queued": [{"run_id": w["id"], "kind": w["kind"], "position": n + 1, "queued_at": w["queued_at"],
@@ -452,13 +553,13 @@ def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args
     At most MAX_PARALLEL (default 6) runs execute at once and runs that share a browser profile never overlap; any
     run that cannot start yet is put in a FIFO queue (state "queued") and starts by itself as soon as it can."""
     rid = f"{kind}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
-    with _SPAWN_LOCK:
+    with _dispatcher_guard():
         with db() as c:
             c.execute("INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
                       (rid, kind, json.dumps([str(x) for x in argv]), str(cwd),
                        json.dumps({k: str(v) for k, v in env_extra.items()}), int(dry_run), json.dumps(args),
                        os.environ.get("JOBHUB_RUN_ID", ""), now_iso()))
-        dispatch_queue()
+        _dispatch_queue_locked()
         pos = queue_position(rid)
         if not pos:
             with db() as c:
@@ -594,11 +695,17 @@ def run_status(rid: str, tail: int = 40) -> dict:
 
 
 def cancel_run(rid: str) -> dict:
-    with db() as c:
-        r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
-        if not r and c.execute("DELETE FROM run_queue WHERE id=?", (rid,)).rowcount:
-            dispatch_queue()
-            return {"cancelled": True, "queued": True, "run_id": rid}
+    try:
+        with _dispatcher_guard():
+            with db() as c:
+                r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
+                removed = not r and c.execute("DELETE FROM run_queue WHERE id=?", (rid,)).rowcount
+    except TimeoutError as exc:
+        return {"error": str(exc)}
+    if removed:
+        # Commit cancellation before another DB connection dispatches work.
+        dispatch_queue()
+        return {"cancelled": True, "queued": True, "run_id": rid}
     if not r:
         return {"error": f"unknown run_id {rid}"}
     Path(str(r["log"]) + ".cancel").write_text(now_iso())

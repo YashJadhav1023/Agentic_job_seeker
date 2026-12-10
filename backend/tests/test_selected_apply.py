@@ -378,3 +378,85 @@ def test_user_review_cannot_clear_confirmed_submission_evidence(candidate):
     with pytest.raises(ValueError, match="confirmed application"):
         selected_apply.review(jid, tid, "not_submitted")
     assert tasks()[0]["state"] == "form_unconfirmed"
+
+
+def test_interrupted_target_blocks_discovery_alias_until_original_review(candidate, monkeypatch):
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    first = add_job(apply_url=target)
+    alias = add_job("https://www.naukri.com/job-listings-engineer-example-345", source="naukri", apply_url=target)
+    selected_apply.enqueue(candidate, [first], False)
+    with core.db() as db:
+        db.execute("UPDATE application_tasks SET state='running'")
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": False, "state": "failed"})
+    selected_apply.reconcile()
+    blocked = selected_apply.enqueue(candidate, [alias], False)
+    assert "error" in blocked
+    assert blocked["skipped"][0]["blocking_job_id"] == first
+    assert len(tasks()) == 1
+    selected_apply.review(first, tasks()[0]["id"], "not_submitted")
+    assert selected_apply.enqueue(candidate, [alias], False)["jobs"] == 1
+
+
+@pytest.mark.parametrize("status,expected", [("applied", "already_applied"), ("already_applied", "already_applied"), ("unconfirmed", "requires_input")])
+def test_worker_rechecks_legacy_tracking_ledger_after_queueing(candidate, status, expected):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    with core.db() as db:
+        db.execute("INSERT INTO applications(platform,url,status,at) VALUES('linkedin',?,?,?)",
+                   ("https://in.linkedin.com/jobs/view/engineer-123456789?trk=legacy", status, core.now_iso()))
+    result = selected_apply.run(queued["task_id"], profile=candidate,
+                               execute=lambda *a: pytest.fail("existing submission evidence must prevent opening a browser"),
+                               emit=lambda *a, **kw: None)
+    assert tasks()[0]["state"] == expected
+    assert result["applied"] == 0
+    assert result["results"][0]["submission_attempted"] is False
+    with core.db() as db:
+        assert db.execute("SELECT status FROM applications WHERE url LIKE '%trk=legacy'").fetchone()[0] == status
+
+
+def test_worker_rechecks_job_status_after_queueing(candidate):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    with core.db() as db:
+        db.execute("UPDATE jobs SET status='applied' WHERE id=?", (jid,))
+    selected_apply.run(queued["task_id"], profile=candidate,
+                       execute=lambda *a: pytest.fail("already-applied job cannot run again"), emit=lambda *a, **kw: None)
+    assert tasks()[0]["state"] == "already_applied"
+
+
+def test_enqueue_blocks_legacy_tracking_url_in_history(candidate):
+    jid = add_job()
+    with core.db() as db:
+        db.execute("INSERT INTO applications(platform,url,status,at) VALUES('linkedin',?,'applied',?)",
+                   ("https://in.linkedin.com/jobs/view/engineer-123456789?trk=legacy", core.now_iso()))
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+    assert tasks() == []
+
+
+def test_review_cannot_clear_confirmed_tracking_alias(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    with core.db() as db:
+        db.execute("INSERT INTO applications(platform,url,status,at) VALUES('linkedin',?,'applied',?)",
+                   ("https://in.linkedin.com/jobs/view/engineer-123456789?trk=legacy", core.now_iso()))
+    with pytest.raises(ValueError, match="confirmed application"):
+        selected_apply.review(jid, tid, "not_submitted")
+
+
+def test_review_clears_only_uncertain_tracking_aliases(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    with core.db() as db:
+        db.execute("INSERT INTO applications(platform,url,status,at) VALUES('linkedin',?,'unconfirmed',?)",
+                   ("https://in.linkedin.com/jobs/view/engineer-123456789?trk=legacy", core.now_iso()))
+    selected_apply.review(jid, tid, "not_submitted")
+    with core.db() as db:
+        assert db.execute("SELECT count(*) FROM applications").fetchone()[0] == 0
+    assert selected_apply.enqueue(candidate, [jid], False)["jobs"] == 1
+
+
+def test_reviewed_task_is_not_reopened_by_an_old_form_error(candidate):
+    jid, tid = uncertain_attempt(candidate)
+    with core.db() as db:
+        db.execute("INSERT INTO form_attempts(job_id,at,status,reason,dry) VALUES(?,?,'error','older form failure',0)",
+                   (jid, core.now_iso()))
+    selected_apply.review(jid, tid, "not_submitted")
+    assert server.list_jobs({"needs_review": True})["total"] == 0

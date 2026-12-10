@@ -21,6 +21,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _syncingResume = false;
+  bool _liveConfirmed = false;
   String? _msg;
   bool _isError = false;
 
@@ -143,6 +144,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _rawYaml = '${p['yaml'] ?? ''}';
       _yamlCtrl.text = _rawYaml;
       _profile = _safeMap(p['profile']);
+      _liveConfirmed =
+          _safeMap(_profile['safety'])['confirmed_by_user'] == true;
 
       // Populate form controllers from profile dictionary safely
       final applicant = _safeMap(_profile['applicant']);
@@ -467,7 +470,39 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     search['locations'] = parseList(_prefLocationsCtrl.text);
     updated['search'] = search;
 
+    final safety = _safeMap(updated['safety']);
+    safety['confirmed_by_user'] = _liveConfirmed;
+    updated['safety'] = safety;
+
     return updated;
+  }
+
+  Future<void> _changeLivePermission(bool enabled) async {
+    if (enabled) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Confirm your application profile'),
+          content: const Text(
+            'Enable this only after reviewing your resume, contact details, salary and notice period. '
+            'Live emails, applications and existing live scheduled tasks can run using this profile when permitted by your settings. '
+            'Dry runs will still send nothing.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('I confirm'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    if (mounted) setState(() => _liveConfirmed = enabled);
   }
 
   Future<void> _saveForm() async {
@@ -726,6 +761,17 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       ),
                     ),
 
+                  Card(
+                    child: SwitchListTile(
+                      title: const Text('Enable live emails and applications'),
+                      subtitle: const Text(
+                        'Review your details, confirm, then tap Save Profile.',
+                      ),
+                      value: _liveConfirmed,
+                      onChanged: _saving ? null : _changeLivePermission,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   // Header Explanation Card with Sync Resume option
                   Container(
                     margin: const EdgeInsets.only(bottom: 16),

@@ -8,6 +8,7 @@ import '../../models/tool_spec.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
 import '../widgets/schema_form.dart';
+import 'resume_ats_screen.dart';
 
 /// Generic runner for any hub tool: form generated from its schema, safety confirmation, result viewer.
 class ToolRunScreen extends ConsumerStatefulWidget {
@@ -91,6 +92,9 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.name == 'verify_resume_pdf') {
+      return const ResumeAtsScreen();
+    }
     final tools = ref.watch(toolsProvider);
     return Scaffold(
       appBar: AppBar(title: Text(widget.name.replaceAll('_', ' '))),
@@ -169,6 +173,9 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   List<Widget> _resultWidgets(ToolResult r) {
     final res = r.result;
     final remote = res is Map ? res['remote_browser_url'] as String? : null;
+    final needsProfile =
+        (r.error ?? '').contains('confirmed_by_user') ||
+        (r.error ?? '').contains('profile.yaml is missing');
     return [
       Row(
         children: [
@@ -181,7 +188,9 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              r.isError
+              needsProfile
+                  ? 'Live sending or applying is disabled until you review and confirm your profile.'
+                  : r.isError
                   ? (r.error ?? 'Tool reported an error')
                   : r.runId != null
                   ? 'Task started'
@@ -190,6 +199,15 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           ),
         ],
       ),
+      if (needsProfile)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: FilledButton.icon(
+            onPressed: () => context.push('/settings/profile'),
+            icon: const Icon(Icons.manage_accounts_outlined),
+            label: const Text('Review profile & enable live actions'),
+          ),
+        ),
       if (res is Map && res['note'] != null)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),

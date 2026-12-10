@@ -131,9 +131,8 @@ TOOLS = {
                          _s("", email_or_domain={"type": "string"}, reason={"type": "string"})),
     "guard_job_posting": ("Sanitize a job description and detect prompt-injections, hidden blocks, zero-width characters, or homoglyphs (ai-job-search posting_guard).",
                           _s("", jd_text={"type": "string"}, mode={"type": "string", "enum": ["text", "html"], "default": "text"})),
-    "verify_resume_pdf": ("Verify candidate resume PDF for ATS text extraction, expected page count, and required skill keywords (ai-job-search verify_pdf).",
-                          _s("", resume_path={"type": "string"}, expected_pages={"type": "integer", "default": 1},
-                             required_keywords={"type": "array", "items": {"type": "string"}})),
+    "verify_resume_pdf": ("Check extractable text and job keyword coverage in the saved resume. No page-count requirement.",
+                          _s("", required_keywords={"type": "array", "items": {"type": "string"}})),
     "find_company_emails": ("Discover and verify company email addresses using multi-source open-source discovery "
                             "(crawling team/about/contact/career pages, ld+json extraction, common prefix probing, "
                             "and pattern inference for decision-makers) with multi-tier verification "

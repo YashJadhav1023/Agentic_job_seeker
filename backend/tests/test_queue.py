@@ -147,3 +147,71 @@ def test_career_apply_waits_for_autopilot_browser_profile(monkeypatch):
     ca = _spawn("career-apply")
     assert ca["queued"] is True
 
+
+def test_parent_child_passes_older_outsider_but_waits_for_running_sibling(monkeypatch):
+    running = set()
+    _fake_running(monkeypatch, running)
+    parent = _spawn("autopilot")
+    running.add(parent["run_id"])
+    outsider = _spawn("apply-naukri")
+    assert outsider["queued"]
+
+    monkeypatch.setenv("JOBHUB_RUN_ID", parent["run_id"])
+    first_child = _spawn("apply-naukri")
+    assert "queued" not in first_child
+    running.add(first_child["run_id"])
+    second_child = _spawn("apply-naukri")
+    assert second_child["queued"]
+    assert core.dispatch_queue() == []
+
+    running.remove(first_child["run_id"])
+    assert core.dispatch_queue() == [second_child["run_id"]]
+    assert core.queue_position(outsider["run_id"]) == 1
+
+
+def test_pending_run_remains_visible_during_launch(monkeypatch):
+    launch = core._launch
+    observed = []
+
+    def checked_launch(rid, *args):
+        observed.append(core.run_status(rid)["state"])
+        return launch(rid, *args)
+
+    monkeypatch.setattr(core, "_launch", checked_launch)
+    result = _spawn("queue-visibility-fixture")
+    assert observed == ["queued"]
+    assert core.queue_position(result["run_id"]) == 0
+
+
+def test_old_active_browser_is_not_hidden_by_finished_run_history(monkeypatch):
+    running = set()
+    _fake_running(monkeypatch, running)
+    old = _spawn("apply-naukri")
+    running.add(old["run_id"])
+    with core.db() as db:
+        for number in range(60):
+            db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                       (f"finished-{number}", "fixture", "{}", "9999-01-01", str(core.RUNS / f"finished-{number}"), 0, 1))
+    assert core.running_conflict("login-naukri") == old["run_id"]
+    assert core.running_runs() == [old["run_id"]]
+    assert _spawn("apply-naukri")["queued"]
+
+
+def test_child_uses_waiting_parent_slot_at_capacity_one(monkeypatch):
+    monkeypatch.setattr(core, "MAX_PARALLEL", 1)
+    running = set()
+    _fake_running(monkeypatch, running)
+    parent = _spawn("autopilot")
+    running.add(parent["run_id"])
+    outsider = _spawn("apply-naukri")
+    assert outsider["queued"]
+    monkeypatch.setenv("JOBHUB_RUN_ID", parent["run_id"])
+    child = _spawn("apply-naukri")
+    assert "queued" not in child
+    running.add(child["run_id"])
+    sibling = _spawn("apply-linkedin")
+    assert sibling["queued"]  # Borrowing a slot does not create more worker capacity.
+    running.remove(child["run_id"])
+    assert core.dispatch_queue() == [sibling["run_id"]]
+    assert core.queue_position(outsider["run_id"]) == 1
+

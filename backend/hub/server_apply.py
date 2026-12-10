@@ -144,7 +144,13 @@ def list_jobs(a):
         where += " AND score>=?"
         args.append(a["min_score"])
     if a.get("needs_review"):
-        where += " AND status!='applied' AND (status IN ('form_unconfirmed','requires_input','login_required','needs_review','error','no_contact') OR (SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1) IN ('requires_input','login_required','needs_review','form_unconfirmed','failed') OR (status IN ('scored','queued') AND EXISTS (SELECT 1 FROM form_attempts f WHERE f.job_id=jobs.id AND f.id=(SELECT MAX(id) FROM form_attempts WHERE job_id=jobs.id) AND f.status IN ('unresolved','login','captcha','error'))))"
+        where += (" AND status!='applied' AND (status IN ('form_unconfirmed','requires_input','login_required','needs_review','error','no_contact') "
+                  "OR (SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1) "
+                  "IN ('requires_input','login_required','needs_review','form_unconfirmed','failed') "
+                  "OR (status IN ('scored','queued') AND NOT EXISTS (SELECT 1 FROM application_tasks WHERE job_id=jobs.id) "
+                  "AND EXISTS (SELECT 1 FROM form_attempts f WHERE f.job_id=jobs.id "
+                  "AND f.id=(SELECT MAX(id) FROM form_attempts WHERE job_id=jobs.id) "
+                  "AND f.status IN ('unresolved','login','captcha','error'))))")
     limit = max(1, min(100, int(a.get("limit", 30))))
     offset = max(0, int(a.get("offset", 0)))
     with core.db() as c:

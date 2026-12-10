@@ -117,30 +117,15 @@ def guard_job_posting(a):
 
 
 def verify_resume_pdf(a):
-    import sys
-    from pathlib import Path
-    aijs_tools = AIJS / "tools"
-    if str(aijs_tools) not in sys.path:
-        sys.path.insert(0, str(aijs_tools))
-    import verify_pdf
+    import resume_ats
     p = core.load_profile()
-    r_path = Path(a.get("resume_path") or p["applicant"]["resume_path"])
-    if not r_path.exists():
-        return {"error": f"resume not found at {r_path}"}
-    if a.get("required_keywords"):
-        req_words = a["required_keywords"]
-    else:  # words the resume itself contains (exact case): checks the PDF text layer without assuming a profession
-        text = composer.resume_text(str(r_path))
-        cands = [w for w in (p["applicant"].get("name") or "").split()] + list(p["search"].get("skills") or []) + list(composer.SKILLS)
-        req_words = [w for w in dict.fromkeys(cands) if len(w) > 2 and w in text][:4]
-    exp_pages = a.get("expected_pages", 1)
     try:
-        text, pages, extractor = verify_pdf.extract_text_layer(r_path)
-        verify_pdf.verify_pdf(r_path, expected_pages=exp_pages, required_text=req_words)
-        return {"valid": True, "pages": pages, "chars": len(text), "extractor": extractor,
-                "verified_keywords": req_words, "resume_path": str(r_path)}
-    except Exception as e:
-        return {"valid": False, "error": str(e), "resume_path": str(r_path)}
+        required = resume_ats.parse_keywords(a.get("required_keywords") or [])
+        fallback = [w for w in (p["applicant"].get("name") or "").split() + list(p["search"].get("skills") or []) + list(composer.SKILLS) if isinstance(w, str) and 2 < len(w) <= 100]
+        return resume_ats.analyze(resume_ats.saved_bytes(p), required,
+                                  fallback_keywords=resume_ats.parse_keywords(fallback[:100]))
+    except ValueError as exc:
+        return {"valid": False, "error": str(exc)}
 
 
 def multi_board_search(a):

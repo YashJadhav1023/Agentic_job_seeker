@@ -38,7 +38,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import yaml  # noqa: E402
-from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, UploadFile  # noqa: E402
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
 
@@ -398,6 +398,31 @@ def create_app() -> FastAPI:
         if not f.exists():
             raise HTTPException(404, "no resume uploaded")
         return FileResponse(f, media_type="application/pdf", filename=resume.attachment_name(p))
+
+    @app.post("/api/v1/resume/ats", dependencies=auth)
+    async def check_resume_ats(keywords: str = Form(..., max_length=12000),
+                               file: UploadFile | None = File(None)):
+        """Check the saved resume or a temporary PDF without changing the active resume."""
+        import resume_ats
+        try:
+            required = resume_ats.parse_keywords(keywords)
+            if not required:
+                raise ValueError("Enter at least one job keyword.")
+            if file is None:
+                data = await run_in_threadpool(resume_ats.saved_bytes, core.load_profile())
+                source = "saved"
+            else:
+                try:
+                    data = await file.read(MAX_RESUME_BYTES + 1)
+                finally:
+                    await file.close()
+                source = "upload"
+            if len(data) > MAX_RESUME_BYTES:
+                raise HTTPException(413, "resume must be <= 5 MB")
+            report = await run_in_threadpool(resume_ats.analyze, data, required)
+            return {**report, "source": source}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/v1/resume", dependencies=auth)
     async def upload_resume(file: UploadFile = File(...), update_profile: bool = True, replace_search: bool = False,

@@ -87,6 +87,43 @@ def route(job: dict) -> dict:
     return {"job_id": job["id"], "application_method": method, "target_url": target}
 
 
+def _matching_history(db, job: dict, target: str) -> list[dict]:
+    """Include legacy ledger URLs that predate canonical target storage."""
+    urls = {canonical_posting_url(value) for value in (target, job.get("url", ""), job.get("board_url", "")) if value}
+    urls.discard("")
+    return [dict(row) for row in db.execute(
+        "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")
+        if canonical_posting_url(row["url"]) in urls]
+
+
+def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
+    """Recheck durable evidence before reservation and immediately before execution."""
+    history = _matching_history(db, job, target)
+    observed = [dict(row) for row in db.execute(
+        "SELECT id,job_id,state,dry_run,result FROM application_tasks "
+        "WHERE id<>? AND (job_id=? OR target_url=?) AND state IN ('applied','already_applied','form_unconfirmed','needs_review') ORDER BY id DESC",
+        (task_id, job["id"], target))]
+    base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
+    if (job.get("status") == "applied" or any(row["status"] in ("applied", "already_applied") for row in history)
+            or any(row["state"] in ("applied", "already_applied") for row in observed)):
+        return {**base, "status": "already_applied", "reason": "An existing application is already recorded for this posting. No new form was opened."}
+    for row in observed:
+        if row["dry_run"]:
+            continue
+        try:
+            result = json.loads(row["result"] or "{}")
+        except (ValueError, TypeError):
+            result = {}
+        if not isinstance(result, dict):
+            result = {}
+        if row["state"] == "form_unconfirmed" or (row["state"] == "needs_review" and result.get("submission_attempted") is not False):
+            return {**base, "status": "unresolved", "blocking_job_id": row["job_id"], "blocking_task_id": row["id"],
+                    "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
+    if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
+        return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
+    return None
+
+
 def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> None:
     """Release queued work after cancellation; interrupted live attempts need review."""
     with core.db() as db:
@@ -172,12 +209,11 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
             if active:
                 skipped.append({"job_id": jid, "reason": "An application run is already active for this job.", "active_run_id": active[0]})
                 continue
-            confirmed = db.execute("SELECT 1 FROM applications WHERE status IN ('applied','already_applied','unconfirmed') AND url IN (?,?)",
-                                   (job.get("url", ""), chosen["target_url"])).fetchone()
-            observed = db.execute("SELECT 1 FROM application_tasks WHERE (job_id=? OR target_url=?) AND state='already_applied'",
-                                  (jid, chosen["target_url"])).fetchone()
-            if job.get("status") in ("applied", "form_unconfirmed", "form_submitted") or confirmed or observed:
-                reason = "This posting is already applied to or has an unconfirmed submission requiring review."
+            guarded = _submission_guard(db, job, chosen["target_url"])
+            if guarded:
+                skipped.append({"job_id": jid, "reason": guarded["reason"], "application_method": chosen["application_method"],
+                                **{key: guarded[key] for key in ("blocking_job_id", "blocking_task_id") if key in guarded}})
+                continue
             elif not job.get("title"):
                 reason = "The posting title is missing; verify the job before applying."
             elif any(str(x).lower() in str(job.get("company") or "").lower() for x in config.get("company_blocklist") or []):
@@ -262,9 +298,8 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
             raise ValueError("Only a completed attempt with an uncertain outcome can be reviewed")
         if db.execute("SELECT 1 FROM application_tasks WHERE target_url=? AND state IN ('queued','running')", (task["target_url"],)).fetchone():
             raise ValueError("Wait for the active application attempt to finish before reviewing it")
-        urls = (task["target_url"], job["url"] or "")
-        if outcome == "not_submitted" and db.execute(
-                "SELECT 1 FROM applications WHERE url IN (?,?) AND status IN ('applied','already_applied')", urls).fetchone():
+        history = _matching_history(db, dict(job), task["target_url"])
+        if outcome == "not_submitted" and any(row["status"] in ("applied", "already_applied") for row in history):
             raise ValueError("A confirmed application is already recorded; it cannot be cleared by this review")
         now = core.now_iso()
         previous = json.loads(task["result"] or "{}")
@@ -282,7 +317,8 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
                        (task["method"], job["title"], job["company"], job["location"], task["target_url"], now))
             job_status = "applied"
         else:
-            db.execute("DELETE FROM applications WHERE url IN (?,?) AND status='unconfirmed'", urls)
+            db.executemany("DELETE FROM applications WHERE url=? AND status='unconfirmed'",
+                           [(row["url"],) for row in history if row["status"] == "unconfirmed"])
             job_status = task["previous_status"] if task["previous_status"] not in ("queued", "running", "form_unconfirmed") else "scored"
         db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=?", (job_status, reason, now, job_id))
         db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?", (state, json.dumps(result), now, task_id))
@@ -405,6 +441,13 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                     result = {"status": "unresolved", "reason": reason}
                 elif core.applied_today() >= int((profile.get("limits") or {}).get("max_applies_per_day_total", 20)):
                     result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+            if result is None:
+                # Another serialized worker may have recorded an outcome while
+                # this batch was waiting, or while pacing between selected jobs.
+                with core.db() as db:
+                    current = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+                    result = (_submission_guard(db, dict(current), task["target_url"], task_id=task["id"])
+                              if current else {"status": "error", "reason": "The selected job was removed."})
             if result is None:
                 emit("PROGRESS " + json.dumps({"job_id": task["job_id"], "application_method": task["method"], "state": "running"}), flush=True)
                 try:

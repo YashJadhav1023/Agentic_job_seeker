@@ -216,6 +216,29 @@ class ApiClient {
       (await _send(() => _http.get(_u('/api/v1/resume'), headers: _headers)))
           as Map<String, dynamic>;
 
+  /// Analyze a temporary PDF or the existing server resume without replacing it.
+  Future<Map<String, dynamic>> checkResumeAts(
+    String keywords, {
+    List<int>? bytes,
+    String? filename,
+  }) async {
+    final req = http.MultipartRequest('POST', _u('/api/v1/resume/ats'))
+      ..headers.addAll(_headers)
+      ..fields['keywords'] = keywords;
+    if (bytes != null) {
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: filename ?? 'resume.pdf',
+        ),
+      );
+    }
+    return (await _send(
+      () async => http.Response.fromStream(await _http.send(req)),
+    )) as Map<String, dynamic>;
+  }
+
   /// Run queue: what is running, what waits (FIFO) and the limit.
   Future<Map<String, dynamic>> queue() async =>
       (await _send(() => _http.get(_u('/api/v1/queue'), headers: _headers)))

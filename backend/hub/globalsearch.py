@@ -50,18 +50,45 @@ def pairs(p: dict, opts: dict) -> list:
     return [(k, l) for k in picked for l in locs]
 
 
-def collect(p: dict, opts: dict, search, log=print) -> list:
-    """Run the searches. `search` is jobspy_tool.multi_board_search (injectable for tests). -> urls found, in order."""
+def collect(p: dict, opts: dict, search, log=print, *, outcomes=None) -> list:
+    """Run searches, retaining provider outcomes when requested."""
+    from jobspy_tool import provider_message
     sites = opts.get("sites") or DEFAULT_SITES
     urls, seen = [], set()
+    if outcomes is None:
+        outcomes = []
+    blocked = set()
     for kw, loc in pairs(p, opts):
-        log(f"[search] {kw!r} in {loc!r} on {', '.join(sites)}")
-        res = search({"query": kw, "location": loc, "sites": sites, "limit": int(opts.get("per_search", 20)),
+        active = [s for s in sites if s not in blocked]
+        if not active:
+            break
+        log(f"[search] {kw!r} in {loc!r} on {', '.join(active)}")
+        try:
+            res = search({"query": kw, "location": loc, "sites": active, "limit": int(opts.get("per_search", 20)),
                       "hours_old": int(opts.get("hours_old", 24)), "save": True,
                       "fetch_description": bool(opts.get("fetch_description", True))})
-        if res.get("error"):
-            log(f"[search] {kw!r} {loc!r}: {res['error']}")
-            continue
+        except Exception as exc:
+            res = {"error": provider_message(f"{type(exc).__name__}: {exc}")}
+        batch = res.get("provider_outcomes")
+        if batch is None:
+            batch = []
+            for site in active:
+                count = sum(j.get("site") == site for j in res.get("jobs", []))
+                error = res.get("error")
+                outcome = {"site": site, "query": kw, "location": loc, "count": count, "warnings": [],
+                           "status": ("partial" if count else "failed") if error else ("ok" if count else "no_results")}
+                if error:
+                    outcome["error"] = provider_message(error)
+                batch.append(outcome)
+        outcomes.extend(batch)
+        for outcome in batch:
+            error = outcome.get("error")
+            if error:
+                log(f"[search] {outcome['site']} {kw!r} {loc!r}: {error}")
+                if any(term in error.lower() for term in ("429", "406", "rate limit", "throttl", "captcha", "blocked")):
+                    blocked.add(outcome["site"])
+            for warning in outcome.get("warnings", []):
+                log(f"[search] {outcome['site']} warning: {warning}")
         n = 0
         for j in res.get("jobs", []):
             if j.get("url") and j["url"] not in seen:
@@ -94,17 +121,24 @@ def run(opts: dict, search=None, log=print) -> dict:
     if search is None:
         import jobspy_tool
         search = jobspy_tool.multi_board_search
-    urls = collect(p, opts, search, log)
+    from jobspy_tool import search_status
+    outcomes = []
+    urls = collect(p, opts, search, log, outcomes=outcomes)
     log(f"[score] scoring {len(urls)} jobs against the resume")
-    scoring = autopilot.score_new(p, c)
+    scoring = autopilot.score_new(p, c) if urls else {}
     jobs = ranked(urls)
     good = [j for j in jobs if j["status"] in ("scored", "queued") and (j["score"] or 0) >= float(opts.get("min_score", c["min_score"]))]
+    status = search_status(outcomes, len(jobs))
     out = {"found": len(jobs), "good": len(good), "scoring": scoring, "sites": opts.get("sites") or DEFAULT_SITES,
-           "jobs": jobs, "finished": core.now_iso()}
+           "jobs": jobs, "finished": core.now_iso(), "search_status": status,
+           "provider_outcomes": outcomes, "errors": [o for o in outcomes if o.get("error")],
+           "warnings": [{"site": o["site"], "message": w} for o in outcomes for w in o.get("warnings", [])]}
+    if status == "failed":
+        out["error"] = "All selected search providers failed or no searches were executed."
     rid = os.environ.get("JOBHUB_RUN_ID") or f"search-{int(time.time())}"
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{rid}.json").write_text(json.dumps(out, default=str))
-    log(f"[done] {len(jobs)} jobs, {len(good)} good matches (results saved)")
+    log(f"[done] {status}: {len(jobs)} jobs, {len(good)} good matches (results saved)")
     if opts.get("auto_apply") and good and not autopilot.stopped():
         import server  # lazy: server imports this package's siblings at import time
         ids = [j["id"] for j in good[: int(opts.get("apply_limit", 10))]]
@@ -116,4 +150,6 @@ def run(opts: dict, search=None, log=print) -> dict:
 
 
 if __name__ == "__main__":
-    print("SUMMARY " + json.dumps(run(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}), default=str), flush=True)
+    result = run(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {})
+    print("SUMMARY " + json.dumps(result, default=str), flush=True)
+    sys.exit(1 if result["search_status"] == "failed" else 0)

@@ -209,7 +209,7 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     _visible = TickerMode.valuesOf(context).enabled;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Progress'),
+        title: const Text('Run History'),
         actions: [
           IconButton(
             tooltip: 'Refresh progress',

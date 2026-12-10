@@ -14,7 +14,8 @@ export 'profile_screen.dart' show ProfileEditorScreen;
 
 /// Modern Settings Screen: Server connection, candidate profile, resume upload, and credentials.
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.resumeOnly = false});
+  final bool resumeOnly;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -388,191 +389,197 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         : 'No resume on the server yet. Upload one to start.';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Account & preferences')),
+      appBar: AppBar(
+        title: Text(widget.resumeOnly ? 'Resume & ATS' : 'Settings'),
+      ),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
-          // Connection Status Card
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.card,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: connected
-                    ? AppTheme.success.withValues(alpha: 0.3)
-                    : AppTheme.borderSubtle,
+          if (!widget.resumeOnly) ...[
+            // Connection Status Card
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: connected
+                      ? AppTheme.success.withValues(alpha: 0.3)
+                      : AppTheme.borderSubtle,
+                ),
               ),
-            ),
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: connected
-                            ? AppTheme.success.withValues(alpha: 0.12)
-                            : AppTheme.surface,
-                        borderRadius: BorderRadius.circular(10),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: connected
+                              ? AppTheme.success.withValues(alpha: 0.12)
+                              : AppTheme.surface,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          connected
+                              ? Icons.cloud_done_rounded
+                              : Icons.cloud_off_rounded,
+                          size: 20,
+                          color: connected
+                              ? AppTheme.successLight
+                              : AppTheme.textMuted,
+                        ),
                       ),
-                      child: Icon(
-                        connected
-                            ? Icons.cloud_done_rounded
-                            : Icons.cloud_off_rounded,
-                        size: 20,
-                        color: connected
-                            ? AppTheme.successLight
-                            : AppTheme.textMuted,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              verified
+                                  ? 'Server check succeeded'
+                                  : connected
+                                  ? 'Connection saved'
+                                  : 'Connect your server',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              verified
+                                  ? 'Last status request succeeded'
+                                  : connected
+                                  ? 'Use Save & Test to verify access'
+                                  : 'Enter URL and token below',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: connected
+                                    ? AppTheme.successLight
+                                    : AppTheme.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      StatusChip(
+                        verified
+                            ? 'checked'
+                            : connected
+                            ? 'configured'
+                            : 'not connected',
+                        isMini: true,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _url,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Server URL',
+                      hintText: 'https://your-server.example.com',
+                      prefixIcon: Icon(Icons.dns_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _token,
+                    obscureText: _obscure,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      labelText: 'API Token',
+                      prefixIcon: const Icon(Icons.key_rounded),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscure
+                              ? Icons.visibility_rounded
+                              : Icons.visibility_off_rounded,
+                        ),
+                        onPressed: () => setState(() => _obscure = !_obscure),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _testing ? null : _saveAndTest,
+                      icon: _testing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.link_rounded, size: 18),
+                      label: Text(
+                        _testing ? 'Connecting...' : 'Save & Test Connection',
+                      ),
+                    ),
+                  ),
+                  if (_testMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _testSuccess
+                            ? AppTheme.success.withValues(alpha: 0.12)
+                            : AppTheme.error.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _testSuccess
+                              ? AppTheme.success.withValues(alpha: 0.3)
+                              : AppTheme.error.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Row(
                         children: [
-                          Text(
-                            verified
-                                ? 'Server check succeeded'
-                                : connected
-                                ? 'Connection saved'
-                                : 'Connect your server',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
-                            ),
+                          Icon(
+                            _testSuccess
+                                ? Icons.check_circle_rounded
+                                : Icons.error_outline_rounded,
+                            size: 16,
+                            color: _testSuccess
+                                ? AppTheme.successLight
+                                : AppTheme.error,
                           ),
-                          Text(
-                            verified
-                                ? 'Last status request succeeded'
-                                : connected
-                                ? 'Use Save & Test to verify access'
-                                : 'Enter URL and token below',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: connected
-                                  ? AppTheme.successLight
-                                  : AppTheme.textMuted,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _testMsg!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _testSuccess
+                                    ? AppTheme.successLight
+                                    : AppTheme.errorLight,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    StatusChip(
-                      verified
-                          ? 'checked'
-                          : connected
-                          ? 'configured'
-                          : 'not connected',
-                      isMini: true,
-                    ),
                   ],
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _url,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Server URL',
-                    hintText: 'https://your-server.example.com',
-                    prefixIcon: Icon(Icons.dns_rounded),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _token,
-                  obscureText: _obscure,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: 'API Token',
-                    prefixIcon: const Icon(Icons.key_rounded),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscure
-                            ? Icons.visibility_rounded
-                            : Icons.visibility_off_rounded,
-                      ),
-                      onPressed: () => setState(() => _obscure = !_obscure),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _testing ? null : _saveAndTest,
-                    icon: _testing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.link_rounded, size: 18),
-                    label: Text(
-                      _testing ? 'Connecting...' : 'Save & Test Connection',
-                    ),
-                  ),
-                ),
-                if (_testMsg != null) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _testSuccess
-                          ? AppTheme.success.withValues(alpha: 0.12)
-                          : AppTheme.error.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: _testSuccess
-                            ? AppTheme.success.withValues(alpha: 0.3)
-                            : AppTheme.error.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _testSuccess
-                              ? Icons.check_circle_rounded
-                              : Icons.error_outline_rounded,
-                          size: 16,
-                          color: _testSuccess
-                              ? AppTheme.successLight
-                              : AppTheme.error,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _testMsg!,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: _testSuccess
-                                  ? AppTheme.successLight
-                                  : AppTheme.errorLight,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-          const SizedBox(height: 18),
+            const SizedBox(height: 18),
+          ],
           // Job Profile Section
-          const SectionHeader(
-            title: 'Candidate Profile & Assets',
+          SectionHeader(
+            title: widget.resumeOnly
+                ? 'Resume management'
+                : 'Candidate Profile & Resume',
             icon: Icons.person_outline_rounded,
           ),
           Container(
@@ -583,38 +590,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: Column(
               children: [
-                _SettingsTile(
-                  enabled: connected,
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
+                if (!widget.resumeOnly) ...[
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.badge_rounded,
+                        size: 20,
+                        color: AppTheme.primaryLight,
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.badge_rounded,
-                      size: 20,
-                      color: AppTheme.primaryLight,
+                    title: const Text(
+                      'Edit Job Profile',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
-                  title: const Text(
-                    'Edit Job Profile',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  subtitle: const Text(
-                    'Target cities, keywords, compensation, notice period & safety toggle',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
+                    subtitle: const Text(
+                      'Target cities, keywords, compensation, notice period & safety toggle',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
+                    trailing: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppTheme.textMuted,
+                    ),
+                    onTap: () => context.push('/settings/profile'),
                   ),
-                  trailing: const Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppTheme.textMuted,
-                  ),
-                  onTap: () => context.push('/settings/profile'),
-                ),
-                const Divider(height: 1),
+                  const Divider(height: 1),
+                ],
                 _SettingsTile(
                   enabled: connected && !_uploadingResume,
                   leading: Container(
@@ -675,150 +687,131 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 18),
-          const SectionHeader(
-            title: 'Linked Accounts',
-            icon: Icons.link_rounded,
-          ),
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.card,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.borderSubtle),
+          if (!widget.resumeOnly) ...[
+            const SizedBox(height: 18),
+            const SectionHeader(
+              title: 'Linked Accounts',
+              icon: Icons.link_rounded,
             ),
-            child: Column(
-              children: [
-                for (final (id, label, icon) in const [
-                  ('linkedin', 'LinkedIn', Icons.business_center_rounded),
-                  ('naukri', 'Naukri', Icons.work_rounded),
-                  ('indeed', 'Indeed', Icons.search_rounded),
-                ]) ...[
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Column(
+                children: [
+                  for (final (id, label, icon) in const [
+                    ('linkedin', 'LinkedIn', Icons.business_center_rounded),
+                    ('naukri', 'Naukri', Icons.work_rounded),
+                    ('indeed', 'Indeed', Icons.search_rounded),
+                  ]) ...[
+                    _SettingsTile(
+                      enabled: connected,
+                      leading: Icon(
+                        icon,
+                        color: sessions[id] == true
+                            ? AppTheme.successLight
+                            : AppTheme.textMuted,
+                      ),
+                      title: Text(
+                        label,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        sessions[id] == true
+                            ? 'Linked · session saved on your server'
+                            : 'Not linked · sign in once in the remote browser',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      trailing: sessions[id] == true
+                          ? TextButton(
+                              onPressed: () => _unlink(id),
+                              child: const Text('Disconnect'),
+                            )
+                          : FilledButton.tonal(
+                              onPressed: () => context.push(
+                                '/tools/login_platform',
+                                extra: {'platform': id},
+                              ),
+                              child: const Text('Link'),
+                            ),
+                    ),
+                    const Divider(height: 1),
+                  ],
                   _SettingsTile(
                     enabled: connected,
                     leading: Icon(
-                      icon,
-                      color: sessions[id] == true
+                      Icons.mail_lock_rounded,
+                      color: creds['gmail_app_password'] == true
+                          ? AppTheme.successLight
+                          : AppTheme.textMuted,
+                    ),
+                    title: const Text(
+                      'Gmail',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      creds['gmail_app_password'] == true &&
+                              gmailUser.isNotEmpty
+                          ? 'Linked · $gmailUser'
+                          : 'Not linked · emails and applications are sent from here',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    trailing: FilledButton.tonal(
+                      onPressed: () => _setGmail(gmailUser),
+                      child: Text(
+                        creds['gmail_app_password'] == true ? 'Change' : 'Link',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            const SectionHeader(
+              title: 'AI Post Analysis & Alerts',
+              icon: Icons.auto_awesome_rounded,
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Column(
+                children: [
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: Icon(
+                      Icons.psychology_rounded,
+                      color: llm['ready'] == true
                           ? AppTheme.successLight
                           : AppTheme.textMuted,
                     ),
                     title: Text(
-                      label,
+                      'AI provider: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
                       ),
                     ),
                     subtitle: Text(
-                      sessions[id] == true
-                          ? 'Linked · session saved on your server'
-                          : 'Not linked · sign in once in the remote browser',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                    trailing: sessions[id] == true
-                        ? TextButton(
-                            onPressed: () => _unlink(id),
-                            child: const Text('Disconnect'),
-                          )
-                        : FilledButton.tonal(
-                            onPressed: () => context.push(
-                              '/tools/login_platform',
-                              extra: {'platform': id},
-                            ),
-                            child: const Text('Link'),
-                          ),
-                  ),
-                  const Divider(height: 1),
-                ],
-                _SettingsTile(
-                  enabled: connected,
-                  leading: Icon(
-                    Icons.mail_lock_rounded,
-                    color: creds['gmail_app_password'] == true
-                        ? AppTheme.successLight
-                        : AppTheme.textMuted,
-                  ),
-                  title: const Text(
-                    'Gmail',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  subtitle: Text(
-                    creds['gmail_app_password'] == true && gmailUser.isNotEmpty
-                        ? 'Linked · $gmailUser'
-                        : 'Not linked · emails and applications are sent from here',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                  trailing: FilledButton.tonal(
-                    onPressed: () => _setGmail(gmailUser),
-                    child: Text(
-                      creds['gmail_app_password'] == true ? 'Change' : 'Link',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          const SectionHeader(
-            title: 'AI Post Analysis & Alerts',
-            icon: Icons.auto_awesome_rounded,
-          ),
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.card,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.borderSubtle),
-            ),
-            child: Column(
-              children: [
-                _SettingsTile(
-                  enabled: connected,
-                  leading: Icon(
-                    Icons.psychology_rounded,
-                    color: llm['ready'] == true
-                        ? AppTheme.successLight
-                        : AppTheme.textMuted,
-                  ),
-                  title: Text(
-                    'AI provider: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                    ),
-                  ),
-                  subtitle: Text(
-                    llm['ready'] == true
-                        ? 'Ready · hiring posts, career forms, and resumes are analysed by AI'
-                        : '${llm['reason'] ?? 'Not set'} · configured in profile.yaml',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
-                const Divider(height: 1),
-                if ((llm['provider'] ?? '').toString().toLowerCase() ==
-                    'ollama') ...[
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: const Icon(
-                      Icons.memory_rounded,
-                      color: AppTheme.successLight,
-                    ),
-                    title: const Text(
-                      'Self-Hosted Ollama',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Local execution on server · Zero token cost',
+                      llm['ready'] == true
+                          ? 'Ready · hiring posts, career forms, and resumes are analysed by AI'
+                          : '${llm['reason'] ?? 'Not set'} · configured in profile.yaml',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppTheme.textSecondary,
@@ -826,204 +819,235 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   const Divider(height: 1),
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: const Icon(
-                      Icons.bolt_rounded,
-                      color: AppTheme.primaryLight,
-                    ),
-                    title: const Text(
-                      'Cloud Fallback (Groq API key)',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                  if ((llm['provider'] ?? '').toString().toLowerCase() ==
+                      'ollama') ...[
+                    _SettingsTile(
+                      enabled: connected,
+                      leading: const Icon(
+                        Icons.memory_rounded,
+                        color: AppTheme.successLight,
+                      ),
+                      title: const Text(
+                        'Self-Hosted Ollama',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Local execution on server · Zero token cost',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
                       ),
                     ),
-                    subtitle: Text(
-                      creds['llm_api_key'] == true
-                          ? 'Key saved on server'
-                          : 'Optional cloud fallback key (gsk_...)',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
+                    const Divider(height: 1),
+                    _SettingsTile(
+                      enabled: connected,
+                      leading: const Icon(
+                        Icons.bolt_rounded,
+                        color: AppTheme.primaryLight,
+                      ),
+                      title: const Text(
+                        'Cloud Fallback (Groq API key)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        creds['llm_api_key'] == true
+                            ? 'Key saved on server'
+                            : 'Optional cloud fallback key (gsk_...)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      onTap: () => _setSecret(
+                        'llm_api_key',
+                        'Groq API Key',
+                        'Key for fast cloud inference fallback.',
                       ),
                     ),
-                    onTap: () => _setSecret(
-                      'llm_api_key',
-                      'Groq API Key',
-                      'Key for fast cloud inference fallback.',
-                    ),
-                  ),
-                ] else if ((llm['provider'] ?? '').toString().toLowerCase() ==
-                    'kiro') ...[
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: const Icon(
-                      Icons.vpn_key_rounded,
-                      color: AppTheme.primaryLight,
-                    ),
-                    title: const Text(
-                      'Kiro API key',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                  ] else if ((llm['provider'] ?? '').toString().toLowerCase() ==
+                      'kiro') ...[
+                    _SettingsTile(
+                      enabled: connected,
+                      leading: const Icon(
+                        Icons.vpn_key_rounded,
+                        color: AppTheme.primaryLight,
+                      ),
+                      title: const Text(
+                        'Kiro API key',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        creds['kiro_api_key'] == true
+                            ? 'Saved on server'
+                            : 'For llm.provider: kiro (Kiro Pro and above)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      onTap: () => _setSecret(
+                        'kiro_api_key',
+                        'Kiro API key',
+                        'Generate an API key in your Kiro account settings. Used only to analyse posts and forms.',
                       ),
                     ),
-                    subtitle: Text(
-                      creds['kiro_api_key'] == true
-                          ? 'Saved on server'
-                          : 'For llm.provider: kiro (Kiro Pro and above)',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
+                  ] else ...[
+                    _SettingsTile(
+                      enabled: connected,
+                      leading: const Icon(
+                        Icons.bolt_rounded,
+                        color: AppTheme.primaryLight,
                       ),
-                    ),
-                    onTap: () => _setSecret(
-                      'kiro_api_key',
-                      'Kiro API key',
-                      'Generate an API key in your Kiro account settings. Used only to analyse posts and forms.',
-                    ),
-                  ),
-                ] else ...[
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: const Icon(
-                      Icons.bolt_rounded,
-                      color: AppTheme.primaryLight,
-                    ),
-                    title: const Text(
-                      'Groq / OpenAI API key',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                      title: const Text(
+                        'Groq / OpenAI API key',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
                       ),
-                    ),
-                    subtitle: Text(
-                      creds['llm_api_key'] == true ? 'Saved on server' : 'API key for cloud inference (Groq / OpenRouter / OpenAI)',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
+                      subtitle: Text(
+                        creds['llm_api_key'] == true ? 'Saved on server' : 'API key for cloud inference (Groq / OpenRouter / OpenAI)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
                       ),
-                    ),
-                    onTap: () => _setSecret(
-                      'llm_api_key',
-                      'AI API key',
-                      'Key for the fast cloud API set in llm.',
-                    ),
-                  ),
-                ],
-                const Divider(height: 1),
-                _SettingsTile(
-                  enabled: connected,
-                  leading: const Icon(
-                    Icons.notifications_active_rounded,
-                    color: AppTheme.primaryLight,
-                  ),
-                  title: const Text(
-                    'Telegram Alerts & Human Verification',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  subtitle: Text(
-                    creds['telegram_bot_token'] == true
-                        ? 'Bot active · Instant alerts for CAPTCHAs, recruiter replies & missing fields'
-                        : 'Set up bot token to get human-in-the-loop CAPTCHA notifications',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                  onTap: () => _setSecret(
-                    'telegram_bot_token',
-                    'Telegram bot token',
-                    'Create a bot with @BotFather and paste its token. Put your chat id in notifications.telegram_chat_id.',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          const SectionHeader(
-            title: 'Recruiter Email Intelligence',
-            icon: Icons.mark_email_read_rounded,
-          ),
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.card,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.borderSubtle),
-            ),
-            child: Column(
-              children: [
-                _SettingsTile(
-                  enabled: connected,
-                  leading: const Icon(
-                    Icons.auto_fix_high_rounded,
-                    color: AppTheme.successLight,
-                  ),
-                  title: const Text(
-                    'Recruiter inbox',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: connected ? () => context.push('/inbox') : null,
-                  subtitle: const Text(
-                    'Read recruiter replies, review and edit drafts, then choose what to send.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          // Safety & Guardrails Card
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.card,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.borderSubtle),
-            ),
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.shield_outlined,
-                      size: 18,
-                      color: AppTheme.primaryLight,
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Safety & Operational Policy',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textPrimary,
+                      onTap: () => _setSecret(
+                        'llm_api_key',
+                        'AI API key',
+                        'Key for the fast cloud API set in llm.',
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '• Dry-run simulation by default on all tools\n'
-                  '• Daily caps on applications and emails (set in the profile)\n'
-                  '• One email per company per 60 days, opt-outs and bounces respected\n'
-                  '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
-                  '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
-                  '• Instant kill-switch toggle from Home screen',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppTheme.textSecondary,
-                    height: 1.5,
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: const Icon(
+                      Icons.notifications_active_rounded,
+                      color: AppTheme.primaryLight,
+                    ),
+                    title: const Text(
+                      'Telegram Alerts & Human Verification',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      creds['telegram_bot_token'] == true
+                          ? 'Bot active · Instant alerts for CAPTCHAs, recruiter replies & missing fields'
+                          : 'Set up bot token to get human-in-the-loop CAPTCHA notifications',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'telegram_bot_token',
+                      'Telegram bot token',
+                      'Create a bot with @BotFather and paste its token. Put your chat id in notifications.telegram_chat_id.',
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+            const SizedBox(height: 18),
+            const SectionHeader(
+              title: 'Recruiter Email Intelligence',
+              icon: Icons.mark_email_read_rounded,
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              child: Column(
+                children: [
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: const Icon(
+                      Icons.auto_fix_high_rounded,
+                      color: AppTheme.successLight,
+                    ),
+                    title: const Text(
+                      'Recruiter inbox',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: connected ? () => context.push('/inbox') : null,
+                    subtitle: const Text(
+                      'Read recruiter replies, review and edit drafts, then choose what to send.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            // Safety & Guardrails Card
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.borderSubtle),
+              ),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.shield_outlined,
+                        size: 18,
+                        color: AppTheme.primaryLight,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Safety & Operational Policy',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '• Dry-run simulation by default on all tools\n'
+                    '• Daily caps on applications and emails (set in the profile)\n'
+                    '• One email per company per 60 days, opt-outs and bounces respected\n'
+                    '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
+                    '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
+                    '• Instant kill-switch toggle from Home screen',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
         ],
       ),

@@ -102,6 +102,10 @@ def send_hr_emails(a):
     h = p["hr_outreach"]
     remaining = h["max_emails_per_day"] - core.sent_today()
     if not dry:
+        try:
+            core.check_email_not_paused()
+        except core.EmailPaused as exc:
+            return {"error": str(exc)}
         ok, why = core.real_actions_allowed(p)
         if not ok:
             return {"error": "sending blocked: " + why, "requested_dry_run": False,
@@ -142,8 +146,11 @@ def send_hr_emails(a):
                         "body_preview": body[:400]})
             continue
         try:
+            core.check_email_not_paused()
             core.send_via_gmail(p, ct["email"], subject, body)
             res = "sent"
+        except core.EmailPaused as exc:
+            return {"dry_run": False, "results": out, "error": str(exc), "stopped": str(exc)}
         except Exception as e:  # noqa: BLE001
             res = "error: " + type(e).__name__ + ": " + str(e)[:120]
         with core.db() as c:
@@ -165,6 +172,10 @@ def send_email(a):
     if dry:
         return {"dry_run": True, "from": p["hr_outreach"]["gmail_user"], "to": a["to"], "subject": a["subject"],
                 "attach_resume": a.get("attach_resume", True)}
+    try:
+        core.check_email_not_paused()
+    except core.EmailPaused as exc:
+        return {"error": str(exc)}
     ok, why = core.real_actions_allowed(p)
     if not ok:
         return {"error": "sending blocked: " + why}
@@ -180,7 +191,11 @@ def send_email(a):
     with core.db() as c:
         if c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (dom, cutoff)).fetchone():
             return {"error": f"domain {dom} already emailed within {p['hr_outreach']['one_email_per_company_days']} days"}
-    core.send_via_gmail(p, a["to"], a["subject"], a["body"], a.get("attach_resume", True))
+    try:
+        core.check_email_not_paused()
+        core.send_via_gmail(p, a["to"], a["subject"], a["body"], a.get("attach_resume", True))
+    except core.EmailPaused as exc:
+        return {"error": str(exc)}
     with core.db() as c:
         c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
                   (a["to"], dom, a["subject"], core.now_iso(), "sent"))

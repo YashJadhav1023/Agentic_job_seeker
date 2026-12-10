@@ -14,6 +14,18 @@ import core
 SITES = ("linkedin", "indeed", "naukri", "glassdoor", "google")
 
 
+def provider_message(value):
+    return core.redact(str(value))[:300]
+
+
+def search_status(outcomes, count):
+    if not outcomes or all(o["status"] == "failed" for o in outcomes):
+        return "failed"
+    if any(o["status"] in ("failed", "partial") for o in outcomes):
+        return "partial"
+    return "ok" if count else "no_results"
+
+
 def _clean(v):
     """pandas NaN/NaT/Timestamp -> JSON-friendly values."""
     if v is None:
@@ -50,13 +62,32 @@ def multi_board_search(a: dict, scrape=None) -> dict:
     if describe and "naukri" in sites:
         others = [s for s in sites if s != "naukri"]
         batches = ([(others, True)] if others else []) + [(["naukri"], False)]
-    rows = []
-    try:
-        for batch, fetch in batches:
+    rows, outcomes = [], []
+    for batch, fetch in batches:
+        try:
             df = scrape(site_name=batch, linkedin_fetch_description=fetch, **kw)
-            rows += df.to_dict("records") if hasattr(df, "to_dict") else list(df)
-    except Exception as e:  # noqa: BLE001 - surface board errors to the caller
-        return {"error": f"jobspy failed: {type(e).__name__}: {str(e)[:300]}"}
+            batch_rows = df.to_dict("records") if hasattr(df, "to_dict") else list(df)
+            attrs = getattr(df, "attrs", {}) or {}
+            errors = attrs.get("errors") or {}
+            warnings = attrs.get("warnings") or {}
+            rows += batch_rows
+            for site in batch:
+                count = sum(r.get("site") == site for r in batch_rows)
+                error = errors.get(site)
+                ws = warnings.get(site) or []
+                if isinstance(ws, str):
+                    ws = [ws]
+                outcome = {"site": site, "query": term, "location": location,
+                           "count": count, "warnings": [provider_message(w) for w in ws],
+                           "status": ("partial" if count else "failed") if error else ("ok" if count else "no_results")}
+                if error:
+                    outcome["error"] = provider_message(error)
+                outcomes.append(outcome)
+        except Exception as e:  # noqa: BLE001 - preserve other batches' results
+            for site in batch:
+                outcomes.append({"site": site, "query": term, "location": location,
+                                 "status": "failed", "count": 0, "warnings": [],
+                                 "error": provider_message(f"jobspy failed: {type(e).__name__}: {e}")})
     jobs, skipped, saved = [], 0, 0
     for r in rows:
         title = str(r.get("title") or "")
@@ -78,5 +109,12 @@ def multi_board_search(a: dict, scrape=None) -> dict:
                                    "apply_url": str(direct), "company_site": str(site)}):
                 saved += 1
         jobs.append(j)
-    return {"query": term, "location": location, "sites": sites, "count": len(jobs),
-            "filtered_out_by_title": skipped, "saved_to_hub": saved, "jobs": jobs}
+    status = search_status(outcomes, len(jobs))
+    result = {"query": term, "location": location, "sites": sites, "count": len(jobs),
+              "filtered_out_by_title": skipped, "saved_to_hub": saved, "jobs": jobs,
+              "search_status": status, "provider_outcomes": outcomes,
+              "errors": [o for o in outcomes if o.get("error")],
+              "warnings": [{"site": o["site"], "message": w} for o in outcomes for w in o["warnings"]]}
+    if status == "failed":
+        result["error"] = "All selected search providers failed."
+    return result

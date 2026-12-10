@@ -35,3 +35,37 @@ def test_naukri_only_search_still_skips_detail_requests(monkeypatch):
     calls = []
     jobspy_tool.multi_board_search({"sites": ["naukri"], "fetch_description": True}, scrape=_fake_scrape(calls))
     assert [(c["site_name"], c["linkedin_fetch_description"]) for c in calls] == [(["naukri"], False)]
+
+
+def test_provider_metadata_and_partial_results(monkeypatch):
+    import pandas as pd
+    monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
+    df = pd.DataFrame([{"site": "indeed", "title": "DevOps", "job_url": "https://example.invalid/1"}])
+    df.attrs = {"errors": {"linkedin": "HTTP 429"}, "warnings": {"indeed": ["partial description"]}}
+    out = jobspy_tool.multi_board_search({"sites": ["linkedin", "indeed"]}, scrape=lambda **kw: df)
+    assert out["search_status"] == "partial" and out["count"] == 1
+    assert out["errors"][0]["site"] == "linkedin"
+    assert out["warnings"] == [{"site": "indeed", "message": "partial description"}]
+    assert "error" not in out
+
+
+def test_provider_failure_vs_empty(monkeypatch):
+    import pandas as pd
+    monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
+    df = pd.DataFrame()
+    args = {"sites": ["linkedin"]}
+    assert jobspy_tool.multi_board_search(args, scrape=lambda **kw: df)["search_status"] == "no_results"
+    df.attrs = {"errors": {"linkedin": "HTTP 429"}}
+    out = jobspy_tool.multi_board_search(args, scrape=lambda **kw: df)
+    assert out["search_status"] == "failed" and out["error"]
+
+
+def test_batch_failure_does_not_discard_other_results(monkeypatch):
+    monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
+    def scrape(**kw):
+        if kw["site_name"] == ["naukri"]:
+            raise RuntimeError("unavailable")
+        return [{"site": "linkedin", "title": "DevOps", "job_url": "https://example.invalid/1"}]
+    out = jobspy_tool.multi_board_search({"sites": ["linkedin", "naukri"], "fetch_description": True}, scrape=scrape)
+    assert out["search_status"] == "partial" and out["count"] == 1
+    assert out["errors"][0]["site"] == "naukri"

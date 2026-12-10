@@ -790,6 +790,9 @@ CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 def eligible_contacts(p: dict, limit: int) -> list:
+    import contacts
+    if limit <= 0:
+        return []
     hr = p["hr_outreach"]
     minrank = CONF_RANK[hr["min_confidence"]]
     cutoff = (datetime.now() - timedelta(days=hr["one_email_per_company_days"])).isoformat()
@@ -809,13 +812,10 @@ def eligible_contacts(p: dict, limit: int) -> list:
                 continue
             if r["domain"] in {x["domain"] for x in out}:
                 continue
-            # Recruiter contact must be verified (valid or catch_all)
-            chk = c.execute("SELECT result FROM email_checks WHERE email=?", (r["email"].lower(),)).fetchone()
-            if not chk or chk["result"] not in ("valid", "catch_all"):
-                import contacts
-                res = contacts.verify_email(r["email"], hr.get("gmail_user", ""))
-                if res not in ("valid", "catch_all"):
-                    continue
+            # Always go through the verifier's freshness and evidence checks.
+            # Catch-all is not proof that this mailbox exists.
+            if contacts.verify_email(r["email"], hr.get("gmail_user", "")) != "valid":
+                continue
             out.append(dict(r))
             if len(out) >= limit:
                 break
@@ -823,7 +823,17 @@ def eligible_contacts(p: dict, limit: int) -> list:
 
 
 
+class EmailPaused(RuntimeError):
+    """No message was dispatched because the global STOP switch is active."""
+
+
+def check_email_not_paused() -> None:
+    if (ROOT / "data" / "STOP").exists():
+        raise EmailPaused("Actions are paused. Resume them before sending email.")
+
+
 def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: bool = True) -> None:
+    check_email_not_paused()
     pw = read_secret("gmail_app_password")
     if not pw:
         raise RuntimeError(f"Gmail app password missing: put it in {SECRETS/'gmail_app_password'} (chmod 600)")
@@ -841,4 +851,5 @@ def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: boo
     ctx = ssl.create_default_context()
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=30) as s:
         s.login(user, pw.replace(" ", ""))
+        check_email_not_paused()
         s.send_message(msg)

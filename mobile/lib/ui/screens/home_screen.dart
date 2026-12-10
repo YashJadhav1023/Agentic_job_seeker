@@ -10,6 +10,7 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/queue_banner.dart';
+import 'feature_menu_screen.dart';
 import 'runs_screen.dart'
     show
         runIsFailed,
@@ -136,6 +137,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                     children: [
+                      const HomeQuickActions(),
+                      const SizedBox(height: 24),
                       _WelcomeCard(data),
                       const SizedBox(height: 24),
                       _NextStep(data),
@@ -149,8 +152,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       _AutomationCard(data),
                       const SizedBox(height: 24),
                       _Accounts(data),
-                      const SizedBox(height: 24),
-                      const _WorkspaceActions(),
                     ],
                   ),
                 ),
@@ -200,8 +201,8 @@ class _WelcomeCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Make your next\nmove a good one.',
-            style: Theme.of(context).textTheme.displaySmall,
+            'Job search overview',
+            style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 16),
           Text(
@@ -261,7 +262,7 @@ class _NextStep extends StatelessWidget {
         ? (
             'Start with your resume',
             'Add your resume so matches and applications reflect your experience.',
-            '/settings',
+            '/settings/resume',
             Icons.upload_file_rounded,
           )
         : !profileReady
@@ -531,7 +532,7 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'A search that fits your routine',
+              'Autopilot controls',
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
@@ -579,7 +580,7 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
                     '/tools/autopilot_run',
                     extra: {'dry_run': true},
                   ),
-                  child: const Text('Prepare a run'),
+                  child: const Text('Open Full Autopilot'),
                 ),
               ],
             ),
@@ -644,71 +645,4 @@ class _Accounts extends StatelessWidget {
       ],
     );
   }
-}
-
-class _WorkspaceActions extends StatelessWidget {
-  const _WorkspaceActions();
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const SectionHeader(title: 'Your workspace'),
-      const SizedBox(height: 8),
-      Card(
-        child: Column(
-          children: [
-            for (final item in const [
-              (
-                'Recruiter inbox',
-                'Review replies and prepare your next message',
-                '/inbox',
-                Icons.mark_email_unread_outlined,
-              ),
-              (
-                'Review pending actions',
-                'Missing answers and uncertain submissions',
-                '/review',
-                Icons.fact_check_outlined,
-              ),
-              (
-                'Recruiter contacts',
-                'Your saved contacts and outreach tools',
-                '/contacts',
-                Icons.people_outline_rounded,
-              ),
-              (
-                'WhatsApp alerts',
-                'Manage alerts from your server',
-                '/whatsapp',
-                Icons.chat_bubble_outline_rounded,
-              ),
-              (
-                'All tools',
-                'Search, prepare applications and manage outreach',
-                '/tools',
-                Icons.grid_view_rounded,
-              ),
-              (
-                'Server status',
-                'Check connectivity and service details',
-                '/status',
-                Icons.monitor_heart_outlined,
-              ),
-            ])
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 6,
-                ),
-                leading: Icon(item.$4, color: AppTheme.textSecondary),
-                title: Text(item.$1),
-                subtitle: Text(item.$2),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                onTap: () => context.push(item.$3),
-              ),
-          ],
-        ),
-      ),
-    ],
-  );
 }

@@ -157,7 +157,8 @@ def test_profile_roundtrip_and_validation(client, tmp_profile):
 
 
 def test_resume_upload(client, tmp_profile, tmp_path):
-    r = client.post("/api/v1/resume", headers=H, files={"file": ("cv.pdf", b"%PDF-1.4 hello", "application/pdf")})
+    from test_resume_ats import pdf
+    r = client.post("/api/v1/resume", headers=H, files={"file": ("cv.pdf", pdf("Hello"), "application/pdf")})
     assert r.status_code == 200 and (tmp_path / "resume.pdf").read_bytes().startswith(b"%PDF-")
     bad = client.post("/api/v1/resume", headers=H, files={"file": ("cv.pdf", b"MZ not a pdf", "application/pdf")})
     assert bad.status_code == 422
@@ -221,7 +222,9 @@ def test_resume_endpoints_and_profile_refresh(client, tmp_profile, tmp_path, mon
     import composer
     text = "ASHA RAO\nasha.rao@example.org\nSKILLS\nPython, SQL, Power BI\nEXPERIENCE\n" + "Built dashboards. " * 20
     monkeypatch.setattr(composer, "resume_text", lambda path: text)
-    r = client.post("/api/v1/resume", headers=H, files={"file": ("Asha Rao CV.pdf", b"%PDF-1.4 new", "application/pdf")})
+    from test_resume_ats import pdf
+    data = pdf("Asha Rao", "Python, SQL, Power BI")
+    r = client.post("/api/v1/resume", headers=H, files={"file": ("Asha Rao CV.pdf", data, "application/pdf")})
     assert r.status_code == 200, r.text
     j = r.json()
     assert j["resume"]["original_filename"] == "Asha_Rao_CV.pdf" and j["resume"]["readable"]
@@ -231,7 +234,7 @@ def test_resume_endpoints_and_profile_refresh(client, tmp_profile, tmp_path, mon
     assert prof["search"]["skills"] == ["Python", "SQL", "Power BI"]
     assert client.get("/api/v1/resume", headers=H).json()["attachment_name"] == "Asha_Rao_CV.pdf"
     f = client.get("/api/v1/resume/file", headers=H)
-    assert f.status_code == 200 and f.content == b"%PDF-1.4 new"
+    assert f.status_code == 200 and f.content == data
 
 
 def test_link_gmail_account(client, tmp_profile, tmp_path):

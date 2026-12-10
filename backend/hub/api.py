@@ -430,11 +430,17 @@ def create_app() -> FastAPI:
         """Save the resume, then (by default) refresh profile skills from it so search and scoring follow the new
         resume. replace_search=true also replaces search keywords/title rules (needs an LLM); sync_naukri=true pushes
         it to the Naukri profile (live only when the profile allows live actions)."""
-        data = await file.read(MAX_RESUME_BYTES + 1)
+        import resume_ats
+        try:
+            data = await file.read(MAX_RESUME_BYTES + 1)
+        finally:
+            await file.close()
         if len(data) > MAX_RESUME_BYTES:
             raise HTTPException(413, "resume must be <= 5 MB")
-        if not data.startswith(b"%PDF-"):
-            raise HTTPException(422, "resume must be a PDF")
+        try:
+            await run_in_threadpool(resume_ats.extract_pdf, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         p = core.load_profile()
         out = {"saved": p["applicant"]["resume_path"], "bytes": len(data),
                "resume": await run_in_threadpool(resume.save_upload, p, data, file.filename or "resume.pdf")}

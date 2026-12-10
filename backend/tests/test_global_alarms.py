@@ -201,6 +201,34 @@ def test_global_search_auto_apply_hands_good_jobs_to_apply_step(prof, monkeypatc
     assert out["auto_apply"]["run_id"] == "sel-1"
 
 
+def test_global_search_provider_failure_is_not_zero_results(prof, monkeypatch):
+    calls = []
+    def fake(a):
+        calls.append(a)
+        return {"error": "Synthetic provider HTTP 429"}
+    out = globalsearch.run({"query": "DevOps", "sites": ["linkedin"], "locations": ["Pune", "Mumbai"]},
+                           search=fake, log=lambda _: None)
+    assert len(calls) == 1
+    assert out["search_status"] == "failed" and out["found"] == 0
+    assert out["errors"][0]["error"] == "Synthetic provider HTTP 429"
+    saved = json.loads(next(globalsearch.RESULTS.glob("*.json")).read_text())
+    assert saved["search_status"] == "failed" and saved["provider_outcomes"] == out["provider_outcomes"]
+
+
+def test_global_search_partial_and_true_zero(prof):
+    def fake(a):
+        return {"jobs": [], "provider_outcomes": [
+            {"site": "linkedin", "status": "failed", "error": "HTTP 429", "warnings": [], "count": 0},
+            {"site": "indeed", "status": "no_results", "warnings": ["provider warning"], "count": 0},
+        ]}
+    opts = {"query": "DevOps", "sites": ["linkedin", "indeed"], "locations": ["Pune"]}
+    out = globalsearch.run(opts, search=fake, log=lambda _: None)
+    assert out["search_status"] == "partial" and out["found"] == 0
+    assert out["warnings"] == [{"site": "indeed", "message": "provider warning"}]
+    out = globalsearch.run(opts, search=lambda a: {"jobs": []}, log=lambda _: None)
+    assert out["search_status"] == "no_results" and not out["errors"]
+
+
 def _fake_score():
     with core.db() as c:
         c.execute("UPDATE jobs SET status='scored', score=88, matched='[\"Kubernetes\"]' WHERE status='new'")

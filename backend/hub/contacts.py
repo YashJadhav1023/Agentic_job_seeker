@@ -87,6 +87,8 @@ def is_suppressed(email: str) -> bool:
 
 # ---------------------------------------------------------------- DNS / SMTP verification
 _PORT_25_AVAILABLE = None
+VERIFY_CACHE_DAYS = 14
+_VERIFY_CACHE_VERSION_KEY = "mailbox_verification_v2"
 
 
 def mx_hosts(domain: str) -> list:
@@ -101,7 +103,9 @@ def mx_hosts(domain: str) -> list:
 def classify_probe(code_real, code_random) -> str:
     """Map SMTP RCPT reply codes to valid | catch_all | invalid | unknown."""
     if code_real in (250, 251):
-        return "catch_all" if code_random in (250, 251) else "valid"
+        if code_random in (250, 251):
+            return "catch_all"
+        return "valid" if code_random in (550, 551, 553, 554) else "unknown"
     if code_real in (550, 551, 553, 554):
         return "invalid"
     return "unknown"
@@ -133,7 +137,7 @@ def smtp_probe(email: str, mail_from: str, timeout: int = 12) -> str:
             if _PORT_25_AVAILABLE is None:
                 _PORT_25_AVAILABLE = False
 
-    # Outbound TCP port 25 blocked by network egress: verify MX deliverability
+    # DNS proves only that the domain receives mail, never that a mailbox exists.
     try:
         ip = socket.gethostbyname(hosts[0])
         if not ip:
@@ -157,9 +161,7 @@ def smtp_probe(email: str, mail_from: str, timeout: int = 12) -> str:
             return "valid"
         if exists is False:
             return "invalid"
-    if any(h in h0 for h in ("protection.outlook.com", "pphosted.com", "barracudanetworks.com", "mimecast.com")):
-        return "catch_all"
-    return "valid"
+    return "unknown"
 
 
 def _reacher_url():
@@ -181,9 +183,28 @@ def reacher_check(email: str):
         if isinstance(data, list) and data:
             data = data[0]
         reach = data.get("is_reachable")
-        return {"safe": "valid", "risky": "catch_all", "invalid": "invalid"}.get(reach, "unknown")
+        # A risky verdict alone doesn't demonstrate that the domain is catch-all.
+        smtp = data.get("smtp") or {}
+        if reach == "safe" and smtp.get("is_deliverable") is True and smtp.get("is_catch_all") is False:
+            return "valid"
+        if reach == "risky" and smtp.get("is_catch_all") is True:
+            return "catch_all"
+        return "invalid" if reach == "invalid" else "unknown"
     except Exception:  # noqa: BLE001
         return None
+
+
+def _invalidate_legacy_verification_cache(c):
+    """Old positive cache rows may have been generated from MX alone.
+
+    Atomically invalidate them once per database before using or writing the
+    corrected cache. The existing kv table avoids a schema migration.
+    """
+    if not c.execute("SELECT 1 FROM kv WHERE key=?", (_VERIFY_CACHE_VERSION_KEY,)).fetchone():
+        c.execute("BEGIN IMMEDIATE")
+        if not c.execute("SELECT 1 FROM kv WHERE key=?", (_VERIFY_CACHE_VERSION_KEY,)).fetchone():
+            c.execute("DELETE FROM email_checks WHERE result IN ('valid','catch_all')")
+            c.execute("INSERT INTO kv(key,value) VALUES(?,?)", (_VERIFY_CACHE_VERSION_KEY, "1"))
 
 
 def verify_email(email: str, mail_from: str = "", use_cache: bool = True) -> str:
@@ -191,10 +212,11 @@ def verify_email(email: str, mail_from: str = "", use_cache: bool = True) -> str
     email = email.strip().lower()
     if not EMAIL_RE.fullmatch(email):
         return "bad_syntax"
-    cutoff = (datetime.now() - timedelta(days=14)).isoformat()
+    cutoff = (datetime.now() - timedelta(days=VERIFY_CACHE_DAYS)).isoformat()
     with core.db() as c:
+        _invalidate_legacy_verification_cache(c)
         row = c.execute("SELECT result, checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
-    if use_cache and row and row["checked_at"] >= cutoff and row["result"] != "unknown":
+    if use_cache and row and row["checked_at"] and cutoff <= row["checked_at"] <= datetime.now().isoformat() and row["result"] != "unknown":
         return row["result"]
     res = reacher_check(email) or smtp_probe(email, mail_from or "verify@localhost")
     with core.db() as c:

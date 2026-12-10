@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'screens/contacts_screen.dart';
+import 'screens/feature_menu_screen.dart';
 import 'screens/global_search_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/jobs_screen.dart';
@@ -45,7 +46,12 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
         StatefulShellBranch(
+          initialLocation: '/menu',
           routes: [
+            GoRoute(
+              path: '/menu',
+              builder: (_, _) => const FeatureMenuScreen(),
+            ),
             GoRoute(
               path: '/settings',
               builder: (_, _) => const SettingsScreen(),
@@ -53,6 +59,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
                 GoRoute(
                   path: 'profile',
                   builder: (_, _) => const ProfileEditorScreen(),
+                ),
+                GoRoute(
+                  path: 'resume',
+                  builder: (_, _) => const SettingsScreen(resumeOnly: true),
                 ),
               ],
             ),
@@ -127,29 +137,29 @@ class _Shell extends StatelessWidget {
 
   static const _dest = [
     NavigationDestination(
-      icon: Icon(Icons.wb_sunny_outlined),
-      selectedIcon: Icon(Icons.wb_sunny_rounded),
-      label: 'Today',
+      icon: Icon(Icons.home_outlined),
+      selectedIcon: Icon(Icons.home_rounded),
+      label: 'Home',
     ),
     NavigationDestination(
       icon: Icon(Icons.search_outlined),
       selectedIcon: Icon(Icons.travel_explore_rounded),
-      label: 'Discover',
+      label: 'Search',
     ),
     NavigationDestination(
       icon: Icon(Icons.work_outline_rounded),
       selectedIcon: Icon(Icons.work_rounded),
-      label: 'Applications',
+      label: 'Jobs',
     ),
     NavigationDestination(
-      icon: Icon(Icons.timelapse_outlined),
-      selectedIcon: Icon(Icons.timelapse_rounded),
-      label: 'Progress',
+      icon: Icon(Icons.history_outlined),
+      selectedIcon: Icon(Icons.history_rounded),
+      label: 'Runs',
     ),
     NavigationDestination(
-      icon: Icon(Icons.person_outline_rounded),
-      selectedIcon: Icon(Icons.person_rounded),
-      label: 'Account',
+      icon: Icon(Icons.grid_view_outlined),
+      selectedIcon: Icon(Icons.grid_view_rounded),
+      label: 'Menu',
     ),
   ];
 
@@ -157,8 +167,10 @@ class _Shell extends StatelessWidget {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
-    void select(int index) =>
-        shell.goBranch(index, initialLocation: index == shell.currentIndex);
+    void select(int index) => shell.goBranch(
+      index,
+      initialLocation: index == shell.currentIndex || index == 4,
+    );
     if (width >= 840) {
       return Scaffold(
         body: Row(
@@ -168,6 +180,9 @@ class _Shell extends StatelessWidget {
                 selectedIndex: shell.currentIndex,
                 onDestinationSelected: select,
                 extended: width >= 1120 && !largeText,
+                labelType: width >= 1120 && !largeText
+                    ? NavigationRailLabelType.none
+                    : NavigationRailLabelType.all,
                 leading: const Padding(
                   padding: EdgeInsets.symmetric(vertical: 20),
                   child: Icon(
@@ -200,13 +215,19 @@ class _Shell extends StatelessWidget {
             top: BorderSide(color: AppTheme.borderSubtle, width: 1),
           ),
         ),
-        child: NavigationBar(
-          selectedIndex: shell.currentIndex,
-          labelBehavior: largeText || width < 360
-              ? NavigationDestinationLabelBehavior.alwaysHide
-              : NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: _dest,
-          onDestinationSelected: select,
+        child: MediaQuery(
+          // Keep short labels visible on narrow phones. The rest of the
+          // application continues to honor the user's full text scale.
+          data: MediaQuery.of(context).copyWith(
+            textScaler: MediaQuery.textScalerOf(context)
+                .clamp(maxScaleFactor: 1.3),
+          ),
+          child: NavigationBar(
+            selectedIndex: shell.currentIndex,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            destinations: _dest,
+            onDestinationSelected: select,
+          ),
         ),
       ),
     );

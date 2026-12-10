@@ -6,6 +6,12 @@ import unicodedata
 from pathlib import Path
 
 MAX_BYTES = 5 * 1024 * 1024
+ALIASES = (
+    ("kubernetes", "k8s"),
+    ("amazon web services", "aws"),
+    ("google cloud platform", "gcp"),
+)
+ALIAS_GROUP = {term: group for group in ALIASES for term in group}
 
 
 def _normalize(value: str) -> str:
@@ -20,14 +26,19 @@ def parse_keywords(value) -> list[str]:
     result = []
     seen = set()
     for item in value:
+        if len(item.strip()) > 100:
+            raise ValueError("Each keyword must be 100 characters or fewer.")
         item = " ".join(item.split())
         normalized = _normalize(item)
-        if not normalized or normalized in seen:
-            continue
-        if len(item) > 100:
+        if len(normalized) > 100:
             raise ValueError("Each keyword must be 100 characters or fewer.")
+        if len(normalized) < 2 or not any(c.isalnum() for c in normalized):
+            continue
+        key = ALIAS_GROUP.get(normalized, (normalized,))[0]
+        if key in seen:
+            continue
         result.append(item)
-        seen.add(normalized)
+        seen.add(key)
     if len(result) > 100:
         raise ValueError("Enter at most 100 keywords.")
     return result
@@ -42,7 +53,7 @@ def saved_bytes(profile: dict) -> bytes:
     return data
 
 
-def analyze(data: bytes, keywords: list[str], *, fallback_keywords: list[str] | None = None) -> dict:
+def extract_pdf(data: bytes) -> tuple[int, str]:
     import pymupdf
 
     if len(data) > MAX_BYTES:
@@ -54,19 +65,29 @@ def analyze(data: bytes, keywords: list[str], *, fallback_keywords: list[str] | 
             if doc.needs_pass:
                 raise ValueError("Choose a PDF without password protection.")
             pages = len(doc)
+            if not pages or doc.is_repaired:
+                raise ValueError("This PDF is damaged or contains no pages. Choose a valid PDF.")
             text = "\n".join(page.get_text() for page in doc)
     except ValueError:
         raise
     except Exception as exc:
         raise ValueError("This PDF could not be opened. Choose a readable PDF.") from exc
+    return pages, text
+
+
+def analyze(data: bytes, keywords: list[str], *, fallback_keywords: list[str] | None = None) -> dict:
+    pages, text = extract_pdf(data)
+    keywords = parse_keywords(keywords)
     normalized = _normalize(text)
 
     def present(keyword: str) -> bool:
         # Avoid false positives such as Java in JavaScript, or Go in Google.
-        return bool(re.search(r"(?<!\w)" + re.escape(_normalize(keyword)) + r"(?!\w)", normalized))
+        key = _normalize(keyword)
+        return any(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", normalized)
+                   for term in ALIAS_GROUP.get(key, (key,)))
 
     if not keywords and fallback_keywords:
-        keywords = [k for k in fallback_keywords if present(k)][:4]
+        keywords = [k for k in parse_keywords(fallback_keywords) if present(k)][:4]
     matched = [k for k in keywords if present(k)]
     missing = [k for k in keywords if k not in matched]
     readable = any(c.isalnum() for c in normalized)

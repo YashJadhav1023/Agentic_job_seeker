@@ -177,7 +177,7 @@ def test_smtp_probe_deliverability_and_caching(monkeypatch):
     monkeypatch.setattr(contacts, "_PORT_25_AVAILABLE", False)
     monkeypatch.setattr(contacts.socket, "gethostbyname", lambda h: "192.0.2.1")
     res = contacts.verify_email("careers@testcompany.com")
-    assert res in ("valid", "catch_all")
+    assert res == "unknown"
     # Verify cached in email_checks
     with core.db() as c:
         row = c.execute("SELECT result FROM email_checks WHERE email='careers@testcompany.com'").fetchone()

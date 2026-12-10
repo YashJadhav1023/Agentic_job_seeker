@@ -293,7 +293,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     _visible = TickerMode.valuesOf(context).enabled;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Discover'),
+        title: const Text('Search Jobs'),
         actions: [
           if (_phase == _Phase.results)
             TextButton.icon(

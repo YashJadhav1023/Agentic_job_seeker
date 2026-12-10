@@ -113,7 +113,9 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     final result = ref.watch(jobsProvider(filter));
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.reviewOnly ? 'Needs your review' : 'Applications'),
+        title: Text(
+          widget.reviewOnly ? 'Needs your review' : 'Jobs & Applications',
+        ),
         actions: [
           IconButton(
             tooltip: 'Discover jobs',

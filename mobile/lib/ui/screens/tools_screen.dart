@@ -35,7 +35,7 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('All Tools (32)'),
+        title: const Text('All Tools'),
         actions: [
           IconButton(
             tooltip: 'Refresh tools',
@@ -49,14 +49,18 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
         value: tools,
         onRetry: () => ref.invalidate(toolsProvider),
         data: (list) {
-          final categories = categoryOrder.where((c) => list.any((t) => t.category == c)).toList();
+          final categories = categoryOrder
+              .where((c) => list.any((t) => t.category == c))
+              .toList();
 
           var filtered = list.where((t) {
-            final matchesQuery = _q.isEmpty ||
+            final matchesQuery =
+                _q.isEmpty ||
                 t.name.toLowerCase().contains(_q) ||
                 t.title.toLowerCase().contains(_q) ||
                 t.description.toLowerCase().contains(_q);
-            final matchesCat = _selectedCategory == null || t.category == _selectedCategory;
+            final matchesCat =
+                _selectedCategory == null || t.category == _selectedCategory;
             return matchesQuery && matchesCat;
           }).toList();
 
@@ -67,7 +71,8 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: TextField(
                   decoration: InputDecoration(
-                    hintText: 'Search 32 tools by name or description...',
+                    hintText:
+                        'Search ${list.length} tools by name or description...',
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
                     suffixIcon: _q.isNotEmpty
                         ? IconButton(
@@ -75,7 +80,10 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
                             onPressed: () => setState(() => _q = ''),
                           )
                         : null,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                   ),
                   onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
                 ),
@@ -92,17 +100,22 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
                       child: ChoiceChip(
                         label: Text('All (${list.length})'),
                         selected: _selectedCategory == null,
-                        onSelected: (_) => setState(() => _selectedCategory = null),
+                        onSelected: (_) =>
+                            setState(() => _selectedCategory = null),
                       ),
                     ),
                     for (final c in categories)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: ChoiceChip(
-                          avatar: Icon(_icons[c] ?? Icons.extension_rounded, size: 14),
+                          avatar: Icon(
+                            _icons[c] ?? Icons.extension_rounded,
+                            size: 14,
+                          ),
                           label: Text(c),
                           selected: _selectedCategory == c,
-                          onSelected: (on) => setState(() => _selectedCategory = on ? c : null),
+                          onSelected: (on) =>
+                              setState(() => _selectedCategory = on ? c : null),
                         ),
                       ),
                   ],
@@ -175,7 +188,10 @@ class _ToolTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.surface,
                           borderRadius: BorderRadius.circular(6),
@@ -183,7 +199,11 @@ class _ToolTile extends StatelessWidget {
                         ),
                         child: Text(
                           t.category,
-                          style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted, fontWeight: FontWeight.w500),
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: AppTheme.textMuted,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ],
@@ -191,7 +211,11 @@ class _ToolTile extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     t.description,
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.3),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                      height: 1.3,
+                    ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -206,10 +230,18 @@ class _ToolTile extends StatelessWidget {
                   color: AppTheme.warning.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.bolt_rounded, size: 16, color: AppTheme.warningLight),
+                child: const Icon(
+                  Icons.bolt_rounded,
+                  size: 16,
+                  color: AppTheme.warningLight,
+                ),
               )
             else
-              const Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.textMuted),
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: AppTheme.textMuted,
+              ),
           ],
         ),
       ),

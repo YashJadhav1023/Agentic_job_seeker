@@ -26,12 +26,12 @@ def test_m365_mailbox_missing(monkeypatch):
     assert contacts.smtp_probe("nobody@acme.com", "me@example.com") == "invalid"
 
 
-def test_m365_masked_stays_catch_all(monkeypatch):
+def test_m365_masked_stays_unknown(monkeypatch):
     _blocked(monkeypatch, "acme-com.mail.protection.outlook.com")
     monkeypatch.setattr(verdict_tool, "check_m365", lambda e, mx: None)
-    assert contacts.smtp_probe("jane@acme.com", "me@example.com") == "catch_all"
+    assert contacts.smtp_probe("jane@acme.com", "me@example.com") == "unknown"
 
 
-def test_other_provider_unchanged(monkeypatch):
+def test_other_provider_mx_only_is_unknown(monkeypatch):
     _blocked(monkeypatch, "aspmx.l.google.com")
-    assert contacts.smtp_probe("hr@acme.com", "me@example.com") == "valid"
+    assert contacts.smtp_probe("hr@acme.com", "me@example.com") == "unknown"

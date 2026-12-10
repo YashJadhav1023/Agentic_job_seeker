@@ -12,7 +12,7 @@ if not PROFILE_PATH.exists() and not os.environ.get("JOBHUB_PROFILE"):
 SECRETS = Path(os.environ.get("JOBHUB_SECRETS_DIR") or (ROOT / ".secrets"))
 RUNS = Path(os.environ.get("JOBHUB_RUNS_DIR") or (ROOT / "runs"))
 DB_PATH = Path(os.environ.get("JOBHUB_DB") or (ROOT / "data" / "hub.db"))
-_VENV_PY = ROOT / ".venv" / "bin" / "python"
+_VENV_PY = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 PY = os.environ.get("JOBHUB_PYTHON") or (str(_VENV_PY) if _VENV_PY.exists() else sys.executable)
 TOOLS = ROOT / "tools"
 RUNS.mkdir(parents=True, exist_ok=True)
@@ -25,23 +25,25 @@ if str(ROOT / "hub") not in sys.path:
 # ---------------------------------------------------------------- profile
 def load_profile() -> dict:
     import yaml
-    return yaml.safe_load(PROFILE_PATH.read_text())
+    return yaml.safe_load(PROFILE_PATH.read_text(encoding="utf-8"))
 
 
 def missing_profile_fields(p: dict) -> list:
     out = []
-    if p["compensation"].get("current_ctc_inr") is None:
+    compensation = p.get("compensation") or {}
+    applicant = p.get("applicant") or {}
+    if compensation.get("current_ctc_inr") in (None, ""):
         out.append("compensation.current_ctc_inr")
-    if p["compensation"].get("notice_period_days") is None:
+    if compensation.get("notice_period_days") in (None, ""):
         out.append("compensation.notice_period_days")
-    if not Path(p["applicant"]["resume_path"]).exists():
+    if not Path(applicant.get("resume_path") or "__missing_resume__").is_file():
         out.append("applicant.resume_path (file not found)")
     return out
 
 
 def real_actions_allowed(p: dict) -> tuple:
     """Real applications/emails need: user confirmation flag + no missing mandatory profile fields."""
-    if not p["safety"].get("confirmed_by_user"):
+    if (p.get("safety") or {}).get("confirmed_by_user") is not True:
         return False, "profile.yaml safety.confirmed_by_user is false - review the profile and set it to true yourself"
     miss = missing_profile_fields(p)
     if miss:
@@ -121,6 +123,16 @@ def db() -> sqlite3.Connection:
       dry_run INTEGER, args TEXT, parent TEXT, queued_at TEXT);
     CREATE TABLE IF NOT EXISTS form_attempts(
       id INTEGER PRIMARY KEY, job_id INTEGER, at TEXT, status TEXT, reason TEXT, screenshot TEXT, dry INTEGER DEFAULT 1);
+    CREATE TABLE IF NOT EXISTS application_tasks(
+      id INTEGER PRIMARY KEY, batch_id TEXT NOT NULL, job_id INTEGER NOT NULL, run_id TEXT NOT NULL DEFAULT '',
+      method TEXT NOT NULL, target_url TEXT NOT NULL, dry_run INTEGER NOT NULL, state TEXT NOT NULL,
+      previous_status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}',
+      UNIQUE(batch_id,job_id));
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_application_per_job ON application_tasks(job_id)
+      WHERE state IN ('queued','running');
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_application_per_target ON application_tasks(target_url)
+      WHERE state IN ('queued','running');
+    CREATE INDEX IF NOT EXISTS application_task_history ON application_tasks(job_id,id);
     """)
         _migrate(c)
         _INITIALIZED_DBS.add(db_key)
@@ -237,8 +249,10 @@ def _profile_groups(kind: str) -> set:
     Non-browser runs return empty set so they run concurrently without blocking browser profiles."""
     k = (kind or "").lower()
     if k == "autopilot":
-        return {"autopilot", "naukri", "linkedin"}
-    if k.startswith(("career-apply", "autopilot-selected")):
+        return {"autopilot", "naukri", "linkedin", "career-apply"}
+    if k.startswith(("applications-selected", "autopilot-selected")):
+        return {"career-apply", "linkedin", "naukri"}
+    if k.startswith("career-apply"):
         return {"career-apply"}
     if k.startswith("task-send_hr_emails"):
         return {"hr-email"}  # two email runs would pick the same contacts and each count the daily cap from scratch
@@ -328,7 +342,8 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
     clear_stale_browser_locks()
     log = RUNS / f"{rid}.log"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY",
-                                                         "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG",
+                                                         "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "SYSTEMROOT", "WINDIR",
+                                                         "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT", "COMSPEC",
                                                          "KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN")
            or k.startswith(("JOBHUB_", "PLAYWRIGHT_"))}
     if kind.startswith(THIRD_PARTY_KINDS):  # vendored upstream bots never get keys, the Gmail password or the API token
@@ -338,7 +353,15 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
     wrapped = [PY, str(ROOT / "hub" / "launcher.py"), str(log) + ".exit"] + list(argv)
     with open(log, "wb") as lf:
         proc = subprocess.Popen(wrapped, cwd=str(cwd), env=env, stdout=lf, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True)
+                                stdin=subprocess.DEVNULL, start_new_session=True,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    if os.name == "nt":
+        _, created = _windows_process(proc.pid)
+        if created is not None:
+            try:
+                Path(str(log) + ".pid.json").write_text(json.dumps({"pid": proc.pid, "created": created}), encoding="utf-8")
+            except OSError:
+                pass  # Status remains queryable; cancellation will refuse an unverifiable PID.
     with db() as c:
         c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                   (rid, kind, json.dumps(args), now_iso(), str(log), proc.pid, int(dry_run)))
@@ -446,9 +469,46 @@ def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args
                     " and this one starts automatically when a slot and its browser profile are free."}
 
 
+def _windows_process(pid: int) -> tuple:
+    """Read running state and exact creation time without signaling the process."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.OpenProcess(0x00101000, False, pid)  # SYNCHRONIZE + QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False, None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        valid = kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in times))
+        created = ((times[0].dwHighDateTime << 32) | times[0].dwLowDateTime) if valid else None
+        return kernel.WaitForSingleObject(handle, 0) == 0x00000102, created
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _worker_identity(log_path: str) -> dict:
+    try:
+        return json.loads(Path(str(log_path) + ".pid.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def _alive(pid: int, log_path: str = "") -> bool:
     if not pid or pid <= 0:
         return False
+    if os.name == "nt":
+        # os.kill(pid, 0) sends a Windows console event; it is not a read-only probe.
+        alive, created = _windows_process(pid)
+        expected = _worker_identity(log_path) if log_path else {}
+        return alive and (not expected or expected == {"pid": pid, "created": created})
     try:
         os.kill(pid, 0)
     except OSError:
@@ -487,6 +547,14 @@ def _alive(pid: int, log_path: str = "") -> bool:
     return True
 
 
+def application_outcomes(rid: str) -> list:
+    with db() as c:
+        rows = c.execute("SELECT t.*,j.title,j.company FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.run_id=? ORDER BY t.id", (rid,)).fetchall()
+    return [{**json.loads(r["result"] or "{}"), "job_id": r["job_id"], "title": r["title"] or "",
+             "company": r["company"] or "", "state": r["state"], "application_method": r["method"],
+             "dry_run": bool(r["dry_run"])} for r in rows]
+
+
 def run_status(rid: str, tail: int = 40) -> dict:
     with db() as c:
         r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
@@ -495,7 +563,8 @@ def run_status(rid: str, tail: int = 40) -> dict:
         pos = queue_position(rid)
         return {"run_id": rid, "kind": q["kind"], "running": False, "queued": True, "position": pos, "state": "queued",
                 "exit_code": None, "dry_run": bool(q["dry_run"]), "started": q["queued_at"],
-                "log_tail": [f"queued (position {pos}); starts when one of the {MAX_PARALLEL} slots and its browser profile are free"]}
+                "log_tail": [f"queued (position {pos}); starts when one of the {MAX_PARALLEL} slots and its browser profile are free"],
+                "application_outcomes": application_outcomes(rid)}
     if not r:
         return {"error": f"unknown run_id {rid}"}
     exitf = Path(str(r["log"]) + ".exit")
@@ -514,9 +583,14 @@ def run_status(rid: str, tail: int = 40) -> dict:
             pass
     state = "running" if alive else ("cancelled" if Path(str(r["log"]) + ".cancel").exists()
                                       else "ok" if code == 0 else "failed" if code is not None else "unknown")
-    lines = Path(r["log"]).read_text(errors="replace").splitlines()[-tail:] if Path(r["log"]).exists() else []
-    return {"run_id": rid, "kind": r["kind"], "running": alive, "state": state, "exit_code": code,
-            "dry_run": bool(r["dry_run"]), "started": r["started"], "log_tail": [redact(l) for l in lines]}
+    lines = Path(r["log"]).read_text(errors="replace").splitlines()[-tail:] if tail > 0 and Path(r["log"]).exists() else []
+    result = {"run_id": rid, "kind": r["kind"], "running": alive, "state": state, "exit_code": code,
+              "dry_run": bool(r["dry_run"]), "started": r["started"], "log_tail": [redact(l) for l in lines]}
+    if r["kind"] == "applications-selected":
+        import selected_apply
+        selected_apply.reconcile(rid, statuses={rid: result})
+    result["application_outcomes"] = application_outcomes(rid)
+    return result
 
 
 def cancel_run(rid: str) -> dict:
@@ -539,8 +613,21 @@ def cancel_run(rid: str) -> dict:
         return {"cancelled": True, "note": "run was not running and has been finalized"}
     import signal
     try:
-        os.killpg(r["pid"], signal.SIGTERM)
-    except OSError as e:
+        if os.name == "nt":
+            expected = _worker_identity(r["log"])
+            if not expected or expected != {"pid": r["pid"], "created": _windows_process(r["pid"])[1]}:
+                return {"error": "This worker's process identity cannot be verified; cancellation was not sent."}
+            taskkill = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "taskkill.exe"
+            stopped = subprocess.run([str(taskkill), "/PID", str(r["pid"]), "/T", "/F"],
+                                     capture_output=True, text=True, timeout=10,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if stopped.returncode and _check_alive(r["pid"], r["log"]):
+                return {"error": "Windows could not stop this worker; it is still running."}
+            if not exitf.exists():
+                exitf.write_text("130\n")
+        else:
+            os.killpg(r["pid"], signal.SIGTERM)
+    except (OSError, subprocess.TimeoutExpired) as e:
         return {"error": f"could not signal run: {e}"}
     return {"cancelled": True, "run_id": rid}
 

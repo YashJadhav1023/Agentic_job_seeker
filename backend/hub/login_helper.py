@@ -55,9 +55,10 @@ def saved(profile: Path) -> bool:
 
 
 def main(platform: str) -> int:
+    import browser_runtime
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        exe = p.chromium.executable_path
+        exe = browser_runtime.executable(p)
     d = ROOT / ".profiles" / platform
     d.mkdir(parents=True, exist_ok=True)
     print(f"Log in to {platform} in the window; it closes by itself once you are signed in.", flush=True)

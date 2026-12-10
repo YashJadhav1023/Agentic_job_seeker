@@ -131,7 +131,9 @@ def test_secrets_are_write_only(client, tmp_profile, tmp_path):
     r = client.put("/api/v1/secrets/gmail_app_password", headers=H, json={"value": "abcd efgh"})
     assert r.status_code == 200 and "abcd" not in r.text
     f = tmp_path / "secrets" / "gmail_app_password"
-    assert f.read_text() == "abcd efgh" and (f.stat().st_mode & 0o777) == 0o600
+    assert f.read_text() == "abcd efgh"
+    if os.name != "nt":
+        assert (f.stat().st_mode & 0o777) == 0o600
     assert core.read_secret("gmail_app_password") == "abcd efgh"
     listed = client.get("/api/v1/secrets", headers=H)
     assert listed.json()["secrets"]["gmail_app_password"] is True and "abcd" not in listed.text

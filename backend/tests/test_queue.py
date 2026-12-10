@@ -1,4 +1,4 @@
-"""Run queue: at most 3 runs execute at once, the rest wait in FIFO order and start by themselves."""
+"""Run queue capacity, browser-profile serialization and Linux lock recovery."""
 import os
 import sys
 from pathlib import Path
@@ -108,7 +108,7 @@ def test_child_of_a_running_parent_is_not_blocked_by_it(monkeypatch):
     assert stranger["queued"] is True
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="creates symlinks, which need admin rights on Windows")
+@pytest.mark.skipif(os.name != "posix" or not Path("/proc").is_dir(), reason="Linux /proc browser-lock recovery")
 def test_stale_browser_locks_are_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "ROOT", tmp_path)
     prof = tmp_path / ".profiles" / "linkedin"
@@ -123,7 +123,7 @@ def test_stale_browser_locks_are_removed(tmp_path, monkeypatch):
     assert keep.exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="creates symlinks, which need admin rights on Windows")
+@pytest.mark.skipif(os.name != "posix" or not Path("/proc").is_dir(), reason="Linux /proc browser-lock recovery")
 def test_locks_of_a_running_browser_are_kept(tmp_path, monkeypatch):
     import subprocess
     monkeypatch.setattr(core, "ROOT", tmp_path)
@@ -139,11 +139,11 @@ def test_locks_of_a_running_browser_are_kept(tmp_path, monkeypatch):
         p.wait()
 
 
-def test_career_apply_runs_concurrently_with_autopilot(monkeypatch):
+def test_career_apply_waits_for_autopilot_browser_profile(monkeypatch):
     running = set()
     _fake_running(monkeypatch, running)
     ap = _spawn("autopilot")
     running.add(ap["run_id"])
     ca = _spawn("career-apply")
-    assert "queued" not in ca
+    assert ca["queued"] is True
 

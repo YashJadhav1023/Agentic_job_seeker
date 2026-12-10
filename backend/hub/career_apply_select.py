@@ -16,8 +16,12 @@ BOARD_RX = re.compile(r"(^|\.)(linkedin|naukri|indeed|glassdoor|monster|foundit|
 def is_company_page(url: str) -> bool:
     """A job on the company's own site or ATS (not a job board, whose Apply buttons are handled by the platform bots)."""
     from urllib.parse import urlparse
-    host = (urlparse(url or "").hostname or "")
-    return bool(host) and not BOARD_RX.search(host)
+    try:
+        parsed = urlparse(url or "")
+        host = parsed.hostname or ""
+    except (TypeError, ValueError):
+        return False
+    return parsed.scheme in ("http", "https") and bool(host) and not parsed.username and not parsed.password and not BOARD_RX.search(host)
 
 
 def _cfg(profile: dict) -> dict:
@@ -66,11 +70,17 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         applied_companies = {str(r[0]).lower() for r in db.execute(
             "SELECT company FROM applications WHERE platform='career' AND status='applied' AND at>=?", (company_cut,))}
         attempts = {r[0]: (r[1], r[2]) for r in db.execute("SELECT job_id, COUNT(*), MAX(at) FROM form_attempts WHERE dry=0 GROUP BY job_id")}
+        blocked_urls = {r[0] for r in db.execute(
+            "SELECT url FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")}
     out, seen_companies = [], set()
     blocklist = {str(x).lower() for x in c.get("company_blocklist") or []}
     for j in rows:
+        if j.get("status") in ("applied", "already_applied", "emailed", "form_submitted", "form_unconfirmed"):
+            continue  # even explicit selection must not submit the same application again
         comp = str(j.get("company") or "").lower()
         target = j.get("apply_url") if is_company_page(j.get("apply_url") or "") else j.get("url", "")
+        if target in blocked_urls or j.get("url") in blocked_urls:
+            continue
         if not is_company_page(target) or any(b in comp for b in blocklist):
             continue
         j = {**j, "board_url": j.get("url", ""), "url": target}  # the form filler opens the company page
@@ -89,25 +99,33 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
     return out, ("" if out else "no eligible company-page jobs")
 
 
-def record(job: dict, r: dict, dry: bool) -> None:
-    """Persist one attempt: attempts table, job status, and (when really applied) the applications table."""
-    import autopilot
+def record(job: dict, r: dict, dry: bool, platform: str = "career") -> None:
+    """Persist attempt, outcome and exact target URL atomically. Dry runs never change application state."""
     import core
+    if platform not in {"career", "linkedin", "naukri"}:
+        raise ValueError("unsupported application platform")
     st = r["status"]
+    if st == "applied" and not dry and r.get("submission_confirmed") is not True:
+        st = "unconfirmed"
+        r.update(status=st, submission_confirmed=False, reason="no new submission evidence was supplied")
+    at = core.now_iso()
+    note = f"{platform} form: {r.get('reason', '')}"[:300]
     with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT INTO form_attempts(job_id,at,status,reason,screenshot,dry) VALUES(?,?,?,?,?,?)",
-                   (job["id"], core.now_iso(), st, (r.get("reason") or "")[:300], r.get("screenshot", ""), 1 if dry else 0))
-    note = f"form: {r.get('reason', '')}"[:200]
-    if st == "applied":
-        autopilot.set_job(job["id"], status="applied", reason="applied through the career-page form")
-        with core.db() as db:
-            db.execute("INSERT OR IGNORE INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?)",
-                       ("career", job.get("title", ""), job.get("company", ""), job.get("location", ""), job["url"], "applied",
-                        core.now_iso()))
-    elif st == "unconfirmed":
-        # the form may have gone through: never also email this company about the same role
-        autopilot.set_job(job["id"], status="form_unconfirmed", reason=note)
-    elif st == "closed":
-        autopilot.set_job(job["id"], status="skip", reason=note)
-    elif st != "dry_filled":
-        autopilot.set_job(job["id"], reason=note)  # stays scored: the email path may still reach this company
+                   (job["id"], at, st, (r.get("reason") or "")[:300], r.get("screenshot", ""), 1 if dry else 0))
+        if dry:
+            return
+        if st in ("applied", "already_applied", "unconfirmed"):
+            previous = db.execute("SELECT status FROM applications WHERE url=?", (job["url"],)).fetchone()
+            db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?) "
+                       "ON CONFLICT(url) DO UPDATE SET status=excluded.status,at=excluded.at,platform=excluded.platform "
+                       "WHERE applications.status NOT IN ('applied','already_applied')",
+                       (platform, job.get("title", ""), job.get("company", ""), job.get("location", ""), job["url"], st, at))
+            historical = previous and previous["status"] in ("applied", "already_applied")
+            job_status = "form_unconfirmed" if st == "unconfirmed" and not historical else "applied"
+            db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=?", (job_status, note, at, job["id"]))
+        elif st == "closed":
+            db.execute("UPDATE jobs SET status='skip',reason=?,updated_at=? WHERE id=?", (note, at, job["id"]))
+        elif st != "dry_filled":
+            db.execute("UPDATE jobs SET reason=?,updated_at=? WHERE id=?", (note, at, job["id"]))

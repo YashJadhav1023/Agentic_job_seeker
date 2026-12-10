@@ -363,6 +363,7 @@ def scan_inbox(profile: dict | None = None, max_messages: int = 50) -> dict:
 
 def list_replies(status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
     _init_db()
+    limit = max(1, min(int(limit), 200))
     with core.db() as db:
         if status:
             rows = db.execute(
@@ -379,36 +380,65 @@ def list_replies(status: str | None = None, limit: int = 50) -> list[dict[str, A
 
 def update_draft(reply_id: int, new_draft: str) -> bool:
     _init_db()
+    if not isinstance(new_draft, str) or not new_draft.strip() or len(new_draft) > 20000:
+        return False
     with core.db() as db:
         res = db.execute(
-            "UPDATE email_replies SET draft_reply=?, reviewed_at=? WHERE id=?",
+            "UPDATE email_replies SET draft_reply=?, reviewed_at=? WHERE id=? AND status='pending_review'",
             (new_draft.strip(), core.now_iso(), reply_id),
         )
         return res.rowcount > 0
 
 
-def send_approved_reply(reply_id: int, profile: dict | None = None) -> dict:
-    """Send the approved AI draft reply via Gmail SMTP."""
+def send_approved_reply(reply_id: int, profile: dict | None = None, *, draft: str | None = None,
+                        attach_resume: bool = True, expected_recipient: str | None = None) -> dict:
+    """Claim one reviewed reply before SMTP; uncertain sends must never auto-retry."""
     _init_db()
-    with core.db() as db:
-        r = db.execute("SELECT * FROM email_replies WHERE id=?", (reply_id,)).fetchone()
-    if not r:
-        return {"ok": False, "error": f"Reply #{reply_id} not found"}
-    
-    item = dict(r)
-    draft = item.get("draft_reply", "").strip()
-    if not draft:
-        return {"ok": False, "error": "Draft is empty"}
-
+    if type(attach_resume) is not bool:
+        return {"ok": False, "error": "attach_resume must be true or false"}
+    if draft is not None and (not isinstance(draft, str) or not draft.strip() or len(draft) > 20000):
+        return {"ok": False, "error": "Review a non-empty reply of at most 20000 characters"}
     p = profile if profile is not None else core.load_profile()
-    subj = item["subject"]
+    with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM email_replies WHERE id=?", (reply_id,)).fetchone()
+        if not row:
+            return {"ok": False, "error": f"Reply #{reply_id} not found"}
+        item = dict(row)
+        if item["status"] == "sent":
+            return {"ok": True, "already_sent": True, "sent_to": item["from_email"], "sent_at": item["sent_at"]}
+        if item["status"] != "pending_review":
+            return {"ok": False, "status": item["status"],
+                    "error": "This reply is already sending or its delivery needs review. Check Gmail before sending again."}
+        recipient = (item.get("from_email") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", recipient):
+            return {"ok": False, "error": "The reply has no valid recipient address"}
+        if expected_recipient is not None and (not isinstance(expected_recipient, str) or
+                                               expected_recipient.strip().casefold() != recipient.casefold()):
+            return {"ok": False, "error": "The recipient changed. Reload and review the reply before sending."}
+        reviewed = (draft if draft is not None else item.get("draft_reply") or "").strip()
+        if not reviewed or len(reviewed) > 20000:
+            return {"ok": False, "error": "Review a non-empty reply of at most 20000 characters"}
+        if (core.ROOT / "data" / "STOP").exists():
+            return {"ok": False, "error": "Actions are paused. Resume them before sending this reply."}
+        allowed, reason = core.real_actions_allowed(p)
+        if not allowed:
+            return {"ok": False, "error": "Live replies blocked: " + reason}
+        if not (p.get("hr_outreach") or {}).get("gmail_user") or not core.read_secret("gmail_app_password"):
+            return {"ok": False, "error": "Link Gmail before sending this reply"}
+        db.execute("UPDATE email_replies SET status='sending',draft_reply=?,reviewed_at=? WHERE id=?",
+                   (reviewed, core.now_iso(), reply_id))
+    subj = str(item.get("subject") or "Your message").replace("\r", " ").replace("\n", " ")
     if not subj.lower().startswith("re:"):
         subj = f"Re: {subj}"
 
     try:
-        core.send_via_gmail(p, to=item["from_email"], subject=subj, body=draft, attach_resume=True)
+        core.send_via_gmail(p, to=recipient, subject=subj, body=reviewed, attach_resume=attach_resume)
         with core.db() as db:
-            db.execute("UPDATE email_replies SET status='sent', sent_at=? WHERE id=?", (core.now_iso(), reply_id))
-        return {"ok": True, "sent_to": item["from_email"], "subject": subj}
+            db.execute("UPDATE email_replies SET status='sent', sent_at=? WHERE id=? AND status='sending'", (core.now_iso(), reply_id))
+        return {"ok": True, "sent_to": recipient, "subject": subj, "attach_resume": attach_resume}
     except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {str(e)}"}
+        with core.db() as db:
+            db.execute("UPDATE email_replies SET status='send_uncertain' WHERE id=? AND status='sending'", (reply_id,))
+        return {"ok": False, "status": "send_uncertain",
+                "error": f"Delivery could not be confirmed ({type(e).__name__}). Check Gmail Sent before sending again."}

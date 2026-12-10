@@ -1,3 +1,5 @@
+import { requestDeadline, requestSignal, waitBeforeRetry } from "./transport.js"
+
 export const BASE_URL = "https://jobdanmark.dk"
 export const USER_AGENT = "Mozilla/5.0 (compatible; jobdanmark-cli/1.0)"
 
@@ -8,19 +10,19 @@ export async function apiFetch<T>(path: string, params?: Record<string, string>)
     url += `?${qs.toString()}`
   }
 
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const response = await fetch(url, {
       headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(deadline),
     })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`API request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((resolve) => setTimeout(resolve, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 5000)
       continue
     }
@@ -35,6 +37,7 @@ export async function apiFetch<T>(path: string, params?: Record<string, string>)
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   const url = `${BASE_URL}${path}`
 
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -45,14 +48,13 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
         "User-Agent": USER_AGENT,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(deadline),
     })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`API request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((resolve) => setTimeout(resolve, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 5000)
       continue
     }
@@ -73,6 +75,7 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
  * keeps its own NOT_FOUND contract.
  */
 export async function htmlFetch(url: string): Promise<string | null> {
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -81,14 +84,13 @@ export async function htmlFetch(url: string): Promise<string | null> {
         "Accept": "text/html,application/xhtml+xml",
         "User-Agent": USER_AGENT,
       },
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(deadline),
     })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`API request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((resolve) => setTimeout(resolve, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 5000)
       continue
     }

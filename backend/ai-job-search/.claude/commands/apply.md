@@ -86,6 +86,14 @@ After presenting the evaluation, ask the user:
 
 ## Step 2: DRAFTER - Draft CV + Cover Letter
 
+**Allocate the application before writing either document.** Run `python tools/application_history.py allocate --company "<company>" --role "<role>" --source "<posting-url>" --request-id "<unique-run-token>"` from the workspace root (omit `--source` for pasted text; add `--portal` and `--source-id` when known). Generate the run token once and retain it across retries. The JSON result supplies `application_id`, `posting_id`, `archive_dir`, `document_key`, `cv_stem`, and `cover_letter_stem`. Keep this result for every later step.
+
+An open attempt/reservation is reused only by usable posting identity; a distinct URL or source ID gets a distinct attempt even for the same company and role. A closed attempt at the same posting requires `--new-attempt`; use it only when preparing another application. For an explicit redraft, resume with `allocate --application-id "<id>"`. Pasted text without an identifier resumes only by that ID or the same run token. Multiple open matches or a matching legacy row are surfaced as errors: use `list`, select the exact attempt, and explicitly `adopt` a selected legacy row per `documents/README.md`. Never fall back to company/title matching or edit an old archive to make allocation succeed.
+
+Allocation reserves paths and writes `application.json`; it does not yet add a tracker row. Write both documents at the returned stems plus their template extensions. In every filename and compile command below, `<document_key>` means the exact returned value, including the attempt ID. Confirm each resolved output remains inside this workspace before writing; never reconstruct a filename from untrusted posting text.
+
+Before drafting, save the Step 0 cleaned text plus its `## posting_guard` verdict/counts-only section to a temporary workspace file and run `python tools/application_history.py archive --application-id "<id>" --kind posting --file "<text-path>"`. This catches a changed posting at a reused URL before any existing draft can be overwritten. A conflicting snapshot requires selecting the correct existing attempt or allocating an explicitly new attempt. When redrafting a submitted attempt, first preserve the existing tracker-listed documents using `archive --kind cv` and `archive --kind cover`; missing submitted files must be reported, never inferred from a sibling attempt.
+
 You already have `01-candidate-profile.md` and `04-job-evaluation.md` in context from Step 1. **Do not re-read them.**
 
 Read only the reference files you do not yet have:
@@ -106,9 +114,9 @@ Also read the most recent existing CV and cover letter files for concrete struct
 - **Engage nice-to-haves by name** where the profile supports honest adjacency (e.g. "conceptually aligned with <named tool>"), and use the posting's own term over a synonym wherever it is truthfully applicable - including in CV section headings (a posting hiring for "MLOps" should find a heading containing "MLOps", not only a paraphrase).
 - **Address stated logistics and prerequisites** in the cover letter where the posting raises them: security clearance willingness, start date or availability, commute or location fit, and the posting's reference/job ID where one exists. When the employer operates across several countries, a truthful language-capabilities sentence mapped to their footprint is high-value targeting.
 
-*In both filenames below, `<company>_<role>` is derived by the **Subfolder naming** rule in `documents/README.md` — the same rule `/outcome` Step 1.4 uses for the archive folder, so a `/` or other path character in a company or role name can never split the filename across directories.*
+*Both filenames use the allocated `<document_key>`. `/outcome` Step 1.4 resolves the same `application_id` and `archive_dir`; each attempt has separate document paths even when company and role repeat.*
 
-### CV (`cv/main_<company>_<role><CV_EXT>`)
+### CV (`cv/main_<document_key><CV_EXT>`)
 - In the **CV language from the profile** (the `CV language:` line in CLAUDE.md's Identity section). When the profile does not set one, default to **English**. Never switch language per posting - the CV language is a profile-level choice, so all CVs stay consistent and reusable
 - Follow the moderncv/banking format from `05-cv-templates.md`
 - Tailor the profile statement and experience bullets to the specific role
@@ -116,7 +124,7 @@ Also read the most recent existing CV and cover letter files for concrete struct
 - Keep to 2 pages
 - **Grounding Audit:** Before writing to disk, audit all tailored bullet points against the union of three sources: `.claude/skills/job-application-assistant/01-candidate-profile.md` + the master CV (`cv/main_example.tex`) + `CLAUDE.md`'s Candidate Profile section to verify that all dates, roles, and metrics match exactly (zero profile drift or fabrication).
 
-### Cover Letter (`cover_letters/cover_<company>_<role><COVER_EXT>`)
+### Cover Letter (`cover_letters/cover_<document_key><COVER_EXT>`)
 - **Match the language of the job posting** (Danish posting -> Danish cover letter, English posting -> English cover letter)
 - Follow the structure from `06-cover-letter-templates.md`
 - Use the `cover.cls` template
@@ -243,8 +251,8 @@ After all edits are applied, the two files on disk are the final drafts.
 Use `<CV_COMPILE>` and `<COVER_COMPILE>` resolved in Step 2 (the active template's declared compile command, or the stock defaults below if no custom template is active):
 
 ```bash
-cd cv && lualatex -interaction=nonstopmode main_<company>_<role>.tex
-cd ../cover_letters && xelatex -interaction=nonstopmode cover_<company>_<role>.tex
+cd cv && lualatex -interaction=nonstopmode main_<document_key>.tex
+cd ../cover_letters && xelatex -interaction=nonstopmode cover_<document_key>.tex
 ```
 
 - **Stock CV** uses **lualatex** — pdflatex fails on modern MiKTeX with fontawesome5 font-expansion errors. lualatex handles the same sources cleanly.
@@ -258,10 +266,10 @@ If either compile fails, fix the error and re-compile until clean.
 **Measure first, then look.** A visual read catches gross breakage but cannot tell you that a page is 40% empty, and the failure below survives both a clean compile and a correct page count:
 
 ```bash
-python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --pages 2
-python3 tools/verify_pdf.py cover_letters/cover_<company>_<role>.pdf --pages 1
-python3 tools/verify_layout.py cv/main_<company>_<role>.pdf
-python3 tools/verify_layout.py cover_letters/cover_<company>_<role>.pdf
+python3 tools/verify_pdf.py cv/main_<document_key>.pdf --pages 2
+python3 tools/verify_pdf.py cover_letters/cover_<document_key>.pdf --pages 1
+python3 tools/verify_layout.py cv/main_<document_key>.pdf
+python3 tools/verify_layout.py cover_letters/cover_<document_key>.pdf
 ```
 
 The two `--pages` lines are the page-count check: exactly 2 pages for the CV and exactly 1 for the cover letter (the hard limits in `05-cv-templates.md` and `06-cover-letter-templates.md`), exit 1 otherwise. With a custom template active, substitute its declared **Page limit** from the `ACTIVE-TEMPLATE` block. Nothing else runs this check - `verify_layout.py` deliberately leaves page count to it, and Step 5d's extraction call passes no `--pages` - so if these lines are skipped, the page budget is enforced by nothing but the visual read below.
@@ -276,13 +284,13 @@ The thresholds are calibrated for the stock moderncv and `cover.cls` geometry; a
 
 Then read both PDFs via the Read tool and verify:
 
-**CV (`cv/main_<company>_<role>.pdf`):**
+**CV (`cv/main_<document_key>.pdf`):**
 - [ ] Exactly 2 pages (not 1, not 3)
 - [ ] No orphaned `\cventry` titles — a job/education title line must never sit alone at the bottom of page 1 with its bullets on page 2. This is the most common failure.
 - [ ] Section headings are not isolated at the top of page 2 with only 1-2 lines below
 - [ ] No awkward whitespace gaps
 
-**Cover letter (`cover_letters/cover_<company>_<role>.pdf`):**
+**Cover letter (`cover_letters/cover_<document_key>.pdf`):**
 - [ ] Exactly 1 page
 - [ ] Signature block visible, not cut off or pushed to a second page
 - [ ] Bullet list font matches surrounding body text (both should be Raleway-Medium)
@@ -308,7 +316,7 @@ An ATS parser reads the PDF's embedded **text layer**, not the rendered page —
 **1. Extract the text layer:**
 
 ```bash
-python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --ascii-dates --dump-text cv/main_<company>_<role>.txt
+python3 tools/verify_pdf.py cv/main_<document_key>.pdf --ascii-dates --dump-text cv/main_<document_key>.txt
 ```
 
 `--ascii-dates` is the date-range check from `05-cv-templates.md` ("Date fields must be ASCII ranges"): it exits 1 if the raw text layer has a year joined to a Unicode dash - the en-dash LaTeX makes from `--`, which a Workday import dropped together with the date - naming each hit and its code point. It reads the raw layer, not the folded comparison `--contains` uses, which is why `--contains "2016-2024"` cannot catch this. The dump is written before the check runs, so a failure still leaves the `.txt`. Fix a hit in the `<CV_EXT>` date argument (a single ASCII hyphen), then re-run 5a-5c and re-extract.
@@ -316,7 +324,7 @@ python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --ascii-dates --dump-te
 The command prints `extractor: pypdf` or `extractor: pdftotext`. Record that name in the Step 6 report. Read the `.txt` file. If that tool is unavailable, the Poppler fallback is:
 
 ```bash
-cd cv && pdftotext -layout -enc UTF-8 main_<company>_<role>.pdf main_<company>_<role>.txt
+cd cv && pdftotext -layout -enc UTF-8 main_<document_key>.pdf main_<document_key>.txt
 ```
 
 **2. Parseability checks** on the extracted text:
@@ -374,8 +382,8 @@ Summarize 3-5 key decisions made to tailor the application:
 
 ### Files Created
 List the files written:
-- `cv/main_<company>_<role><CV_EXT>`
-- `cover_letters/cover_<company>_<role><COVER_EXT>`
+- `cv/main_<document_key><CV_EXT>`
+- `cover_letters/cover_<document_key><COVER_EXT>`
 
 Tell the user: "Both files are ready for your review. Open them to check the final output before compiling."
 
@@ -383,12 +391,12 @@ Tell the user: "Both files are ready for your review. Open them to check the fin
 
 Do this before the optional offer below, and before ending the turn for any other reason.
 
-1. Read `job_search_tracker.csv`. If it does not exist, create it with the standard header (identical to `/outcome` Step 1.1, so the two commands never diverge):
+1. Use `tools/application_history.py record` for the tracker write; never edit CSV lines manually. Its standard base columns are shared with `/outcome`:
    ```
    date,company,sector,role,role_type,channel,status,contact_person,fit_rating,notes,cv_file,cover_letter_file,source,deadline
    ```
-   **If the file exists and its header does not end in `,deadline`, append `,deadline` to the header line only** - no data row is touched. Legacy rows then read as an empty deadline.
-2. Match existing rows case-insensitively on company and role. **On no match, or when every match holds a final status, append a new row. On a match that is still open, update it.** "Final" and "open" are defined by the **Tracker status vocabulary** in `/outcome` — the legacy space spellings `no response` / `offer declined` count as final, so a closed application never gets its row overwritten. When you append alongside a final row, say so — the earlier application to that role keeps its own row and its own outcome.
+   The helper appends missing standard columns and `application_id`, `posting_id`, `archive_dir` on an actual write. It preserves row order, existing cells and unknown columns using a CSV parser/writer; missing legacy values read as an empty deadline or identity. No automatic history migration occurs on reads.
+2. Record by the `application_id` allocated in Step 2. The helper will append a new row for a new attempt and refresh only that exact ID for a redraft. It never chooses an open company/role row. "Final" and "open" follow the **Tracker status vocabulary** in `/outcome`, including legacy space spellings. A new attempt leaves the earlier tracker row and archive intact.
 3. Values for a new row:
 
    | Column | Value |
@@ -402,12 +410,12 @@ Do this before the optional offer below, and before ending the turn for any othe
    | `sector`, `role_type`, `contact_person` | from the posting when it states them, empty otherwise |
    | `deadline` | the application deadline extracted in Step 0, as `YYYY-MM-DD`, empty when the posting states none. Never guess one from "apply soon" or from the posting date, and never carry a deadline over from a different posting |
 
-4. **Updating an open row: never move it backwards.** Refresh `cv_file`, `cover_letter_file`, `fit_rating`, `source` and `deadline` (leave an existing deadline alone when this run extracted none - absence is not a correction), and append an undated `redrafted` marker to `notes` (undated deliberately — `/outcome` reads the latest *dated* note as the last contact with the employer, and re-drafting a CV is not that). Leave `status` alone, and leave `date` alone unless the status is still `drafted`, in which case it becomes today.
-5. Never restructure the CSV, reorder rows, or touch other rows.
-6. **Do not modify `job_scraper/seen_jobs.json`.** Dedup runs off the tracker instead: `/rank` builds its exclusion set from company+role there regardless of status.
-7. **Archive the posting now.** Write the posting text you are holding from Step 0 - the text as `tools/posting_guard.py` cleaned it, verbatim from there and never a summary, never a fresh fetch - to `documents/applications/<company>_<role>/job_posting.md`, creating the folder if absent. Append a `## posting_guard` section holding the verdict line and the finding **counts** only (hidden blocks, instruction-like lines, hidden URLs, invisible characters, mixed-script words); never the excerpts, so content the gate removed is never re-read by `/interview`, `/outcome` or `/setup` later. Derive `<company>_<role>` from the `company` and `role` values this tracker row ends up holding, by the same rule `/outcome` Step 1.4 uses. **If the file already exists, leave it** - the archived copy is what was actually submitted (a re-application to the same company and role collides here and keeps the older posting, as it does in `/outcome` today). **If you no longer hold the posting text, write nothing** - say so in the report and never reconstruct it from memory; `/outcome` Step 3.2 archives it later.
+4. **Updating an open row: never move it backwards.** `record` refreshes supplied document paths, fit score and deadline; leave an existing deadline alone when this run extracted none. The posting identity/source are immutable. A material refresh appends an undated `redrafted` marker; an identical retry changes nothing. `status` stays unchanged, and `date` changes only while still `drafted`.
+5. Write the table's values as a JSON object (text field values) in a temporary file inside the workspace, then run `python tools/application_history.py record --application-id "<id>" --data "<json-path>"`. Use the actual user-local date for `date`. Retain the returned row token for a later explicit update. The helper locks the full read/modify/write and atomically replaces the CSV. A busy/stale error needs a fresh read and retry, never a manual overwrite. Remove the temporary input after success.
+6. **Do not modify `job_scraper/seen_jobs.json`.** Dedup runs off the tracker instead: `/rank` compares posting identity or the canonical URL in `source`, with company+role as a legacy fallback when either side lacks a usable posting identifier. When both records have identifiers, a distinct requisition with the same company and role remains eligible.
+7. **Archive the posting now.** Save the cleaned text held from Step 0 to a temporary workspace file, verbatim and never a fresh fetch. Append a `## posting_guard` section containing only its verdict line and finding counts (hidden blocks, instruction-like lines, hidden URLs, invisible characters, mixed-script words), never removed excerpts. Use that same snapshot for the allocation-stage check, and then run `python tools/application_history.py archive --application-id "<id>" --kind posting --file "<text-path>"`. This writes `<archive_dir>/job_posting.md` for this attempt. Same-byte retries succeed without rewriting; different contents return `archive_conflict` and preserve the existing snapshot. Resolve that conflict explicitly instead of silently accepting an earlier posting. A new attempt has its own archive. **If you no longer hold the posting text, write nothing** - say so and never reconstruct it from memory; `/outcome` Step 3.2 can recover it later.
 
-Name the tracker row in the "Files Created" report above, and the archived posting - saying explicitly when an existing `job_posting.md` was left in place rather than written.
+Name `application_id`, the tracker row and archived posting in "Files Created". State any conflict or missing snapshot; do not describe a conflicting older posting as this attempt's source.
 
 ### Application-Form Fields (Optional Third Artifact)
 

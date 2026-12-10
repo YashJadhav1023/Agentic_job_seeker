@@ -1,6 +1,7 @@
 import { defineCommand, option } from "@bunli/core"
 import { z } from "zod"
 import { BASE_URL, htmlFetch, parseSearchPage, writeError, type JobCard } from "../helpers.js"
+import { sourceMetadata } from "../transport.js"
 
 export const search = defineCommand({
   name: "search",
@@ -57,6 +58,7 @@ export const search = defineCommand({
       }
 
       const output = {
+        source: sourceMetadata("jobindex-search"),
         meta: {
           total,
           page: flags.page,

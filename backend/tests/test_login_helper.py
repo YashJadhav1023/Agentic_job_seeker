@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hub"))
 import login_helper  # noqa: E402
+import browser_runtime
 
 
 class FakeProc:
@@ -24,6 +25,7 @@ def _run(monkeypatch, tmp_path, rc, in_container, saved_before):
     monkeypatch.setattr(login_helper, "ROOT", tmp_path)
     monkeypatch.setattr(login_helper, "in_container", lambda: in_container)
     pw = types.SimpleNamespace(chromium=types.SimpleNamespace(executable_path="/chrome"))
+    monkeypatch.setattr(browser_runtime, "executable", lambda p: p.chromium.executable_path)
 
     class Ctx:
         def __enter__(self):
@@ -96,6 +98,7 @@ def test_window_closes_by_itself_after_a_new_indeed_sign_in(monkeypatch, tmp_pat
     monkeypatch.setattr(login_helper, "in_container", lambda: True)
     monkeypatch.setattr(login_helper.time, "sleep", lambda s: None)
     pw = types.SimpleNamespace(chromium=types.SimpleNamespace(executable_path="/chrome"))
+    monkeypatch.setattr(browser_runtime, "executable", lambda p: p.chromium.executable_path)
 
     class Ctx:
         def __enter__(self):

@@ -1,3 +1,5 @@
+import { requestDeadline, requestSignal, waitBeforeRetry } from "./transport.js"
+
 export const BASE_URL = "https://www.jobindex.dk"
 
 export function writeError(error: string, code: string): void {
@@ -11,16 +13,16 @@ export async function apiFetch<T>(path: string, params?: Record<string, string>)
     url += `?${qs.toString()}`
   }
 
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(15000) })
+    const response = await fetch(url, { signal: requestSignal(deadline) })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`API request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((resolve) => setTimeout(resolve, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 5000)
       continue
     }
@@ -33,6 +35,7 @@ export async function apiFetch<T>(path: string, params?: Record<string, string>)
 }
 
 export async function htmlFetch(url: string): Promise<string> {
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -43,14 +46,13 @@ export async function htmlFetch(url: string): Promise<string> {
         "Accept-Language": "da,en;q=0.9",
       },
       redirect: "follow",
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(deadline),
     })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`API request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((resolve) => setTimeout(resolve, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 5000)
       continue
     }

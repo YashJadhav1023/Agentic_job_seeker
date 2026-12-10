@@ -42,6 +42,9 @@ def search_results(a):
                 f"SELECT id,status,reason,contact FROM jobs WHERE id IN ({','.join('?' * len(ids))})", ids)}
         for j in out["jobs"]:
             j.update({k: v for k, v in now.get(j["id"], {}).items() if k != "id"})
+    import selected_apply
+    selected_apply.reconcile()
+    selected_apply.decorate(out.get("jobs", []))
     out["run_id"] = rid
     return out
 

@@ -15,8 +15,7 @@ COLLECT_JS = r"""
   };
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
   document.querySelectorAll('[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
-  const dialogs = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true]')]
-      .filter(d => vis(d) && d.querySelector('input,textarea,select'));
+  const dialogs = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true]')].filter(vis);
   const root = dialogs.length ? dialogs[dialogs.length - 1] : document;
   const out = [], seenGroup = new Set();
   let n = 0;
@@ -54,7 +53,9 @@ COLLECT_JS = r"""
     const type = (el.type || 'text').toLowerCase();
     if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
     const visible = vis(el);
-    if (!visible && type !== 'file') continue;                      // hidden inputs are honeypots: never fill them
+    const labelledControl = ['radio','checkbox'].includes(type) && [...(el.labels || [])].some(vis);
+    if (!visible && type !== 'file' && !labelledControl) continue;   // hidden text inputs are honeypots
+    if (el.closest('[hidden],[aria-hidden=true]')) continue;
     if (el.getAttribute('aria-hidden') === 'true' || el.tabIndex === -1 && type !== 'radio' && type !== 'checkbox' && type !== 'file') continue;
     if (el.readOnly) continue;
     const d = {tag: el.tagName.toLowerCase(), type, name: el.name || '', id: el.id || '', required: false, value: el.value || '',
@@ -66,7 +67,9 @@ COLLECT_JS = r"""
       const radios = [...root.querySelectorAll('input[type=radio]')].filter(r => (r.name || '') === (el.name || '') && !r.disabled);
       d.options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'), text: txt(r.closest('label') || document.querySelector('label[for="' + CSS.escape(r.id || '_') + '"]') || r.parentElement) || r.value, value: r.value, checked: r.checked}; });
       d.label = groupQuestion(el);
-      d.required = radios.some(r => r.required) || /\*|required/i.test(d.label);
+      const group = el.closest('fieldset,[role=radiogroup],[role=group]');
+      d.required = radios.some(r => r.required || r.getAttribute('aria-required') === 'true')
+          || group?.getAttribute('aria-required') === 'true' || /\*|required/i.test(d.label);
       d.checked = radios.some(r => r.checked);
       d.i = d.options.length ? d.options[0].i : null;
       d.kind = 'radio';
@@ -76,9 +79,29 @@ COLLECT_JS = r"""
       d.required = el.required || el.getAttribute('aria-required') === 'true' || (/\*/.test(d.label) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
-      if (type === 'file') d.accept = el.accept || '';
+      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; }
     }
     out.push(d);
+  }
+  for (const group of root.querySelectorAll('[role=radiogroup]')) {
+    if (!vis(group) || group.querySelector('input[type=radio]')) continue;
+    const radios = [...group.querySelectorAll('[role=radio]')].filter(r => vis(r) && r.getAttribute('aria-disabled') !== 'true');
+    if (!radios.length) continue;
+    const label = group.getAttribute('aria-label') || (group.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => txt(document.getElementById(id))).join(' ').trim() || txt(group.querySelector('legend,label,h3,h4'));
+    const options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'),
+      text: txt(r) || r.getAttribute('aria-label') || '', value: r.getAttribute('data-value') || txt(r),
+      checked: r.getAttribute('aria-checked') === 'true'}; });
+    out.push({kind:'radio', type:'radio', label, options, i:options[0].i, checked:options.some(o => o.checked),
+      required:group.getAttribute('aria-required') === 'true' || /\*|required/i.test(label), value:'', name:group.id || ''});
+  }
+  for (const el of root.querySelectorAll('[role=checkbox]')) {
+    if (!vis(el) || el.tagName === 'INPUT' || el.querySelector('input') || el.getAttribute('aria-disabled') === 'true') continue;
+    el.setAttribute('data-ajs', 'e' + (++n));
+    const label = labelOf(el) || txt(el);
+    out.push({kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
+      checked:el.getAttribute('aria-checked') === 'true', required:el.getAttribute('aria-required') === 'true' || /\*/.test(label),
+      options:[], value:''});
   }
   return out;
 }
@@ -102,12 +125,16 @@ BUTTONS_JS = r"""
   const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   document.querySelectorAll('[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  for (const el of document.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href]')) {
+  const dialogs = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true]')].filter(vis);
+  const root = dialogs.length ? dialogs[dialogs.length - 1] : document;
+  for (const el of root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href]')) {
     if (!vis(el) || el.closest('header,nav,footer')) continue;
     const t = ((el.innerText || el.value || el.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 50) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
-    out.push({i: 'b' + n, text: t, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(), disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true'});
+    out.push({i: 'b' + n, text: t, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
+      cookie:!!el.closest('[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk'),
+      disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true'});
   }
   return out;
 }

@@ -26,28 +26,39 @@ class ToolResult {
 
   String? get error => result is Map ? result['error']?.toString() : null;
 
-  factory ToolResult.fromJson(Map<String, dynamic> j) =>
-      ToolResult(tool: j['tool'] as String, isError: j['is_error'] == true, result: j['result']);
+  factory ToolResult.fromJson(Map<String, dynamic> j) => ToolResult(
+    tool: j['tool'] as String,
+    isError: j['is_error'] == true,
+    result: j['result'],
+  );
 }
 
 /// Thin typed client over the FastAPI backend (hub/api.py). All calls send the bearer token.
 class ApiClient {
-  ApiClient({required String baseUrl, required this.token, http.Client? httpClient})
-      : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
-        _http = httpClient ?? http.Client();
+  ApiClient({
+    required String baseUrl,
+    required this.token,
+    http.Client? httpClient,
+  }) : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
+       _http = httpClient ?? http.Client();
 
   final String baseUrl;
   final String token;
   final http.Client _http;
 
-  static const _timeout = Duration(seconds: 300); // search_jobs / find_company_emails can be slow
+  void close() => _http.close();
+
+  static const _timeout = Duration(
+    seconds: 300,
+  ); // search_jobs / find_company_emails can be slow
 
   Map<String, String> get _headers => {
-        'Authorization': 'Bearer $token',
-        'Accept': 'application/json',
-      };
+    'Authorization': 'Bearer $token',
+    'Accept': 'application/json',
+  };
 
-  Uri _u(String path, [Map<String, String>? q]) => Uri.parse('$baseUrl$path').replace(queryParameters: q);
+  Uri _u(String path, [Map<String, String>? q]) =>
+      Uri.parse('$baseUrl$path').replace(queryParameters: q);
 
   Future<dynamic> _send(Future<http.Response> Function() req) async {
     final http.Response r;
@@ -63,7 +74,9 @@ class ApiClient {
       body = r.body;
     }
     if (r.statusCode >= 400) {
-      final detail = body is Map && body['detail'] != null ? body['detail'].toString() : r.reasonPhrase ?? 'error';
+      final detail = body is Map && body['detail'] != null
+          ? body['detail'].toString()
+          : r.reasonPhrase ?? 'error';
       throw ApiException(detail, status: r.statusCode);
     }
     return body;
@@ -73,110 +86,247 @@ class ApiClient {
       (await _send(() => _http.get(_u('/health')))) as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> tools() async {
-    final j = await _send(() => _http.get(_u('/api/v1/tools'), headers: _headers)) as Map<String, dynamic>;
+    final j = await _send(
+      () => _http.get(_u('/api/v1/tools'), headers: _headers),
+    ) as Map<String, dynamic>;
     return (j['tools'] as List).cast<Map<String, dynamic>>();
   }
 
-  Future<ToolResult> call(String tool, [Map<String, dynamic> args = const {}]) async {
-    final j = await _send(() => _http.post(_u('/api/v1/tools/$tool'),
-        headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(args)));
+  Future<ToolResult> call(
+    String tool, [
+    Map<String, dynamic> args = const {},
+  ]) async {
+    final j = await _send(
+      () => _http.post(
+        _u('/api/v1/tools/$tool'),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode(args),
+      ),
+    );
     return ToolResult.fromJson(j as Map<String, dynamic>);
   }
 
   Future<List<Map<String, dynamic>>> runs({int limit = 30}) async {
-    final j = await _send(() => _http.get(_u('/api/v1/runs', {'limit': '$limit'}), headers: _headers))
-        as Map<String, dynamic>;
+    final j = await _send(
+      () =>
+          _http.get(_u('/api/v1/runs', {'limit': '$limit'}), headers: _headers),
+    ) as Map<String, dynamic>;
     return (j['runs'] as List).cast<Map<String, dynamic>>();
   }
 
   Future<Map<String, dynamic>> run(String id, {int tail = 120}) async =>
-      (await _send(() => _http.get(_u('/api/v1/runs/${Uri.encodeComponent(id)}', {'tail': '$tail'}),
-          headers: _headers))) as Map<String, dynamic>;
+      (await _send(
+        () => _http.get(
+          _u('/api/v1/runs/${Uri.encodeComponent(id)}', {'tail': '$tail'}),
+          headers: _headers,
+        ),
+      )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> profile() async =>
-      (await _send(() => _http.get(_u('/api/v1/profile'), headers: _headers))) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/api/v1/profile'), headers: _headers)))
+          as Map<String, dynamic>;
 
-  Future<Map<String, dynamic>> saveProfile(String yaml) async => (await _send(() => _http.put(_u('/api/v1/profile'),
-      headers: {..._headers, 'Content-Type': 'application/x-yaml'}, body: utf8.encode(yaml)))) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> saveProfile(String yaml) async => (await _send(
+    () => _http.put(
+      _u('/api/v1/profile'),
+      headers: {..._headers, 'Content-Type': 'application/x-yaml'},
+      body: utf8.encode(yaml),
+    ),
+  )) as Map<String, dynamic>;
 
-  Future<Map<String, dynamic>> saveProfileJson(Map<String, dynamic> data) async =>
-      (await _send(() => _http.put(_u('/api/v1/profile'),
-          headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(data)))) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> saveProfileJson(
+    Map<String, dynamic> data,
+  ) async => (await _send(
+    () => _http.put(
+      _u('/api/v1/profile'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode(data),
+    ),
+  )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> patchProfile(Map<String, dynamic> patch) async =>
-      (await _send(() => _http.patch(_u('/api/v1/profile'),
-          headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(patch)))) as Map<String, dynamic>;
+      (await _send(
+        () => _http.patch(
+          _u('/api/v1/profile'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode(patch),
+        ),
+      )) as Map<String, dynamic>;
 
   Future<List<dynamic>> formQuestions({bool all = false}) async {
-    final res = (await _send(() => _http.get(_u('/api/v1/form-questions', {'all': '$all'}), headers: _headers))) as Map<String, dynamic>;
+    final res = (await _send(
+      () => _http.get(
+        _u('/api/v1/form-questions', {'all': '$all'}),
+        headers: _headers,
+      ),
+    )) as Map<String, dynamic>;
     return (res['questions'] as List?) ?? const [];
   }
 
   Future<bool> answerFormQuestion(int id, String answer) async {
-    final res = (await _send(() => _http.post(_u('/api/v1/form-questions/answer'),
+    final res = (await _send(
+      () => _http.post(
+        _u('/api/v1/form-questions/answer'),
         headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'id': id, 'answer': answer})))) as Map<String, dynamic>;
+        body: jsonEncode({'id': id, 'answer': answer}),
+      ),
+    )) as Map<String, dynamic>;
     return res['saved'] == true;
   }
 
   Future<bool> addCustomFormQuestion(String question, String answer) async {
-    final res = (await _send(() => _http.post(_u('/api/v1/form-questions/custom'),
+    final res = (await _send(
+      () => _http.post(
+        _u('/api/v1/form-questions/custom'),
         headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'question': question, 'answer': answer})))) as Map<String, dynamic>;
+        body: jsonEncode({'question': question, 'answer': answer}),
+      ),
+    )) as Map<String, dynamic>;
     return res['ok'] == true;
   }
 
   /// Upload the resume. By default the server refreshes profile skills from it; [replaceSearch] also lets it pick
   /// the job titles to search, [syncNaukri] pushes it to the Naukri profile.
-  Future<Map<String, dynamic>> uploadResume(List<int> bytes, String filename,
-      {bool updateProfile = true, bool replaceSearch = false, bool syncNaukri = false}) async {
-    final req = http.MultipartRequest(
-        'POST',
-        _u('/api/v1/resume', {
-          'update_profile': '$updateProfile',
-          'replace_search': '$replaceSearch',
-          'sync_naukri': '$syncNaukri',
-        }))
-      ..headers.addAll(_headers)
-      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-    return (await _send(() async => http.Response.fromStream(await _http.send(req)))) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> uploadResume(
+    List<int> bytes,
+    String filename, {
+    bool updateProfile = true,
+    bool replaceSearch = false,
+    bool syncNaukri = false,
+  }) async {
+    final req =
+        http.MultipartRequest(
+            'POST',
+            _u('/api/v1/resume', {
+              'update_profile': '$updateProfile',
+              'replace_search': '$replaceSearch',
+              'sync_naukri': '$syncNaukri',
+            }),
+          )
+          ..headers.addAll(_headers)
+          ..files.add(
+            http.MultipartFile.fromBytes('file', bytes, filename: filename),
+          );
+    return (await _send(
+      () async => http.Response.fromStream(await _http.send(req)),
+    )) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> resumeInfo() async =>
-      (await _send(() => _http.get(_u('/api/v1/resume'), headers: _headers))) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/api/v1/resume'), headers: _headers)))
+          as Map<String, dynamic>;
 
   /// Run queue: what is running, what waits (FIFO) and the limit.
   Future<Map<String, dynamic>> queue() async =>
-      (await _send(() => _http.get(_u('/api/v1/queue'), headers: _headers))) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/api/v1/queue'), headers: _headers)))
+          as Map<String, dynamic>;
 
   /// Starts the sign-in browser for [platform] on the server and returns a single-use link that opens it directly
   /// (no basic-auth or VNC password prompt).
-  Future<Map<String, dynamic>> browserSession(String platform) async => (await _send(() => _http.post(
-      _u('/api/v1/browser/session'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'platform': platform})))) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> browserSession(String platform) async =>
+      (await _send(
+        () => _http.post(
+          _u('/api/v1/browser/session'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'platform': platform}),
+        ),
+      )) as Map<String, dynamic>;
 
   /// Upload a PDF / Word / Excel / CSV / text file; every phone number in it joins the WhatsApp list.
-  Future<Map<String, dynamic>> uploadWhatsappNumbers(List<int> bytes, String filename, {String company = ''}) async {
-    final req = http.MultipartRequest('POST', _u('/api/v1/whatsapp/numbers', {if (company.isNotEmpty) 'company': company}))
-      ..headers.addAll(_headers)
-      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-    return (await _send(() async => http.Response.fromStream(await _http.send(req)))) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> uploadWhatsappNumbers(
+    List<int> bytes,
+    String filename, {
+    String company = '',
+  }) async {
+    final req =
+        http.MultipartRequest(
+            'POST',
+            _u('/api/v1/whatsapp/numbers', {
+              if (company.isNotEmpty) 'company': company,
+            }),
+          )
+          ..headers.addAll(_headers)
+          ..files.add(
+            http.MultipartFile.fromBytes('file', bytes, filename: filename),
+          );
+    return (await _send(
+      () async => http.Response.fromStream(await _http.send(req)),
+    )) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> accounts() async =>
-      (await _send(() => _http.get(_u('/api/v1/accounts'), headers: _headers))) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/api/v1/accounts'), headers: _headers)))
+          as Map<String, dynamic>;
 
   /// Link Gmail: the address is saved in the profile, the app password as a write-only secret. [test] checks the
   /// login against smtp.gmail.com first.
-  Future<Map<String, dynamic>> linkGmail(String email, String appPassword, {bool test = true}) async =>
-      (await _send(() => _http.put(_u('/api/v1/accounts/gmail'),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode({'email': email, 'app_password': appPassword, 'test': test})))) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> linkGmail(
+    String email,
+    String appPassword, {
+    bool test = true,
+  }) async => (await _send(
+    () => _http.put(
+      _u('/api/v1/accounts/gmail'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'email': email,
+        'app_password': appPassword,
+        'test': test,
+      }),
+    ),
+  )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> secrets() async =>
-      (await _send(() => _http.get(_u('/api/v1/secrets'), headers: _headers))) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/api/v1/secrets'), headers: _headers)))
+          as Map<String, dynamic>;
 
-  Future<void> setSecret(String name, String value) async => _send(() => _http.put(_u('/api/v1/secrets/$name'),
-      headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode({'value': value})));
+  Future<List<Map<String, dynamic>>> recruiterReplies({String? status}) async {
+    final response = await _send(
+      () => _http.get(
+        _u('/api/v1/emails/replies', {'limit': '50', 'status': ?status}),
+        headers: _headers,
+      ),
+    ) as Map<String, dynamic>;
+    return (response['replies'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => item.cast<String, dynamic>())
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> scanRecruiterInbox() async => (await _send(
+    () => _http.post(_u('/api/v1/emails/scan'), headers: _headers),
+  )) as Map<String, dynamic>;
+
+  Future<void> saveReplyDraft(int id, String draft) async => _send(
+    () => _http.put(
+      _u('/api/v1/emails/replies/$id/draft'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'draft': draft}),
+    ),
+  );
+
+  Future<Map<String, dynamic>> sendRecruiterReply(
+    int id, {
+    required String draft,
+    required bool attachResume,
+    required String expectedRecipient,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/emails/replies/$id/send'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'draft': draft,
+        'attach_resume': attachResume,
+        'expected_recipient': expectedRecipient,
+      }),
+    ),
+  )) as Map<String, dynamic>;
+
+  Future<void> setSecret(String name, String value) async => _send(
+    () => _http.put(
+      _u('/api/v1/secrets/$name'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'value': value}),
+    ),
+  );
 }

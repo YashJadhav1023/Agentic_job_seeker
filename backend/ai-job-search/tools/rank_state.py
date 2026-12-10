@@ -38,15 +38,30 @@ state error, or on `apply` when any result could not be written.
 """
 
 import argparse
+import errno
 import json
+import math
 import os
 import re
 import sys
 import tempfile
+import time
 import unicodedata
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
+
+if __package__:
+    from .job_key import canonical_posting_url, make_identity, same_posting_identity
+else:
+    try:
+        from job_key import canonical_posting_url, make_identity, same_posting_identity
+    except ModuleNotFoundError as exc:
+        if exc.name != "job_key":
+            raise
+        # importlib-based callers load this file with no package context.
+        from tools.job_key import canonical_posting_url, make_identity, same_posting_identity
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"
@@ -54,6 +69,7 @@ TRACKER = ROOT / "job_search_tracker.csv"
 
 # 04-job-evaluation.md
 WEIGHTS = {"technical": 0.30, "experience": 0.25, "behavioral": 0.15, "career": 0.30}
+RANK_POLICY_VERSION = "1"
 BANDS = ((75, "Strong Fit"), (60, "Good Fit"), (45, "Moderate Fit"), (30, "Weak Fit"), (0, "Poor Fit"))
 
 DEFAULT_LIMIT = 10
@@ -81,17 +97,82 @@ RETRY_FIELDS = ("fetch_attempts", "first_unreachable", "last_fetch_error")
 TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
+class StateError(ValueError):
+    def __init__(self, message: str, code: str = "invalid_state"):
+        super().__init__(message)
+        self.code = code
+
+
+@contextmanager
+def state_lock(path: Path, timeout: float = 10.0):
+    """Serialize a full read/modify/write across CLI processes on Windows/Unix.
+
+    Keep the tiny lock file in place: removing it after unlocking could let a
+    waiting process lock the old inode while another process locks a new one.
+    The operating system releases the advisory lock if a process dies.
+    """
+    lock_path = path.with_name(f".{path.name}.lock")
+    try:
+        fh = lock_path.open("a+b")
+    except OSError as exc:
+        raise StateError(f"cannot open state lock {lock_path}: {exc}", "state_io_error") from exc
+    with fh:
+        if fh.seek(0, os.SEEK_END) == 0:
+            fh.write(b"\0")
+            fh.flush()
+        if os.name == "nt":
+            import msvcrt
+            def acquire():
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            def release():
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            def acquire():
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            def release():
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise StateError(f"cannot lock {path}: {exc}", "state_io_error") from exc
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise StateError(f"state is busy: timed out after {timeout:g}s waiting for {path}; retry later",
+                                     "state_locked") from exc
+                time.sleep(min(0.05, remaining))
+        try:
+            yield
+        finally:
+            release()
+
+
 def load_state(path: Path) -> tuple[dict, dict]:
     """Return (document, seen-map). The map is mutated in place by callers."""
     if not path.is_file():
-        sys.exit(f"{path} not found - run /scrape first")
+        raise StateError(f"{path} not found - run /scrape first")
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        sys.exit(f"{path} is not valid JSON: {exc}")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise StateError(f"cannot read state {path}: {exc}") from exc
     seen = doc.get("seen") if isinstance(doc, dict) and "seen" in doc else doc
     if not isinstance(seen, dict):
-        sys.exit(f"{path}: expected an object of job entries")
+        raise StateError(f"{path}: expected an object of job entries")
+    for key, entry in seen.items():
+        if not key or not isinstance(entry, dict):
+            raise StateError(f"{path}: entry {key!r} must be an object with a non-empty key")
+        for field in ("company", "title", "url", "canonical_url", "portal", "source_id", "posting_id", "status"):
+            if entry.get(field) is not None and not isinstance(entry[field], str):
+                raise StateError(f"{path}: entry {key!r}.{field} must be text or null")
+        for field in ("strengths", "gaps"):
+            if entry.get(field) is not None and not isinstance(entry[field], list):
+                raise StateError(f"{path}: entry {key!r}.{field} must be an array or null")
     return doc, seen
 
 
@@ -147,24 +228,60 @@ def norm(text) -> str:
     )
 
 
-def tracker_pairs(path: Path) -> set[tuple[str, str]]:
-    """company+role pairs already in the tracker - out of scope for ranking."""
+def posting_identifiers(entry: dict, *, tracker: bool = False) -> set[tuple[str, str]]:
+    """Comparable strong identities; plain company/title is deliberately absent."""
+    identifiers = set()
+    if isinstance(entry.get("posting_id"), str) and entry["posting_id"].strip():
+        identifiers.add(("posting_id", entry["posting_id"].strip()))
+    urls = (entry.get("url"), entry.get("canonical_url"), entry.get("source") if tracker else None)
+    for raw in urls:
+        url = canonical_posting_url(raw)
+        if url:
+            identifiers.add(("url", url))
+            derived = make_identity("", "", url)["posting_id"]
+            if derived:
+                identifiers.add(("posting_id", derived))
+    if entry.get("portal") and entry.get("source_id"):
+        derived = make_identity("", "", portal=entry["portal"], source_id=entry["source_id"])["posting_id"]
+        if derived:
+            identifiers.add(("posting_id", derived))
+    return identifiers
+
+
+def posting_matches(entry: dict, index: dict) -> bool:
+    """Use aliases as lookup hints; conflicting declared IDs never match."""
+    return any(same_posting_identity(entry, stored)
+               for identifier in posting_identifiers(entry, tracker=True)
+               for stored in index.get(identifier, ()))
+
+
+def tracker_index(path: Path) -> tuple[set, set, dict]:
+    """Return all pairs, identifier-less pairs, and an alias-to-record index."""
     if not path.is_file():
-        return set()
+        return set(), set(), {}
     import csv
 
-    pairs = set()
+    pairs, legacy_pairs, identifiers = set(), set(), {}
     try:
         with path.open(encoding="utf-8-sig", newline="") as fh:
             for row in csv.DictReader(fh):
                 company, role = norm(row.get("company")), norm(row.get("role"))
+                row_ids = posting_identifiers(row, tracker=True)
+                for identifier in row_ids:
+                    identifiers.setdefault(identifier, []).append(row)
                 if company:
                     pairs.add((company, role))
-    except UnicodeDecodeError:
-        # A spreadsheet's plain "CSV" save writes the ANSI code page (cp1252 on
-        # most Western installs), so any accented company name stops decoding.
-        sys.exit(f"{path} is not UTF-8 text - re-save it as CSV UTF-8")
-    return pairs
+                    if not row_ids:
+                        legacy_pairs.add((company, role))
+    except UnicodeDecodeError as exc:
+        print(f'{path} is not UTF-8 text - re-save it as CSV UTF-8', file=sys.stderr)
+        raise StateError(f'{path} is not UTF-8 text - re-save it as CSV UTF-8') from exc
+    return pairs, legacy_pairs, identifiers
+
+
+def tracker_pairs(path: Path) -> set[tuple[str, str]]:
+    """Legacy helper retained for callers that need company+role pairs."""
+    return tracker_index(path)[0]
 
 
 def entry_location_verdict(entry: dict) -> str | None:
@@ -180,7 +297,7 @@ def entry_location_verdict(entry: dict) -> str | None:
 
 def cmd_candidates(args) -> int:
     _, seen = load_state(args.state)
-    excluded = tracker_pairs(args.tracker)
+    all_pairs, legacy_pairs, tracked_ids = tracker_index(args.tracker)
 
     selected, skipped_tracker = [], 0
     for key, entry in seen.items():
@@ -190,7 +307,10 @@ def cmd_candidates(args) -> int:
                 continue
         elif status not in ("new", "unreachable"):
             continue
-        if (norm(entry.get("company")), norm(entry.get("title"))) in excluded:
+        pair = (norm(entry.get("company")), norm(entry.get("title")))
+        identifiers = posting_identifiers(entry)
+        if (posting_matches(entry, tracked_ids) or pair in legacy_pairs
+                or (not identifiers and pair in all_pairs)):
             skipped_tracker += 1
             continue
         if args.focus:
@@ -233,6 +353,13 @@ def cmd_candidates(args) -> int:
 
 
 def cmd_sweep(args) -> int:
+    if args.write:
+        with state_lock(args.state, getattr(args, "lock_timeout", 10.0)):
+            return _sweep(args)
+    return _sweep(args)
+
+
+def _sweep(args) -> int:
     doc, seen = load_state(args.state)
     today = args.today
     # "a_b, c_d" is as natural a comma-separated list as "a_b,c_d"; keys never
@@ -309,17 +436,26 @@ def band(score: int) -> str:
 
 
 def cmd_apply(args) -> int:
+    if args.dry_run:
+        return _apply(args)
+    with state_lock(args.state, getattr(args, "lock_timeout", 10.0)):
+        return _apply(args)
+
+
+def _apply(args) -> int:
     doc, seen = load_state(args.state)
     today = args.today
     now = args.now
     try:
         results = json.loads(Path(args.results).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        sys.exit(f"cannot read results file {args.results}: {exc}")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise StateError(f"cannot read results file {args.results}: {exc}", "invalid_results") from exc
     if isinstance(results, dict):
-        results = results.get("results", [])
+        if "results" not in results:
+            raise StateError("results object must contain a 'results' array", "invalid_results")
+        results = results["results"]
     if not isinstance(results, list):
-        sys.exit("results file must be a JSON array of scoring objects")
+        raise StateError("results file must be a JSON array of scoring objects", "invalid_results")
 
     rows, expired, unreachable, gave_up, errors = [], [], [], [], []
     for result in results:
@@ -330,6 +466,12 @@ def cmd_apply(args) -> int:
         entry = seen.get(key) if isinstance(key, str) else None
         if entry is None:
             errors.append({"key": key, "error": "no such key in seen_jobs.json"})
+            continue
+        invalid_field = next(
+            (field for field in ("strengths", "gaps")
+             if field in result and not isinstance(result[field], list)), None)
+        if invalid_field:
+            errors.append({"key": key, "error": f"{invalid_field} must be an array"})
             continue
 
         # A missing status is a score, as it always was; a misspelt one is an
@@ -395,7 +537,8 @@ def cmd_apply(args) -> int:
             continue
 
         try:
-            score = overall_score(result.get("scores") or {})
+            scores = result.get("scores") or {}
+            score = overall_score(scores)
         except ValueError as exc:
             errors.append({"key": key, "error": str(exc)})
             continue
@@ -431,6 +574,9 @@ def cmd_apply(args) -> int:
             entry.pop(field, None)  # fetched after all: the retry history is moot
         entry["status"] = "ranked"
         entry["rank_score"] = score
+        entry["rank_scores"] = {dimension: scores[dimension] for dimension in WEIGHTS}
+        entry["rank_weights"] = dict(WEIGHTS)
+        entry["rank_policy_version"] = RANK_POLICY_VERSION
         entry["rank_verdict"] = band(score)
         entry["rank_date"] = today.isoformat()
         entry["location_verdict"] = result.get("location_verdict") or legacy or "PASS"
@@ -475,6 +621,9 @@ def cmd_apply(args) -> int:
                 "location": entry.get("location"),
                 "url": entry.get("url"),
                 "score": score,
+                "scores": entry["rank_scores"],
+                "weights": entry["rank_weights"],
+                "policy_version": entry["rank_policy_version"],
                 "verdict": entry["rank_verdict"],
                 "location_verdict": entry["location_verdict"],
                 "language_gate": entry["language_gate"],
@@ -488,7 +637,8 @@ def cmd_apply(args) -> int:
             }
         )
 
-    if not args.dry_run:
+    written = not args.dry_run and bool(rows or expired or unreachable or gave_up)
+    if written:
         save_state(args.state, doc)
 
     rows.sort(key=lambda r: (r["score"], r["urgent"]), reverse=True)
@@ -504,7 +654,7 @@ def cmd_apply(args) -> int:
                 "unreachable": unreachable,
                 "gave_up": gave_up,
                 "errors": errors,
-                "written": not args.dry_run,
+                "written": written,
             },
             indent=2,
             ensure_ascii=False,
@@ -535,6 +685,13 @@ def main() -> int:
         "--now", type=parse_now, default=datetime.now(timezone.utc),
         help="date-time for the unreachable retry floor (default: now, UTC)",
     )
+    def lock_timeout(value):
+        number = float(value)
+        if not math.isfinite(number) or number < 0:
+            raise argparse.ArgumentTypeError("lock timeout must be a finite non-negative number")
+        return number
+    common.add_argument("--lock-timeout", type=lock_timeout, default=10.0,
+                        help="maximum seconds to wait for another state writer (default: 10)")
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -557,7 +714,12 @@ def main() -> int:
     app.set_defaults(func=cmd_apply)
 
     args = ap.parse_args()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (StateError, OSError, UnicodeError) as exc:
+        print(json.dumps({"error": {"code": getattr(exc, "code", "state_io_error"),
+                                   "message": str(exc)}, "written": False}, ensure_ascii=False))
+        return 1
 
 
 if __name__ == "__main__":

@@ -125,6 +125,8 @@ def test_apply_jobs_respects_cooldown_unless_ignored(monkeypatch):
     import core
     import server
     import autopilot
+    import browser_runtime
+    monkeypatch.setattr(browser_runtime, "installed_executable", lambda: "fixture-chrome")
     p = core.load_profile()
     p["safety"] = {"dry_run_default": True, "confirmed_by_user": False}
     monkeypatch.setattr(core, "load_profile", lambda: p)
@@ -145,6 +147,8 @@ def test_apply_jobs_respects_cooldown_unless_ignored(monkeypatch):
 def test_apply_jobs_naukri_runs_headed_and_points_at_hub(monkeypatch, tmp_path):
     import core
     import server
+    import browser_runtime
+    monkeypatch.setattr(browser_runtime, "installed_executable", lambda: "fixture-chrome")
     p = core.load_profile()
     p["safety"] = {"dry_run_default": True, "confirmed_by_user": False}
     p["browser"] = {"headless": True}

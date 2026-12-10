@@ -21,7 +21,9 @@ Read in parallel:
 
    Rows written before `deadline` existed have thirteen fields and no fourteenth value. Treat the missing field as empty - never drop the row, and never infer a deadline from its `date`.
 
-2. **`documents/applications/*/outcome.md`** — for each resolved application, read the outcome file to get the exact interview stages reached (the checkboxes) and any notes. Merge this into the matching tracker row by company+role fuzzy match (lowercase, ignore punctuation). If an archive exists for a row but there is no match, attach it as extra context anyway.
+   Also retain additive `application_id`, `posting_id`, and `archive_dir` columns when present. Use a CSV parser, not line/commas splitting: notes may legitimately contain quoted commas, quotes or newlines.
+
+2. **Application archives** — run the read-only `python tools/application_history.py list`. For a recorded row with `application_id`, read only `<archive_dir>/outcome.md` from its validated manifest. Join on that exact application ID and path, never company+role fuzzy match. A posting can have several attempts, so `posting_id` alone is not an archive join key. Legacy rows without IDs remain in the table with their tracker fields; show unmatched archives separately as "Unlinked history" and exclude their stages/notes from funnel calculations until explicit adoption under `/outcome`. Do not attach an unmatched archive as extra context to a guessed row.
 
 Status normalisation — map tracker values to six canonical buckets before computing stats:
 - `drafted` → **Drafted** (documents written by `/apply`, not yet submitted)
@@ -30,7 +32,7 @@ Status normalisation — map tracker values to six canonical buckets before comp
 - `offer` → **Offer**
 - `hired` → **Hired**
 - `rejected` / `no_response` / `no response` / `offer_declined` / `offer declined` / `withdrawn` → **Rejected/Closed**
-- anything else → **Rejected/Closed**, and name the unrecognised value once in the status breakdown — matching is case-insensitive
+- anything else → **Needs review**, and name the unrecognised value in the status breakdown — matching is case-insensitive. Do not infer rejection, submission, or a final outcome from an unknown value.
 
    The bucket map tolerates the legacy space spellings on read so nothing written before
    the canonical forms were locked drops out of the stats; the **Tracker status vocabulary**
@@ -42,7 +44,7 @@ Status normalisation — map tracker values to six canonical buckets before comp
 
 From the normalised data compute:
 
-**Drafted rows are excluded from every statistic below** — they were never submitted. Report the Drafted count on its own, and include it only in the status breakdown.
+**Drafted rows are excluded from every statistic below** — they were never submitted. Report the Drafted count on its own, and include it only in the status breakdown. Rows in **Needs review** are also excluded from application totals, funnel rates, and outcome rates until their status is resolved; show their count and original values separately so invalid data cannot look like a rejection.
 
 - **Total applications**
 - **By status bucket:** count per bucket

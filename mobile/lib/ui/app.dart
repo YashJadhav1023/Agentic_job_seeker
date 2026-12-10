@@ -8,6 +8,7 @@ import 'screens/home_screen.dart';
 import 'screens/jobs_screen.dart';
 import 'screens/link_account_screen.dart';
 import 'screens/report_screen.dart';
+import 'screens/recruiter_inbox_screen.dart';
 import 'screens/schedule_screen.dart';
 import 'screens/runs_screen.dart';
 import 'screens/settings_screen.dart';
@@ -17,56 +18,108 @@ import 'screens/tools_screen.dart';
 import 'theme.dart';
 
 GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
-      initialLocation: initialLocation,
-      routes: [
-        StatefulShellRoute.indexedStack(
-          builder: (context, state, shell) => _Shell(shell: shell),
-          branches: [
-            StatefulShellBranch(routes: [GoRoute(path: '/', builder: (_, _) => const HomeScreen())]),
-            StatefulShellBranch(routes: [GoRoute(path: '/jobs', builder: (_, _) => const JobsScreen())]),
-            StatefulShellBranch(routes: [GoRoute(path: '/runs', builder: (_, _) => const RunsScreen())]),
-            StatefulShellBranch(routes: [GoRoute(path: '/schedule', builder: (_, _) => const ScheduleScreen())]),
-            StatefulShellBranch(
+  initialLocation: initialLocation,
+  routes: [
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, shell) => _Shell(shell: shell),
+      branches: [
+        StatefulShellBranch(
+          routes: [GoRoute(path: '/', builder: (_, _) => const HomeScreen())],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/search',
+              builder: (_, _) => const GlobalSearchScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(path: '/jobs', builder: (_, _) => const JobsScreen()),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(path: '/runs', builder: (_, _) => const RunsScreen()),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/settings',
+              builder: (_, _) => const SettingsScreen(),
               routes: [
                 GoRoute(
-                  path: '/settings',
-                  builder: (_, _) => const SettingsScreen(),
-                  routes: [GoRoute(path: 'profile', builder: (_, _) => const ProfileEditorScreen())],
+                  path: 'profile',
+                  builder: (_, _) => const ProfileEditorScreen(),
                 ),
               ],
             ),
           ],
         ),
-        // Purpose-built screens for tools that used to open as a raw form + JSON dump.
-        GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),
-        GoRoute(path: '/tools', builder: (_, _) => const ToolsScreen()),
-        GoRoute(path: '/search', builder: (_, _) => const GlobalSearchScreen()),
-        GoRoute(path: '/tools/global_search', builder: (_, _) => const GlobalSearchScreen()),
-        GoRoute(path: '/tools/multi_board_search', builder: (_, _) => const GlobalSearchScreen()),
-        GoRoute(path: '/whatsapp', builder: (_, _) => const WhatsAppScreen()),
-        GoRoute(path: '/tools/whatsapp_status', builder: (_, _) => const WhatsAppScreen()),
-        GoRoute(path: '/tools/whatsapp_link', builder: (_, _) => const WhatsAppScreen()),
-        GoRoute(path: '/schedule', builder: (_, _) => const ScheduleScreen()),
-        GoRoute(path: '/tools/alarm_list', builder: (_, _) => const ScheduleScreen()),
-        GoRoute(path: '/tools/alarm_set', builder: (_, _) => const ScheduleScreen()),
-        GoRoute(path: '/report', builder: (_, _) => const ReportScreen()),
-        GoRoute(path: '/tools/tracker_report', builder: (_, _) => const ReportScreen()),
-        GoRoute(path: '/status', builder: (_, _) => const StatusScreen()),
-        GoRoute(path: '/tools/hub_status', builder: (_, _) => const StatusScreen()),
-        GoRoute(
-          path: '/tools/login_platform',
-          builder: (_, s) => LinkAccountScreen(platform: (s.extra as Map?)?['platform'] as String?),
-        ),
-        GoRoute(
-          path: '/tools/:name',
-          builder: (_, s) => ToolRunScreen(
-            name: s.pathParameters['name']!,
-            initial: (s.extra as Map?)?.cast<String, dynamic>() ?? const {},
-          ),
-        ),
-        GoRoute(path: '/runs/:id', builder: (_, s) => RunDetailScreen(runId: s.pathParameters['id']!)),
       ],
-    );
+    ),
+    // Purpose-built screens for tools that used to open as a raw form + JSON dump.
+    GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),
+    GoRoute(path: '/tools', builder: (_, _) => const ToolsScreen()),
+    GoRoute(
+      path: '/review',
+      builder: (_, _) => const JobsScreen(reviewOnly: true),
+    ),
+    GoRoute(path: '/inbox', builder: (_, _) => const RecruiterInboxScreen()),
+    GoRoute(
+      path: '/tools/global_search',
+      builder: (_, _) => const GlobalSearchScreen(),
+    ),
+    GoRoute(
+      path: '/tools/multi_board_search',
+      builder: (_, _) => const GlobalSearchScreen(),
+    ),
+    GoRoute(path: '/whatsapp', builder: (_, _) => const WhatsAppScreen()),
+    GoRoute(
+      path: '/tools/whatsapp_status',
+      builder: (_, _) => const WhatsAppScreen(),
+    ),
+    GoRoute(
+      path: '/tools/whatsapp_link',
+      builder: (_, _) => const WhatsAppScreen(),
+    ),
+    GoRoute(path: '/schedule', builder: (_, _) => const ScheduleScreen()),
+    GoRoute(
+      path: '/tools/alarm_list',
+      builder: (_, _) => const ScheduleScreen(),
+    ),
+    GoRoute(
+      path: '/tools/alarm_set',
+      builder: (_, _) => const ScheduleScreen(),
+    ),
+    GoRoute(path: '/report', builder: (_, _) => const ReportScreen()),
+    GoRoute(
+      path: '/tools/tracker_report',
+      builder: (_, _) => const ReportScreen(),
+    ),
+    GoRoute(path: '/status', builder: (_, _) => const StatusScreen()),
+    GoRoute(path: '/tools/hub_status', builder: (_, _) => const StatusScreen()),
+    GoRoute(
+      path: '/tools/login_platform',
+      builder: (_, s) => LinkAccountScreen(
+        platform: (s.extra as Map?)?['platform'] as String?,
+      ),
+    ),
+    GoRoute(
+      path: '/tools/:name',
+      builder: (_, s) => ToolRunScreen(
+        name: s.pathParameters['name']!,
+        initial: (s.extra as Map?)?.cast<String, dynamic>() ?? const {},
+      ),
+    ),
+    GoRoute(
+      path: '/runs/:id',
+      builder: (_, s) => RunDetailScreen(runId: s.pathParameters['id']!),
+    ),
+  ],
+);
 
 class _Shell extends StatelessWidget {
   const _Shell({required this.shell});
@@ -74,45 +127,86 @@ class _Shell extends StatelessWidget {
 
   static const _dest = [
     NavigationDestination(
-      icon: Icon(Icons.space_dashboard_outlined),
-      selectedIcon: Icon(Icons.space_dashboard_rounded),
-      label: 'Dashboard',
+      icon: Icon(Icons.wb_sunny_outlined),
+      selectedIcon: Icon(Icons.wb_sunny_rounded),
+      label: 'Today',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.search_outlined),
+      selectedIcon: Icon(Icons.travel_explore_rounded),
+      label: 'Discover',
     ),
     NavigationDestination(
       icon: Icon(Icons.work_outline_rounded),
       selectedIcon: Icon(Icons.work_rounded),
-      label: 'Jobs',
+      label: 'Applications',
     ),
     NavigationDestination(
-      icon: Icon(Icons.terminal_outlined),
-      selectedIcon: Icon(Icons.terminal_rounded),
-      label: 'Activity',
+      icon: Icon(Icons.timelapse_outlined),
+      selectedIcon: Icon(Icons.timelapse_rounded),
+      label: 'Progress',
     ),
     NavigationDestination(
-      icon: Icon(Icons.alarm_outlined),
-      selectedIcon: Icon(Icons.alarm_rounded),
-      label: 'Schedule',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.tune_outlined),
-      selectedIcon: Icon(Icons.tune_rounded),
-      label: 'Settings',
+      icon: Icon(Icons.person_outline_rounded),
+      selectedIcon: Icon(Icons.person_rounded),
+      label: 'Account',
     ),
   ];
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
+    void select(int index) =>
+        shell.goBranch(index, initialLocation: index == shell.currentIndex);
+    if (width >= 840) {
+      return Scaffold(
+        body: Row(
+          children: [
+            SafeArea(
+              child: NavigationRail(
+                selectedIndex: shell.currentIndex,
+                onDestinationSelected: select,
+                extended: width >= 1120 && !largeText,
+                leading: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Icon(
+                    Icons.north_east_rounded,
+                    color: AppTheme.primaryLight,
+                    size: 28,
+                  ),
+                ),
+                destinations: [
+                  for (final destination in _dest)
+                    NavigationRailDestination(
+                      icon: destination.icon,
+                      selectedIcon: destination.selectedIcon,
+                      label: Text(destination.label),
+                    ),
+                ],
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: shell),
+          ],
+        ),
+      );
+    }
     return Scaffold(
       body: shell,
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: AppTheme.borderSubtle, width: 1)),
+          border: Border(
+            top: BorderSide(color: AppTheme.borderSubtle, width: 1),
+          ),
         ),
         child: NavigationBar(
           selectedIndex: shell.currentIndex,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          labelBehavior: largeText || width < 360
+              ? NavigationDestinationLabelBehavior.alwaysHide
+              : NavigationDestinationLabelBehavior.alwaysShow,
           destinations: _dest,
-          onDestinationSelected: (i) => shell.goBranch(i, initialLocation: i == shell.currentIndex),
+          onDestinationSelected: select,
         ),
       ),
     );
@@ -129,6 +223,12 @@ class JobSeekerApp extends ConsumerStatefulWidget {
 
 class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
   late final GoRouter _router = widget.router ?? buildRouter();
+
+  @override
+  void dispose() {
+    if (widget.router == null) _router.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

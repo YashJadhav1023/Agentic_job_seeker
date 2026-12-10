@@ -1,6 +1,7 @@
 import { defineCommand, option } from "@bunli/core"
 import { z } from "zod"
 import { apiPost, writeError, BASE_URL } from "../helpers.js"
+import { sourceMetadata } from "../transport.js"
 
 export interface ApiSearchItem {
   title: string
@@ -181,7 +182,7 @@ export const search = defineCommand({
         totalPages: data.totalPages,
       }
 
-      const output = { meta, results }
+      const output = { source: sourceMetadata("jobdanmark-search"), meta, results }
 
       if (flags.format === "json") {
         console.log(JSON.stringify(output, null, 2))

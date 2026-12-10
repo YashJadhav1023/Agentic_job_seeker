@@ -68,6 +68,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+PDF_TOOL_TIMEOUT_SECONDS = 30
+
 # A gap larger than this between consecutive lines is a hole, not spacing. Section
 # spacing in the stock templates runs to roughly 45pt; 100pt is about seven lines.
 GAP_LIMIT_PT = 100.0
@@ -239,7 +241,12 @@ def parse_pdf(path: Path) -> list[Page]:
             encoding="utf-8",
             errors="replace",
             check=True,
+            timeout=PDF_TOOL_TIMEOUT_SECONDS,
         ).stdout
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"pdftotext timed out after {PDF_TOOL_TIMEOUT_SECONDS} seconds while reading {path}"
+        ) from exc
     except subprocess.CalledProcessError as exc:
         # A broken extractor has two distinct causes, not one: an xpdf-based pdftotext
         # has no -bbox at all and exits 99 (Git for Windows puts one ahead of Poppler

@@ -89,6 +89,9 @@ documents/interview/**
 
 # Personal job search tracking
 job_search_tracker.csv
+/.job_search_tracker.csv.lock
+/.job_search_tracker.csv.*.tmp
+**/job_scraper/.seen_jobs.json.lock
 
 # Gmail sync state (message IDs, subjects - personal data)
 gmail_sync/

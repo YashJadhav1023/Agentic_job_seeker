@@ -134,7 +134,7 @@ class VocabularyBlockExists(unittest.TestCase):
         section-scoped reads of Step 1 to item 1, and a future test scoped to Step 1
         would pass against a stub."""
         step1 = section(OUTCOME, "## Step 1: Load State and Identify the Application")
-        for needle in ("With an argument", "Without an argument", "Derive the archive"):
+        for needle in ("With an argument", "Without an argument", "Resolve the exact attempt"):
             self.assertIn(
                 needle,
                 step1,

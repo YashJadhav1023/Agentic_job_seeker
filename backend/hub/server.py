@@ -98,7 +98,12 @@ def login_platform(a):
 def hub_status(_):
     p = core.load_profile()
     ok, why = core.real_actions_allowed(p)
-    chrome = any((core.ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome"))
+    import browser_runtime
+    try:
+        browser_runtime.installed_executable()
+        chrome, chrome_error = True, ""
+    except Exception as exc:
+        chrome, chrome_error = False, str(exc)
     return {
         "candidate": p["applicant"]["name"],
         "target_ctc": {"min": p["compensation"].get("min_ctc_inr"), "expected": p["compensation"].get("expected_ctc_inr")},
@@ -124,6 +129,7 @@ def hub_status(_):
                  "queued": [q["run_id"] for q in core.queue_state()["queued"]]},
         "login_sessions_saved": {pl: _has_session(pl) for pl in ("naukri", "indeed", "linkedin")},
         "chromium_installed": chrome,
+        "chromium_error": chrome_error,
         "autopilot": {"stopped": autopilot.stopped(), "cooldowns": {k: autopilot.platform_blocked(k) for k in
                       ("linkedin", "naukri", "linkedin_search", "naukri_search") if autopilot.platform_blocked(k)},
                       "reacher_configured": bool(contacts._reacher_url())},
@@ -145,6 +151,7 @@ def _write_job_automation_config(p, limit):
                       "expected_ctc": str(c["expected_ctc_inr"]), "current_ctc": str(c["current_ctc_inr"]),
                       "notice_period": str(c["notice_period_days"]), "experience_years": a["experience_years"],
                       "willing_to_relocate": a["willing_to_relocate"], "current_location": a["current_location"]},
+        "screening_answers": {**(p.get("screening_answers") or {}), **(a.get("screening_answers") or {})},
         "cover_note": cover_note(p),
         "limits": {"max_per_platform": limit, "delay_between_jobs": p["limits"]["delay_between_jobs_sec"],
                    "delay_between_searches": p["limits"]["delay_between_searches_sec"]},
@@ -176,12 +183,17 @@ def apply_jobs(a):
     import attention
     if platform == "naukri" and "headless" not in a and attention.available(p):
         headless = False  # Naukri blocks headless Chrome; visible on the server display so a human check can be handed to you
+    import browser_runtime
+    try:
+        chrome = browser_runtime.installed_executable()
+    except Exception as exc:
+        return {"error": f"Chromium is unavailable: {exc}"}
     env = {"JOBHUB_HUB_DIR": str(core.ROOT / "hub"), "PYTHONUNBUFFERED": "1", "JOBHUB_DRY_RUN": "1" if dry else "0", "JOBHUB_TITLE_INCLUDE": p["search"]["title_include"],
            "JOBHUB_TITLE_EXCLUDE": p["search"]["title_exclude"], "JOBHUB_HEADLESS": "1" if headless else "0",
            "JOBHUB_PROFILES": str(core.ROOT / ".profiles"), "JOBHUB_LINKEDIN_PROFILE": str(core.ROOT / ".profiles" / "linkedin"),
            "DISPLAY": os.environ.get("DISPLAY", ":0"),
            "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers"),
-           "JOBHUB_CHROME": str(next((core.ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome"), ""))}
+           "JOBHUB_CHROME": chrome}
     if platform == "linkedin":
         prepare_linkedin({}, limit=limit)
         argv, cwd = [core.PY, str(core.ROOT / "hub" / "linkedin_runner.py")], core.ROOT
@@ -283,6 +295,22 @@ def unlink_platform(a):
     d = core.ROOT / ".profiles" / pl
     shutil.rmtree(d, ignore_errors=True)
     return {"unlinked": pl, "session_saved": _has_session(pl)}
+
+
+def review_application(a):
+    import selected_apply
+    try:
+        return selected_apply.review(a.get("job_id"), a.get("task_id"), a.get("outcome"), a.get("note", ""))
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
+def job_match(a):
+    import match_insights
+    job = _job(a["job_id"])
+    if not job:
+        return {"error": "Job not found"}
+    return match_insights.assess(core.load_profile(), job)
 
 
 HANDLERS = {k: globals()[k] for k in TOOLS}

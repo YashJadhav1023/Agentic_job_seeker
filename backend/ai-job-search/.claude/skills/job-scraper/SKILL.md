@@ -110,7 +110,11 @@ such a job, never silently drop it: write its entry to `job_scraper/seen_jobs.js
 `"status": "expired"` and leave it out of the Step 5 presentation — an absent entry
 looks identical to a job never seen, and the recorded status is what makes a later
 ghost report self-triaging. `isActive: true` is only the absence of that banner, not
-proof the posting is open; deadlines and dead URLs remain `/rank`'s job.
+proof the posting is open. Prefer the additive `availability` evidence (`closed`,
+`not_known_closed`, or `unknown`), and retain the source's fetch timestamp. A detail
+parse failure or unavailable source is not a valid empty search and is not proof
+that a job has expired; show the source failure and keep successful sources' results.
+Deadlines and verified dead URLs remain `/rank`'s job.
 
 **From WebSearch results:** Use `WebFetch` on the posting URL and extract the same
 fields manually. If it returns HTTP 403, retry with browser headers via `python3 tools/fetch_page.py` per
@@ -124,18 +128,26 @@ that entry. When WebSearch only yields a listing page, search the employer's own
 site for the role and store that URL instead, or drop the candidate rather than saving a
 fragment link.
 
-The `candidates` command applies these rules before a detail request:
+The `scrape_state.py candidates` command applies these rules before a detail request:
 - Skip if the URL matches any existing `job_scraper/seen_jobs.json` entry, regardless of
-  that entry's key. This preserves dedup continuity for postings stored under
-  the pre-helper key rule while new entries use the canonical key from Step 4.
-- Otherwise, skip if the company+title combo already exists in `job_scraper/seen_jobs.json`
-- Skip if the company+role already appears in `job_search_tracker.csv`
+  that entry's key. Compare canonical URLs with the helper in Step 4, so tracking
+  parameters do not create duplicate postings. Reuse an existing key when its
+  `posting_id` or canonical URL matches; never rename saved entries automatically.
+  A shared URL does not override contradictory stored posting IDs or explicit
+  portal/source IDs; retain those records as separate postings.
+- Otherwise, compare provider and external job ID when available. Keep distinct
+  postings with the same company and title; use company+title only when at least
+  one record lacks a usable URL or source identifier.
+- Apply the same rule to `job_search_tracker.csv`: its `source` is the posting
+  URL. An application to one requisition must not hide another requisition with
+  the same company and role. Use company+role only for legacy records without
+  usable posting identifiers.
 
 ### Step 2.5: Mass-Posting Detection (within this run)
 
 A distribution pattern worth flagging to the user as a caution signal, not as an accusation against the employer - it describes how a listing is being distributed, not a verdict on whether the company is legitimate. It alone proves nothing is wrong (companies do legitimately hire the same role across several cities); flag it so the user can factor it in when deciding whether to invest time, don't downgrade fit or silently exclude the result because of it.
 
-If two or more results in this run's pool (from the same company, or sharing the same req/job ID visible in the URL or title) have substantially the same description and differ only in city/location/title, don't present them as separate rows. Consolidate into a single row and note the spread, e.g. "posted identically across 6 cities (BR, MX, GT)".
+If two or more results in this run's pool have substantially the same description and differ only in city/location/title, flag the distribution pattern. Consolidate only when a shared provider requisition ID or canonical URL establishes that they are the same posting. Otherwise retain each posting's identity and location, optionally group them visually, and note the spread, e.g. "similar descriptions across 6 cities (BR, MX, GT)".
 
 ### Step 3: Quick Fit Assessment
 
@@ -149,22 +161,24 @@ For each new job, do a rapid fit check (NOT the full evaluation from `04-job-eva
 
 ### Step 4: Deduplicate & Store
 
-1. Keep the canonical key rule; `scrape_state.py store` calls `tools/job_key.py`'s `make_key` for every inserted entry, so a separate key subprocess per job is unnecessary:
+1. Keep the canonical posting identity contract; `scrape_state.py store` calls `tools/job_key.py`'s `make_identity`, retaining an existing matching entry's key. New identified postings use `state_key`; a separate key subprocess per job is unnecessary:
 
 ```bash
-python3 tools/job_key.py --company "<company>" --title "<title>" --url "<url>"
+python3 tools/job_key.py --identity --company "<company>" --title "<title>" --url "<url>" --portal "<portal>"
 ```
 
-It prints one line: the canonical key for that posting. The key must be a pure function of the posting, because two runs that slugify differently store the same job twice and defeat the dedup this step exists to provide. The helper also length-caps long titles and disambiguates the cap with a hash of the full slug, so a truncated title is stable across runs and two different long titles never collide. `python3 tools/job_key.py --audit` reports entries in an existing state file that predate this rule; it only reports, and never rewrites keys, since a rewritten key breaks the tracker's own company+role matching.
+Add `--source-id "<external job ID>"` when the portal supplies a stable identifier. The JSON result contains `posting_id`, `state_key`, `archive_key`, and `canonical_url`. Match existing entries by posting identity or canonical URL first and retain their current keys. For a genuinely new posting, use `state_key`; this distinguishes separate vacancies with the same company and title. Persist the returned identity fields with the posting. The legacy invocation without `--identity` still prints the readable company/title key for existing callers; it is not a unique vacancy identifier. `python3 tools/job_key.py --audit` only reports existing state issues and never rewrites saved keys. Do not migrate personal history automatically.
 
 2. Add ALL fetched jobs (new and skipped) to `job_scraper/seen_jobs.json` through the tool below. Each stored entry has this structure:
 ```json
 {
   "seen": {
-    "<key from tools/job_key.py>": {
+    "<existing key or new state_key from tools/job_key.py --identity>": {
       "title": "...",
       "company": "...",
       "url": "...",
+      "posting_id": "<posting_id from the identity helper>",
+      "canonical_url": "<canonical_url from the identity helper>",
       "first_seen": "YYYY-MM-DD",
       "posted_date": "YYYY-MM-DD" | null,
       "deadline": "YYYY-MM-DD" | null,
@@ -195,8 +209,10 @@ The `source` field records which mechanism produced the entry: `cli` for Step 1b
 
 `posted_date` is the posting's own publication date, taken from the `date` field Step 2's contract already guarantees on every portal CLI's search output. Step 1b uses that date to scope the run to the last 14 days and then drops it, so nothing downstream can distinguish a posting published yesterday from one published two years ago - `first_seen` is when this scraper first saw the entry, not when the employer posted it. Persisting it makes Step 1b's window auditable after the run and gives `/rank` a freshness signal to weigh, instead of rediscovering the date and recording it in prose that nothing reads. That gap landed for real: a freehire-search posting dated 2024-05-13 was scraped and ranked Strong Fit at position 1 of 133, its own scoring note observing the listing "may be long stale" with nothing able to act on it. `null` means the portal returned no date for that result (the CLIs emit `date: null` when a listing omits it); a missing key means the entry predates this field - **never infer a posting date** from either, and never backfill by guessing.
 
-3. Only present jobs NOT already in the seen list (matched by URL or
-   company+title) or tracker.
+3. Only present jobs NOT already in the seen list or tracker, matched by posting
+   identity or canonical URL. Matching company+title is a legacy fallback only
+   when either record lacks a usable posting identifier; distinct requisitions
+   must remain visible even when their titles match.
 
 ### Step 4.5: Generate Referral Contact Links (High & Medium Fit Only)
 

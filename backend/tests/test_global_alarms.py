@@ -184,16 +184,21 @@ def test_search_results_tool_reads_file_and_refreshes_status(prof, monkeypatch):
 # ---------------------------------------------------------------- apply to picked jobs
 def test_apply_to_jobs_is_dry_run_by_default_and_queues_a_run(prof, monkeypatch):
     got = {}
+    for n in (3, 4):
+        autopilot.save_job({"source": "career", "url": f"https://careers.example.com/jobs/{n}", "company": "Example", "title": "Engineer"})
+    with core.db() as db:
+        ids = [row[0] for row in db.execute("SELECT id FROM jobs ORDER BY id")]
     monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, dry, args: got.update(kind=kind, argv=argv, dry=dry, args=args) or {"run_id": "r"})
-    r = server.apply_to_jobs({"job_ids": [3, 4]})
-    assert r["run_id"] == "r" and got["dry"] is True and got["kind"] == "autopilot-selected"
-    assert got["args"]["job_ids"] == [3, 4] and got["args"]["apply"] is False and got["args"]["discover"] is False
+    r = server.apply_to_jobs({"job_ids": ids})
+    assert r["run_id"] == "r" and got["dry"] is True and got["kind"] == "applications-selected"
+    assert got["args"]["job_ids"] == ids and "selected_apply.py" in got["argv"][1]
+    assert {route["application_method"] for route in r["routes"]} == {"career"}
 
 
 def test_apply_to_jobs_live_needs_the_safety_switch(prof):
     r = server.apply_to_jobs({"job_ids": [1], "dry_run": False})
     assert "blocked" in r["error"]
-    assert "empty" in server.apply_to_jobs({"job_ids": []})["error"]
+    assert "between 1 and 100" in server.apply_to_jobs({"job_ids": []})["error"]
 
 
 def test_picked_jobs_get_another_chance_and_are_emailed(prof, monkeypatch):

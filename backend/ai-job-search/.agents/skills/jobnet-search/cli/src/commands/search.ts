@@ -1,6 +1,7 @@
 import { defineCommand, option } from "@bunli/core"
 import { z } from "zod"
 import { apiFetch, writeError } from "../helpers.js"
+import { sourceMetadata } from "../transport.js"
 
 export interface SearchApiResponse {
   jobAds: JobAdRaw[]
@@ -175,7 +176,7 @@ export function createSearchOutput(data: SearchApiResponse, flags: SearchFlags) 
     searchString: data.searchString ?? null,
   }
 
-  return { meta, facets, results }
+  return { source: sourceMetadata("jobnet-search"), meta, facets, results }
 }
 
 export const search = defineCommand({

@@ -14,16 +14,25 @@ from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, be
 MAX_LLM_QUESTIONS = 8
 
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
-    """-> (action, value, note). action: fill | select | choose | check | upload | skip | unresolved.
+    """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
     A question the profile cannot answer gets the answer you saved for it earlier (form_qa), if there is one."""
-    out = _decide(d, F, job, ask)
-    if out[0] != "unresolved" or not F.get("qa") or d["kind"] in ("file", "checkbox"):
+    out = _decide(d, F, job)
+    it = intent(d)
+    if d["kind"] == "file" or it == "marketing" or out[2] == "prefilled":
         return out
     import form_qa
-    ans = F["qa"].get(form_qa.key(d.get("label", "")))
-    if not ans:
+    ans = (F.get("qa") or {}).get(form_qa.key(d.get("label", "")))
+    scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover"}
+    if out[0] != "unresolved" and not (ans and scoped_override):
         return out
+    if not ans:
+        return _decide(d, F, job, ask) if ask is not None else out
+    if d["kind"] == "checkbox":
+        yes = explicit_bool(ans)
+        if yes is True:
+            return ("check", None, "saved consent")
+        return ("unresolved", None, "saved answer declined this required consent") if d.get("required") else ("skip", None, "consent declined")
     opts = d.get("options") or []
     if opts:
         i = pick_option(opts, [ans])
@@ -43,15 +52,18 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
     for d in descs:
         if budget["left"] <= 0:
             break
-        if d["kind"] in ("file", "checkbox") or not d.get("required") or decide(d, F, job, ask)[0] != "unresolved":
+        if d["kind"] == "file" or intent(d) == "marketing" or not d.get("required") or decide(d, F, job, ask)[0] != "unresolved":
             continue
         label = (d.get("label") or d.get("name") or "").split("|")[0].strip()
         if len(form_qa.key(label)) < 3:
             continue
-        opts = [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")]
+        opts = (["Yes", "No"] if d["kind"] == "checkbox" else
+                [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
         budget["left"] -= 1
         reply = str(ask_user(label, opts) or "").strip()
         if not reply or (d.get("options") and pick_option(d["options"], [reply]) is None):
+            continue
+        if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
         form_qa.remember(label, reply, job.get("company", ""))
         F.setdefault("qa", {})[form_qa.key(label)] = reply
@@ -80,6 +92,11 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     def unresolved(why):
         return ("unresolved", None, why) if req else ("skip", None, why)
 
+    if kind == "checkbox" and it == "marketing":
+        if req:
+            return unresolved("required marketing opt-in needs manual review")
+        return ("uncheck", None, "marketing opt-in removed") if d.get("checked") else ("skip", None, "marketing opt-in left off")
+
     # ---- already answered by the page (prefilled), leave it
     if kind in ("text", "textarea") and d.get("value"):
         return ("skip", None, "prefilled")
@@ -91,14 +108,14 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return ("skip", None, "prefilled")
 
     if kind == "file":
+        if d.get("uploaded"):
+            return ("skip", None, "resume already selected")
         if it in ("resume", None) and not re.search(r"cover", norm(label)):
             return ("upload", F["resume_path"], "resume") if F.get("resume_path") else unresolved("no resume file")
         return unresolved("cover letter file")
     if kind == "checkbox":
-        if it == "consent":
+        if it == "consent" and req and re.search(r"privacy|terms|data (processing|protection)", norm(label)) and not re.search(r"certif|declare|accurate|background|authori[sz]e", norm(label)):
             return ("check", None, "consent")
-        if it == "marketing":
-            return ("skip", None, "marketing opt-in left off")
         return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
 
     if it == "demographic" and GENDER_RX.search(label) and F.get("gender"):
@@ -179,22 +196,32 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     elif it == "gpa":
         value = str(F.get("gpa") or "") or None
     elif it == "hear":
+        source = norm(job.get("source") or job.get("application_method") or "career")
+        wants = {"linkedin": ["linkedin"], "naukri": ["naukri"], "career": ["company website", "career", "website"]}.get(source, [source])
         if opts:
-            i = pick_option(opts, ["linkedin", "job board", "company website", "career", "website", "internet", "other"])
+            i = pick_option(opts, wants)
             return ("select" if kind == "select" else "choose", i, "source") if i is not None else unresolved("source options")
-        value = "Company career page"
-    elif it == "work_auth":
-        want_yes = True
-    elif it == "sponsorship":
-        want_yes = False
-    elif it == "adult":
-        want_yes = True
+        value = "Company career page" if source == "career" else source
+    elif it in ("work_auth", "sponsorship", "adult"):
+        want_yes = explicit_bool(F.get(it))
+        if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
+            want_yes = not want_yes if want_yes is not None else None
+        if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):
+            sponsor = explicit_bool(F.get("sponsorship"))
+            if re.search(r"without (?:a |visa )?sponsor", norm(label)) and want_yes is not None and sponsor is not None:
+                want_yes = want_yes and not sponsor
+            else:
+                want_yes = None  # a compound legal question needs an explicit answer for the exact wording
+        if it == "work_auth" and re.search(r"not (?:legally )?authori[sz]ed", norm(label)):
+            want_yes = not want_yes if want_yes is not None else None
     elif it == "relocate":
-        want_yes = norm(F.get("relocate")).startswith(("y", "t")) if F.get("relocate") else None
+        want_yes = explicit_bool(F.get("relocate"))
     elif it == "prev_employee":
         company = norm(job.get("company"))
-        text = norm(F.get("resume_text", ""))
-        want_yes = bool(company) and len(company) > 2 and company in text
+        supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if norm(k) == company), {})
+        want_yes = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
+        if want_yes is None and company and company == norm(F.get("company")):
+            want_yes = True
     if want_yes is not None:
         if opts:
             i = yesno(opts, want_yes)
@@ -264,3 +291,10 @@ def make_asker(F: dict, job: dict):
             return None
         return ans
     return ask
+
+
+def explicit_bool(value):
+    """Only an explicit yes/no fact is an answer; missing data and arbitrary prose are not."""
+    if isinstance(value, bool):
+        return value
+    return {"yes": True, "true": True, "no": False, "false": False}.get(norm(value))

@@ -60,7 +60,10 @@ DEFAULT_CATEGORY = "all_employees"
 
 
 def _finite_float(value):
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError("number is out of range") from exc
     if not math.isfinite(number):
         raise ValueError("salary values must be finite")
     return number
@@ -95,6 +98,13 @@ def parse_numeric_cell(value):
         if re.fullmatch(r"[+-]?\d+\.\d{3}", text):
             raise ValueError("ambiguous dot separator")
     return _finite_float(text)
+
+
+def parse_count_cell(value):
+    number = parse_numeric_cell(value)
+    if number < 0 or not number.is_integer():
+        raise ValueError("count must be a non-negative integer")
+    return int(number)
 
 
 def header_matches(header, patterns):
@@ -341,7 +351,7 @@ def parse_sheet(ws, sheet_label=None):
                 index_val = None
                 if cat["count_col"] < len(row) and row[cat["count_col"]] is not None:
                     try:
-                        count_val = int(parse_numeric_cell(row[cat["count_col"]]))
+                        count_val = parse_count_cell(row[cat["count_col"]])
                     except (ValueError, TypeError):
                         pass
                 if cat["index_col"] < len(row) and row[cat["index_col"]] is not None:
@@ -358,13 +368,13 @@ def parse_sheet(ws, sheet_label=None):
                 if cat["value_col"] < len(row) and row[cat["value_col"]] is not None:
                     val = row[cat["value_col"]]
                     try:
-                        val = parse_numeric_cell(val)
+                        val = (parse_count_cell(val) if cat.get("field") == "count" else parse_numeric_cell(val))
                     except (ValueError, TypeError):
                         # Non-numeric standalone value (e.g. a free-text "Notes"
                         # column) is not salary data; skip it for this row.
                         continue
                     field = cat.get("field", "index")
-                    entry["categories"][cat_name] = {field: int(val) if field == "count" else val}
+                    entry["categories"][cat_name] = {field: val}
 
         companies.append(entry)
 
@@ -407,6 +417,8 @@ def main():
         help="Description of what the baseline means (e.g., 'Index 100 = median salary')",
     )
     args = parser.parse_args()
+    if not math.isfinite(args.baseline):
+        parser.error("--baseline must be finite")
 
     if not math.isfinite(args.baseline):
         parser.error("--baseline must be a finite number")
@@ -450,7 +462,7 @@ def main():
     }
 
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(output, f, ensure_ascii=False, indent=2)
+        json.dump(output, f, ensure_ascii=False, indent=2, allow_nan=False)
 
     print(f"\nDone! Wrote {len(all_companies)} company entries to {output_path}")
 

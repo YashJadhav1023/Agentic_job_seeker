@@ -8,6 +8,10 @@ def _s(desc, **props):
 TOOLS = {
     "hub_status": ("Readiness report: profile, missing fields, credentials present, daily counters, safety gate. Call first.",
                    _s("")),
+    "review_application": ("Record your check of the original posting after an uncertain application result. "
+                           "applied records an existing application; not_submitted permits a separately confirmed new attempt. This tool never submits.",
+                           _s("", job_id={"type": "integer", "minimum": 1}, task_id={"type": "integer", "minimum": 1},
+                              outcome={"type": "string", "enum": ["applied", "not_submitted"]}, note={"type": "string", "maxLength": 2000})),
     "login_platform": ("Open a visible Chrome so YOU log in to naukri|indeed|linkedin (Google/OTP fine). Saves only the browser "
                        "session in .profiles/ - the hub never sees your password. Close the window when done.",
                        _s("", platform={"type": "string", "enum": ["naukri", "indeed", "linkedin"]})),
@@ -22,7 +26,7 @@ TOOLS = {
                                        "description": "Run even if the platform is currently on cooldown."})),
     "search_jobs": ("Discover jobs via LinkedIn's PUBLIC job pages (no login) using the ai-job-search CLI; results are filtered "
                     "by profile title include/exclude (drops Senior/Lead etc.). Searching is read-only. save=true stores and scores the "
-                    "matches in the hub; auto_apply=true also applies to the good ones (company form, else a tailored email), "
+                    "matches in the hub; auto_apply=true prepares the matching LinkedIn or employer application forms, "
                     "DRY-RUN unless dry_run=false and the profile allows live actions.",
                     _s("", query={"type": "string", "description": "e.g. 'devops engineer'; default: profile keywords[0]"},
                        location={"type": "string", "description": "any city or Remote (default: first profile location)"},
@@ -102,7 +106,10 @@ TOOLS = {
                          apply={"type": "boolean", "default": True, "description": "also run the Easy-Apply/Naukri bots"},
                          email={"type": "boolean", "default": True}, max_discover={"type": "integer", "minimum": 1, "maximum": 80})),
     "list_jobs": ("Jobs discovered by the autopilot with score, matched skills, status, chosen contact.",
-                  _s("", status={"type": "string"}, min_score={"type": "number"}, limit={"type": "integer", "minimum": 1, "maximum": 100})),
+                  _s("", status={"type": "string"}, min_score={"type": "number"}, limit={"type": "integer", "minimum": 1, "maximum": 100},
+                     offset={"type": "integer", "minimum": 0}, needs_review={"type": "boolean"})),
+    "job_match": ("Explain resume evidence, recognized skill gaps and stated experience for a saved job. Local analysis; no application is sent.",
+                  _s("", job_id={"type": "integer"})),
     "find_contact": ("Find the best email to apply to for a company / job (address in the JD, company site, or SMTP-verified role "
                      "inbox like careers@). Returns candidates with confidence and how each was found.",
                      _s("", company={"type": "string"}, jd_text={"type": "string"}, website={"type": "string"},
@@ -218,10 +225,11 @@ TOOLS = {
                          dry_run={"type": "boolean"})),
     "search_results": ("Ranked jobs found by a finished global_search run (score, matched skills, status, apply link).",
                        _s("", run_id={"type": "string"})),
-    "apply_to_jobs": ("Apply to jobs you picked (ids from search_results / list_jobs): fills the company career-page form when the job is on "
-                      "the company site, otherwise finds the verified contact and sends a JD-tailored email with your resume. DRY-RUN unless "
-                      "dry_run=false and the profile allows live actions; daily caps, send window and suppression list always apply. Background run.",
-                      _s("", job_ids={"type": "array", "items": {"type": "integer"}}, dry_run={"type": "boolean"})),
+    "apply_to_jobs": ("Apply only to selected postings using their LinkedIn, Naukri or employer application form. "
+                      "Uses your saved platform session and confirmed profile; asks for missing required answers. "
+                      "DRY-RUN previews forms without submitting. Live runs enforce daily caps and require submission evidence.",
+                      _s("", job_ids={"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "integer", "minimum": 1}},
+                         dry_run={"type": "boolean"})),
     "alarm_list": ("Alarms: clock times at which the server runs tasks by itself (find HR emails, send emails, bulk email, LinkedIn "
                    "apply, Naukri apply, post scan, global search, autopilot), with next and last run.", _s("")),
     "alarm_set": ("Create or change an alarm (like a phone alarm). time HH:MM 24h server-local; days empty = every day; tasks any of "
@@ -280,7 +288,7 @@ READ_NET = dict(READ, openWorldHint=True)
 WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}
 ACT = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True}  # applies / sends
 ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "tracker_report": READ, "hiring_post_queries": READ,
-         "list_jobs": READ, "compose_email": READ, "generate_linkedin_pitch": READ, "tailor_application": READ, "search_jobs": dict(WRITE, openWorldHint=True), "job_detail": READ_NET,
+         "list_jobs": READ, "job_match": READ, "compose_email": READ, "generate_linkedin_pitch": READ, "tailor_application": READ, "search_jobs": dict(WRITE, openWorldHint=True), "job_detail": READ_NET,
          "find_contact": READ_NET, "verify_email": READ_NET, "guard_job_posting": READ, "verify_resume_pdf": READ,
          "find_company_emails": READ_NET, "mailscout_find_emails": READ_NET, "verdict_email_tool": READ_NET, "lead_finder_search": READ_NET, "multi_board_search": READ_NET,
          "login_platform": WRITE, "prepare_linkedin": WRITE, "add_hr_contact": WRITE,
@@ -288,7 +296,7 @@ ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "trac
          "autopilot_run": ACT, "cancel_run": dict(WRITE, idempotentHint=True), "autopilot_stop": dict(WRITE, idempotentHint=True),
          "suppress_contact": dict(WRITE, idempotentHint=True), "resume_info": READ, "scheduler_status": READ,
          "resume_to_profile": WRITE, "sync_resume": ACT, "unlink_platform": dict(WRITE, destructiveHint=True),
-         "global_search": dict(WRITE, openWorldHint=True), "search_results": READ, "apply_to_jobs": ACT, "queue_status": READ,
+         "global_search": dict(WRITE, openWorldHint=True), "search_results": READ, "apply_to_jobs": ACT, "review_application": WRITE, "queue_status": READ,
          "whatsapp_status": READ_NET, "whatsapp_link": dict(WRITE, openWorldHint=True), "whatsapp_unlink": dict(WRITE, destructiveHint=True),
          "whatsapp_settings": dict(WRITE, idempotentHint=True), "whatsapp_import_numbers": WRITE, "whatsapp_contacts": READ, "whatsapp_send": ACT,
          "alarm_list": READ, "alarm_set": dict(WRITE, idempotentHint=True), "alarm_delete": dict(WRITE, destructiveHint=True),
@@ -298,4 +306,4 @@ REQUIRED = {"apply_jobs": ["platform"], "attention_resolve": ["id"], "form_answe
             "find_hr_emails": ["city"], "login_platform": ["platform"], "add_hr_contact": ["email", "source_url"], "job_detail": ["id"], "tailor_application": ["job_url_or_id"],
             "verify_email": ["email"], "guard_job_posting": ["jd_text"], "cancel_run": ["run_id"], "autopilot_stop": ["on"], "suppress_contact": ["email_or_domain"],
             "mailscout_find_emails": ["domain"], "unlink_platform": ["platform"],
-            "search_results": ["run_id"], "apply_to_jobs": ["job_ids"], "alarm_delete": ["id"]}
+            "search_results": ["run_id"], "apply_to_jobs": ["job_ids"], "review_application": ["job_id", "task_id", "outcome"], "job_match": ["job_id"], "alarm_delete": ["id"]}

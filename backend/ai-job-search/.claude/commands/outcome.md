@@ -3,7 +3,7 @@
 You are recording what happened to a job application: progress updates (interview invitations, stages completed, offers) and final resolutions (hired, rejected, no response). The data lands in two places the framework already reads but nothing systematically writes:
 
 - `job_search_tracker.csv` - the status column that `/scrape` and `/rank` use for dedup and exclusion
-- `documents/applications/<company>_<role>/` - the per-application archive (posting, submitted drafts, `outcome.md`) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates
+- the exact `archive_dir` returned by `tools/application_history.py` - the per-attempt archive (posting, submitted drafts, `outcome.md`) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates
 
 `/outcome` writes the data; `/setup` interprets it. This command never edits the evaluation framework or profile files itself.
 
@@ -29,19 +29,19 @@ Follow these steps **in order**.
 
 ## Step 1: Load State and Identify the Application
 
-1. Read `job_search_tracker.csv`. If it does not exist, create it with the standard header:
+1. Run `python tools/application_history.py list` to read tracker rows, exact application IDs, archive paths and row tokens. It makes no changes and can read a legacy tracker. The helper's standard base columns are:
    ```
    date,company,sector,role,role_type,channel,status,contact_person,fit_rating,notes,cv_file,cover_letter_file,source,deadline
    ```
-   **If the file exists and its header does not end in `,deadline`, append `,deadline` to the header line only** - no data row is touched. Legacy rows then read as an empty deadline. This is the one edit to an existing tracker this command may make outside a matched row, and Step 4's "never restructure the CSV" governs that row, not this header line.
-2. **With an argument:** match rows case-insensitively on company (and role, if given). One match → proceed. Several → list them and ask. None → the application was made outside the workflow; collect company, role, date applied, channel, and posting URL from the user and add a tracker row.
+   Missing legacy fields read as an empty deadline or identity. On an authorized write, the helper appends missing columns and `application_id`, `posting_id`, `archive_dir`, preserving existing row order, cell values and unknown columns. Do not edit the header manually or migrate other rows.
+2. **With an argument:** accept an exact `application_id`, or filter the returned rows case-insensitively on company and role. One match → proceed. Several → list dates, IDs, source URLs and statuses and ask which attempt. None → collect company, role, actual submission date, channel and source; allocate per `/apply` Step 2 and `record` the outside-workflow application using its known status. A reservation with `recorded: false` is an unfinished draft, not a submitted application.
 3. **Without an argument:** list all rows whose status is not final (see **Tracker status vocabulary** below) as a numbered table (company, role, date applied, current status, deadline, days quiet, follow-ups sent) and ask which to update. The two derived columns come straight from existing data: **days quiet** counts from the row's `date` or the latest dated entry in `notes`, whichever is more recent; **follow-ups sent** counts the `followed up YYYY-MM-DD` markers in `notes`. If any open row is 10+ days quiet with fewer than two follow-ups sent, add one line under the table: "Some of these have gone quiet - want a follow-up draft? (Step 2b)". If any open rows are 60+ days quiet, also offer: "You have applications quiet for 60+ days — run `/outcome stale` to batch-resolve them (Step 2c)." If every row is resolved, say so and stop.
 
    **`drafted` rows are listed but never counted as quiet** - nothing was sent, so nobody is late replying. List them under their own heading ("Drafted, not yet submitted"), leave **days quiet** and **follow-ups sent** blank, and keep them out of the follow-up offer above.
 
    **Deadline urgency is the one clock that does apply to a drafted row.** Show the `deadline` column when the row has one and leave it blank otherwise. Mark a deadline within 7 days with 🔥 and one that has already passed with ⚠, on the same 7-day threshold `/rank` Step 3 uses so the two commands never disagree. A passed deadline on a `drafted` row is the failure this column exists to catch - documents written, never sent, and now unsendable - so name it in one line under the table rather than leaving the user to compare dates. This changes nothing about the follow-up offer: a drafted row is still never chased, because nobody is late replying to something that was never sent.
 
-4. Derive the archive folder name: `documents/applications/<company>_<role>/` by the **Subfolder naming** rule in `documents/README.md`. Check whether the folder and an `outcome.md` already exist - if so, you are updating, not creating.
+4. Resolve the exact attempt's `application_id` and `archive_dir`. For a selected legacy row without IDs, explicitly run `python tools/application_history.py adopt --row <row_number> --expected-token "<row_token>"`; it adds identity only to that row and reserves a fresh archive. Claim an existing folder with `--legacy-archive "<path>"` only when the user has identified that folder as this attempt's materials; see `documents/README.md`. Never infer an archive from company/role. Reuse the returned archive path and row token for every write below.
 
 ---
 
@@ -147,8 +147,8 @@ Wait for the user's explicit response before writing anything.
 
 **Execution.** For each application the user confirms:
 
-1. **Update Tracker:** update the row's `status` column to `no_response` (using the canonical spelling from **Tracker status vocabulary**). Append `stale resolved no_response (YYYY-MM-DD)` to `notes`. Follow Step 4's rule: never restructure the CSV, preserve all other columns intact.
-2. **Update Archive:** derive `documents/applications/<company>_<role>/` per the **Subfolder naming** rule. If the folder exists, update or write `outcome.md` with:
+1. **Update Tracker:** use Step 4's token-checked helper update for the selected `application_id`, status `no_response` and note `stale resolved no_response (YYYY-MM-DD)`. Adopt only an explicitly selected legacy row per Step 1.4.
+2. **Update Archive:** use that attempt's returned `archive_dir`. Update or write `outcome.md` with:
    - `**Status:** no_response`
    - `**Date resolved:** YYYY-MM-DD`
    - Append to `## Notes`: `- Stale resolution: marked no_response after [N] days quiet (YYYY-MM-DD)`
@@ -159,10 +159,10 @@ Wait for the user's explicit response before writing anything.
 
 ## Step 3: Archive the Application Materials
 
-Create or update `documents/applications/<company>_<role>/`. All content here is personal data - the folder is already gitignored (`documents/applications/**`), so nothing needs redacting.
+Use only the `archive_dir` resolved in Step 1.4. All content here is personal data - the folder is already gitignored (`documents/applications/**`), so nothing needs redacting. Resolve each path and ensure it remains under that directory; reject traversal or symlink escapes before writing.
 
-1. **`cv_draft.tex` and `cover_letter.tex`** - copy (never move) the submitted files. Locate them via the tracker row's `cv_file`/`cover_letter_file` columns; if those are empty, look for `cv/main_<company>_<role>.*` and `cover_letters/cover_<company>_<role>.*`, deriving `<company>_<role>` by the **Subfolder naming** rule in `documents/README.md`. **Never widen those globs to the company alone** - two roles at one company both match it, and the first hit wins silently. If a file already exists in the archive, leave it - the archived version is what was actually submitted. If nothing matches (application made outside `/apply`), skip with a note rather than widening the search: a sibling role's CV recorded as what you submitted is worse than no file at all.
-2. **`job_posting.md`** - if it already exists, leave it. Otherwise try WebFetch on the tracker row's `source` URL, retrying a 403 with browser headers per `.claude/skills/job-application-assistant/09-web-research.md`, run the result through `python3 tools/posting_guard.py` (`--html` on a saved page, `--text` otherwise) and save the **cleaned** text plus a `## posting_guard` section with the verdict and finding counts only, exactly as `/apply` Step 6b does. If the URL is dead (postings expire fast - this is exactly why the archive matters), ask the user to paste the posting, or write a stub noting the posting is unavailable. **Never reconstruct a posting from memory.**
+1. **`cv_draft.<ext>` and `cover_letter.<ext>`** - preserve the actual submitted files using `python tools/application_history.py archive --application-id "<id>" --kind cv --file "<cv_file>"` and the analogous `--kind cover` call. Use the exact tracker `cv_file`/`cover_letter_file` paths, or a file explicitly identified by the user. Never select files with company/role globs: repeated attempts can have the same labels. The helper retains the source extension, accepts identical retries, and refuses to overwrite a different archived snapshot. If a submitted file is missing, skip with a note.
+2. **`job_posting.md`** - if it already exists, leave it. Otherwise try WebFetch on this exact row's `source` URL, retrying a 403 per `.claude/skills/job-application-assistant/09-web-research.md`; run it through `python3 tools/posting_guard.py` (`--html` for a saved page, `--text` otherwise), then archive the cleaned text plus a `## posting_guard` verdict/counts-only section with the helper's `--kind posting`. Never persist removed excerpts. Label a later fetch with its retrieval date: it is not proof of the original submitted posting. If the URL is dead, ask the user to paste the original or write a stub noting it is unavailable. **Never reconstruct a posting from memory.**
 3. **`outcome.md`** - write or update it in exactly the format documented in `documents/README.md`, so `/setup` Path A parses it without special cases:
 
 ```markdown
@@ -192,7 +192,9 @@ Update rules: tick stage checkboxes as they are reached (add the date in parenth
 
 ## Step 4: Update the Tracker
 
-Update the matched row's `status` column using the canonical spellings from **Tracker status vocabulary** above (e.g. `drafted` → `applied` → `interview` → `offer` → `hired` / `rejected` / `no_response` / `offer_declined` / `withdrawn`) and append a short dated note to the `notes` column, **containing no commas, double quotes or line breaks**. No writer here emits a quoted tracker field, so a comma in the note shifts `cv_file`, `cover_letter_file` and `source` a column left for `csv.DictReader` (`tools/rank_state.py`) as much as for a naive split, and a line break ends the row - `rejected, no feedback given` is exactly the sentence that corrupts it; write `rejected - no feedback given`. `/gmail-sync` Step 7a applies the same rule to the email subjects it appends. Never restructure the CSV, reorder rows, or touch other rows. The rewrite touches only the `status` and `notes` columns: preserve every other field of the row, parsed or not, so a value the row carries - the `deadline` written by `/apply` Step 6b, or any column added in the future - is never blanked by a status update.
+Use canonical statuses such as `applied`, `interview`, `offer`, `hired`, `rejected`, `no_response`, `offer_declined`, and `withdrawn`; legacy space spellings are accepted on reads only.
+
+Write a workspace JSON file with `status` and/or `note` (and `date` when required below), then run `python tools/application_history.py update --application-id "<id>" --expected-token "<row_token>" --data "<json-path>"`. Use the canonical **Tracker status vocabulary** above and append a short dated note through the JSON `note` field. The helper uses `csv.DictWriter`, so commas, quotes and line breaks remain valid data. It locks and atomically writes only the selected row's intended changes, preserving row order and every other field of the row, including `deadline` and unknown columns. A stale token means the row changed after review: reload, reconcile, then retry; never overwrite blindly. Delete the temporary input after success.
 
 **Moving a row off `drafted`:** rows written by `/apply` Step 6b carry the date the documents were drafted, not the date they were sent. Whenever this step advances such a row to any other status - `applied`, or straight to `interview` or `rejected` when the user reports an outcome for something they submitted without recording it - overwrite its `date` column with the actual submission date. The `date` column is read as "applied on" by `/notion-sync` and drives `/html-report`'s year/season grouping and this command's own days-quiet count, so leaving the draft date in place would misreport the application.
 
@@ -214,7 +216,7 @@ Summarize what was recorded:
 
 > **Outcome recorded for <Role> at <Company>.**
 >
-> - `documents/applications/<company>_<role>/outcome.md` - status: <status>, <what changed>
+> - `<archive_dir>/outcome.md` for `<application_id>` - status: <status>, <what changed>
 > - Archived: <which of cv_draft.tex / cover_letter.tex / job_posting.md were copied or fetched, and which were skipped and why>
 > - Tracker: status → <new status>
 >

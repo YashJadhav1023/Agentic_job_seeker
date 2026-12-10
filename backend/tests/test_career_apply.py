@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PROFILE = {
     "applicant": {"name": "Asha Rao", "email": "asha@example.com", "phone": "+919876543210", "experience_years": "2",
+                  "work_authorization": "Yes", "requires_sponsorship": "No", "at_least_18": True,
                   "willing_to_relocate": "Yes", "headline": "DevOps Engineer", "linkedin": "https://linkedin.com/in/asha",
                   "location": {"city": "Pune", "state": "Maharashtra", "country": "India"},
                   "education": {"highest_level": "Bachelor's", "degree": "B.Tech", "university": "PICT", "graduation_year": "2024"}},
@@ -22,6 +23,16 @@ PROFILE = {
     "compensation": {"expected_ctc_inr": 600000, "current_ctc_inr": 0, "notice_period_days": 30},
     "search": {"skills": ["Kubernetes", "AWS"]},
 }
+
+
+@pytest.fixture(autouse=True)
+def isolated_form_environment(monkeypatch, tmp_path):
+    import core
+    import notify
+    monkeypatch.setattr(ca, "ROOT", tmp_path)
+    monkeypatch.setattr(ca, "CONFIRMATION_WAIT_MS", 700)
+    monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
+    monkeypatch.setattr(notify, "telegram", lambda *a, **k: False)
 
 
 def field(label, kind="text", **k):
@@ -83,9 +94,9 @@ def test_yes_no_questions(F):
     assert ca.decide(field("Do you require visa sponsorship?", "select", options=SEL_YESNO), F, {}) == ("select", 2, "yes/no")
     assert ca.decide(field("Are you willing to relocate?", "radio", options=YESNO), F, {})[:2] == ("choose", 0)
     assert ca.decide(field("Are you 18 years or older?", "radio", options=YESNO), F, {})[:2] == ("choose", 0)
-    # worked here before: only "yes" when the resume mentions the company
+    # Current employment is an explicit fact; a missing company in a resume is not proof of never working there.
     assert ca.decide(field("Have you previously worked for us?", "radio", options=YESNO), F, {"company": "Beta Corp"})[:2] == ("choose", 0)
-    assert ca.decide(field("Have you previously worked for us?", "radio", options=YESNO), F, {"company": "Acme"})[:2] == ("choose", 1)
+    assert ca.decide(field("Have you previously worked for us?", "radio", options=YESNO), F, {"company": "Acme"})[0] == "unresolved"
 
 
 def test_demographic_questions_decline_or_stay_unresolved(F):
@@ -100,7 +111,7 @@ def test_demographic_questions_decline_or_stay_unresolved(F):
 
 def test_checkboxes(F):
     assert ca.decide(field("I agree to the privacy policy", "checkbox"), F, {})[0] == "check"
-    assert ca.decide(field("Send me job alerts and our newsletter", "checkbox"), F, {})[0] == "skip"
+    assert ca.decide(field("Send me job alerts and our newsletter", "checkbox", required=False), F, {})[0] == "skip"
     assert ca.decide(field("Do you own a car?", "checkbox"), F, {})[0] == "unresolved"
 
 
@@ -112,7 +123,7 @@ def test_select_options_matched(F):
            {"text": "3-5 years", "value": "c"}, {"text": "5+ years", "value": "d"}]
     assert ca.decide(field("Total experience", "select", options=exp), F, {}) == ("select", 2, "years")
     hear = [{"text": "Select", "value": "", "placeholder": True}, {"text": "Friend", "value": "f"}, {"text": "LinkedIn", "value": "l"}]
-    assert ca.decide(field("How did you hear about us?", "select", options=hear), F, {}) == ("select", 2, "source")
+    assert ca.decide(field("How did you hear about us?", "select", options=hear), F, {"source": "linkedin"}) == ("select", 2, "source")
 
 
 def test_prefilled_fields_are_left_alone(F):
@@ -147,6 +158,7 @@ def _chrome():
     cands = [os.environ.get("JOBHUB_CHROME", "")]
     cands += [str(p) for p in (ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome")]
     cands += [str(p) for p in (Path.home() / "Personal/job-hub/.browsers").glob("chromium-*/chrome-linux*/chrome")]
+    cands += [str(p) for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright").glob("chromium-*/chrome-win*/chrome.exe")]
     return next((c for c in cands if c and Path(c).exists()), "")
 
 
@@ -606,3 +618,173 @@ def test_run_batch_dry_or_without_human_help_never_opens_a_visible_browser(monke
         out = ca.run_batch(PROFILE, JOBS, dry, **rig["kw"])
         assert rig["opened"] == ["headless"]
         assert [r["status"] for r in out] == ["applied", "captcha", "login"]
+
+
+@pytest.mark.parametrize("label,fact,value,expected", [
+    ("Are you authorized to work?", "work_auth", "No", 1),
+    ("Do you require sponsorship?", "sponsorship", "Yes", 0),
+    ("Are you 18 years or older?", "adult", False, 1),
+])
+def test_boolean_screening_answers_follow_explicit_facts(F, label, fact, value, expected):
+    assert ca.decide(field(label, "radio", options=YESNO), dict(F, **{fact: value}), {})[:2] == ("choose", expected)
+    called = []
+    assert ca.decide(field(label, "radio", options=YESNO), dict(F, **{fact: None}), {},
+                     ask=lambda *a: called.append(a) or "Yes")[0] == "unresolved"
+    assert not called
+
+
+def test_checked_marketing_is_removed_and_required_marketing_stops(F):
+    assert ca.decide(field("Follow company updates", "checkbox", checked=True, required=False), F, {})[0] == "uncheck"
+    assert ca.decide(field("Subscribe to our newsletter", "checkbox", required=True), F, {})[0] == "unresolved"
+    assert ca.decide(field("I certify I meet every requirement", "checkbox", required=True), F, {})[0] == "unresolved"
+    assert ca.decide(field("I agree to optional data processing", "checkbox", required=False), F, {})[0] == "skip"
+
+
+def test_negative_sponsorship_question_keeps_its_meaning(F):
+    d = field("Can you work without sponsorship?", "radio", options=YESNO)
+    assert ca.decide(d, dict(F, sponsorship="Yes"), {})[:2] == ("choose", 1)
+    assert ca.decide(d, dict(F, sponsorship="No"), {})[:2] == ("choose", 0)
+
+
+def test_saved_company_answer_precedes_generated_cover_and_default_consent(F):
+    import form_qa
+    consent, why = "I agree to the privacy policy", "Why do you want to join us?"
+    facts = dict(F, qa={form_qa.key(consent): "No", form_qa.key(why): "This company's open source work"})
+    assert ca.decide(field(consent, "checkbox"), facts, {})[0] == "unresolved"
+    assert ca.decide(field(why, "textarea"), facts, {})[:2] == ("fill", "This company's open source work")
+
+
+@pytest.mark.parametrize("after", [
+    "Thank you", "Thanks for your interest", "Application not submitted", "Your application was not submitted",
+    "Your application has been submitted but was not accepted", "Complete your application to continue",
+])
+def test_generic_or_negative_text_is_not_submission_evidence(after):
+    assert ca.submission_evidence("", after) == ""
+
+
+def test_preexisting_confirmation_does_not_become_new_evidence_when_layout_changes():
+    assert not ca.submission_evidence("Your application has been submitted", "Welcome! Your application has been submitted")
+    assert ca.submission_evidence("Apply now", "Your application has been submitted")
+
+
+def test_batch_persists_each_completed_job_before_starting_another(monkeypatch, tmp_path):
+    rig = _batch_rig(monkeypatch, tmp_path, human_available=False)
+    seen = []
+    ca.run_batch(PROFILE, JOBS, False, on_result=lambda j, r: seen.append((j["id"], len(rig["ran"]))), **rig["kw"])
+    assert seen == [("f", 1), ("c", 2), ("l", 3)]
+
+
+def fixture_url(tmp_path, site, name, html):
+    (tmp_path / "www" / name).write_text(html, encoding="utf-8")
+    return site + "/" + name
+
+
+def platform_run(browser, F, tmp_path, url, platform, dry=False, **kwargs):
+    ctx = browser.new_context()
+    try:
+        # Fixtures have no network dependencies; fail closed if implementation accidentally leaves loopback.
+        ctx.route("**/*", lambda route: route.continue_() if route.request.url.startswith("http://127.0.0.1:") else route.abort())
+        return ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer", "company": "Acme"}, F, dry,
+                            platform=platform, shot_dir=tmp_path / "shots", step_pause_ms=20, **kwargs)
+    finally:
+        ctx.close()
+
+
+EASY_APPLY = """<h1>DevOps Engineer</h1>
+<button onclick="localStorage.bad='yes'">Submit</button>
+<button onclick="document.getElementById('wizard').hidden=false">Easy Apply</button>
+<div role=dialog id=wizard hidden><h2>Apply to Acme</h2>
+<div id=questions><label for=notice>Notice period (days) *</label><input id=notice required>
+<button type=button onclick="questions.remove();review.hidden=false">Review</button></div>
+<div id=review hidden><h3>Review your application</h3><p>Confirm your information.</p>
+<button type=button onclick="localStorage.submitted='yes';wizard.innerHTML='<p>Your application has been submitted.</p>'">Submit application</button>
+</div></div>"""
+
+
+@pytest.mark.parametrize("dry,expected", [(True, "dry_filled"), (False, "applied")])
+def test_linkedin_easy_apply_scopes_dialog_and_reaches_review(browser, site, F, tmp_path, dry, expected):
+    url = fixture_url(tmp_path, site, "easy.html", EASY_APPLY)
+    ctx = browser.new_context()
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer", "company": "Acme"}, F, dry,
+                         platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.bad") is None
+        assert probe.evaluate("localStorage.submitted") == (None if dry else "yes")
+    finally:
+        ctx.close()
+    assert r["status"] == expected and r["steps"] == 2, r
+    assert r["application_method"] == "linkedin" and r["submission_confirmed"] is (not dry)
+    if not dry:
+        assert "application has been submitted" in r["evidence"]
+
+
+@pytest.mark.parametrize("dry,expected", [(True, "preview_ready"), (False, "applied")])
+def test_one_click_naukri_does_not_submit_in_preview(browser, site, F, tmp_path, dry, expected):
+    html = """<h1>DevOps Engineer</h1><button onclick="localStorage.submitted='yes';document.body.innerHTML='<p>You have successfully applied.</p>'">Apply</button>"""
+    url = fixture_url(tmp_path, site, "oneclick.html", html)
+    ctx = browser.new_context()
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer", "company": "Acme"}, F, dry,
+                         platform="naukri", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.submitted") == (None if dry else "yes")
+    finally:
+        ctx.close()
+    assert r["status"] == expected and r["submission_attempted"] is (not dry), r
+    assert r["submission_confirmed"] is (not dry)
+
+
+def test_naukri_custom_radio_question_then_review(browser, site, F, tmp_path):
+    html = """<h1>DevOps Engineer</h1><button onclick="wizard.hidden=false">Apply</button>
+    <div role=dialog id=wizard hidden><h2>Apply to Acme</h2><div id=q>
+    <div role=radiogroup aria-label="Do you require sponsorship?" aria-required=true>
+    <button type=button role=radio aria-checked=false onclick="this.setAttribute('aria-checked','true')">Yes</button>
+    <button type=button role=radio aria-checked=false onclick="this.setAttribute('aria-checked','true')">No</button></div>
+    <button type=button onclick="q.remove();review.hidden=false">Continue</button></div>
+    <div id=review hidden><h3>Review application</h3><button onclick="wizard.innerHTML='<p>Application submitted successfully.</p>'">Submit</button></div></div>"""
+    r = platform_run(browser, F, tmp_path, fixture_url(tmp_path, site, "naukri.html", html), "naukri")
+    assert r["status"] == "applied" and r["steps"] == 2, r
+
+
+@pytest.mark.parametrize("on_submit", [
+    "history.pushState({},'', '/confirmation-success');document.body.innerHTML='<p>Continue to the next step</p>'",
+    "document.body.innerHTML='<p>Thank you for updating your details</p>'",
+    "document.body.innerHTML='<p>Your application was not submitted</p>'",
+])
+def test_url_changes_and_generic_toasts_are_unconfirmed(browser, site, F, tmp_path, on_submit):
+    url = fixture_url(tmp_path, site, "uncertain.html", APPLY_FORM.format(on_submit=on_submit, extra=""))
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "unconfirmed" and r["submission_attempted"] and not r["submission_confirmed"], r
+
+
+def test_preexisting_application_is_historical(browser, site, F, tmp_path):
+    url = fixture_url(tmp_path, site, "already.html", "<h1>DevOps Engineer</h1><p>You already applied to this job.</p><button>Apply</button>")
+    r = platform_run(browser, F, tmp_path, url, "naukri")
+    assert r["status"] == "already_applied" and r["historical_confirmation"] and not r["submission_attempted"], r
+
+
+def test_native_validation_failure_stops_before_submit(browser, site, F, tmp_path):
+    bad = APPLY_FORM.format(on_submit=THANKS, extra="").replace('id=ph type=tel', 'id=ph type=tel pattern="[0-9]{10}"')
+    url = fixture_url(tmp_path, site, "invalid.html", bad)
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "unresolved" and "validation" in r["reason"] and not r["submission_attempted"], r
+
+
+def test_required_control_failure_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
+    original = ca._apply_action
+    monkeypatch.setattr(ca, "_apply_action", lambda sc, d, act, val: False if d.get("name") == "email" else original(sc, d, act, val))
+    r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
+    assert r["status"] == "unresolved" and r["field_failures"] and not r["submission_attempted"], r
+
+
+def test_exception_after_click_remains_unconfirmed(browser, site, F, tmp_path, monkeypatch):
+    click = ca._click_button
+    def fails_after_dispatch(scope, button):
+        click(scope, button)
+        raise RuntimeError("browser disconnected after click")
+    monkeypatch.setattr(ca, "_click_button", fails_after_dispatch)
+    r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
+    assert r["status"] == "unconfirmed" and r["submission_attempted"] and not r["submission_confirmed"], r

@@ -7,15 +7,20 @@ from __future__ import annotations
 import re
 
 
+ALREADY_APPLIED_RX = re.compile(r"\b(?:you(?:'ve| have)? already applied|already applied to this (?:job|position|role)|"
+                                r"application (?:was |has been )?already (?:submitted|received)|you applied (?:on|for this))\b", re.I)
+
 APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for this (job|position|role)| to this (job|position|role)| online| with resume)?|i'?m interested|"
-                      r"start (your )?application|submit (your )?application|quick apply|apply on (the )?(company|employer)(?:'s)? (site|website))\W*$", re.I)
-NEXT_RX = re.compile(r"^(next|continue|save (and|&) continue|proceed|review( application)?|next step)\b", re.I)
+                      r"start (your )?application|submit (your )?application|quick apply|easy apply|apply on (the )?(company|employer)(?:'s)? (site|website))\W*$", re.I)
+NEXT_RX = re.compile(r"^(next( step)?|continue( to (review|application|next step))?|save (and|&) continue|"
+                     r"proceed( to (review|next step))?|review( (your )?application)?)\W*$", re.I)
 SUBMIT_RX = re.compile(r"^(submit( (my |your )?application)?|send( (my |your )?application)?|apply( now)?|finish|"
                        r"complete( application)?|confirm( and submit)?)\W*$", re.I)
 COOKIE_RX = re.compile(r"^(accept( all)?( cookies)?|allow all( cookies)?|i agree|agree|got it|ok(ay)?)\W*$", re.I)
-SUCCESS_RX = re.compile(r"thank you|thanks for (applying|your interest)|application (has been |was |is )?(received|submitted|sent|complete)|"
-                        r"successfully (submitted|applied|sent)|(we(?:'ve| have)|has been) received your application|"
-                        r"application (is )?under review|you have applied|your response has been recorded", re.I)
+SUCCESS_RX = re.compile(r"thanks for applying|thank you for (applying|your application)|"
+                        r"(?:your )?application (?:has been |was |is )?(?:successfully )?(?:received|submitted|sent|complete(?:d)?)\b|"
+                        r"(?:successfully applied|applied successfully)|(?:we(?:'ve| have)|has been) received your application|"
+                        r"(?:you(?:'ve| have) (?:successfully )?applied|application (?:is )?under review)|your response has been recorded", re.I)
 LOGIN_WALL_RX = re.compile(r"(sign|log) ?in to (apply|continue)|create (an )?account to apply|register to apply|"
                            r"you (must|need to) (be )?(log|sign)ged? ?in", re.I)
 CLOSED_RX = re.compile(r"no longer (accepting|available|open|active)|position (has been |is )?(filled|closed)|job (is |has been )?(closed|expired|removed)|"
@@ -141,9 +146,11 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "relocate": str(a.get("willing_to_relocate", "")), "company": exp.get("current_company", ""),
         "title": exp.get("current_title", ""), "expected_ctc": comp.get("expected_ctc_inr"),
         "current_ctc": comp.get("current_ctc_inr"), "notice_days": comp.get("notice_period_days"),
-        "serving_notice": comp.get("serving_notice", "No"),
-        "work_auth": a.get("work_authorization", "Yes"),
-        "sponsorship": a.get("requires_sponsorship", "No"),
+        "serving_notice": comp.get("serving_notice"),
+        "work_auth": a.get("work_authorization"),
+        "sponsorship": a.get("requires_sponsorship"),
+        "adult": a.get("at_least_18"),
+        "employer_answers": a.get("employer_answers") or {},
         "degree_level": edu.get("highest_level", ""), "degree": edu.get("degree", ""), "university": edu.get("university", ""),
         "grad_year": edu.get("graduation_year", ""), "gpa": edu.get("gpa", ""),
         "branch": edu.get("branch") or branch_of(edu.get("degree", "")), "gender": str(a.get("gender") or "").strip(),
@@ -173,7 +180,8 @@ def blob(d: dict) -> str:
 SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working with)\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
 NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expected_ctc", "current_ctc", "notice", "grad_year",
-          "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch"}
+          "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch",
+          "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear"}
 
 
 DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|race|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
@@ -181,7 +189,8 @@ DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|race|ethnic|veteran|disabilit|sexua
 DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|want) to|rather not|choose not|not to (say|answer|disclose|identify)|"
                         r"no response|not specified|undisclosed", re.I)
 MARKETING_RX = re.compile(r"newsletter|marketing|promotion|subscribe|sms|text messages|talent (community|network|pool)|"
-                          r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates", re.I)
+                          r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates|"
+                          r"follow (?:this |the )?company|follow[-_ ]company", re.I)
 CONSENT_RX = re.compile(r"agree|consent|privacy|terms|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
                         r"gdpr|data (processing|protection)|policy|i confirm|i declare|authori[sz]e", re.I)
 

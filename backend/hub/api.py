@@ -25,8 +25,10 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import math
 import os
 import sys
+import tempfile
 import threading
 import time
 from collections import defaultdict, deque
@@ -55,6 +57,51 @@ ALLOWED_SECRETS = {"gmail_app_password", "reacher.env", "kiro_api_key", "llm_api
 SECRET_TO_KEY = {v[1]: k for k, v in keys.KNOWN.items()}   # secret file name -> logical key name
 EMAIL_RX = __import__("re").compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 PROFILE_REQUIRED = ("applicant", "compensation", "search", "limits", "hr_outreach", "safety")
+PROFILE_EDIT_LOCK = threading.RLock()
+
+
+def _validate_profile(data: dict) -> None:
+    """Validate saved facts without replacing unknown optional values with guesses."""
+    if not isinstance(data, dict) or any(not isinstance(data.get(k), dict) for k in PROFILE_REQUIRED):
+        raise HTTPException(422, f"profile sections must be objects: {', '.join(PROFILE_REQUIRED)}")
+    for name in ("confirmed_by_user", "dry_run_default"):
+        if name in data["safety"] and type(data["safety"][name]) is not bool:
+            raise HTTPException(422, f"safety.{name} must be true or false")
+    numeric = [("compensation", name, name == "notice_period_days") for name in
+               ("current_ctc_inr", "expected_ctc_inr", "min_ctc_inr", "notice_period_days")]
+    numeric += [("applicant", "experience_years", False)]
+    numeric += [("limits", name, name.startswith("max_")) for name in
+                ("max_applies_per_run_per_platform", "max_applies_per_day_total", "delay_between_jobs_sec", "delay_between_searches_sec")]
+    for section, name, integer in numeric:
+        value = data[section].get(name)
+        if value is None or value == "":
+            continue
+        try:
+            number = float(value)
+            valid = type(value) is not bool and math.isfinite(number) and number >= 0 and (not integer or number.is_integer())
+        except (TypeError, ValueError, OverflowError):
+            valid = False
+        if not valid:
+            suffix = "whole number" if integer else "number"
+            raise HTTPException(422, f"{section}.{name} must be a finite non-negative {suffix}, or null if unknown")
+
+
+def _save_profile(data: dict, raw: bytes | None = None) -> Path:
+    target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+    payload = raw if raw is not None else yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode("utf-8")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", prefix=target.name + ".", suffix=".tmp", dir=target.parent, delete=False) as out:
+            temporary = Path(out.name)
+            out.write(payload)
+            out.flush()
+            os.fsync(out.fileno())
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    core.PROFILE_PATH = target
+    return target
 
 
 # ---------------------------------------------------------------- auth + brute-force lockout
@@ -261,7 +308,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/v1/profile", dependencies=auth)
     def get_profile():
-        raw_yaml = core.PROFILE_PATH.read_text()
+        raw_yaml = core.PROFILE_PATH.read_text(encoding="utf-8")
         prof = core.load_profile()
         redacted_yaml = keys.redact(raw_yaml)
 
@@ -286,35 +333,32 @@ def create_app() -> FastAPI:
             data = yaml.safe_load(raw.decode("utf-8"))
         except (yaml.YAMLError, UnicodeDecodeError) as e:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
-        if not isinstance(data, dict) or [k for k in PROFILE_REQUIRED if k not in data]:
-            raise HTTPException(422, f"profile must contain sections: {', '.join(PROFILE_REQUIRED)}")
-        target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
-        tmp = target.with_suffix(".tmp")
-        # If payload was JSON, serialize as clean readable YAML
-        if req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{"):
-            tmp.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        else:
-            tmp.write_bytes(raw)
-        tmp.replace(target)
-        core.PROFILE_PATH = target
+        _validate_profile(data)
+        is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
+        with PROFILE_EDIT_LOCK:
+            target = _save_profile(data, None if is_json else raw)
         return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
 
     @app.patch("/api/v1/profile", dependencies=auth)
     async def patch_profile(patch_data: dict = Body(...)):
         """Recursively update specific sections of profile.yaml from structured JSON."""
-        p = core.load_profile()
+        try:
+            patch_size = len(json.dumps(patch_data, allow_nan=False).encode("utf-8"))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, "profile patch must contain finite JSON values") from exc
+        if patch_size > MAX_PROFILE_BYTES:
+            raise HTTPException(413, "profile too large")
         def _merge(orig, patch):
             for k, v in patch.items():
                 if isinstance(v, dict) and isinstance(orig.get(k), dict):
                     _merge(orig[k], v)
                 else:
                     orig[k] = v
-        _merge(p, patch_data)
-        target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(yaml.safe_dump(p, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        tmp.replace(target)
-        core.PROFILE_PATH = target
+        with PROFILE_EDIT_LOCK:
+            p = core.load_profile()
+            _merge(p, patch_data)
+            _validate_profile(p)
+            target = _save_profile(p)
         return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(p)}
 
     @app.get("/api/v1/form-questions", dependencies=auth)
@@ -452,13 +496,16 @@ def create_app() -> FastAPI:
         import email_scanner
         ok = email_scanner.update_draft(id, draft)
         if not ok:
-            raise HTTPException(404, f"reply {id} not found")
+            raise HTTPException(409, "Reply is unavailable for editing or the draft is empty or too long")
         return {"updated": id}
 
     @app.post("/api/v1/emails/replies/{id}/send", dependencies=auth)
-    async def send_email_reply(id: int):
+    async def send_email_reply(id: int, payload: dict | None = Body(default=None)):
         import email_scanner
-        res = await run_in_threadpool(email_scanner.send_approved_reply, id, core.load_profile())
+        payload = payload or {}
+        if set(payload) - {"draft", "attach_resume", "expected_recipient"}:
+            raise HTTPException(422, "Unknown reply review fields")
+        res = await run_in_threadpool(email_scanner.send_approved_reply, id, core.load_profile(), **payload)
         if not res.get("ok"):
             raise HTTPException(400, res.get("error", "Failed to send reply"))
         return res

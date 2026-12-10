@@ -4,8 +4,8 @@ Runs as a background run (python hub/globalsearch.py '<json options>'):
   1. JobSpy scrapes each (keyword, location) pair on the chosen boards (no login, read-only);
   2. matches are filtered by the profile's title rules, saved to the hub `jobs` table and scored against the resume;
   3. the ranked list is written to data/search_results/<run id>.json (read it with the `search_results` tool);
-  4. with auto_apply=true the good jobs are handed to the apply step (career-page form, then a JD-tailored email to the
-     verified contact), which honours dry-run, the safety switch, daily caps and the suppression list.
+  4. with auto_apply=true the good jobs are handed to the selected application runner (LinkedIn, Naukri or employer
+     form), which honours dry-run, confirmed profile facts, daily caps and per-posting duplicate protection.
 """
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def ranked(urls: list) -> list:
     q = ",".join("?" * len(urls))
     with core.db() as c:
         rows = [dict(r) for r in c.execute(
-            f"SELECT id,source,title,company,location,posted,score,matched,status,reason,contact,url,apply_type,jd_emails "
+            f"SELECT id,source,title,company,location,posted,score,matched,status,reason,contact,url,apply_url,apply_type,jd_emails "
             f"FROM jobs WHERE url IN ({q})", urls)]
     for r in rows:
         r["matched"] = json.loads(r["matched"] or "[]")

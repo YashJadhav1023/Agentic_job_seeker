@@ -60,9 +60,9 @@ describe("toResult — reshape into the portal-skill contract", () => {
     expect(toResult(job({ title: "SDE Intern - Frontend   " })).title).toBe("SDE Intern - Frontend");
   });
 
-  test("a whitespace-only title still falls back to (untitled)", () => {
-    expect(toResult(job({ title: "   " })).title).toBe("(untitled)");
-    expect(toResult(job({ title: "" })).title).toBe("(untitled)");
+  test("rejects an empty title as an invalid upstream job", () => {
+    expect(() => toResult(job({ title: "   " }))).toThrow(/title/);
+    expect(() => toResult(job({ title: "" }))).toThrow(/title/);
   });
 
   test("detail inherits the cleaned title", () => {

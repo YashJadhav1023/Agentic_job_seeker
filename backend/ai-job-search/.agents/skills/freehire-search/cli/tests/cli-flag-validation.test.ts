@@ -1,8 +1,8 @@
 import { describe, test, expect } from "bun:test";
 import { runCLI } from "./helpers";
 
-// Invalid flags fail before any request. Valid-flag controls run against a
-// loopback fixture and assert the requested filters, not just an absent error.
+// Invalid flags fail before dispatch. Valid controls use loopback fixtures.
+// Every subprocess also preloads a guard that prevents public requests.
 
 function parsedStderr(stderr: string): { error?: string; code?: string } {
   try {
@@ -70,7 +70,7 @@ describe("freehire CLI flag validation", () => {
         expect(requests[0].searchParams.get("posted_within_days")).toBe("7");
         expect(requests[0].searchParams.get("limit")).toBe("1");
         expect(requests[0].searchParams.get("offset")).toBe("0");
-        expect(JSON.parse(result.stdout)).toEqual({ meta: { count: 0, page: 1, total: 0 }, results: [] });
+        expect(JSON.parse(result.stdout)).toMatchObject({ source: { provider: "freehire-search", schema_version: 1 }, meta: { count: 0, page: 1, total: 0 }, results: [] });
       } finally {
         server.stop(true);
       }

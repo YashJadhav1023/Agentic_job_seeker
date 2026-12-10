@@ -38,7 +38,7 @@ Windows status checks inspect process handles and creation identity. They do not
 
 The broad backend integration checkpoint passed 341 tests with three platform-specific skips. The subsequent selected-application, persistence and API regression run passed 90 tests after adding alias guards, history rechecks and review-filter corrections. These runs overlap and must not be added together as a unique test count.
 
-The Flutter suite passed 28 tests and static analysis found no issues. Responsive fixtures include 320-pixel layouts with 1.8-times text scaling. Four controlled renders use real widgets and synthetic data. They are generated under `mobile/build/review` by `mobile/tool/capture_ui_test.dart`.
+The final review-worktree Flutter suite passed 33 tests and static analysis found no issues. Responsive fixtures include 320-pixel layouts with 1.8-times text scaling. PDF selection also covers oversized files, unreadable metadata and leaving the screen during an asynchronous lookup. Four controlled renders use real widgets and synthetic data. They are generated under `mobile/build/review` by `mobile/tool/capture_ui_test.dart`.
 
 The final review snapshot also includes a resume keyword-coverage screen. Its backend/API/reviewed-action integration gate passed 40 tests. Temporary PDF analysis does not save a resume or modify the candidate profile, and the report describes keyword coverage rather than an employer ATS score.
 

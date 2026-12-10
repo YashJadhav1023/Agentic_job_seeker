@@ -1,6 +1,8 @@
 """2026-10-30 improvements: form Q&A memory, freshness + high-match alerts, email patterns / catch-all, JD keyword gap."""
 
 
+import pytest
+
 import autopilot
 import career_apply as ca
 import company_finder
@@ -11,6 +13,12 @@ import form_qa
 import globalsearch
 import notify
 import server
+
+
+@pytest.fixture(autouse=True)
+def synthetic_form_notifications(monkeypatch):
+    monkeypatch.setattr(core, "load_profile", lambda: {})
+    monkeypatch.setattr(notify, "telegram", lambda *a, **k: False)
 
 
 def _field(label, kind="text", **k):

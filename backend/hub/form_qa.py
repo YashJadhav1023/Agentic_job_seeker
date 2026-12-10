@@ -1,9 +1,7 @@
-"""Form question memory: answers you gave once are reused on every later application form.
+"""Remember explicit candidate answers without sharing employer-specific answers across companies.
 
-When career_apply meets a REQUIRED question that neither the profile nor the resume (nor the LLM, if set) can answer, it
-stops that form (it never guesses) and records the question here. You answer it once (app: All Tools -> form_questions /
-form_answer, or MCP), and from then on every form that asks the same question gets your answer.
-Questions are matched on a normalised key (case, spacing, punctuation and a trailing * do not matter).
+Stable candidate facts are reusable. Other questions, including consent, eligibility and motivation, are scoped to
+the company that asked them. Legacy answers are migrated without discarding their IDs or answer history.
 """
 from __future__ import annotations
 
@@ -14,7 +12,19 @@ import core
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
-  asked_at TEXT, answered_at TEXT)"""
+  asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '')"""
+
+_CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
+                         r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
+                         r"certif|declare|confirm|background|criminal|disclos|conflict|non.?compete", re.I)
+_CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|your|please (?:enter|provide)) )?(?:"
+                            r"(?:first|last|full|given|family) name|name|e ?mail(?: address)?|phone(?: number)?|"
+                            r"mobile(?: number)?|(?:linkedin|github|portfolio)(?: (?:profile|url|link))?|"
+                            r"notice period|(?:current|expected|desired) (?:ctc|salary)|"
+                            r"(?:total |overall |relevant )?experience|years of experience|"
+                            r"(?:highest )?(?:education|qualification|degree)|university|college|graduation year|"
+                            r"year of (?:passing|graduation)|(?:c?gpa)|(?:current )?(?:city|location)|"
+                            r"state|country|postal code|skills)(?:\b|$)", re.I)
 
 
 def key(question: str) -> str:
@@ -22,28 +32,53 @@ def key(question: str) -> str:
     return re.sub(r"\s+", " ", q).strip()[:200]
 
 
+def scope_for(question: str, company: str = "") -> str:
+    q = key(question)
+    if re.fullmatch(r"(?:do you have|have you got) a valid passport", q):
+        return ""  # possession of a passport is a candidate fact, not permission to work for an employer
+    if not _CONTEXTUAL.search(q) and _CANDIDATE_FACT.match(q):
+        return ""
+    return key(company) or "__unknown_company__"
+
+
+def _storage_key(question: str, company: str = "") -> tuple[str, str]:
+    scope = scope_for(question, company)
+    return (key(question) + ("\x1f" + scope if scope else ""), scope)
+
+
 def _db():
     c = core.db()
     c.execute(_TABLE)
+    if "scope" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+        # Acquire the SQLite write lock before checking again; concurrent workers can migrate safely.
+        c.execute("BEGIN IMMEDIATE")
+        if "scope" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+            c.execute("ALTER TABLE form_qa ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
+            for row in c.execute("SELECT id,question,company FROM form_qa").fetchall():
+                stored, scope = _storage_key(row["question"], row["company"])
+                c.execute("UPDATE form_qa SET qkey=?,scope=? WHERE id=?", (stored, scope, row["id"]))
     return c
 
 
-def answers() -> dict:
-    """{question key: answer} for every answered question (loaded once per batch into the form facts)."""
+def answers(company: str = "") -> dict:
+    """Answers permitted for this company; omitting company returns stable candidate facts only."""
+    company_scope = key(company)
     with _db() as c:
-        return {r["qkey"]: r["answer"] for r in c.execute("SELECT qkey, answer FROM form_qa WHERE answer IS NOT NULL AND answer<>''")}
+        rows = c.execute("SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                         "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope", (company_scope, company_scope))
+        return {key(r["question"]): r["answer"] for r in rows}
 
 
 def record_unanswered(question: str, options: list, company: str = "") -> None:
-    k = key(question)
-    if len(k) < 3:
+    k, scope = _storage_key(question, company)
+    if len(key(question)) < 3:
         return
     inserted = False
     with _db() as c:
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
             return
-        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at) VALUES(?,?,?,?,?)",
-                  (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120], core.now_iso()))
+        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope) VALUES(?,?,?,?,?,?)",
+                  (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120], core.now_iso(), scope))
         inserted = True
     if inserted:
         try:
@@ -53,7 +88,7 @@ def record_unanswered(question: str, options: list, company: str = "") -> None:
             notify.telegram(core.load_profile(),
                             f"❓ Missing Candidate Field{comp_str}:\n"
                             f"\"{question}\"{opts_str}\n\n"
-                            f"Save your answer in the app (All Tools > form_questions) to auto-fill this on future applications.")
+                            f"Save your answer in the app (All Tools > form_questions). Employer-specific answers stay with this company.")
         except Exception:
             pass
 
@@ -80,10 +115,11 @@ def save_answer(qid: int, answer: str) -> bool:
 
 def remember(question: str, answer: str, company: str = "") -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
-    k, answer = key(question), str(answer or "").strip()[:1000]
-    if len(k) < 3 or not answer:
+    k, scope = _storage_key(question, company)
+    answer = str(answer or "").strip()[:1000]
+    if len(key(question)) < 3 or not answer:
         return
     with _db() as c:
         if not c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
-            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at) VALUES(?,?,?,?,?,?,?)",
-                      (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso()))
+            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope) VALUES(?,?,?,?,?,?,?,?)",
+                      (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope))

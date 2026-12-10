@@ -43,17 +43,15 @@ class NotionSyncCommandSpec(unittest.TestCase):
             "notion_sync.json is personal state and must never be committable",
         )
 
-    def test_step2_join_names_the_field_ranked_entries_actually_carry(self):
-        # seen_jobs.json entries carry `title` (job-scraper SKILL.md schema), the
-        # tracker carries `role`. "matched ... on company + role" read as a
-        # lookup of `role` on the entry, which never matches, so one job became
-        # two Notion rows with different Keys. The join is role-vs-title.
+    def test_step2_join_uses_identity_instead_of_display_label_fields(self):
+        # Company/title labels repeat across requisitions and attempts. The
+        # executable history helper now supplies the exact attempt join key.
         text = COMMAND.read_text(encoding="utf-8")
-        line = next(l for l in text.splitlines() if "matched to `job_scraper/seen_jobs.json` entries" in l)
-        self.assertIn("company + title", line)
-        self.assertIn("`title`", line)
-        self.assertIn("`role`", line)
-        self.assertNotIn("company + role", line)
+        line = next(l for l in text.splitlines() if "application_history.py list" in l)
+        self.assertIn("`application_id`", line)
+        self.assertIn("`posting_id` or canonical source URL", line)
+        self.assertIn("never company/role similarity", line)
+        self.assertIn("Several attempts at one posting remain separate rows", line)
 
     def test_privacy_rule_documents_never_sync(self):
         text = COMMAND.read_text(encoding="utf-8")

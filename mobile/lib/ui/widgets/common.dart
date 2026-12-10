@@ -35,10 +35,16 @@ class JsonView extends StatelessWidget {
             top: 4,
             child: IconButton(
               tooltip: 'Copy',
-              icon: const Icon(Icons.copy, size: 18, color: AppTheme.textSecondary),
+              icon: const Icon(
+                Icons.copy,
+                size: 18,
+                color: AppTheme.textSecondary,
+              ),
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: text));
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to clipboard')));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Copied to clipboard')),
+                );
               },
             ),
           ),
@@ -50,7 +56,12 @@ class JsonView extends StatelessWidget {
 
 /// Loading / error / data wrapper with pull-to-retry for provider-backed screens.
 class AsyncBody<T> extends StatelessWidget {
-  const AsyncBody({super.key, required this.value, required this.data, required this.onRetry});
+  const AsyncBody({
+    super.key,
+    required this.value,
+    required this.data,
+    required this.onRetry,
+  });
   final AsyncValue<T> value;
   final Widget Function(T) data;
   final VoidCallback onRetry;
@@ -64,7 +75,10 @@ class AsyncBody<T> extends StatelessWidget {
         child: SizedBox(
           width: 32,
           height: 32,
-          child: CircularProgressIndicator(strokeWidth: 2.5, color: AppTheme.primaryLight),
+          child: CircularProgressIndicator(
+            strokeWidth: 2.5,
+            color: AppTheme.primaryLight,
+          ),
         ),
       ),
       error: (e, _) => ErrorPanel(error: e, onRetry: onRetry),
@@ -79,7 +93,8 @@ class ErrorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unauth = error is ApiException && (error as ApiException).unauthorized;
+    final unauth =
+        error is ApiException && (error as ApiException).unauthorized;
     final notConfigured = error.toString().contains('not configured');
     return Center(
       child: Padding(
@@ -104,18 +119,21 @@ class ErrorPanel extends StatelessWidget {
               notConfigured
                   ? 'Connect to your server first'
                   : unauth
-                      ? 'The API token was rejected'
-                      : 'Connection error',
+                  ? 'The API token was rejected'
+                  : 'Connection error',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
-                  ),
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
               '$error',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              style: const TextStyle(
+                color: AppTheme.textSecondary,
+                fontSize: 13,
+              ),
             ),
             const SizedBox(height: 20),
             FilledButton.icon(
@@ -140,36 +158,50 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = label.toLowerCase();
     final (Color bg, Color fg, Color dot) = switch (l) {
-      'ok' || 'applied' || 'emailed' || 'sent' || 'valid' || 'high' || 'active' || 'logged in' => (
+      'ok' ||
+      'applied' ||
+      'emailed' ||
+      'sent' ||
+      'valid' ||
+      'high' ||
+      'active' ||
+      'logged in' ||
+      'replied' => (
         AppTheme.success.withValues(alpha: 0.14),
         AppTheme.successLight,
-        AppTheme.success
+        AppTheme.success,
       ),
       'running' || 'in_progress' => (
         AppTheme.primary.withValues(alpha: 0.18),
         AppTheme.primaryLight,
-        AppTheme.primaryLight
+        AppTheme.primaryLight,
       ),
       'new' || 'queued' => (
         AppTheme.secondary.withValues(alpha: 0.15),
         AppTheme.secondaryLight,
-        AppTheme.secondary
+        AppTheme.secondary,
       ),
       'failed' || 'error' || 'invalid' || 'blocked' => (
         AppTheme.error.withValues(alpha: 0.15),
         const Color(0xFFFCA5A5),
-        AppTheme.error
+        AppTheme.error,
       ),
-      'dry_run' || 'medium' || 'warning' => (
+      'dry_run' ||
+      'dry-run' ||
+      'preview' ||
+      'medium' ||
+      'warning' ||
+      'form_unconfirmed' ||
+      'requires_input' ||
+      'needs_review' ||
+      'pending_review' ||
+      'send_uncertain' ||
+      'login_required' => (
         AppTheme.warning.withValues(alpha: 0.14),
         AppTheme.warningLight,
-        AppTheme.warning
+        AppTheme.warning,
       ),
-      _ => (
-        AppTheme.cardElevated,
-        AppTheme.textSecondary,
-        AppTheme.textMuted
-      ),
+      _ => (AppTheme.cardElevated, AppTheme.textSecondary, AppTheme.textMuted),
     };
 
     return Container(
@@ -191,13 +223,15 @@ class StatusChip extends StatelessWidget {
             decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
           ),
           SizedBox(width: isMini ? 4 : 5),
-          Text(
-            label,
-            style: TextStyle(
-              color: fg,
-              fontSize: isMini ? 11 : 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.1,
+          Flexible(
+            child: Text(
+              statusLabel(label),
+              style: TextStyle(
+                color: fg,
+                fontSize: isMini ? 11 : 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.1,
+              ),
             ),
           ),
         ],
@@ -231,21 +265,165 @@ class SectionHeader extends StatelessWidget {
             Icon(icon, size: 18, color: AppTheme.primaryLight),
             const SizedBox(width: 8),
           ],
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.textPrimary,
-              letterSpacing: -0.3,
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+                letterSpacing: -0.3,
+              ),
             ),
           ),
-          const Spacer(),
+          if (trailing != null) const SizedBox(width: 8),
           ?trailing,
         ],
       ),
     );
   }
+}
+
+String statusLabel(String status) => switch (status.toLowerCase()) {
+  'new' => 'Discovered',
+  'scored' => 'Ready to review',
+  'applied' => 'Submitted',
+  'already_applied' => 'Already submitted',
+  'reviewed_not_submitted' => 'Verified not submitted',
+  'emailed' || 'sent' => 'Email sent',
+  'replied' => 'Reply received',
+  'form_unconfirmed' => 'Submission unconfirmed',
+  'requires_input' || 'needs_review' || 'pending_review' => 'Needs review',
+  'send_uncertain' => 'Send needs verification',
+  'sending' => 'Sending',
+  'login_required' => 'Sign-in needed',
+  'dry_run' || 'dry-run' => 'Preview',
+  'no_contact' => 'Contact unavailable',
+  'skip' || 'skipped' => 'Skipped',
+  'ok' => 'Finished',
+  'queued' => 'Queued',
+  'running' || 'in_progress' => 'In progress',
+  'failed' || 'error' => 'Failed',
+  'cancelled' || 'canceled' => 'Cancelled',
+  _ => status.replaceAll('_', ' '),
+};
+
+/// Keeps content readable on tablets without limiting its scroll height.
+class ContentFrame extends StatelessWidget {
+  const ContentFrame({super.key, required this.child, this.maxWidth = 1120});
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topCenter,
+    heightFactor: 1,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+}
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.action,
+  });
+  final IconData icon;
+  final String title;
+  final String message;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: const BoxDecoration(
+            color: AppTheme.primaryContainer,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, size: 30, color: AppTheme.primaryLight),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        if (action != null) ...[const SizedBox(height: 20), action!],
+      ],
+    ),
+  );
+}
+
+class InfoNotice extends StatelessWidget {
+  const InfoNotice({
+    super.key,
+    required this.message,
+    this.icon = Icons.info_outline_rounded,
+    this.attention = false,
+    this.action,
+  });
+  final String message;
+  final IconData icon;
+  final bool attention;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: attention ? AppTheme.warningContainer : AppTheme.surface,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(
+        color: attention
+            ? AppTheme.warning.withValues(alpha: 0.35)
+            : AppTheme.borderSubtle,
+      ),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: attention ? AppTheme.warningLight : AppTheme.primaryLight,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  color: attention
+                      ? AppTheme.warningLight
+                      : AppTheme.textSecondary,
+                  height: 1.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (action != null) ...[const SizedBox(height: 8), action!],
+      ],
+    ),
+  );
 }
 
 /// Modern KPI / Metric card for stats with progress indicators.

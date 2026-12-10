@@ -1,0 +1,44 @@
+"""Resolve the installed Chromium for the host, including Windows development."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import sys
+
+
+def executable(playwright) -> str:
+    explicit = os.environ.get("JOBHUB_CHROME")
+    if explicit:
+        candidate = Path(explicit).expanduser()
+        if not candidate.is_file():
+            raise RuntimeError("JOBHUB_CHROME does not point to an installed browser executable")
+        return str(candidate)
+    configured = Path(playwright.chromium.executable_path)
+    if configured.is_file() and (os.name != "nt" or configured.suffix.lower() == ".exe"):
+        return str(configured)
+    revision = next((part for part in configured.parts if re.fullmatch(r"chromium-\d+", part)), "")
+    if os.name == "nt":
+        cache = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "ms-playwright"
+        suffixes = ("chrome-win64/chrome.exe", "chrome-win/chrome.exe")
+    elif sys.platform == "darwin":
+        cache = Path.home() / "Library" / "Caches" / "ms-playwright"
+        suffixes = ("chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+                    "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+                    "chrome-mac/Chromium.app/Contents/MacOS/Chromium")
+    else:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "ms-playwright"
+        suffixes = ("chrome-linux64/chrome", "chrome-linux/chrome")
+    if revision:
+        for suffix in suffixes:
+            candidate = cache / revision / suffix
+            if candidate.is_file():
+                return str(candidate)
+    raise RuntimeError("Chromium is not installed for this host. Run python -m playwright install chromium in the backend environment, or set JOBHUB_CHROME.")
+
+
+def installed_executable() -> str:
+    """Inspect Playwright's configured revision without opening a browser window."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as playwright:
+        return executable(playwright)

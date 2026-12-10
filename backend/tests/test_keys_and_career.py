@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "PROFILE_PATH", ROOT / "profile.example.yaml")
     for v in ("JOBHUB_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", "KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
@@ -401,7 +402,7 @@ def test_record_applied_unconfirmed_and_failed(prof):
     bad = add_job("https://gamma.com/bad", company="Gamma")
     shut = add_job("https://delta.com/shut", company="Delta")
     jobs = {j["id"]: j for j in ca.eligible(prof, ids=[ok, un, bad, shut], limit=10, dry=True)[0]}
-    ca.record(jobs[ok], {"status": "applied", "reason": "confirmation shown", "screenshot": "s.png"}, False)
+    ca.record(jobs[ok], {"status": "applied", "submission_confirmed": True, "reason": "confirmation shown", "screenshot": "s.png"}, False)
     ca.record(jobs[un], {"status": "unconfirmed", "reason": "no confirmation"}, False)
     ca.record(jobs[bad], {"status": "captcha", "reason": "CAPTCHA on the page"}, False)
     ca.record(jobs[shut], {"status": "closed", "reason": "filled"}, False)
@@ -411,14 +412,18 @@ def test_record_applied_unconfirmed_and_failed(prof):
         n = c.execute("SELECT COUNT(*) FROM form_attempts").fetchone()[0]
     assert st[ok][0] == "applied" and st[un][0] == "form_unconfirmed" and st[shut][0] == "skip"
     assert st[bad][0] == "scored" and "CAPTCHA" in st[bad][1]  # stays eligible for the email path
-    assert apps == [{"platform": "career", "company": "Ok", "status": "applied"}] and n == 4
+    assert apps == [{"platform": "career", "company": "Ok", "status": "applied"},
+                    {"platform": "career", "company": "Beta", "status": "unconfirmed"}] and n == 4
 
 
 def test_main_runs_the_batch_and_records(prof, monkeypatch):
     jid = add_job("https://acme.com/a")
-    monkeypatch.setattr(ca, "run_batch", lambda profile, jobs, dry, **k: [
-        {"job_id": jobs[0]["id"], "url": jobs[0]["url"], "status": "applied", "reason": "confirmation shown", "filled": 9, "steps": 1,
-         "screenshot": ""}])
+    def batch(profile, jobs, dry, on_result=None, **k):
+        result = {"job_id": jobs[0]["id"], "url": jobs[0]["url"], "status": "applied", "submission_confirmed": True,
+                  "reason": "confirmation shown", "filled": 9, "steps": 1, "screenshot": ""}
+        on_result(jobs[0], result)
+        return [result]
+    monkeypatch.setattr(ca, "run_batch", batch)
     alerts = []
     monkeypatch.setattr(ca, "alert", lambda p, j, r: alerts.append(r["status"]))
     out = ca.main({"dry": False})

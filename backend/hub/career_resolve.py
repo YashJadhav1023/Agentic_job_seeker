@@ -192,13 +192,12 @@ def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, fi
             if hit:
                 return {"apply_url": hit["url"], "how": f"{provider} board '{s}': {hit['title']}", "domain": domain}
             ats_note = f"{provider} board '{s}' has {len(jobs)} roles, none matching '{title}'"
-            break
+    if ats_note and search is False and domain_of is None and firecrawl is None:
+        return {"why": ats_note, "domain": domain}
     if search is not False:
         hit = search_role(company, title, job.get("location", ""), search=search)
         if hit:
             return {"apply_url": hit["url"], "how": f"web search: {hit['title'][:80]}", "domain": domain}
-    if ats_note:
-        return {"why": ats_note}
     if not domain:
         try:
             import contacts
@@ -206,18 +205,19 @@ def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, fi
         except Exception:  # noqa: BLE001 - search can rate-limit; treat as not found
             domain = ""
     if not domain:
-        return {"why": "company website not found"}
+        return {"why": ats_note or "company website not found"}
     if not use_firecrawl:
-        return {"why": "no public ATS board; careers page scan is off", "domain": domain}
+        return {"why": ats_note or "no public ATS board; careers page scan is off", "domain": domain}
     try:
         import career_scan
         fc = firecrawl or career_scan
         if not career_scan.api_key() and firecrawl is None:
-            return {"why": "no public ATS board and no scanner key to read the careers page", "domain": domain}
+            return {"why": ats_note or "no public ATS board and no scanner key to read the careers page", "domain": domain}
         page = fc.find_career_url(domain)
         if not page:
-            return {"why": f"no careers page found on {domain}", "domain": domain}
-        listed = [{**j, "url": urljoin(page, j.get("url") or "")} for j in fc.extract_jobs(page)]
+            return {"why": "; ".join(filter(None, (ats_note, f"no careers page found on {domain}"))), "domain": domain}
+        listed = [{**j, "url": urljoin(page, j["url"])} for j in fc.extract_jobs(page) if j.get("url")]
+        listed = [j for j in listed if career_apply.is_company_page(j["url"])]
         hit = best_match(title, listed, job.get("location", ""))
         if hit:
             return {"apply_url": hit["url"], "how": f"careers page {page}: {hit['title']}", "domain": domain}
@@ -227,22 +227,31 @@ def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, fi
 
 
 def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: bool = True, log=print) -> dict:
-    """Resolve company apply links for good board jobs that have none yet. Stores apply_url / company_site."""
+    """Resolve missing or board-only apply links for eligible jobs, including explicit retries."""
     import autopilot
+    import career_apply
     with core.db() as db:
         if job_ids:
             q = ",".join("?" * len(job_ids))
             rows = [dict(r) for r in db.execute(f"SELECT * FROM jobs WHERE id IN ({q}) ORDER BY score DESC", job_ids)]
         else:
             rows = [dict(r) for r in db.execute(
-                "SELECT * FROM jobs WHERE status IN ('scored','queued') AND COALESCE(apply_url,'')='' "
-                "AND COALESCE(resolve_note,'')='' ORDER BY score DESC LIMIT ?", (limit,))]
+                "SELECT * FROM jobs WHERE status IN ('scored','queued','no_contact') "
+                "AND COALESCE(resolve_note,'')='' ORDER BY score DESC")]
+    rows = [j for j in rows if j["status"] not in ("applied", "emailed", "form_submitted", "form_unconfirmed")
+            and not career_apply.is_company_page(j.get("apply_url") or "")
+            and not career_apply.is_company_page(j.get("url") or "")]
     out = {"checked": 0, "found": 0, "not_found": 0}
     for j in rows[:max(limit, len(job_ids or []))]:
         if autopilot.stopped():
             break
         out["checked"] += 1
-        r = resolve(j, use_firecrawl=use_firecrawl)
+        try:
+            r = resolve(j, use_firecrawl=use_firecrawl)
+        except Exception as exc:  # a failed lookup must not abort the entire application run
+            out["not_found"] += 1
+            log(f"[resolve] {j.get('title')} @ {j.get('company')}: lookup failed ({type(exc).__name__}); can retry")
+            continue
         upd = {"resolve_note": (r.get("how") or r.get("why") or "")[:200]}
         if r.get("domain") and not j.get("company_site"):
             upd["company_site"] = r["domain"]

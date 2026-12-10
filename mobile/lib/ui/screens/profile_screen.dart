@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
+import '../../models/profile_patch.dart';
+import '../widgets/common.dart';
 import '../theme.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
@@ -11,7 +13,8 @@ class ProfileEditorScreen extends ConsumerStatefulWidget {
   const ProfileEditorScreen({super.key});
 
   @override
-  ConsumerState<ProfileEditorScreen> createState() => _ProfileEditorScreenState();
+  ConsumerState<ProfileEditorScreen> createState() =>
+      _ProfileEditorScreenState();
 }
 
 class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
@@ -35,6 +38,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
   // Raw profile data
   Map<String, dynamic> _profile = {};
+  Map<String, dynamic> _initialFormProfile = {};
+  final _fieldErrors = <TextEditingController, String>{};
   String _rawYaml = '';
 
   // Controllers: Compensation & Notice
@@ -42,7 +47,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   final _expectedCtcCtrl = TextEditingController();
   final _minCtcCtrl = TextEditingController();
   final _noticeDaysCtrl = TextEditingController();
-  String _servingNotice = 'No';
+  String _servingNotice = '';
   final _lastWorkingDayCtrl = TextEditingController();
 
   // Controllers: Role & Experience
@@ -61,7 +66,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   final _stateCtrl = TextEditingController();
   final _countryCtrl = TextEditingController();
   final _postalCodeCtrl = TextEditingController();
-  String _willingToRelocate = 'Yes';
+  String _willingToRelocate = '';
   final _prefLocationsCtrl = TextEditingController();
 
   // Controllers: Education & Work Eligibility
@@ -70,11 +75,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   final _universityCtrl = TextEditingController();
   final _gradYearCtrl = TextEditingController();
   final _gpaCtrl = TextEditingController();
-  String _workAuth = 'Yes';
-  String _sponsorship = 'No';
-  String _gender = 'Prefer not to say';
-  String _disability = 'Prefer not to say';
-  String _veteran = 'No';
+  String _workAuth = '';
+  String _sponsorship = '';
+  String _gender = '';
+  String _disability = '';
+  String _veteran = '';
 
   // Controllers: Links
   final _linkedinCtrl = TextEditingController();
@@ -134,6 +139,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     try {
       final client = requireClientFrom(ref);
       final p = await client.profile();
+      if (!mounted) return;
       _rawYaml = '${p['yaml'] ?? ''}';
       _yamlCtrl.text = _rawYaml;
       _profile = _safeMap(p['profile']);
@@ -145,30 +151,44 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       final search = _safeMap(_profile['search']);
 
       Map<String, dynamic> loc = _safeMap(applicant['location']);
-      if (applicant['location'] is String && (applicant['location'] as String).trim().isNotEmpty) {
+      if (applicant['location'] is String &&
+          (applicant['location'] as String).trim().isNotEmpty) {
         loc = {'city': (applicant['location'] as String).trim()};
       }
 
       Map<String, dynamic> edu = _safeMap(applicant['education']);
-      if (applicant['education'] is String && (applicant['education'] as String).trim().isNotEmpty) {
+      if (applicant['education'] is String &&
+          (applicant['education'] as String).trim().isNotEmpty) {
         edu = {'degree': (applicant['education'] as String).trim()};
       }
 
       // Compensation
-      _currentCtcCtrl.text = comp['current_ctc_inr'] != null ? '${comp['current_ctc_inr']}' : '';
-      _expectedCtcCtrl.text = comp['expected_ctc_inr'] != null ? '${comp['expected_ctc_inr']}' : '';
-      _minCtcCtrl.text = comp['min_ctc_inr'] != null ? '${comp['min_ctc_inr']}' : '';
-      _noticeDaysCtrl.text = comp['notice_period_days'] != null ? '${comp['notice_period_days']}' : '30';
-      _servingNotice = '${comp['serving_notice'] ?? 'No'}';
+      _currentCtcCtrl.text = comp['current_ctc_inr'] != null
+          ? '${comp['current_ctc_inr']}'
+          : '';
+      _expectedCtcCtrl.text = comp['expected_ctc_inr'] != null
+          ? '${comp['expected_ctc_inr']}'
+          : '';
+      _minCtcCtrl.text = comp['min_ctc_inr'] != null
+          ? '${comp['min_ctc_inr']}'
+          : '';
+      _noticeDaysCtrl.text = comp['notice_period_days'] != null
+          ? '${comp['notice_period_days']}'
+          : '';
+      _servingNotice = '${comp['serving_notice'] ?? ''}';
       _lastWorkingDayCtrl.text = '${comp['last_working_day'] ?? ''}';
 
       // Experience & Role
-      _currentTitleCtrl.text = '${exp['current_title'] ?? applicant['headline'] ?? ''}';
+      _currentTitleCtrl.text = '${exp['current_title'] ?? ''}';
       _currentCompanyCtrl.text = '${exp['current_company'] ?? ''}';
-      _experienceYearsCtrl.text = '${applicant['experience_years'] ?? '1'}';
+      _experienceYearsCtrl.text = '${applicant['experience_years'] ?? ''}';
       _headlineCtrl.text = '${applicant['headline'] ?? ''}';
-      _keywordsCtrl.text = _safeList(search['keywords']).map((e) => '$e').join(', ');
-      _skillsCtrl.text = _safeList(search['skills']).map((e) => '$e').join(', ');
+      _keywordsCtrl.text = _safeList(search['keywords'])
+          .map((e) => '$e')
+          .join(', ');
+      _skillsCtrl.text = _safeList(search['skills'])
+          .map((e) => '$e')
+          .join(', ');
 
       // Contact & Location
       _nameCtrl.text = '${applicant['name'] ?? ''}';
@@ -176,23 +196,24 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _phoneCtrl.text = '${applicant['phone'] ?? ''}';
       _cityCtrl.text = '${loc['city'] ?? applicant['current_location'] ?? ''}';
       _stateCtrl.text = '${loc['state'] ?? ''}';
-      _countryCtrl.text = '${loc['country'] ?? 'India'}';
+      _countryCtrl.text = '${loc['country'] ?? ''}';
       _postalCodeCtrl.text = '${loc['postal_code'] ?? ''}';
-      _willingToRelocate = '${applicant['willing_to_relocate'] ?? 'Yes'}';
-      _prefLocationsCtrl.text = _safeList(search['locations']).map((e) => '$e').join(', ');
+      _willingToRelocate = '${applicant['willing_to_relocate'] ?? ''}';
+      _prefLocationsCtrl.text = _safeList(search['locations'])
+          .map((e) => '$e')
+          .join(', ');
 
       // Education & Eligibility
-      _degreeCtrl.text = '${edu['degree'] ?? "Bachelor's"}';
+      _degreeCtrl.text = '${edu['degree'] ?? ''}';
       _branchCtrl.text = '${edu['branch'] ?? ''}';
       _universityCtrl.text = '${edu['university'] ?? ''}';
       _gradYearCtrl.text = '${edu['graduation_year'] ?? ''}';
       _gpaCtrl.text = '${edu['gpa'] ?? ''}';
-      _workAuth = '${applicant['work_authorization'] ?? 'Yes'}';
-      _sponsorship = '${applicant['requires_sponsorship'] ?? 'No'}';
-      _gender = '${applicant['gender'] ?? 'Prefer not to say'}';
-      if (_gender.isEmpty) _gender = 'Prefer not to say';
-      _disability = '${applicant['disability'] ?? 'Prefer not to say'}';
-      _veteran = '${applicant['veteran'] ?? 'No'}';
+      _workAuth = '${applicant['work_authorization'] ?? ''}';
+      _sponsorship = '${applicant['requires_sponsorship'] ?? ''}';
+      _gender = '${applicant['gender'] ?? ''}';
+      _disability = '${applicant['disability'] ?? ''}';
+      _veteran = '${applicant['veteran'] ?? ''}';
 
       // Links & Cover
       _linkedinCtrl.text = '${applicant['linkedin'] ?? ''}';
@@ -200,6 +221,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _portfolioCtrl.text = '${applicant['portfolio'] ?? ''}';
       _coverNoteCtrl.text = '${applicant['cover_note'] ?? ''}';
 
+      _initialFormProfile = _buildProfileJson();
+      _fieldErrors.clear();
       // Load QA items
       _loadQa();
     } catch (e) {
@@ -211,40 +234,84 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   }
 
   Future<void> _syncResume() async {
+    if (_syncingResume || _saving) return;
     setState(() {
       _syncingResume = true;
       _msg = null;
       _isError = false;
     });
-
     try {
-      final client = requireClientFrom(ref);
-      final res = await client.call('resume_to_profile', {
-        'apply': true,
-        'replace_search': true,
-        'use_llm': true,
+      final result = await requireClientFrom(ref)
+          .call('resume_to_profile', {'apply': false, 'use_llm': true});
+      if (!mounted) return;
+      if (result.isError) {
+        throw FormatException(
+          result.error ?? 'Resume suggestions could not be loaded.',
+        );
+      }
+      final suggestion = _safeMap(_safeMap(result.result)['suggestion']);
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Review resume suggestions'),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'These are suggestions extracted from your resume. Check them for accuracy. Only empty fields will be filled; saving remains a separate step.',
+              ),
+              const SizedBox(height: 16),
+              JsonView({
+                'applicant': suggestion['applicant'],
+                'search': suggestion['search'],
+              }),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Use in empty fields'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accepted != true) return;
+      final applicant = _safeMap(suggestion['applicant']);
+      final search = _safeMap(suggestion['search']);
+      final values = <TextEditingController, dynamic>{
+        _nameCtrl: applicant['name'],
+        _emailCtrl: applicant['email'],
+        _phoneCtrl: applicant['phone'],
+        _headlineCtrl: applicant['headline'],
+        _experienceYearsCtrl: applicant['experience_years'],
+        _cityCtrl: applicant['current_location'],
+        _linkedinCtrl: applicant['linkedin'],
+        _githubCtrl: applicant['github'],
+        _skillsCtrl: search['skills'] is List
+            ? (search['skills'] as List).join(', ')
+            : null,
+        _keywordsCtrl: search['keywords'] is List
+            ? (search['keywords'] as List).join(', ')
+            : null,
+      };
+      setState(() {
+        for (final entry in values.entries) {
+          if (entry.key.text.trim().isEmpty && entry.value != null) {
+            entry.key.text = entry.value.toString();
+          }
+        }
+        _msg = 'Suggestions are ready to review. Your server profile has not changed. Save after checking the fields.';
       });
-
-      if (res.isError) {
-        throw res.error ?? 'Failed to review & sync resume';
-      }
-
-      await _load();
-
-      final resMap = res.result is Map ? (res.result as Map<String, dynamic>) : {};
-      final via = resMap['via'] ?? 'AI';
-
-      if (mounted) {
-        setState(() {
-          _isError = false;
-          _msg = '✨ Profile auto-filled from resume via $via! Review the fields below, manually fill or edit any details, and tap "Save Profile".';
-        });
-      }
-    } catch (e) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           _isError = true;
-          _msg = 'Resume sync failed: $e';
+          _msg = 'Resume review failed: $error';
         });
       }
     } finally {
@@ -252,14 +319,69 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     }
   }
 
+  bool _validateInputs() {
+    final errors = <TextEditingController, String>{};
+    for (final entry in <TextEditingController, String>{
+      _currentCtcCtrl: 'Current CTC',
+      _expectedCtcCtrl: 'Expected CTC',
+      _minCtcCtrl: 'Minimum CTC',
+      _noticeDaysCtrl: 'Notice period',
+      _gradYearCtrl: 'Graduation year',
+    }.entries) {
+      try {
+        optionalProfileInteger(entry.key.text, entry.value);
+      } on FormatException catch (error) {
+        errors[entry.key] = error.message;
+      }
+    }
+    try {
+      optionalProfileNumber(_experienceYearsCtrl.text, 'Experience');
+    } on FormatException catch (error) {
+      errors[_experienceYearsCtrl] = error.message;
+    }
+    if (_gradYearCtrl.text.trim().isNotEmpty &&
+        !RegExp(r'^\d{4}$').hasMatch(_gradYearCtrl.text.trim())) {
+      errors[_gradYearCtrl] = 'Use a four-digit year.';
+    }
+    if (_emailCtrl.text.trim().isNotEmpty &&
+        !RegExp(r'^\S+@\S+\.\S+$').hasMatch(_emailCtrl.text.trim())) {
+      errors[_emailCtrl] = 'Enter a valid email address.';
+    }
+    for (final controller in [_linkedinCtrl, _githubCtrl, _portfolioCtrl]) {
+      if (controller.text.trim().isEmpty) continue;
+      final url = Uri.tryParse(controller.text.trim());
+      if (url == null ||
+          !const {'http', 'https'}.contains(url.scheme) ||
+          url.host.isEmpty) {
+        errors[controller] = 'Enter a complete http:// or https:// address.';
+      }
+    }
+    setState(() {
+      _fieldErrors
+        ..clear()
+        ..addAll(errors);
+      if (errors.isNotEmpty) {
+        _isError = true;
+        _msg = errors.values.join(' ');
+      }
+    });
+    return errors.isEmpty;
+  }
+
   Future<void> _loadQa() async {
+    if (!mounted) return;
     setState(() => _loadingQa = true);
     try {
       final client = requireClientFrom(ref);
       final qList = await client.formQuestions(all: true);
       if (mounted) setState(() => _qaList = qList);
-    } catch (_) {
-      // Ignore QA load errors gracefully
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _isError = true;
+          _msg = 'Screening questions could not be loaded: $error';
+        });
+      }
     } finally {
       if (mounted) setState(() => _loadingQa = false);
     }
@@ -323,69 +445,76 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     final exp = _safeMap(updated['experience']);
     exp['current_company'] = _currentCompanyCtrl.text.trim();
     exp['current_title'] = _currentTitleCtrl.text.trim();
-    exp['role_label'] = _headlineCtrl.text.trim().isNotEmpty ? _headlineCtrl.text.trim() : _currentTitleCtrl.text.trim();
+    exp['role_label'] = _headlineCtrl.text.trim().isNotEmpty
+        ? _headlineCtrl.text.trim()
+        : _currentTitleCtrl.text.trim();
     updated['experience'] = exp;
 
     // Compensation
     final comp = _safeMap(updated['compensation']);
-    comp['current_ctc_inr'] = parseInt(_currentCtcCtrl.text) ?? 0;
-    comp['expected_ctc_inr'] = parseInt(_expectedCtcCtrl.text) ?? (parseInt(_currentCtcCtrl.text) ?? 0);
-    comp['min_ctc_inr'] = parseInt(_minCtcCtrl.text) ?? (parseInt(_currentCtcCtrl.text) ?? 0);
-    comp['notice_period_days'] = parseInt(_noticeDaysCtrl.text) ?? 30;
+    comp['current_ctc_inr'] = parseInt(_currentCtcCtrl.text);
+    comp['expected_ctc_inr'] = parseInt(_expectedCtcCtrl.text);
+    comp['min_ctc_inr'] = parseInt(_minCtcCtrl.text);
+    comp['notice_period_days'] = parseInt(_noticeDaysCtrl.text);
     comp['serving_notice'] = _servingNotice;
     comp['last_working_day'] = _lastWorkingDayCtrl.text.trim();
     updated['compensation'] = comp;
 
     // Search
     final search = _safeMap(updated['search']);
-    if (_keywordsCtrl.text.isNotEmpty) search['keywords'] = parseList(_keywordsCtrl.text);
-    if (_skillsCtrl.text.isNotEmpty) search['skills'] = parseList(_skillsCtrl.text);
-    if (_prefLocationsCtrl.text.isNotEmpty) search['locations'] = parseList(_prefLocationsCtrl.text);
+    search['keywords'] = parseList(_keywordsCtrl.text);
+    search['skills'] = parseList(_skillsCtrl.text);
+    search['locations'] = parseList(_prefLocationsCtrl.text);
     updated['search'] = search;
 
     return updated;
   }
 
   Future<void> _saveForm() async {
+    if (_saving || !_validateInputs()) return;
+    final patch = changedProfileFields(
+      _initialFormProfile,
+      _buildProfileJson(),
+    );
+    if (patch.isEmpty) {
+      setState(() {
+        _isError = false;
+        _msg = 'No profile changes to save.';
+      });
+      return;
+    }
     setState(() {
       _saving = true;
       _msg = null;
       _isError = false;
     });
-
     try {
-      final payload = _buildProfileJson();
-      final client = requireClientFrom(ref);
-      final res = await client.saveProfileJson(payload);
-      final miss = (res['missing_profile_fields'] as List?) ?? const [];
-
+      final response = await requireClientFrom(ref).patchProfile(patch);
+      if (!mounted) return;
+      final missing = response['missing_profile_fields'] as List? ?? const [];
+      ref.invalidate(statusProvider);
+      await _load();
+      if (!mounted) return;
       setState(() {
         _isError = false;
-        _msg = miss.isEmpty
-            ? 'Profile & Compensation saved! All ATS forms will auto-fill.'
-            : 'Saved successfully. Missing fields: ${miss.join(', ')}';
+        _msg = missing.isEmpty
+            ? 'Profile changes saved. Review each application before submitting.'
+            : 'Changes saved. Still needed: ${missing.join(', ')}';
       });
-
-      ref.invalidate(statusProvider);
-      // Reload raw YAML to keep both synchronized
-      final fresh = await client.profile();
+    } catch (error) {
       if (mounted) {
         setState(() {
-          _rawYaml = '${fresh['yaml'] ?? ''}';
-          _yamlCtrl.text = _rawYaml;
+          _isError = true;
+          _msg = 'Save failed: $error';
         });
       }
-    } catch (e) {
-      setState(() {
-        _isError = true;
-        _msg = 'Save failed: $e';
-      });
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _saveRawYaml() async {
+    if (_saving) return;
     setState(() {
       _saving = true;
       _msg = null;
@@ -394,14 +523,18 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     try {
       final client = requireClientFrom(ref);
       final res = await client.saveProfile(_yamlCtrl.text);
+      if (!mounted) return;
       final miss = (res['missing_profile_fields'] as List?) ?? const [];
       setState(() {
         _isError = false;
-        _msg = miss.isEmpty ? 'YAML Profile saved!' : 'Saved with missing fields: ${miss.join(', ')}';
+        _msg = miss.isEmpty
+            ? 'YAML Profile saved!'
+            : 'Saved with missing fields: ${miss.join(', ')}';
       });
       ref.invalidate(statusProvider);
       await _load();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isError = true;
         _msg = 'YAML error: $e';
@@ -418,7 +551,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppTheme.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
           left: 20,
@@ -432,11 +567,25 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.help_outline_rounded, color: AppTheme.primaryLight, size: 22),
+                const Icon(
+                  Icons.help_outline_rounded,
+                  color: AppTheme.primaryLight,
+                  size: 22,
+                ),
                 const SizedBox(width: 8),
-                const Text('Pre-Answer ATS Question', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+                const Text(
+                  'Pre-Answer ATS Question',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
                 const Spacer(),
-                IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -447,29 +596,48 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             const SizedBox(height: 16),
             TextField(
               controller: qCtrl,
-              decoration: const InputDecoration(labelText: 'Question or Field Label', hintText: 'e.g. Are you willing to work in hybrid mode?'),
+              decoration: const InputDecoration(
+                labelText: 'Question or Field Label',
+                hintText: 'e.g. Are you willing to work in hybrid mode?',
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: aCtrl,
-              decoration: const InputDecoration(labelText: 'Your Saved Answer', hintText: 'e.g. Yes, absolutely.'),
+              decoration: const InputDecoration(
+                labelText: 'Your Saved Answer',
+                hintText: 'e.g. Yes, absolutely.',
+              ),
             ),
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
                 onPressed: () async {
-                  if (qCtrl.text.trim().isEmpty || aCtrl.text.trim().isEmpty) return;
+                  if (qCtrl.text.trim().isEmpty || aCtrl.text.trim().isEmpty) {
+                    return;
+                  }
                   Navigator.pop(ctx);
                   try {
-                    await requireClientFrom(ref).addCustomFormQuestion(qCtrl.text.trim(), aCtrl.text.trim());
-                    _loadQa();
+                    final saved = await requireClientFrom(ref)
+                        .addCustomFormQuestion(
+                          qCtrl.text.trim(),
+                          aCtrl.text.trim(),
+                        );
+                    if (!saved) throw StateError('The answer was not saved.');
+                    if (!mounted) return;
+                    await _loadQa();
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Screening answer saved!')));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Screening answer saved!'),
+                        ),
+                      );
                     }
                   } catch (e) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('Failed: $e')));
                     }
                   }
                 },
@@ -493,7 +661,14 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             child: FilledButton.icon(
               onPressed: _saving || _loading ? null : _saveForm,
               icon: _saving
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
                   : const Icon(Icons.check_rounded, size: 18),
               label: Text(_saving ? 'Saving...' : 'Save Profile'),
             ),
@@ -501,31 +676,47 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: AppTheme.primaryLight))
+          ? const Center(
+              child: CircularProgressIndicator(color: AppTheme.primaryLight),
+            )
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 children: [
                   if (_msg != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: _isError ? AppTheme.error.withValues(alpha: 0.15) : AppTheme.success.withValues(alpha: 0.15),
+                        color: _isError
+                            ? AppTheme.error.withValues(alpha: 0.15)
+                            : AppTheme.success.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _isError ? AppTheme.error : AppTheme.success),
+                        border: Border.all(
+                          color: _isError ? AppTheme.error : AppTheme.success,
+                        ),
                       ),
                       child: Row(
                         children: [
-                          Icon(_isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
-                              color: _isError ? AppTheme.error : AppTheme.success, size: 20),
+                          Icon(
+                            _isError
+                                ? Icons.error_outline_rounded
+                                : Icons.check_circle_outline_rounded,
+                            color: _isError ? AppTheme.error : AppTheme.success,
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               _msg!,
                               style: TextStyle(
-                                color: _isError ? AppTheme.errorLight : AppTheme.successLight,
+                                color: _isError
+                                    ? AppTheme.errorLight
+                                    : AppTheme.successLight,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -549,20 +740,31 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.auto_awesome_rounded, color: AppTheme.secondaryLight, size: 24),
+                            Icon(
+                              Icons.auto_awesome_rounded,
+                              color: AppTheme.secondaryLight,
+                              size: 24,
+                            ),
                             SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Auto-Fill Master Profile',
-                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                    'Your application facts',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary,
+                                    ),
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    'Fill your salary, experience, and notice period here so the AI auto-fills career ATS forms without stopping.',
-                                    style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                                    'Add facts you can confirm. Leave unknown details blank; forms that need them should ask you.',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -571,23 +773,35 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ),
                         const SizedBox(height: 14),
                         FilledButton.tonalIcon(
-                          onPressed: _syncingResume || _loading || _saving ? null : _syncResume,
+                          onPressed: _syncingResume || _loading || _saving
+                              ? null
+                              : _syncResume,
                           icon: _syncingResume
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryLight),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppTheme.primaryLight,
+                                  ),
                                 )
                               : const Icon(Icons.sync_rounded, size: 18),
                           label: Text(
-                            _syncingResume ? 'Reviewing Resume with AI...' : 'Sync & Auto-Fill from Resume',
+                            _syncingResume
+                                ? 'Reviewing Resume with AI...'
+                                : 'Review suggestions from resume',
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                           style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 12,
+                              horizontal: 16,
+                            ),
                             backgroundColor: AppTheme.primaryContainer,
                             foregroundColor: AppTheme.primaryLight,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                         ),
                       ],
@@ -599,10 +813,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     icon: Icons.payments_outlined,
                     iconColor: AppTheme.secondaryLight,
                     title: 'Compensation & Notice Period',
-                    subtitle: 'Current CTC, expected salary, and notice days for ATS',
+                    subtitle:
+                        'Current CTC, expected salary, and notice days for ATS',
                     initiallyExpanded: true,
                     children: [
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -626,7 +841,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -650,14 +865,15 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildDropdown(
                               label: 'Currently Serving Notice?',
                               value: _servingNotice,
                               items: const ['No', 'Yes', 'Immediate'],
-                              onChanged: (v) => setState(() => _servingNotice = v ?? 'No'),
+                              onChanged: (v) =>
+                                  setState(() => _servingNotice = v ?? ''),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -683,7 +899,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     title: 'Current Role & Experience',
                     subtitle: 'Current title, company, years, and target roles',
                     children: [
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -703,7 +919,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             flex: 1,
@@ -749,9 +965,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     icon: Icons.location_on_outlined,
                     iconColor: AppTheme.secondaryLight,
                     title: 'Location & Contact Details',
-                    subtitle: 'Full name, email, phone, and relocation preferences',
+                    subtitle:
+                        'Full name, email, phone, and relocation preferences',
                     children: [
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -779,7 +996,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         keyboardType: TextInputType.emailAddress,
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -799,7 +1016,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -819,14 +1036,20 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildDropdown(
                               label: 'Willing to Relocate?',
                               value: _willingToRelocate,
-                              items: const ['Yes', 'No', 'Remote Only', 'Hybrid Only'],
-                              onChanged: (v) => setState(() => _willingToRelocate = v ?? 'Yes'),
+                              items: const [
+                                'Yes',
+                                'No',
+                                'Remote Only',
+                                'Hybrid Only',
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _willingToRelocate = v ?? ''),
                             ),
                           ),
                         ],
@@ -847,9 +1070,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     icon: Icons.school_outlined,
                     iconColor: AppTheme.info,
                     title: 'Education & Work Eligibility',
-                    subtitle: 'Degree, authorization, sponsorship, and demographic defaults',
+                    subtitle: 'Education, eligibility and optional demographic answers',
                     children: [
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -875,7 +1098,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         hint: 'e.g. Pune University',
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildTextField(
@@ -896,14 +1119,15 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildDropdown(
                               label: 'Legally Authorized to Work?',
                               value: _workAuth,
                               items: const ['Yes', 'No'],
-                              onChanged: (v) => setState(() => _workAuth = v ?? 'Yes'),
+                              onChanged: (v) =>
+                                  setState(() => _workAuth = v ?? ''),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -912,20 +1136,27 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                               label: 'Requires Sponsorship?',
                               value: _sponsorship,
                               items: const ['No', 'Yes'],
-                              onChanged: (v) => setState(() => _sponsorship = v ?? 'No'),
+                              onChanged: (v) =>
+                                  setState(() => _sponsorship = v ?? ''),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      _ResponsiveFields(
                         children: [
                           Expanded(
                             child: _buildDropdown(
                               label: 'Gender (EEO)',
                               value: _gender,
-                              items: const ['Prefer not to say', 'Male', 'Female', 'Non-binary'],
-                              onChanged: (v) => setState(() => _gender = v ?? 'Prefer not to say'),
+                              items: const [
+                                'Prefer not to say',
+                                'Male',
+                                'Female',
+                                'Non-binary',
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _gender = v ?? ''),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -934,7 +1165,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                               label: 'Disability Status',
                               value: _disability,
                               items: const ['Prefer not to say', 'No', 'Yes'],
-                              onChanged: (v) => setState(() => _disability = v ?? 'Prefer not to say'),
+                              onChanged: (v) =>
+                                  setState(() => _disability = v ?? ''),
                             ),
                           ),
                         ],
@@ -949,7 +1181,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     icon: Icons.link_rounded,
                     iconColor: AppTheme.secondaryLight,
                     title: 'Social & Portfolio Links',
-                    subtitle: 'LinkedIn, GitHub, portfolio website, and cover note',
+                    subtitle:
+                        'LinkedIn, GitHub, portfolio website, and cover note',
                     children: [
                       _buildTextField(
                         controller: _linkedinCtrl,
@@ -993,7 +1226,14 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('${_qaList.length} Saved Questions', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppTheme.textSecondary)),
+                          Text(
+                            '${_qaList.length} Saved Questions',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
                           TextButton.icon(
                             icon: const Icon(Icons.add_rounded, size: 18),
                             label: const Text('Add Answer'),
@@ -1003,7 +1243,12 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       ),
                       const SizedBox(height: 8),
                       if (_loadingQa)
-                        const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(strokeWidth: 2)))
+                        const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(12),
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
                       else if (_qaList.isEmpty)
                         Container(
                           padding: const EdgeInsets.all(14),
@@ -1014,12 +1259,14 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                           ),
                           child: const Text(
                             'No custom screening questions recorded yet. Tap "Add Answer" to pre-fill answers to tricky ATS screening questions.',
-                            style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.textMuted,
+                            ),
                           ),
                         )
                       else
-                        for (final q in _qaList.take(15))
-                          _buildQaItem(q),
+                        for (final q in _qaList.take(15)) _buildQaItem(q),
                     ],
                   ),
 
@@ -1030,12 +1277,18 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     icon: Icons.code_rounded,
                     iconColor: AppTheme.textSecondary,
                     title: 'Advanced: Raw YAML File',
-                    subtitle: 'View and manually edit profile.yaml directly on disk',
+                    subtitle:
+                        'View and manually edit profile.yaml directly on disk',
                     children: [
                       TextField(
                         controller: _yamlCtrl,
                         maxLines: 15,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4, color: AppTheme.textPrimary),
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 1.4,
+                          color: AppTheme.textPrimary,
+                        ),
                         decoration: const InputDecoration(
                           hintText: '# YAML profile contents',
                         ),
@@ -1046,11 +1299,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         children: [
                           OutlinedButton.icon(
                             icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: const Text('Sync with Form'),
-                            onPressed: () {
-                              _buildProfileJson();
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Form values synced.')));
-                            },
+                            label: const Text('Save form & refresh YAML'),
+                            onPressed: _saving ? null : _saveForm,
                           ),
                           const SizedBox(width: 8),
                           FilledButton.icon(
@@ -1078,11 +1328,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     required List<Widget> children,
     bool initiallyExpanded = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.card,
+    return Card(
+      color: AppTheme.card,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.borderSubtle, width: 1),
+        side: const BorderSide(color: AppTheme.borderSubtle),
       ),
       clipBehavior: Clip.antiAlias,
       child: Theme(
@@ -1090,7 +1340,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         child: ExpansionTile(
           initiallyExpanded: initiallyExpanded,
           tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          childrenPadding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+          childrenPadding: const EdgeInsets.only(
+            left: 16,
+            right: 16,
+            bottom: 16,
+          ),
           leading: Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -1101,7 +1355,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           ),
           title: Text(
             title,
-            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.textPrimary),
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
+              color: AppTheme.textPrimary,
+            ),
           ),
           subtitle: Text(
             subtitle,
@@ -1124,15 +1382,25 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   }) {
     return TextField(
       controller: controller,
+      enabled: !_saving && !_syncingResume,
+      onChanged: (_) {
+        if (_fieldErrors.containsKey(controller)) {
+          setState(() => _fieldErrors.remove(controller));
+        }
+      },
       keyboardType: keyboardType,
       maxLines: maxLines,
       style: const TextStyle(fontSize: 14, color: AppTheme.textPrimary),
       decoration: InputDecoration(
         labelText: label,
+        errorText: _fieldErrors[controller],
+        errorMaxLines: 3,
         hintText: hint,
         helperText: helperText,
         helperMaxLines: 2,
-        prefixIcon: prefixIcon != null ? Icon(prefixIcon, size: 18, color: AppTheme.textMuted) : null,
+        prefixIcon: prefixIcon != null
+            ? Icon(prefixIcon, size: 18, color: AppTheme.textMuted)
+            : null,
       ),
     );
   }
@@ -1143,13 +1411,29 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     required List<String> items,
     required ValueChanged<String?> onChanged,
   }) {
-    final validValue = items.contains(value) ? value : items.first;
+    final options = <String>{'', ...items, if (value.isNotEmpty) value};
+    final validValue = value;
     return DropdownButtonFormField<String>(
+      key: ValueKey('$label:$validValue'),
       initialValue: validValue,
+      isExpanded: true,
       decoration: InputDecoration(labelText: label),
       dropdownColor: AppTheme.surface,
-      items: items.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary)))).toList(),
-      onChanged: onChanged,
+      items: options
+          .map(
+            (e) => DropdownMenuItem(
+              value: e,
+              child: Text(
+                e.isEmpty ? 'Not provided' : e,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: _saving || _syncingResume ? null : onChanged,
     );
   }
 
@@ -1170,41 +1454,80 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          _ResponsiveFields(
             children: [
               Expanded(
                 child: Text(
                   question,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppTheme.textPrimary),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: AppTheme.textPrimary,
+                  ),
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.edit_rounded, size: 16, color: AppTheme.secondaryLight),
+                icon: const Icon(
+                  Icons.edit_rounded,
+                  size: 16,
+                  color: AppTheme.secondaryLight,
+                ),
                 onPressed: () {
                   final aCtrl = TextEditingController(text: answer);
                   showDialog(
                     context: context,
                     builder: (ctx) => AlertDialog(
                       backgroundColor: AppTheme.surface,
-                      title: const Text('Update Answer', style: TextStyle(fontSize: 16, color: AppTheme.textPrimary)),
+                      title: const Text(
+                        'Update Answer',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
                       content: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(question, style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+                          Text(
+                            question,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
                           const SizedBox(height: 12),
-                          TextField(controller: aCtrl, decoration: const InputDecoration(labelText: 'Answer')),
+                          TextField(
+                            controller: aCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Answer',
+                            ),
+                          ),
                         ],
                       ),
                       actions: [
-                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Cancel'),
+                        ),
                         FilledButton(
                           onPressed: () async {
                             Navigator.pop(ctx);
                             try {
-                              await requireClientFrom(ref).answerFormQuestion(qid, aCtrl.text.trim());
-                              _loadQa();
-                            } catch (_) {}
+                              final saved = await requireClientFrom(ref)
+                                  .answerFormQuestion(qid, aCtrl.text.trim());
+                              if (!saved) {
+                                throw StateError('The answer was not saved.');
+                              }
+                              if (!mounted) return;
+                              await _loadQa();
+                            } catch (error) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('$error')),
+                                );
+                              }
+                            }
                           },
                           child: const Text('Save'),
                         ),
@@ -1217,15 +1540,50 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            answer.isNotEmpty ? 'Answer: $answer' : 'Waiting for answer (unresolved)',
+            answer.isNotEmpty
+                ? 'Answer: $answer'
+                : 'Waiting for answer (unresolved)',
             style: TextStyle(
               fontSize: 12,
-              fontWeight: answer.isNotEmpty ? FontWeight.normal : FontWeight.w600,
-              color: answer.isNotEmpty ? AppTheme.secondaryLight : AppTheme.warningLight,
+              fontWeight: answer.isNotEmpty
+                  ? FontWeight.normal
+                  : FontWeight.w600,
+              color: answer.isNotEmpty
+                  ? AppTheme.secondaryLight
+                  : AppTheme.warningLight,
             ),
           ),
         ],
       ),
     );
   }
+}
+
+class _ResponsiveFields extends StatelessWidget {
+  const _ResponsiveFields({required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth >= 560 &&
+          MediaQuery.textScalerOf(context).scale(14) <= 20) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final child in children)
+            if (child is Expanded)
+              child.child
+            else if (child is SizedBox)
+              const SizedBox(height: 12)
+            else
+              child,
+        ],
+      );
+    },
+  );
 }

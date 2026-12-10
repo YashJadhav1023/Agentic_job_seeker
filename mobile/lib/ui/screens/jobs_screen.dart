@@ -1,831 +1,449 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../../api/client.dart';
+import '../../models/application_launch.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/job_widgets.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
-const _statuses = [null, 'new', 'scored', 'queued', 'emailed', 'no_contact', 'skip', 'error'];
-
-/// Jobs discovered by autopilot / multi-board search, best match first.
 class JobsScreen extends ConsumerStatefulWidget {
-  const JobsScreen({super.key});
+  const JobsScreen({super.key, this.reviewOnly = false});
+  final bool reviewOnly;
 
   @override
   ConsumerState<JobsScreen> createState() => _JobsScreenState();
 }
 
 class _JobsScreenState extends ConsumerState<JobsScreen> {
-  JobFilter _f = const JobFilter();
-  String _searchQuery = '';
-  bool _careerAtsOnly = false;
-  final Set<int> _selectedJobIds = {};
+  final _search = TextEditingController();
+  String? _status;
+  bool _strongMatch = false;
+  int _offset = 0;
+  bool _busy = false;
+  final _selected = <int, Map<String, dynamic>>{};
+  final _requested = <int, String>{};
+  String? _lastRun;
+  JobFilter get _filter => JobFilter(
+    status: _status,
+    minScore: _strongMatch ? 45 : null,
+    offset: _offset,
+    needsReview: widget.reviewOnly,
+  );
 
-  Future<void> _startCareerApply({
-    required List<int> jobIds,
-    required bool dryRun,
-    String? singleJobTitle,
-  }) async {
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _filterChanged(VoidCallback change) => setState(() {
+    change();
+    _offset = 0;
+    _selected.clear();
+  });
+
+  Future<void> _review(List<Map<String, dynamic>> jobs) async {
+    if (_busy || jobs.isEmpty) return;
+    setState(() => _busy = true);
     try {
-      final client = requireClientFrom(ref);
-      final r = await client.call('career_apply', {
-        'job_ids': jobIds,
-        'dry_run': dryRun,
-        'limit': jobIds.length,
-      });
+      final preview = await reviewApplications(context, jobs);
+      if (!mounted || preview == null) return;
+      final ids = jobs.map(jobId).whereType<int>().toList();
+      final result = await requireClientFrom(ref)
+          .call('apply_to_jobs', {'job_ids': ids, 'dry_run': preview});
       if (!mounted) return;
-      ref.invalidate(runsProvider);
-      ref.invalidate(queueProvider);
-      final runId = r.runId;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            dryRun
-                ? 'Started Dry-Run form filling for ${singleJobTitle ?? '${jobIds.length} job(s)'}'
-                : 'Started Live Application for ${singleJobTitle ?? '${jobIds.length} job(s)'}',
-          ),
-          action: runId != null
-              ? SnackBarAction(
-                  label: 'View Run',
-                  onPressed: () => context.push('/runs/${Uri.encodeComponent(runId)}'),
-                )
-              : null,
-        ),
+      final launch = ApplicationLaunch.fromResult(
+        result.result,
+        ids,
+        failed: result.isError || result.runId == null,
       );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to start auto-apply: $e'), backgroundColor: AppTheme.error),
+      if ((result.isError && launch.skipped.isEmpty) ||
+          (result.runId == null && launch.skipped.isEmpty)) {
+        throw ApiException(
+          result.error ?? 'The application task could not be started.',
         );
       }
+      setState(() {
+        if (result.runId != null && launch.acceptedIds.isNotEmpty) {
+          _lastRun = result.runId;
+          for (final id in launch.acceptedIds) {
+            _requested[id] = result.runId!;
+          }
+        }
+        _selected.removeWhere((id, _) => launch.acceptedIds.contains(id));
+      });
+      ref.invalidate(jobsProvider);
+      ref.invalidate(runsProvider);
+      ref.invalidate(queueProvider);
+      showApplicationLaunchFeedback(
+        context,
+        launch,
+        jobs,
+        preview: preview,
+        runId: result.runId,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _showAutoApplyModal(Map<String, dynamic> j) {
-    bool dryRun = true;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final title = '${j['title']}';
-          final company = '${j['company']}';
-          final url = '${j['url'] ?? ''}';
-          final ats = url.contains('greenhouse')
-              ? 'Greenhouse ATS'
-              : (url.contains('lever')
-                  ? 'Lever ATS'
-                  : (url.contains('workday')
-                      ? 'Workday ATS'
-                      : (url.contains('ashby')
-                          ? 'Ashby ATS'
-                          : (url.contains('smartrecruiters')
-                              ? 'SmartRecruiters ATS'
-                              : 'Career Portal'))));
-
-          return Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(ctx).viewInsets.bottom + 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(colors: [AppTheme.primary, AppTheme.secondary]),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Career Form Auto-Apply',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                          ),
-                          Text(
-                            'Powered by Headless Playwright ATS Engine ($ats)',
-                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.card,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                      const SizedBox(height: 3),
-                      Text(company, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text('Application Mode',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => setModalState(() => dryRun = true),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: dryRun ? AppTheme.primaryContainer.withValues(alpha: 0.5) : AppTheme.card,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: dryRun ? AppTheme.primary : AppTheme.borderSubtle,
-                              width: dryRun ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.camera_alt_outlined,
-                                      size: 16, color: dryRun ? AppTheme.primaryLight : AppTheme.textMuted),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'Preview (Dry-Run)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12.5,
-                                      color: dryRun ? AppTheme.primaryLight : AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                'Fills form & takes screenshot. No submit.',
-                                style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => setModalState(() => dryRun = false),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: !dryRun ? AppTheme.errorContainer.withValues(alpha: 0.3) : AppTheme.card,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: !dryRun ? AppTheme.error : AppTheme.borderSubtle,
-                              width: !dryRun ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.send_rounded, size: 16, color: !dryRun ? AppTheme.error : AppTheme.textMuted),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'Live Apply',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12.5,
-                                      color: !dryRun ? Colors.redAccent : AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                'Submits application form directly.',
-                                style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      final id = (j['id'] as num?)?.toInt();
-                      if (id != null) {
-                        _startCareerApply(jobIds: [id], dryRun: dryRun, singleJobTitle: title);
-                      }
-                    },
-                    icon: Icon(dryRun ? Icons.visibility_rounded : Icons.rocket_launch_rounded, size: 18),
-                    label: Text(dryRun ? 'Fill Form & Capture Screenshot' : 'Submit Application Now'),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
+  Map<String, dynamic> _withPending(Map<String, dynamic> job) {
+    final run = _requested[jobId(job)];
+    if (run == null ||
+        jobText(job, 'application_state').isNotEmpty ||
+        const {'applied', 'form_unconfirmed'}.contains(jobState(job))) {
+      return job;
+    }
+    return {...job, 'application_state': 'queued', 'active_run_id': run};
   }
 
   @override
   Widget build(BuildContext context) {
-    final jobs = ref.watch(jobsProvider(_f));
+    final filter = _filter;
+    final result = ref.watch(jobsProvider(filter));
     return Scaffold(
       appBar: AppBar(
-        title: Text(_selectedJobIds.isEmpty ? 'Discovered Jobs' : '${_selectedJobIds.length} Selected'),
+        title: Text(widget.reviewOnly ? 'Needs your review' : 'Applications'),
         actions: [
-          if (_selectedJobIds.isNotEmpty)
-            IconButton(
-              tooltip: 'Clear selection',
-              icon: const Icon(Icons.close_rounded),
-              onPressed: () => setState(() => _selectedJobIds.clear()),
-            )
-          else ...[
-            IconButton(
-              tooltip: 'Search all job boards',
-              icon: const Icon(Icons.travel_explore_rounded),
-              onPressed: () => context.push('/tools/multi_board_search', extra: {'save': true}),
-            ),
-            IconButton(
-              tooltip: 'Refresh jobs',
-              icon: const Icon(Icons.refresh_rounded),
-              onPressed: () => ref.invalidate(jobsProvider(_f)),
-            ),
-          ],
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Search & Filter Box
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'Search title, company, or skills...',
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                        onPressed: () => setState(() => _searchQuery = ''),
-                      )
-                    : null,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              ),
-              onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
-            ),
+          IconButton(
+            tooltip: 'Discover jobs',
+            icon: const Icon(Icons.add_rounded),
+            onPressed: () => context.go('/search'),
           ),
-          // Horizontal Filter Chips
-          SizedBox(
-            height: 48,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                  child: FilterChip(
-                    avatar: const Icon(Icons.bolt_rounded, size: 15, color: AppTheme.secondaryLight),
-                    label: const Text('Career ATS Only'),
-                    selected: _careerAtsOnly,
-                    onSelected: (on) => setState(() => _careerAtsOnly = on),
-                  ),
-                ),
-                for (final s in _statuses)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                    child: ChoiceChip(
-                      label: Text(s == null ? 'All Jobs' : s[0].toUpperCase() + s.substring(1)),
-                      selected: _f.status == s,
-                      onSelected: (_) => setState(() => _f = JobFilter(status: s, minScore: _f.minScore)),
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                  child: FilterChip(
-                    avatar: const Icon(Icons.auto_awesome, size: 14, color: AppTheme.successLight),
-                    label: const Text('Score ≥ 45'),
-                    selected: _f.minScore != null,
-                    onSelected: (on) => setState(() => _f = JobFilter(status: _f.status, minScore: on ? 45 : null)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          // Jobs List View
-          Expanded(
-            child: AsyncBody<Map<String, dynamic>>(
-              value: jobs,
-              onRetry: () => ref.invalidate(jobsProvider(_f)),
-              data: (d) {
-                var list = ((d['jobs'] as List?) ?? const []).cast<Map<String, dynamic>>();
-
-                if (_careerAtsOnly) {
-                  final ats = RegExp(r'greenhouse|lever|workday|ashby|smartrecruiters|jobvite|bamboohr|career', caseSensitive: false);
-                  list = list.where((j) => ats.hasMatch('${j['url']}') || '${j['source']}'.toLowerCase().contains('career')).toList();
-                }
-
-                if (_searchQuery.isNotEmpty) {
-                  list = list.where((j) {
-                    final title = '${j['title']}'.toLowerCase();
-                    final company = '${j['company']}'.toLowerCase();
-                    final loc = '${j['location']}'.toLowerCase();
-                    final matched = ((j['matched'] as List?) ?? const []).join(' ').toLowerCase();
-                    return title.contains(_searchQuery) ||
-                        company.contains(_searchQuery) ||
-                        loc.contains(_searchQuery) ||
-                        matched.contains(_searchQuery);
-                  }).toList();
-                }
-
-                if (list.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: AppTheme.card,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: AppTheme.borderSubtle),
-                            ),
-                            child: const Icon(Icons.work_off_outlined, size: 40, color: AppTheme.textMuted),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            _searchQuery.isNotEmpty ? 'No jobs match your search' : 'No jobs found',
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Run a multi-board search to discover live jobs from LinkedIn, Indeed & Glassdoor.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-                          ),
-                          const SizedBox(height: 18),
-                          FilledButton.icon(
-                            onPressed: () => context.push('/tools/multi_board_search', extra: {'save': true}),
-                            icon: const Icon(Icons.travel_explore_rounded, size: 18),
-                            label: const Text('Search All Job Boards'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-
-                return RefreshIndicator(
-                  onRefresh: () => ref.refresh(jobsProvider(_f).future),
-                  child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
-                    itemCount: list.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (c, i) {
-                      final item = list[i];
-                      final id = (item['id'] as num?)?.toInt() ?? -1;
-                      return _JobCard(
-                        j: item,
-                        isSelected: _selectedJobIds.contains(id),
-                        onToggleSelect: () {
-                          setState(() {
-                            if (_selectedJobIds.contains(id)) {
-                              _selectedJobIds.remove(id);
-                            } else {
-                              _selectedJobIds.add(id);
-                            }
-                          });
-                        },
-                        onAutoApply: () => _showAutoApplyModal(item),
-                      );
-                    },
-                  ),
-                );
-              },
-            ),
+          IconButton(
+            tooltip: 'Refresh applications',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(jobsProvider(filter)),
           ),
         ],
       ),
-      bottomSheet: _selectedJobIds.isEmpty
-          ? null
-          : Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppTheme.cardElevated,
-                border: const Border(top: BorderSide(color: AppTheme.borderSubtle)),
-                boxShadow: [
-                  BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, -3)),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    '${_selectedJobIds.length} jobs selected',
-                    style: const TextStyle(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                  ),
-                  const Spacer(),
-                  FilledButton.tonal(
-                    onPressed: () => _startCareerApply(
-                      jobIds: _selectedJobIds.toList(),
-                      dryRun: true,
-                    ),
-                    child: const Text('Preview Batch'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: () => _startCareerApply(
-                      jobIds: _selectedJobIds.toList(),
-                      dryRun: false,
-                    ),
-                    icon: const Icon(Icons.rocket_launch_rounded, size: 16),
-                    label: const Text('Live Apply Batch'),
-                  ),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-class _JobCard extends StatelessWidget {
-  const _JobCard({
-    required this.j,
-    required this.onAutoApply,
-    this.isSelected = false,
-    this.onToggleSelect,
-  });
-  final Map<String, dynamic> j;
-  final VoidCallback onAutoApply;
-  final bool isSelected;
-  final VoidCallback? onToggleSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final score = (j['score'] as num?)?.round();
-    final matched = ((j['matched'] as List?) ?? const []).map((e) => '$e').take(4).toList();
-    final status = '${j['status']}';
-    final url = '${j['url'] ?? ''}';
-    final isAts = RegExp(r'greenhouse|lever|workday|ashby|smartrecruiters|jobvite|bamboohr|career', caseSensitive: false).hasMatch(url);
-
-    final (scoreBg, scoreFg) = switch (score) {
-      null => (AppTheme.surface, AppTheme.textMuted),
-      >= 70 => (AppTheme.success.withValues(alpha: 0.18), AppTheme.successLight),
-      >= 40 => (AppTheme.warning.withValues(alpha: 0.18), AppTheme.warningLight),
-      _ => (AppTheme.cardElevated, AppTheme.textSecondary),
-    };
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onLongPress: onToggleSelect,
-      onTap: () => showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => _JobSheet(j: j, onAutoApply: onAutoApply),
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: isSelected ? AppTheme.primaryContainer.withValues(alpha: 0.35) : AppTheme.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected
-                ? AppTheme.primary
-                : (isAts ? AppTheme.secondary.withValues(alpha: 0.3) : AppTheme.borderSubtle),
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isSelected)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8, top: 2),
-                    child: Icon(Icons.check_circle_rounded, color: AppTheme.primaryLight, size: 20),
-                  ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${j['title']}',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
-                          letterSpacing: -0.2,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(Icons.business_rounded, size: 14, color: AppTheme.textMuted),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              '${j['company']}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textSecondary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: scoreBg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: scoreFg.withValues(alpha: 0.3), width: 0.8),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        score == null ? '–' : '$score',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: scoreFg,
-                        ),
-                      ),
-                      Text(
-                        'MATCH',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          color: scoreFg,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                if ((j['location'] ?? '').toString().isNotEmpty) ...[
-                  const Icon(Icons.location_on_outlined, size: 13, color: AppTheme.textMuted),
-                  const SizedBox(width: 3),
-                  Text(
-                    '${j['location']}',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                const Icon(Icons.language_rounded, size: 13, color: AppTheme.textMuted),
-                const SizedBox(width: 3),
-                Text(
-                  '${j['source'] ?? 'board'}',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                ),
-                const Spacer(),
-                StatusChip(status, isMini: true),
-              ],
-            ),
-            if (matched.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (final m in matched)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryContainer.withValues(alpha: 0.4),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
-                      ),
-                      child: Text(
-                        m,
-                        style: const TextStyle(color: AppTheme.primaryLight, fontSize: 11, fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 12),
-            // Quick Action Row
-            Row(
-              children: [
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
-                  ),
-                  onPressed: onAutoApply,
-                  icon: const Icon(Icons.bolt_rounded, size: 16, color: AppTheme.secondaryLight),
-                  label: const Text(
-                    'Auto Apply',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.secondaryLight),
-                  ),
-                ),
-                const Spacer(),
-                const Text(
-                  'Tap for details',
-                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                ),
-                const Icon(Icons.chevron_right_rounded, size: 16, color: AppTheme.textMuted),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _JobSheet extends StatelessWidget {
-  const _JobSheet({required this.j, required this.onAutoApply});
-  final Map<String, dynamic> j;
-  final VoidCallback onAutoApply;
-
-  @override
-  Widget build(BuildContext context) {
-    final id = j['id'];
-    final matched = ((j['matched'] as List?) ?? const []).map((e) => '$e').toList();
-    final score = (j['score'] as num?)?.round();
-
-    void go(String tool, Map<String, dynamic> args) {
-      Navigator.pop(context);
-      context.push('/tools/$tool', extra: args);
-    }
-
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.75,
-      maxChildSize: 0.92,
-      builder: (c, sc) => ListView(
-        controller: sc,
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
+      body: ContentFrame(
+        maxWidth: 960,
+        child: NestedScrollView(
+          headerSliverBuilder: (context, innerBoxIsScrolled) => [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${j['title']}',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                      widget.reviewOnly
+                          ? 'A little input. A clear next step.'
+                          : 'Every opportunity. One clear view.',
+                      style: Theme.of(context).textTheme.headlineSmall,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 8),
                     Text(
-                      '${j['company']} · ${j['location'] ?? ''}',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppTheme.textSecondary),
+                      widget.reviewOnly
+                          ? 'Resolve missing answers, sign-in requests and uncertain outcomes before continuing.'
+                          : 'Review your matches, choose where to apply and follow confirmed outcomes.',
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _search,
+                      decoration: InputDecoration(
+                        hintText:
+                            'Filter this page by role, company or location',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Clear search',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () => setState(_search.clear),
+                              ),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Filters'),
+                      subtitle: _status == null && !_strongMatch
+                          ? null
+                          : Text(
+                              [
+                                if (_status != null) statusLabel(_status!),
+                                if (_strongMatch) 'Match score 45+',
+                              ].join(' · '),
+                            ),
+                      childrenPadding: const EdgeInsets.only(bottom: 12),
+                      children: [
+                        DropdownButtonFormField<String>(
+                          initialValue: _status ?? 'all',
+                          decoration: const InputDecoration(
+                            labelText: 'Application status',
+                          ),
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                              value: 'all',
+                              child: Text('All statuses'),
+                            ),
+                            for (final value in const [
+                              'new',
+                              'scored',
+                              'queued',
+                              'applied',
+                              'form_unconfirmed',
+                              'requires_input',
+                              'login_required',
+                              'needs_review',
+                              'emailed',
+                              'replied',
+                              'no_contact',
+                              'skip',
+                              'error',
+                            ])
+                              DropdownMenuItem(
+                                value: value,
+                                child: Text(statusLabel(value)),
+                              ),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (value) => _filterChanged(
+                                  () => _status = value == 'all' ? null : value,
+                                ),
+                        ),
+                        const SizedBox(height: 8),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Match score at least 45'),
+                          subtitle: const Text(
+                            'A score helps prioritize review; it does not verify eligibility.',
+                          ),
+                          value: _strongMatch,
+                          onChanged: _busy
+                              ? null
+                              : (value) =>
+                                    _filterChanged(() => _strongMatch = value),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              StatusChip('${j['status']}'),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (score != null) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.borderSubtle),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.stars_rounded, color: AppTheme.successLight, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Fit Score: $score / 100',
-                    style: const TextStyle(fontWeight: FontWeight.w700, color: AppTheme.textPrimary, fontSize: 14),
-                  ),
-                ],
-              ),
             ),
-            const SizedBox(height: 14),
           ],
-          if (matched.isNotEmpty) ...[
-            const Text('Matched Skills', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final m in matched)
-                  Chip(
-                    label: Text(m),
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    backgroundColor: AppTheme.card,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-          ],
-          if ((j['reason'] ?? '').toString().isNotEmpty) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                'Evaluation Note: ${j['reason']}',
-                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12.5),
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
-          const Divider(),
-          const SizedBox(height: 14),
-          const Text('Actions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
-          const SizedBox(height: 10),
-          // Prominent Career ATS Auto Apply Action
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              backgroundColor: AppTheme.primary,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-              onAutoApply();
+          body: AsyncBody<Map<String, dynamic>>(
+            value: result,
+            onRetry: () {
+              ref.invalidate(jobsProvider(filter));
+              if (ref.read(clientProvider) == null) context.go('/settings');
             },
-            icon: const Icon(Icons.bolt_rounded, size: 20, color: AppTheme.secondaryLight),
-            label: const Text('Auto Apply on Career Portal (ATS)', style: TextStyle(fontWeight: FontWeight.w700)),
+            data: (data) {
+              final all = (data['jobs'] as List? ?? const [])
+                  .whereType<Map>()
+                  .map((j) => _withPending(j.cast<String, dynamic>()))
+                  .toList();
+              final query = _search.text.trim().toLowerCase();
+              final visible = all
+                  .where(
+                    (job) =>
+                        query.isEmpty ||
+                        ['title', 'company', 'location'].any(
+                          (key) =>
+                              jobText(job, key).toLowerCase().contains(query),
+                        ) ||
+                        (job['matched'] as List? ?? const [])
+                            .join(' ')
+                            .toLowerCase()
+                            .contains(query),
+                  )
+                  .toList();
+              final total = data['total'] as num?;
+              final start = all.isEmpty ? 0 : _offset + 1;
+              final end = _offset + all.length;
+              return RefreshIndicator(
+                onRefresh: () async {
+                  await ref
+                      .refresh(jobsProvider(filter).future)
+                      .then<void>((_) {});
+                },
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  children: [
+                    if (widget.reviewOnly) const AttentionBanner(),
+                    if (_lastRun != null) ...[
+                      InfoNotice(
+                        message: 'Follow your latest task and review each application outcome.',
+                        icon: Icons.timelapse_rounded,
+                        action: TextButton(
+                          onPressed: () => context.push(
+                            '/runs/${Uri.encodeComponent(_lastRun!)}',
+                          ),
+                          child: const Text('View latest task'),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    Text(
+                      total == null
+                          ? '${all.length} jobs loaded'
+                          : '$start–$end of $total jobs',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (query.isNotEmpty)
+                      Text(
+                        '${visible.length} match this page filter',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    const SizedBox(height: 12),
+                    if (visible.isEmpty)
+                      EmptyState(
+                        icon: widget.reviewOnly
+                            ? Icons.task_alt_rounded
+                            : Icons.work_outline_rounded,
+                        title: query.isNotEmpty
+                            ? 'No matches on this page'
+                            : widget.reviewOnly
+                            ? 'No applications need review here'
+                            : 'Your next opportunity starts here',
+                        message: query.isNotEmpty
+                            ? 'Try another keyword or clear the filter.'
+                            : widget.reviewOnly
+                            ? 'Any sign-in requests or missing answers will appear above.'
+                            : 'Discover jobs that match your profile, then review the ones you want to pursue.',
+                        action: query.isNotEmpty
+                            ? OutlinedButton(
+                                onPressed: () => setState(_search.clear),
+                                child: const Text('Clear filter'),
+                              )
+                            : FilledButton.icon(
+                                onPressed: () => context.go('/search'),
+                                icon: const Icon(Icons.search_rounded),
+                                label: const Text('Discover jobs'),
+                              ),
+                      ),
+                    for (final job in visible)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: JobCard(
+                          job: job,
+                          selected: _selected.containsKey(jobId(job)),
+                          busy: _busy,
+                          onSelect: (selected) => setState(() {
+                            final id = jobId(job);
+                            if (id == null) return;
+                            if (selected) {
+                              _selected[id] = job;
+                            } else {
+                              _selected.remove(id);
+                            }
+                          }),
+                          onReview: () => _review([job]),
+                        ),
+                      ),
+                    if (_offset > 0 || data['has_more'] == true)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _offset == 0 || _busy
+                                  ? null
+                                  : () => setState(() {
+                                      _offset = (_offset - 30).clamp(
+                                        0,
+                                        _offset,
+                                      );
+                                      _selected.clear();
+                                    }),
+                              icon: const Icon(Icons.chevron_left_rounded),
+                              label: const Text('Previous page'),
+                            ),
+                            FilledButton.tonalIcon(
+                              onPressed: data['has_more'] != true || _busy
+                                  ? null
+                                  : () => setState(() {
+                                      _offset =
+                                          (data['next_offset'] as num?)
+                                              ?.toInt() ??
+                                          end;
+                                      _selected.clear();
+                                    }),
+                              icon: const Icon(Icons.chevron_right_rounded),
+                              label: const Text('Next page'),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
-          const SizedBox(height: 8),
-          FilledButton.tonalIcon(
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
-            onPressed: () => go('compose_email', {'job_id': id}),
-            icon: const Icon(Icons.edit_note_rounded, size: 20),
-            label: const Text('Draft Application Email'),
-          ),
-          const SizedBox(height: 8),
-          FilledButton.tonalIcon(
-            onPressed: () => go('find_contact', {'job_id': id}),
-            icon: const Icon(Icons.alternate_email_rounded, size: 18),
-            label: const Text('Find Who to Email'),
-          ),
-          const SizedBox(height: 8),
-          FilledButton.tonalIcon(
-            onPressed: () => go('generate_linkedin_pitch', {'job_id': id}),
-            icon: const Icon(Icons.handshake_outlined, size: 18),
-            label: const Text('Generate LinkedIn Pitch'),
-          ),
-          const SizedBox(height: 8),
-          if (j['url'] != null && '${j['url']}'.startsWith('http'))
-            OutlinedButton.icon(
-              onPressed: () => launchUrl(Uri.parse('${j['url']}'), mode: LaunchMode.externalApplication),
-              icon: const Icon(Icons.open_in_new_rounded, size: 16),
-              label: const Text('Open Original Job Posting'),
-            ),
-        ],
+        ),
       ),
+      bottomNavigationBar: _selected.isEmpty
+          ? null
+          : SafeArea(
+              top: false,
+              child: Container(
+                width: double.infinity,
+                decoration: const BoxDecoration(
+                  color: AppTheme.cardElevated,
+                  border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+                ),
+                padding: const EdgeInsets.all(16),
+                child: ContentFrame(
+                  child: Wrap(
+                    spacing: 16,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '${_selected.length} selected',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () => setState(_selected.clear),
+                            child: const Text('Clear'),
+                          ),
+                          FilledButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => _review(_selected.values.toList()),
+                            icon: _busy
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.fact_check_outlined),
+                            label: const Text('Review selected'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

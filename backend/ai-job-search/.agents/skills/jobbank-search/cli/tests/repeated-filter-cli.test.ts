@@ -41,7 +41,7 @@ async function search(args: string[]): Promise<URL[]> {
     ]);
     expect(stderr).toBe("");
     expect(exitCode).toBe(0);
-    expect(JSON.parse(stdout)).toEqual({ meta: { total: 0 }, results: [] });
+    expect(JSON.parse(stdout)).toMatchObject({ source: { provider: "jobbank-search", schema_version: 1 }, meta: { total: 0 }, results: [] });
     expect(requests.map((url) => url.pathname)).toEqual(["/job/rss", "/job/"]);
     return requests;
   } finally {

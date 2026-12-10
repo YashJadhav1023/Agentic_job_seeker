@@ -11,7 +11,8 @@ export interface CLIResult {
 }
 
 export async function runCLI(args: string[], preload?: string): Promise<CLIResult> {
-  const proc = Bun.spawn(["bun", "run", ...(preload ? ["--preload", preload] : []), CLI_PATH, ...args], {
+  const proc = Bun.spawn([process.execPath, "run", "--preload", join(import.meta.dir, "offline-preload.ts"),
+    ...(preload ? ["--preload", preload] : []), CLI_PATH, ...args], {
     stdout: "pipe",
     stderr: "pipe",
   });

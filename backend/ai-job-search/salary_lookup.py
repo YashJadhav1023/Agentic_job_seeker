@@ -27,6 +27,34 @@ from pathlib import Path
 
 DATA_FILE = Path(__file__).parent / "salary_data.json"
 
+
+class SalaryDataError(ValueError):
+    def __init__(self, message, code="invalid_data"):
+        super().__init__(message)
+        self.code = code
+
+
+def is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, ValueError):
+        return False
+
+
+def category_errors(data, prefix):
+    if not isinstance(data, dict):
+        return [f"{prefix} must be an object with 'count' and/or 'index' (got {type(data).__name__})"]
+    errors = []
+    count = data.get("count")
+    if count is not None and (not is_finite_number(count) or count < 0):
+        errors.append(f"{prefix}.count must be a number that is finite and non-negative (booleans are not counts)")
+    index = data.get("index")
+    if index is not None and not isinstance(index, str) and not is_finite_number(index):
+        errors.append(f"{prefix}.index must be a finite number or string (booleans are not indexes)")
+    return errors
+
 # Common Danish <-> anglicized spelling variants
 SPELLING_VARIANTS = {
     "ø": "o", "æ": "ae", "å": "aa",
@@ -80,6 +108,8 @@ def collect_validation_issues(data):
             errors.append("'metadata.index_baseline' must be a finite number")
         if not isinstance(metadata.get("index_label", "Index"), str):
             errors.append("'metadata.index_label' must be a string")
+        if 'baseline_description' in metadata and not isinstance(metadata['baseline_description'], str):
+            errors.append('metadata.baseline_description must be a string')
 
     companies = data.get("companies")
     if not isinstance(companies, list):
@@ -114,24 +144,13 @@ def collect_validation_issues(data):
             errors.append(f"companies[{index}].categories must be an object when provided")
         elif categories:
             for cat_label, cat_data in categories.items():
-                if not isinstance(cat_data, dict):
-                    errors.append(
-                        f"companies[{index}].categories.{cat_label} must be an object "
-                        f"with 'count' and/or 'index' (got {type(cat_data).__name__})"
-                    )
-                    continue
-                count = cat_data.get("count")
-                if count is not None and not isinstance(count, (int, float)):
-                    errors.append(
-                        f"companies[{index}].categories.{cat_label}.count must be a "
-                        f"number (got {type(count).__name__})"
-                    )
-                index_val = cat_data.get("index")
-                if index_val is not None and not isinstance(index_val, (int, float, str)):
-                    errors.append(
-                        f"companies[{index}].categories.{cat_label}.index must be a "
-                        f"number or string (got {type(index_val).__name__})"
-                    )
+                errors.extend(category_errors(cat_data, f"companies[{index}].categories.{cat_label}"))
+        elif not categories:
+            # format_entry also accepts legacy category dictionaries beside
+            # company/city. Validate that fallback exactly like nested categories.
+            for label, value in entry.items():
+                if label not in {"company", "city", "categories"} and isinstance(value, dict):
+                    errors.extend(category_errors(value, f"companies[{index}].{label}"))
 
     return errors, warnings
 
@@ -160,11 +179,22 @@ def read_raw_data():
         print("step will be skipped during /apply.", file=sys.stderr)
         sys.exit(1)
     try:
+        return read_data_document()
+    except SalaryDataError as exc:
+        fail_data_error(str(exc))
+
+
+def read_data_document():
+    """Pure loader for CLI/JSON adapters; never prints or exits the process."""
+    try:
         with open(DATA_FILE, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
+            return json.load(f)
+    except FileNotFoundError as exc:
+        raise SalaryDataError("salary_data.json not found", "missing_data") from exc
     except json.JSONDecodeError as exc:
-        fail_data_error(f"invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}")
-    return data
+        raise SalaryDataError(f"invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+    except (OSError, UnicodeError) as exc:
+        raise SalaryDataError(f"could not read salary_data.json: {exc}", "read_error") from exc
 
 
 def load_data():
@@ -433,6 +463,30 @@ def main():
     parser.add_argument("--validate", action="store_true",
                         help="Validate salary_data.json and print a report, then exit")
     args = parser.parse_args()
+
+    if args.json:
+        try:
+            data = read_data_document()
+            errors, warnings = collect_validation_issues(data)
+            if args.validate:
+                print(json.dumps({"valid": not errors, "errors": errors, "warnings": warnings}, ensure_ascii=False))
+                sys.exit(1 if errors else 0)
+            if errors:
+                raise SalaryDataError("; ".join(errors))
+            if args.list_all:
+                results = data["companies"]
+            elif args.company:
+                results = search_company(data, args.company, args.city)
+            else:
+                raise SalaryDataError("provide a company name, --list-all, or --validate", "usage_error")
+            # Keep the successful JSON array contract; no matches is an empty
+            # array, not terminal prose. Strict JSON disallows NaN/Infinity.
+            print(json.dumps(results, ensure_ascii=False, indent=2, allow_nan=False))
+            return
+        except (SalaryDataError, ValueError) as exc:
+            print(json.dumps({"error": {"code": getattr(exc, "code", "invalid_data"),
+                                       "message": str(exc)}}, ensure_ascii=False))
+            sys.exit(1)
 
     if args.validate:
         data = read_raw_data()

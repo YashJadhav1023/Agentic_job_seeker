@@ -24,9 +24,9 @@ class SecureSettingsStore implements SettingsStore {
 
   @override
   Future<ServerSettings> load() async => ServerSettings(
-        baseUrl: await _s.read(key: 'base_url') ?? '',
-        token: await _s.read(key: 'api_token') ?? '',
-      );
+    baseUrl: await _s.read(key: 'base_url') ?? '',
+    token: await _s.read(key: 'api_token') ?? '',
+  );
 
   @override
   Future<void> save(ServerSettings s) async {
@@ -35,7 +35,9 @@ class SecureSettingsStore implements SettingsStore {
   }
 }
 
-final settingsStoreProvider = Provider<SettingsStore>((ref) => SecureSettingsStore());
+final settingsStoreProvider = Provider<SettingsStore>(
+  (ref) => SecureSettingsStore(),
+);
 
 class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   @override
@@ -47,13 +49,18 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   }
 }
 
-final settingsProvider = AsyncNotifierProvider<SettingsNotifier, ServerSettings>(SettingsNotifier.new);
+final settingsProvider =
+    AsyncNotifierProvider<SettingsNotifier, ServerSettings>(
+      SettingsNotifier.new,
+    );
 
 /// Null until the server is configured in Settings.
 final clientProvider = Provider<ApiClient?>((ref) {
   final s = ref.watch(settingsProvider).value;
   if (s == null || !s.configured) return null;
-  return ApiClient(baseUrl: s.baseUrl, token: s.token);
+  final client = ApiClient(baseUrl: s.baseUrl, token: s.token);
+  ref.onDispose(client.close);
+  return client;
 });
 
 ApiClient requireClient(Ref ref) {
@@ -73,31 +80,56 @@ final statusProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   return (r.result as Map).cast<String, dynamic>();
 });
 
-final trackerProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+final trackerProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
+  ref,
+) async {
   final r = await requireClient(ref).call('tracker_report');
-  if (r.isError || r.result is! Map) throw ApiException(r.error ?? 'tracker_report failed');
+  if (r.isError || r.result is! Map) {
+    throw ApiException(r.error ?? 'tracker_report failed');
+  }
   return (r.result as Map).cast<String, dynamic>();
 });
 
-final runsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) => requireClient(ref).runs());
+final runsProvider = FutureProvider<List<Map<String, dynamic>>>(
+  (ref) => requireClient(ref).runs(),
+);
 
-final runDetailProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, runId) => requireClient(ref).run(runId, tail: 500));
+final runDetailProvider = FutureProvider.family<Map<String, dynamic>, String>(
+  (ref, runId) => requireClient(ref).run(runId, tail: 500),
+);
 
 /// Filters for the Jobs tab.
 class JobFilter {
-  const JobFilter({this.status, this.minScore});
+  const JobFilter({
+    this.status,
+    this.minScore,
+    this.offset = 0,
+    this.needsReview = false,
+  });
   final String? status;
   final double? minScore;
+  final int offset;
+  final bool needsReview;
 
   @override
-  bool operator ==(Object other) => other is JobFilter && other.status == status && other.minScore == minScore;
+  bool operator ==(Object other) =>
+      other is JobFilter &&
+      other.status == status &&
+      other.minScore == minScore &&
+      other.offset == offset &&
+      other.needsReview == needsReview;
   @override
-  int get hashCode => Object.hash(status, minScore);
+  int get hashCode => Object.hash(status, minScore, offset, needsReview);
 }
 
-final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((ref, f) async {
+final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
+  ref,
+  f,
+) async {
   final r = await requireClient(ref).call('list_jobs', {
-    'limit': 100,
+    'limit': 30,
+    'offset': f.offset,
+    if (f.needsReview) 'needs_review': true,
     if (f.status != null) 'status': f.status,
     if (f.minScore != null) 'min_score': f.minScore,
   });
@@ -105,30 +137,42 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((ref
   return (r.result as Map).cast<String, dynamic>();
 });
 
-final contactsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final contactsProvider = FutureProvider<List<Map<String, dynamic>>>((
+  ref,
+) async {
   final r = await requireClient(ref).call('list_hr_contacts', {'limit': 200});
   final res = r.result;
-  if (res is Map && res['contacts'] is List) return (res['contacts'] as List).cast<Map<String, dynamic>>();
+  if (res is Map && res['contacts'] is List) {
+    return (res['contacts'] as List).cast<Map<String, dynamic>>();
+  }
   if (res is List) return res.cast<Map<String, dynamic>>();
   return const [];
 });
 
 /// Run queue (running now / waiting / limit). Screens that show it refresh it on a timer.
-final queueProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => requireClient(ref).queue());
+final queueProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+  (ref) => requireClient(ref).queue(),
+);
 
 /// Linked accounts: LinkedIn / Naukri / Indeed sessions and Gmail.
-final accountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) => requireClient(ref).accounts());
+final accountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+  (ref) => requireClient(ref).accounts(),
+);
 
 /// Alarms (clock-time schedule) plus the task catalogue.
-final alarmsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+final alarmsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
+  ref,
+) async {
   final r = await requireClient(ref).call('alarm_list');
   if (r.isError) throw ApiException(r.error ?? 'alarm_list failed');
   return (r.result as Map).cast<String, dynamic>();
 });
 
 /// Open "the bot needs you" requests (a site wants your login or a human check during a run).
-final attentionProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
-  final r = await requireClient(ref).call('attention_list');
-  if (r.isError) return const [];
-  return (((r.result as Map?)?['requests'] as List?) ?? const []).cast<Map<String, dynamic>>();
-});
+final attentionProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+      final r = await requireClient(ref).call('attention_list');
+      if (r.isError) return const [];
+      return (((r.result as Map?)?['requests'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>();
+    });

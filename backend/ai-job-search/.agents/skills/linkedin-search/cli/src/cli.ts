@@ -103,6 +103,23 @@ async function main(): Promise<number> {
     }
   }
 
+  for (const name of ["query", "location", "remote", "format"]) {
+    if (flags[name] !== undefined && (typeof flags[name] !== "string" || !(flags[name] as string).trim())) {
+      process.stderr.write(JSON.stringify({ error: `--${name} requires a non-empty value`, code: "BAD_ARG" }) + "\n")
+      return 1
+    }
+  }
+  if (flags.format !== undefined && !(cmd === "detail" ? ["json", "plain"] : ["json", "table", "plain"]).includes(flags.format as string)) {
+    process.stderr.write(JSON.stringify({ error: `unsupported --format ${flags.format}`, code: "BAD_ARG" }) + "\n")
+    return 1
+  }
+  try {
+    if (flags.remote !== undefined) workTypeFlag(flags.remote as string)
+  } catch (error) {
+    process.stderr.write(JSON.stringify({ error: (error as Error).message, code: "BAD_ARG" }) + "\n")
+    return 1
+  }
+
   if (cmd === "search") {
     const location = typeof flags.location === "string" ? flags.location : undefined
     if (!location) {

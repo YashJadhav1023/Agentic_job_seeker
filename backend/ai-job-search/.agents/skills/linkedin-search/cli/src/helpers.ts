@@ -3,6 +3,8 @@
 // We parse both with regex (the markup is shallow and stable; a full DOM parser
 // is unnecessary and node-html-parser has known nesting bugs on LinkedIn cards).
 
+import { requestDeadline, requestSignal, waitBeforeRetry } from "./transport.js"
+
 export const SEARCH_URL =
   "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 export const DETAIL_URL =
@@ -16,6 +18,7 @@ const UA = "Mozilla/5.0 (compatible; linkedin-search-cli/1.0)"
 
 /** Fetch HTML with exponential backoff on 429/5xx. Returns "" on a 404. */
 export async function htmlFetch(url: string): Promise<string> {
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -27,14 +30,13 @@ export async function htmlFetch(url: string): Promise<string> {
         "X-Requested-With": "XMLHttpRequest",
       },
       redirect: "follow",
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(deadline),
     })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`Request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((r) => setTimeout(r, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 8000)
       continue
     }
@@ -64,6 +66,7 @@ export interface JobDetail extends JobCard {
   jobFunction: string | null
   industries: string | null
   isActive: boolean
+  availability: "closed" | "not_known_closed" | "unknown"
 }
 
 /**
@@ -260,6 +263,7 @@ export function parseJobDetail(html: string, id: string): JobDetail {
     jobFunction: criteria["job function"] ?? null,
     industries: criteria["industries"] ?? null,
     isActive,
+    availability: !isActive ? "closed" : title && description ? "not_known_closed" : "unknown",
   }
 }
 
@@ -277,7 +281,8 @@ export function minutesToTPR(minutes: number): string | null {
 
 /** Workplace-type flag: on-site=1, remote=2, hybrid=3. */
 export function workTypeFlag(mode: string | undefined): string | null {
-  switch ((mode || "").toLowerCase()) {
+  if (mode === undefined) return null
+  switch (mode.trim().toLowerCase()) {
     case "remote":
       return "2"
     case "hybrid":
@@ -286,6 +291,6 @@ export function workTypeFlag(mode: string | undefined): string | null {
     case "on-site":
       return "1"
     default:
-      return null
+      throw new Error("--remote must be remote, hybrid, onsite, or on-site")
   }
 }

@@ -23,6 +23,8 @@ import sys
 import unicodedata
 from pathlib import Path
 
+PDF_TOOL_TIMEOUT_SECONDS = 30
+
 
 class VerificationError(Exception):
     """Raised when a generated PDF does not satisfy its checks."""
@@ -37,7 +39,12 @@ def run_tool(command):
             text=True,
             encoding="utf-8",
             errors="replace",
+            timeout=PDF_TOOL_TIMEOUT_SECONDS,
         ).stdout
+    except subprocess.TimeoutExpired as exc:
+        raise VerificationError(
+            f"{command[0]} timed out after {PDF_TOOL_TIMEOUT_SECONDS} seconds while reading the PDF"
+        ) from exc
     except FileNotFoundError as exc:
         raise VerificationError(
             f"required command '{command[0]}' was not found. "

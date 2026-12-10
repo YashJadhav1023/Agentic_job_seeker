@@ -1,6 +1,6 @@
 # /gmail-sync - Sync Application Status from Gmail
 
-You are scanning the user's Gmail for status signals on tracked job applications (interview invites, assessment links, offers, rejections) and, once approved, writing the detected changes into `job_search_tracker.csv` and `documents/applications/<company>_<role>/outcome.md` - the same two places `/outcome` writes to, in the same schema.
+You are scanning the user's Gmail for status signals on tracked job applications (interview invites, assessment links, offers, rejections) and, once approved, writing the detected changes into `job_search_tracker.csv` and the exact application's `<archive_dir>/outcome.md` - the same two places `/outcome` writes to, in the same schema.
 
 Unlike `/outcome` (which asks the user what happened), `/gmail-sync` classifies real emails on its own - but it never writes on its own. Every classified change is presented as a batch **before** anything touches the tracker or `outcome.md`, and only proceeds once the user approves it (approving the whole batch at once is fine; writing first and flagging it after is not). Because a wrong write silently corrupts application history that `/setup` later calibrates from, every proposed change must cite its source email and every uncertain case must be surfaced instead of guessed. Never treat this command's job as "notice something in an inbox" - it is "propose a correct, sourced line for a permanent record, and write it only once the user says yes."
 
@@ -27,8 +27,8 @@ Confirm the Gmail MCP tools (`mcp__claude_ai_Gmail__*`) are available. If not, t
 ## Step 2: Load State
 
 1. Read `job_search_tracker.csv`. If it does not exist, tell the user there is nothing to sync against yet (suggest `/outcome` or `/apply` first) and stop. Do not create it here - `/gmail-sync` never originates new applications, only updates existing ones.
-2. Read `gmail_sync/state.json` (create if missing: `{"last_sync": null, "processed_message_ids": []}`).
-3. Build the set of **open applications**: tracker rows whose `status` is not **Final** (per the **Tracker status vocabulary** in `/outcome`). For each, derive its archive folder `documents/applications/<company>_<role>/` by the **Subfolder naming** rule in `documents/README.md` and check whether `outcome.md` exists there. Reuse this exact derived path for any write in Step 7a.
+2. Read `gmail_sync/state.json` (create if missing: `{"last_sync": null, "processed_message_ids": [], "thread_application_ids": {}}`). Treat an absent `thread_application_ids` as empty; existing state requires no migration.
+3. Run `python tools/application_history.py list` and build the set of **open applications**: recorded tracker rows whose `status` is not **Final** (per the **Tracker status vocabulary** in `/outcome`). Retain all historical rows for ambiguity checks. Use each selected attempt's exact `application_id`, `archive_dir`, and row token; never derive its archive from company/role. An unrecorded reservation is not an application to sync. A legacy row may be proposed for explicit selection, but must be adopted under `/outcome` Step 1.4 before writing its approved update.
 
    **`drafted` rows stay in this set, and are the reason it is worth searching.** `/apply` writes them but never submits; the user submits by hand and may not think to run `/outcome`. A reply arriving against a row still marked `drafted` is exactly that case, and the row holds the company name the search needs.
 4. If `$ARGUMENTS` named a company, filter this set to the matching row(s) (case-insensitive). No match → tell the user and stop, do not guess.
@@ -62,7 +62,7 @@ For each returned thread, inspect its messages' IDs against `state.processed_mes
 
 ## Step 5: Classify Each Unprocessed Message
 
-For each new message, first try to match it to one open application: compare the normalized sender domain / display name / subject / body against the normalized company names from Step 3. No confident match (company genuinely absent, or ambiguous between two tracked companies) → do not propose a write; record it in the Step 6 summary as "unmatched" and move to the next message.
+For each new message, use company/sender matching only to find candidate rows. Link to an exact attempt using a previously approved `thread_application_ids[thread_id]`, an unambiguous posting/requisition identifier, or the user's explicit selection. A posting ID shared by multiple attempts still needs a specific application ID. If the email lacks enough evidence, show its possible attempts (including older closed applications) for selection; do not guess from one currently open row or a fuzzy company/role match. An approved thread mapping to a closed attempt must not be reassigned to a later application. Unmatched messages produce no write.
 
 For a matched message, classify by content (require the signal phrase in the subject or the first few lines - a company name appearing only deep in a forwarded thread or newsletter footer is not a signal):
 
@@ -88,11 +88,11 @@ For a matched message, classify by content (require the signal phrase in the sub
 Scanned N threads (M new messages) since <lookback date>.
 
 ### Proposed Changes (reply "approve all", or list which to skip, e.g. "skip 2")
-| # | Company | Role | Signal | Current -> Proposed Status | Source Email (date) |
-|---|---|---|---|---|---|
-| 1 | ... | ... | Interview invite | applied -> interview | "Subject line" (2026-07-10) |
-| 2 | ... | ... | Offer extended | interview -> offer | "Subject line" (2026-07-12) |
-| 3 | ... | ... | Application ack | drafted -> applied, date -> 2026-07-02 | "Subject line" (2026-07-02) |
+| # | Application ID | Company | Role | Signal | Current -> Proposed Status | Source Email (date) |
+|---|---|---|---|---|---|---|
+| 1 | app-... | ... | ... | Interview invite | applied -> interview | "Subject line" (2026-07-10) |
+| 2 | app-... | ... | ... | Offer extended | interview -> offer | "Subject line" (2026-07-12) |
+| 3 | app-... | ... | ... | Application ack | drafted -> applied, date -> 2026-07-02 | "Subject line" (2026-07-02) |
 
 A row leaving `drafted` shows its date change in the status cell, as row 3 does: that row was never recorded as submitted, so Step 7a is about to replace the drafting date. Say that the date is taken from the email and ask whether the user knows the real submission date - approving the status move should not silently approve a date they can correct.
 
@@ -124,16 +124,16 @@ Approving the whole batch in one reply is expected UX - the requirement is that 
 
 For every row the user approved:
 
-1. **Tracker (`job_search_tracker.csv`):** update the matched row's `status` column per the Step 5 table, and append to `notes`: `<date> gmail-sync: <signal> ("<email subject>")`, **with every comma, double quote and line break deleted from the subject first**. No writer here emits a quoted tracker field and no reader unquotes one, so an unescaped comma splits the row identically for a naive split and for the `csv.DictReader` the shipped reader actually uses (`tools/rank_state.py`): `cv_file`, `cover_letter_file` and `source` each shift a column left. A line break is worse - it ends the row and starts a second one. The double quote is stripped as cheap insurance for the day something does quote a field; on today's readers it is harmless. The subject is a human-readable breadcrumb here, not data anything reads back - item 2 below keeps it verbatim in `outcome.md`, which is Markdown and carries no such constraint. This matters more than it looks: `/gmail-sync` is the only tracker writer that copies *third-party* text, and the only one that runs unattended, so nobody is watching the row it edits.
+1. **Tracker (`job_search_tracker.csv`):** write a workspace JSON file with `status`, `note`, and required `date`; append to `notes` via `note`: `<date> gmail-sync: <signal> ("<email subject>")`. Run `python tools/application_history.py update --application-id "<id>" --expected-token "<row_token>" --data "<json-path>"`. The helper uses `csv.DictWriter`, preserving commas, quotes and newlines as valid field content. Never interpolate the email subject into shell code or manually edit CSV lines.
 
-   Never restructure the CSV, reorder rows, or touch unrelated rows - same rule `/outcome` follows. The rewrite touches only `status`, `notes` (and `date` when the drafted-rule below fires): preserve every other field of the row, parsed or not, so the `deadline` column written by `/apply` Step 6b - or any column added in the future - is never blanked by a status sync.
+   The locked update checks the reviewed row token and must preserve every other field, including `deadline`, identity and future columns. A `stale_row` result requires reloading and reconciling the changed row before retry; a busy lock is a bounded retry, never permission to overwrite. After each successful update, retain its new row token for another approved message on that attempt.
 
    **If the matched row was still `drafted`,** also set `date` to the email's date. The employer replying proves the user submitted by hand without running `/outcome`, so the drafting date now in that column is wrong. The email's date is an upper bound on the real submission date, tight for an ack and loose for a rejection weeks later, which is why Step 6 shows it and lets the user supply the actual date instead.
 2. **`outcome.md`:** tick the relevant stage checkbox (adding the date in parentheses) or update `Status`/`Date resolved` per the table. Append a dated entry to `## Notes`, never overwrite existing Notes history:
    ```
    YYYY-MM-DD (via /gmail-sync): <one-line summary of what the email said>. Source: "<subject>" from <sender>, <email date>.
    ```
-3. If no archive folder/`outcome.md` exists yet for a matched application, create the folder and a minimal `outcome.md` following the exact format in `documents/README.md`, same as `/outcome` would. This is the normal case for a row that was still `drafted`: `/apply` Step 6b writes the tracker row and only `/outcome` Step 3 ever creates the archive, so the folder legitimately does not exist yet. It is also the case for a row added by hand.
+3. If `outcome.md` is absent, create it only in this ID's validated `archive_dir`, following `documents/README.md`; never borrow a same-company/role folder. Store the approved `thread_id -> application_id` association in sync state after the update succeeds. Verify resolved archive paths remain within this application directory before writing.
 
 Rows the user skipped are left untouched - no tracker write, no `outcome.md` write - but their message IDs are still marked processed in Step 8, so the same email isn't re-proposed every run.
 

@@ -11,12 +11,14 @@ byte-identical to /outcome's, which is the entire reason for reusing it.
 How each reader treats `drafted` is pinned per reader below, because the
 right answer differs between them.
 """
-import fnmatch
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+from tools.application_history import History
 
 try:
     import yaml  # noqa: F401 - only probing availability for the lint integration test
@@ -113,29 +115,23 @@ class ApplyRecordsApplication(unittest.TestCase):
         )
 
     def test_migration_appends_the_headers_own_last_column(self):
-        """The migration sentence and the create path must name the same column.
-
-        Derived, never copied - the same discipline `HtmlReportTrackerFieldTests`
-        already applies to its `CANONICAL_HEADER`. A hardcoded `,deadline` here
-        keeps passing after the column is renamed or a fifteenth is appended,
-        because the assertion no longer has any connection to the header it is
-        supposed to police. A tracker migrated by these commands and one they
-        create from scratch would then hold different schemas, which is the exact
-        divergence the shared-header rule exists to prevent.
-        """
+        """An actual write adds the missing column without shifting old cells."""
         last_column = TRACKER_HEADER.rsplit(",", 1)[1]
-        outcome_step_1 = section(OUTCOME, "## Step 1: Load State and Identify the Application")
-        for name, text in (
-            ("apply.md Step 6b", section(APPLY, "### Step 6b: Record the Application")),
-            ("outcome.md Step 1", outcome_step_1),
-        ):
-            self.assertIn(
-                f"append `,{last_column}` to the header line",
-                text,
-                f"{name}'s migration does not append the header's own last column "
-                f"({last_column!r}) - a tracker migrated by this command would not "
-                "match one this command creates from scratch",
-            )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_header = TRACKER_HEADER.rsplit(",", 1)[0] + ",future_column"
+            old_values = ["2026-01-01", "Prior", "tech", "Engineer", "full_time", "online",
+                          "applied", "", "80", "original", "cv/old.tex", "cover/old.tex", "https://example.com/old", "retain"]
+            (root / "job_search_tracker.csv").write_text(old_header + "\n" + ",".join(old_values) + "\n", encoding="utf-8")
+            history = History(root)
+            item = history.allocate("New", "Engineer", "https://example.com/new")
+            history.record(item["application_id"], {"date": "2026-12-10", "deadline": "2026-12-20"})
+            fields, rows = history.read_tracker()
+            self.assertEqual(old_header.split(","), fields[:len(old_values)])
+            self.assertEqual(last_column, fields[len(old_values)])
+            self.assertEqual(old_values, [rows[0][field] for field in old_header.split(",")])
+            self.assertEqual("", rows[0][last_column])
+            self.assertEqual("2026-12-20", rows[1][last_column])
 
     def test_step_runs_before_the_optional_offer_that_ends_the_turn(self):
         """The optional application-form offer asks the user a question.
@@ -260,7 +256,7 @@ class ApplyArchivesThePosting(unittest.TestCase):
          "by Step 6b the model may hold only a summary, so the archive gets a "
          "paraphrase - what /outcome Step 3.2 forbids"),
         (APPLY, "### Step 6b: Record the Application",
-         "`documents/applications/<company>_<role>/job_posting.md`",
+         "`<archive_dir>/job_posting.md`",
          "the one moment /apply provably holds the posting is spent again, and "
          "a pasted posting has no recovery path at all"),
         (APPLY, "### Step 6b: Record the Application",
@@ -268,23 +264,22 @@ class ApplyArchivesThePosting(unittest.TestCase):
          "a model that no longer holds the text would re-fetch to comply, the "
          "dead-URL path this whole item exists to avoid"),
         (APPLY, "### Step 6b: Record the Application",
-         "`/outcome` Step 1.4",
+         "`application_id` allocated in Step 2",
          "the derivation is no longer pinned to /outcome's, so a later edit to "
          "either can silently orphan the archive"),
         (OUTCOME, "## Step 1: Load State and Identify the Application",
-         "4. Derive the archive folder name",
+         "4. Resolve the exact attempt's",
          "apply.md item 7 defers its folder derivation to /outcome Step 1.4 by "
          "number; renumbering Step 1 leaves that citation dangling"),
         (APPLY, "### Step 6b: Record the Application",
-         "**If the file already exists, leave it**",
+         "Same-byte retries succeed without rewriting",
          "re-running /apply to refresh a CV would overwrite the posting that "
          "was actually applied against"),
         (APPLY, "### Step 6b: Record the Application",
-         "keeps the older posting",
-         "the leave-it rule would read as if the folder is always fresh, hiding "
-         "that a re-application to the same role collides with the old archive"),
+         "A new attempt has its own archive",
+         "a re-application must not silently retain the previous attempt's posting"),
         (APPLY, "### Step 6b: Record the Application",
-         "left in place rather than written",
+         "State any conflict or missing snapshot",
          "the skip discards the current posting silently, and /interview preps "
          "against the earlier application's posting"),
         (APPLY, "### Step 6b: Record the Application",
@@ -321,10 +316,10 @@ class DeadlineSurvivesEveryWrite(unittest.TestCase):
     """
 
     CASES = [
-        (APPLY, "### Step 6b: Record the Application", "append `,deadline` to the header line only",
+        (APPLY, "### Step 6b: Record the Application", "helper appends missing standard columns",
          "a mid-header insert shifts every existing row's values by one position"),
         (OUTCOME, "## Step 1: Load State and Identify the Application",
-         "append `,deadline` to the header line only",
+         "helper appends missing columns",
          "the two commands must migrate identically, or whichever runs first sets the schema"),
         (APPLY, "## Step 0: Parse Input", "application deadline",
          "Step 6b's value is supposed to come from Step 0's extraction, so the extraction "
@@ -340,7 +335,7 @@ class DeadlineSurvivesEveryWrite(unittest.TestCase):
          "deadline is the only clock that applies, and it must not be omitted"),
         (OUTCOME, "## Step 1: Load State and Identify the Application", "never chased",
          "surfacing the deadline must not drag drafted rows into the follow-up offer"),
-        (OUTCOME, "## Step 4: Update the Tracker", "preserve every other field of the row",
+        (OUTCOME, "## Step 4: Update the Tracker", "every other field of the row",
          "a status update that rewrites the row would blank the deadline column"),
         (GMAIL_SYNC, "### Step 7a: Write Approved Updates", "preserve every other field",
          "the sync path rewrites the row too - it must carry the same preservation rule"),
@@ -356,12 +351,10 @@ class DeadlineSurvivesEveryWrite(unittest.TestCase):
         # prose of either file and neither was pinned, so either could be edited
         # away with a green suite - turning an agreed header-line append into a
         # row rewrite, which is a different and far riskier change.
-        (APPLY, "### Step 6b: Record the Application", "no data row is touched",
-         "a migration that rewrites rows is a different and far riskier change than "
-         "one that appends to the header line, and only the second was agreed"),
-        (OUTCOME, "## Step 1: Load State and Identify the Application", "no data row is touched",
-         "same rule, stated in both files, because either command may be the one that "
-         "meets a legacy tracker first"),
+        (APPLY, "### Step 6b: Record the Application", "preserves row order, existing cells and unknown columns",
+         "atomic CSV reserialization must not alter unrelated values"),
+        (OUTCOME, "## Step 1: Load State and Identify the Application", "preserving existing row order, cell values and unknown columns",
+         "the status writer must use the same additive CSV contract"),
         (APPLY, "### Step 6b: Record the Application", "read as an empty deadline",
          "rows written before the migration have no fourteenth field; if that is not "
          "stated, a reader may treat the short row as malformed and drop it"),
@@ -369,10 +362,8 @@ class DeadlineSurvivesEveryWrite(unittest.TestCase):
          "read as an empty deadline",
          "same rule, stated in both files"),
         (OUTCOME, "## Step 1: Load State and Identify the Application",
-         "one edit to an existing tracker",
-         "Step 4 forbids restructuring the CSV, so without this the header append reads "
-         "as a violation of the same command's own rule and an implementer has a "
-         "documented reason to skip the migration"),
+         "Do not edit the header manually or migrate other rows",
+         "legacy adoption must remain explicit and scoped to one selected row"),
         (NOTION_SYNC, None, "never reconcile the two by picking the earlier or later date",
          "the tracker-wins rule says which source to prefer but does not forbid the "
          "plausible-looking min() of the two, which syncs a date the user never "
@@ -386,20 +377,11 @@ class DeadlineSurvivesEveryWrite(unittest.TestCase):
                 self.assertIn(needle, haystack, why)
 
 
-class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
-    """The `cv_file` fallback must select one role's documents, not one company's.
+class ExactPathsFindOneAttemptsDocuments(unittest.TestCase):
+    """Keep the wrong-document and custom-template regressions with exact paths.
 
-    `/apply` names drafts `cv/main_<company>_<role><CV_EXT>`, so two roles
-    at one company differ only in the role half. When the tracker row's
-    `cv_file`/`cover_letter_file` columns are empty - a row written before
-    #291, added by hand, or by /outcome's own outside-the-workflow path -
-    both readers fall back to a glob. A company-prefix glob matches both
-    roles and the first hit wins silently: /outcome copies it to
-    `cv_draft.tex`, and its own "leave an existing archived file" rule then
-    makes the wrong answer permanent (#443).
-
-    The globs are extracted from the specs rather than restated here, so
-    these tests pin what the specs actually say.
+    Company/role globs were insufficient for repeated applications. The helper
+    now allocates filenames per attempt, and both readers must use those paths.
     """
 
     COMPANY = "Acme"
@@ -407,75 +389,52 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
 
     CASES = [
         (OUTCOME, "## Step 3: Archive the Application Materials",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "exact tracker `cv_file`/`cover_letter_file` paths",
          "the archive locator must derive the stem by the one documented rule, "
          "not invent a second derivation that drifts from it"),
         (OUTCOME, "## Step 3: Archive the Application Materials",
-         "Never widen those globs to the company alone",
+         "Never select files with company/role globs",
          "without the prohibition the next edit relaxes the glob when it finds "
          "no match, which is exactly the wrong-file-recorded-as-submitted case"),
         (INTERVIEW, "## Step 1: Load the Application Context",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "exact tracker `cv_file` and `cover_letter_file` paths",
          "interview's fallback must resolve the same stem /apply wrote"),
         (INTERVIEW, "## Step 1: Load the Application Context",
-         "Never widen those globs to the company alone",
+         "never use company/role globs",
          "prep built from the sibling role's CV is a live-conversation failure"),
     ]
 
-    def test_both_readers_glob_the_full_stem(self):
+    def test_both_readers_require_the_exact_tracker_paths(self):
         for path, heading, needle, why in self.CASES:
             with self.subTest(file=path.name, rule=needle):
                 self.assertIn(needle, section(path, heading), why)
 
-    @staticmethod
-    def globs(path, heading):
-        """The two fallback globs exactly as the spec writes them."""
-        body = section(path, heading)
-        found = re.findall(r"`(cv/main_[^`]+|cover_letters/cover_[^`]+)`", body)
-        return [g for g in found if "*" in g]
+    def test_the_tracker_path_selects_the_row_s_own_role(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = History(root)
+            for role in self.ROLES:
+                item = history.allocate(self.COMPANY, role)
+                cv = root / (item["cv_stem"] + ".tex")
+                cv.parent.mkdir(exist_ok=True)
+                cv.write_text(role, encoding="utf-8")
+                result = history.record(item["application_id"], {"cv_file": cv.relative_to(root).as_posix()})
+                self.assertEqual(role, (root / result["row"]["cv_file"]).read_text(encoding="utf-8"))
+            rows = history.read_tracker()[1]
+            self.assertEqual(len(self.ROLES), len({row["cv_file"] for row in rows}))
 
-    def resolve(self, glob, role):
-        """Substitute the spec's placeholders the way the reader would."""
-        stem = ArchiveNameIsOnePathComponent.derive(self.COMPANY, role)
-        company = ArchiveNameIsOnePathComponent.derive(self.COMPANY, "").rstrip("_")
-        return glob.replace("<company>_<role>", stem).replace("<company>", company)
-
-    def drafted_files(self, ext=".tex"):
-        """Exactly what /apply Step 5 leaves in cv/ for two roles at one company."""
-        return [
-            "cv/main_%s%s" % (ArchiveNameIsOnePathComponent.derive(self.COMPANY, r), ext)
-            for r in self.ROLES
-        ]
-
-    def test_the_cv_glob_selects_the_row_s_own_role(self):
-        on_disk = self.drafted_files()
-        for path, heading in ((OUTCOME, "## Step 3: Archive the Application Materials"),
-                              (INTERVIEW, "## Step 1: Load the Application Context")):
-            cv_glob = next(g for g in self.globs(path, heading) if g.startswith("cv/"))
-            for role, expected in zip(self.ROLES, on_disk):
-                with self.subTest(file=path.name, role=role):
-                    hits = fnmatch.filter(on_disk, self.resolve(cv_glob, role))
-                    self.assertEqual(
-                        hits, [expected],
-                        "%s's fallback glob %r matched %r for role %r. A glob that "
-                        "matches both roles hands /outcome whichever the filesystem "
-                        "returns first, and it archives that as what was submitted."
-                        % (path.name, cv_glob, hits, role),
-                    )
-
-    def test_the_glob_finds_a_non_tex_template(self):
+    def test_the_exact_path_preserves_a_non_tex_template(self):
         """`/add-template` makes `.typ` a real output; a hardcoded `.tex` misses it."""
-        on_disk = self.drafted_files(ext=".typ")
-        cv_glob = next(
-            g for g in self.globs(OUTCOME, "## Step 3: Archive the Application Materials")
-            if g.startswith("cv/")
-        )
-        hits = fnmatch.filter(on_disk, self.resolve(cv_glob, self.ROLES[0]))
-        self.assertEqual(
-            hits, [on_disk[0]],
-            "the fallback hardcodes an extension, so a template registered by "
-            "/add-template is invisible to it and /outcome archives nothing",
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = History(root)
+            item = history.allocate(self.COMPANY, self.ROLES[0])
+            cv = root / (item["cv_stem"] + ".typ")
+            cv.parent.mkdir()
+            cv.write_text("custom template source", encoding="utf-8")
+            result = history.archive(item["application_id"], "cv", cv)
+            self.assertTrue(result["path"].endswith("/cv_draft.typ"))
+            self.assertEqual(cv.read_bytes(), (root / result["path"]).read_bytes())
 
 
 class ArchiveNameIsOnePathComponent(unittest.TestCase):
@@ -492,7 +451,7 @@ class ArchiveNameIsOnePathComponent(unittest.TestCase):
 
     CASES = [
         (DOCS_README, "## applications/",
-         "not a letter, digit or underscore is dropped",
+         "not a letter, digit or underscore are dropped",
          "the character rule is stated nowhere else; without it the naming "
          "convention leaves `/` untouched and the archive nests"),
         (DOCS_README, "## applications/",
@@ -500,30 +459,30 @@ class ArchiveNameIsOnePathComponent(unittest.TestCase):
          "the sentence that says why the rule exists; without it the next "
          "edit simplifies the rule back to spaces-only"),
         (OUTCOME, "## Step 1: Load State and Identify the Application",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "exact attempt's `application_id` and `archive_dir`",
          "Step 1.4 is the derivation every other writer cites; paraphrasing "
          "the rule here is how the two copies drifted apart originally"),
         (APPLY, "### Requirement coverage (both documents)",
-         "the same rule `/outcome` Step 1.4 uses",
+         "allocated `<document_key>`",
          "CV and cover-letter filenames use the same unsanitised values; a "
          "`/` there sends the draft to a path lualatex never writes a PDF "
          "back to, and the Step 4 compile check fails on a phantom path"),
         (SKILL, "### Step 2: Tailor CV",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "`/apply` Step 2's allocation",
          "the /scrape path writes its documents before Step 3b consults /apply, "
          "so /apply's filename rule cannot protect it"),
         (GMAIL_SYNC, "## Step 2: Load State",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "exact `application_id`, `archive_dir`, and row token",
          "gmail-sync both locates and creates archives; its old spaces-only "
          "paraphrase would split state across two folders"),
         (INTERVIEW, "## Step 1: Load the Application Context",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "returned `archive_dir`",
          "interview must read the same archive /apply and /outcome wrote"),
         (INTERVIEW, "### 6. Logistics",
-         "archive folder derived in Step 1",
+         "archive folder resolved in Step 1",
          "interview must reuse its canonical read path when writing the prep pack"),
         (NOTION_SYNC, "## Step 5: Write the Detail Page",
-         "by the **Subfolder naming** rule in `documents/README.md`",
+         "exact validated `archive_dir`",
          "notion-sync otherwise reports that the sanitized local archive is absent"),
         (DOCS_README, "## applications/",
          "If the derived name is empty",

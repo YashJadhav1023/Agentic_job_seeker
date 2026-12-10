@@ -27,7 +27,9 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   Object? _error;
 
   /// A call is "live" when the tool can act on the outside world and dry-run is not explicitly on.
-  bool _isLive(ToolSpec t) => (t.destructive || _args['auto_apply'] == true) && _args['dry_run'] != true;
+  bool _isLive(ToolSpec t) =>
+      (t.destructive || _args['auto_apply'] == true) &&
+      _args['dry_run'] != true;
 
   Future<bool> _confirmLive(ToolSpec t) async {
     return await showDialog<bool>(
@@ -35,11 +37,19 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           builder: (c) => AlertDialog(
             icon: const Icon(Icons.warning_amber_rounded),
             title: const Text('Run for real?'),
-            content: Text('${t.title} may submit applications or send emails from your account.\n\n'
-                'The server still enforces your daily caps, suppression list and the profile safety switch.'),
+            content: Text(
+              '${t.title} may submit applications or send emails from your account.\n\n'
+              'The server still enforces your daily caps, suppression list and the profile safety switch.',
+            ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Run live')),
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Run live'),
+              ),
             ],
           ),
         ) ??
@@ -47,8 +57,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   }
 
   Future<void> _run(ToolSpec t) async {
+    if (_busy) return;
     if (!(_form.currentState?.validate() ?? true)) return;
     if (_isLive(t) && !await _confirmLive(t)) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -56,13 +68,22 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     });
     try {
       final r = await requireClientFrom(ref).call(t.name, _args);
+      if (!mounted) return;
       setState(() => _result = r);
-      if (r.runId != null) ref.invalidate(runsProvider);
-      if (const {'autopilot_stop', 'login_platform', 'suppress_contact', 'add_hr_contact'}.contains(t.name)) {
+      if (r.runId != null) {
+        ref.invalidate(runsProvider);
+        ref.invalidate(queueProvider);
+      }
+      if (const {
+        'autopilot_stop',
+        'login_platform',
+        'suppress_contact',
+        'add_hr_contact',
+      }.contains(t.name)) {
         ref.invalidate(statusProvider);
       }
     } catch (e) {
-      setState(() => _error = e);
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -78,17 +99,36 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         onRetry: () => ref.invalidate(toolsProvider),
         data: (list) {
           final t = list.where((x) => x.name == widget.name).firstOrNull;
-          if (t == null) return Center(child: Text('Unknown tool ${widget.name}'));
+          if (t == null) {
+            return Center(child: Text('Unknown tool ${widget.name}'));
+          }
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(t.description, style: Theme.of(context).textTheme.bodyMedium),
+              Text(
+                t.description,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
               const SizedBox(height: 8),
-              Wrap(spacing: 8, children: [
-                Chip(label: Text(t.category), visualDensity: VisualDensity.compact),
-                if (t.readOnly) const Chip(avatar: Icon(Icons.visibility, size: 16), label: Text('read-only')),
-                if (t.destructive) const Chip(avatar: Icon(Icons.bolt, size: 16), label: Text('acts on your accounts')),
-              ]),
+              Wrap(
+                spacing: 8,
+                children: [
+                  Chip(
+                    label: Text(t.category),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  if (t.readOnly)
+                    const Chip(
+                      avatar: Icon(Icons.visibility, size: 16),
+                      label: Text('read-only'),
+                    ),
+                  if (t.destructive)
+                    const Chip(
+                      avatar: Icon(Icons.bolt, size: 16),
+                      label: Text('acts on your accounts'),
+                    ),
+                ],
+              ),
               const SizedBox(height: 16),
               SchemaForm(
                 key: _form,
@@ -101,7 +141,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
               FilledButton.icon(
                 onPressed: _busy ? null : () => _run(t),
                 icon: _busy
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : const Icon(Icons.play_arrow),
                 label: Text(_busy ? 'Running…' : 'Run'),
               ),
@@ -109,7 +153,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
               if (_error != null)
                 Card(
                   color: Theme.of(context).colorScheme.errorContainer,
-                  child: Padding(padding: const EdgeInsets.all(12), child: Text('$_error')),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text('$_error'),
+                  ),
                 ),
               if (_result != null) ..._resultWidgets(_result!),
             ],
@@ -123,28 +170,49 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     final res = r.result;
     final remote = res is Map ? res['remote_browser_url'] as String? : null;
     return [
-      Row(children: [
-        Icon(r.isError ? Icons.error_outline : Icons.check_circle_outline,
-            color: r.isError ? Theme.of(context).colorScheme.error : Colors.green),
-        const SizedBox(width: 8),
-        Expanded(child: Text(r.isError ? (r.error ?? 'Tool reported an error') : 'Done')),
-      ]),
+      Row(
+        children: [
+          Icon(
+            r.isError ? Icons.error_outline : Icons.check_circle_outline,
+            color: r.isError
+                ? Theme.of(context).colorScheme.error
+                : Colors.green,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              r.isError
+                  ? (r.error ?? 'Tool reported an error')
+                  : r.runId != null
+                  ? 'Task started'
+                  : 'Finished',
+            ),
+          ),
+        ],
+      ),
       if (res is Map && res['note'] != null)
-        Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('${res['note']}')),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text('${res['note']}'),
+        ),
       if (r.isError && '${r.error}'.contains('login'))
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: FilledButton.icon(
-            onPressed: () => context.push('/tools/login_platform', extra: {
-              if (_args['platform'] is String) 'platform': _args['platform'],
-            }),
+            onPressed: () => context.push(
+              '/tools/login_platform',
+              extra: {
+                if (_args['platform'] is String) 'platform': _args['platform'],
+              },
+            ),
             icon: const Icon(Icons.link_rounded),
             label: const Text('Link the account now'),
           ),
         ),
       if (r.runId != null)
         FilledButton.tonalIcon(
-          onPressed: () => context.push('/runs/${Uri.encodeComponent(r.runId!)}'),
+          onPressed: () =>
+              context.push('/runs/${Uri.encodeComponent(r.runId!)}'),
           icon: const Icon(Icons.terminal),
           label: const Text('Follow live log'),
         ),
@@ -152,13 +220,19 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: OutlinedButton.icon(
-            onPressed: () => launchUrl(Uri.parse(remote), mode: LaunchMode.externalApplication),
+            onPressed: () => launchUrl(
+              Uri.parse(remote),
+              mode: LaunchMode.externalApplication,
+            ),
             icon: const Icon(Icons.open_in_browser),
             label: const Text('Open remote browser to log in'),
           ),
         ),
       const SizedBox(height: 8),
-      JsonView(res),
+      ExpansionTile(
+        title: const Text('Technical response'),
+        children: [JsonView(res)],
+      ),
     ];
   }
 }

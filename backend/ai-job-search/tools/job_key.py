@@ -48,6 +48,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"
@@ -153,6 +154,108 @@ def make_key(company: str, title: str, url: str = "") -> str:
     return f"{company_slug}_{title_slug}"
 
 
+_TRACKING_QUERY = {"gclid", "fbclid", "msclkid", "mc_cid", "mc_eid"}
+_LINKEDIN_JOB = re.compile(r"^/jobs/view/(?:[^/]*-)?(\d+)/?$")
+
+
+def canonical_posting_url(url: str) -> str:
+    """Normalize identity without dropping potentially identifying query keys.
+
+    Tracking utm_* and common click IDs are removed; job/id/ref/source and other
+    unknown parameters are retained. Route-like fragments survive for hash-based
+    job boards. Ordinary page anchors are ignored. No URL is fetched.
+    """
+    if not isinstance(url, str) or not url.strip():
+        return ""
+    try:
+        parts = urlsplit(url.strip())
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            return ""
+        if parts.username is not None or parts.password is not None:
+            return ""
+        if any(c.isspace() or c == "\\" for c in parts.netloc):
+            return ""
+        host = parts.hostname.encode("idna").decode("ascii").lower()
+        port = parts.port
+    except (ValueError, UnicodeError):
+        return ""
+    scheme = parts.scheme.lower()
+    path = parts.path.rstrip("/") or "/"
+    if (host == "linkedin.com" or host.endswith(".linkedin.com")) and (match := _LINKEDIN_JOB.fullmatch(path)):
+        return f"https://www.linkedin.com/jobs/view/{match.group(1)}"
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and (scheme, port) not in (("http", 80), ("https", 443)):
+        netloc += f":{port}"
+    query = [
+        (key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not key.lower().startswith("utm_") and key.lower() not in _TRACKING_QUERY
+    ]
+    query.sort(key=lambda item: item[0])  # keep repeated values in their original order
+    fragment = parts.fragment if parts.fragment.startswith(("/", "!/")) else ""
+    return urlunsplit((scheme, netloc, path, urlencode(query), fragment))
+
+
+def make_identity(company: str, title: str, url: str = "", portal: str = "", source_id: str = "") -> dict:
+    """Add stable posting identity without changing existing archive keys.
+
+    A namespaced source ID takes precedence over a URL. LinkedIn URLs expose
+    their stable source ID, so URL-only and explicit-ID paths agree. Without
+    either identifier, posting_id is null and state_key stays legacy.
+    """
+    archive_key = make_key(company, title, url)
+    canonical_url = canonical_posting_url(url)
+    namespace = str(portal or "").strip().casefold().removesuffix("-search")
+    identifier = str(source_id or "").strip()
+    if canonical_url.startswith("https://www.linkedin.com/jobs/view/"):
+        url_id = canonical_url.rsplit("/", 1)[1]
+        if namespace in ("", "linkedin"):
+            if identifier and identifier != url_id:
+                raise ValueError("source_id disagrees with the LinkedIn job URL")
+            namespace, identifier = "linkedin", url_id
+    if identifier and not namespace and canonical_url:
+        namespace = urlsplit(canonical_url).netloc
+    if namespace and identifier:
+        basis = json.dumps(["source", namespace, identifier], ensure_ascii=False, separators=(",", ":"))
+    elif canonical_url:
+        basis = json.dumps(["url", canonical_url], ensure_ascii=False, separators=(",", ":"))
+    else:
+        basis = ""
+    digest = hashlib.sha256(basis.encode("utf-8")).hexdigest()[:20] if basis else ""
+    return {
+        "posting_id": f"posting-{digest}" if digest else None,
+        "state_key": f"{archive_key}-posting-{digest}" if digest else archive_key,
+        "archive_key": archive_key,
+        "canonical_url": canonical_url or None,
+    }
+
+
+def same_posting_identity(left: dict, right: dict) -> bool:
+    """Match known identities without allowing a shared URL to erase conflicts."""
+    one, two = left.get("posting_id"), right.get("posting_id")
+    if one and two:
+        return one == two
+    def source_key(entry):
+        portal, identifier = entry.get("portal"), entry.get("source_id")
+        if portal and identifier:
+            return (str(portal).casefold().removesuffix("-search"), str(identifier))
+        return None
+    one_source, two_source = source_key(left), source_key(right)
+    if one_source and two_source:
+        return one_source == two_source
+    def url(entry):
+        return canonical_posting_url(entry.get("canonical_url") or entry.get("url") or entry.get("source") or "")
+    one_url, two_url = url(left), url(right)
+    if one_url and two_url and one_url == two_url:
+        return True
+    # URL-only LinkedIn records and explicit portal/ID records share this ID.
+    try:
+        one = one or make_identity("", "", one_url, left.get("portal", ""), left.get("source_id", ""))["posting_id"]
+        two = two or make_identity("", "", two_url, right.get("portal", ""), right.get("source_id", ""))["posting_id"]
+    except ValueError:
+        return False
+    return bool(one and one == two)
+
+
 # A canonical key is "<company-slug>_<title-slug>": lowercase alphanumerics and
 # hyphens on either side of exactly one underscore. The underscore is the
 # separator, so it is the one character outside the slug alphabet that belongs.
@@ -180,36 +283,52 @@ def is_legacy_shape(key: str) -> bool:
 def audit(path: Path) -> int:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         print(f"cannot read {path}: {exc}", file=sys.stderr)
+        print(json.dumps({"error": f"cannot read {path}: {exc}"}))
         return 1
     seen = doc.get("seen", doc) if isinstance(doc, dict) else doc
     if not isinstance(seen, dict):
         print(f"{path}: expected an object of job entries", file=sys.stderr)
+        print(json.dumps({"error": f"{path}: expected an object of job entries"}))
         return 1
     not_objects = [k for k, v in seen.items() if not isinstance(v, dict)]
     if not_objects:
         print(f"{path}: entry is not an object: {not_objects[0]}", file=sys.stderr)
+        print(json.dumps({"error": "job entries must be objects", "invalid_entries": not_objects}))
         return 1
     bad_url = [k for k, v in seen.items() if v.get("url") is not None and not isinstance(v["url"], str)]
     if bad_url:
         print(f"{path}: entry url is not a string: {bad_url[0]}", file=sys.stderr)
+        print(json.dumps({"error": "entry url must be text or null", "invalid_entries": bad_url}))
+        return 1
+    invalid = [key for key, entry in seen.items() if any(
+        entry.get(field) is not None and not isinstance(entry[field], str)
+        for field in ("company", "title", "portal", "source_id", "posting_id"))]
+    if invalid:
+        print(json.dumps({"error": "job identity fields must be text or null", "invalid_entries": invalid}, ensure_ascii=False))
         return 1
 
     malformed = [k for k in seen if not is_canonical(k) and not is_legacy_shape(k)]
     legacy = [k for k in seen if is_legacy_shape(k)]
     by_url: dict[str, list[str]] = {}
     for key, entry in seen.items():
-        url = (entry.get("url") or "").rstrip("/")
+        url = canonical_posting_url(entry.get("url") or "")
         if url:
             by_url.setdefault(url, []).append(key)
     duplicates = {u: ks for u, ks in by_url.items() if len(ks) > 1}
     # A key that does not match what make_key would produce today is drift, not
     # damage: reported separately so a rename is a choice, never automatic.
-    drift = [
-        k for k, v in seen.items()
-        if is_canonical(k) and k != make_key(v.get("company", ""), v.get("title", ""), v.get("url", ""))
-    ]
+    drift = []
+    for key, entry in seen.items():
+        try:
+            identity = make_identity(entry.get("company", ""), entry.get("title", ""),
+                                     entry.get("url", ""), entry.get("portal", ""), entry.get("source_id", ""))
+        except ValueError as exc:
+            print(json.dumps({"error": str(exc), "invalid_entries": [key]}, ensure_ascii=False))
+            return 1
+        if is_canonical(key) and key not in (identity["archive_key"], identity["state_key"]):
+            drift.append(key)
 
     print(json.dumps({
         "entries": len(seen),
@@ -240,6 +359,9 @@ def main() -> int:
     ap.add_argument("--company")
     ap.add_argument("--title")
     ap.add_argument("--url", default="")
+    ap.add_argument("--identity", action="store_true", help="emit additive posting identity JSON; legacy key unchanged")
+    ap.add_argument("--portal", default="")
+    ap.add_argument("--source-id", default="")
     ap.add_argument("--audit", nargs="?", const=str(STATE), metavar="STATE_JSON")
     args = ap.parse_args()
 
@@ -247,7 +369,16 @@ def main() -> int:
         return audit(Path(args.audit))
     if args.company is None or args.title is None:
         ap.error("give --company and --title, or --audit")
-    print(make_key(args.company, args.title, args.url))
+    if args.identity:
+        if args.source_id and not args.portal and not canonical_posting_url(args.url):
+            ap.error("--source-id needs --portal or a usable URL")
+        try:
+            result = make_identity(args.company, args.title, args.url, args.portal, args.source_id)
+        except ValueError as exc:
+            ap.error(str(exc))
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(make_key(args.company, args.title, args.url))
     return 0
 
 

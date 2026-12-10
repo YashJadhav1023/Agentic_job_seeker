@@ -212,19 +212,24 @@ async function main(): Promise<number> {
     }
   }
 
-  if (cmd === "search") {
-    // These options take values, unlike bare --remote and --no-description.
-    // Treating a present-but-empty option as unset silently broadens the query.
-    for (const name of ["query", "company", "country", "region", "city", "seniority", "category", "skill", "description-format"]) {
-      const value = flags[name]
-      if (value !== undefined && (typeof value !== "string" || !value.trim())) {
-        process.stderr.write(
-          JSON.stringify({ error: `--${name} requires a non-empty value`, code: "BAD_ARG" }) + "\n",
-        )
-        return 1
-      }
+  for (const name of ["query", "format", "region", "country", "city", "seniority", "category", "skill", "company", "description-format"]) {
+    if (flags[name] !== undefined && (typeof flags[name] !== "string" || !(flags[name] as string).trim())) {
+      process.stderr.write(JSON.stringify({ error: `--${name} requires a non-empty value`, code: "BAD_ARG" }) + "\n")
+      return 1
     }
+  }
+  for (const name of ["region", "country", "city", "seniority", "category", "skill"]) {
+    if (flags[name] !== undefined && !commaList(flags[name]).length) {
+      process.stderr.write(JSON.stringify({ error: "--" + name + " requires at least one value", code: "BAD_ARG" }) + "\n")
+      return 1
+    }
+  }
+  if (flags["no-description"] !== undefined && flags["no-description"] !== true) {
+    process.stderr.write(JSON.stringify({ error: "--no-description is a switch and takes no value", code: "BAD_ARG" }) + "\n")
+    return 1
+  }
 
+  if (cmd === "search") {
     const fmt = flags.format !== undefined ? String(flags.format) : "json"
     if (!["json", "table", "plain"].includes(fmt)) {
       process.stderr.write(
@@ -254,7 +259,7 @@ async function main(): Promise<number> {
     }
 
     // Generic --facet key=value list -> param -> values.
-    const facets: Record<string, string[]> = {}
+    const facets: Record<string, string[]> = Object.create(null)
     const rawFacets = Array.isArray(flags.facet) ? flags.facet : []
     for (const kv of rawFacets) {
       const eq = kv.indexOf("=")
@@ -264,8 +269,9 @@ async function main(): Promise<number> {
       }
       const key = kv.slice(0, eq)
       const vals = commaList(kv.slice(eq + 1))
-      if (vals.length === 0) {
-        process.stderr.write(JSON.stringify({ error: `invalid --facet "${kv}", want key=value with at least one value`, code: "BAD_ARG" }) + "\n")
+      if (!/^[a-z][a-z0-9_]*$/.test(key) || !vals.length ||
+          ["q", "limit", "offset", "semantic_ratio", "posted_within_days", "include_description", "description_format", "work_mode", "company_slug"].includes(key)) {
+        process.stderr.write(JSON.stringify({ error: `invalid or reserved --facet ${kv}; use its dedicated flag when available`, code: "BAD_ARG" }) + "\n")
         return 1
       }
       facets[key] = (facets[key] ?? []).concat(vals)

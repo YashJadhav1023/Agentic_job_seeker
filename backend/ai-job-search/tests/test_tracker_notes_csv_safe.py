@@ -1,24 +1,25 @@
 """Guards for the rule that keeps free-form `notes` from breaking a tracker row.
 
-No writer in this framework emits a quoted tracker field, so a comma inside
-`notes` splits the row - for the `csv.DictReader` in `tools/rank_state.py` as
-much as for a naive split - and shifts `cv_file`, `cover_letter_file` and
-`source` a column left. A line break is worse: it ends the row. Two writers put
+Legacy writers did not quote tracker fields: a comma inside `notes` split
+the row and shifted document/source columns. A line break ended the row.
+The executable history helper now quotes fields correctly. Two workflows put
 free-form text into `notes`: `/gmail-sync` Step 7a copies an email subject, and
 `/outcome` Step 4 writes a short note of its own. The fixed-format writers
 (`followed up YYYY-MM-DD`, `stale resolved no_response (YYYY-MM-DD)`,
 `redrafted`) cannot contain the characters and are not listed.
 
-The spec IS the implementation, so the guard is `CASES`: each rule must sit on
-the line that instructs the append, not merely somewhere in the section. The
-shape tests below it parse with `csv.DictReader` and document why the rule
-exists; they pass on master too.
+The caller guard is `CASES`: each append must use the executable CSV writer.
+The retained legacy shape tests explain the corruption it prevents; the new
+round-trip test exercises the actual writer with the characters once stripped.
 """
 import csv
 import io
 import re
+import tempfile
 import unittest
 from pathlib import Path
+
+from tools.application_history import History
 
 REPO = Path(__file__).resolve().parent.parent
 COMMANDS = REPO / ".claude" / "commands"
@@ -48,15 +49,14 @@ class FreeFormNotesWritersStateTheRule(unittest.TestCase):
             GMAIL_SYNC,
             "### Step 7a: Write Approved Updates",
             "append to `notes`",
-            "with every comma, double quote and line break deleted from the subject first",
-            "Step 7a item 2 deliberately keeps the subject verbatim in `outcome.md`, "
-            "so the rule must sit on the tracker append, not anywhere in the step",
+            "csv.DictWriter",
+            "the tracker append must use the quoting writer, not manual text editing",
         ),
         (
             OUTCOME,
             "## Step 4: Update the Tracker",
             "append a short dated note",
-            "containing no commas, double quotes or line breaks",
+            "csv.DictWriter",
             "Step 4 is the primary status-update path and its note is written "
             "free-form - `rejected, no feedback given` is the natural sentence",
         ),
@@ -74,6 +74,22 @@ class NotesShapeUnderTheShippedReader(unittest.TestCase):
     """Why the rule exists, demonstrated with the reader the repo ships."""
 
     SUBJECT = 'Re: Your application, Data Scientist - "next steps"'
+
+    def test_real_writer_round_trips_punctuation_and_multiline_notes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = History(root)
+            item = history.allocate("Acme, Inc.", "Data Scientist", "https://example.com/job/1")
+            row = history.record(item["application_id"], {"date": "2026-12-10"})
+            note = self.SUBJECT + "\nSecond line, verbatim"
+            history.update(item["application_id"], row["row_token"], {"note": note})
+            with (root / "job_search_tracker.csv").open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(1, len(rows))
+            self.assertIsNone(rows[0].get(None))
+            self.assertEqual(note, rows[0]["notes"])
+            self.assertEqual("Acme, Inc.", rows[0]["company"])
+            self.assertEqual("https://example.com/job/1", rows[0]["source"])
 
     def test_sanitised_note_keeps_the_row_parseable(self):
         safe = self.SUBJECT.replace(",", "").replace('"', "")

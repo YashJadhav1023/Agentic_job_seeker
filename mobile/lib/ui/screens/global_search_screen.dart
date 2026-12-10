@@ -3,15 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/client.dart';
+import '../../models/application_launch.dart';
 import '../../state/providers.dart';
-import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/job_widgets.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
-const _boards = <(String, String)>[
+const _boards = [
   ('linkedin', 'LinkedIn'),
   ('indeed', 'Indeed'),
   ('naukri', 'Naukri'),
@@ -21,184 +21,267 @@ const _boards = <(String, String)>[
 
 enum _Phase { form, searching, results }
 
-/// Global search and apply: searches every board for your roles, ranks the jobs against your resume, and applies to the
-/// ones you pick (or to all good matches automatically).
 class GlobalSearchScreen extends ConsumerStatefulWidget {
   const GlobalSearchScreen({super.key});
-
   @override
   ConsumerState<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
 }
 
-class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen> {
+class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
+    with WidgetsBindingObserver {
   final _query = TextEditingController();
   final _location = TextEditingController();
-  final _cities = <String>[]; // every city here is searched; starts with the profile's cities
+  final _cities = <String>[];
   final _sites = <String>{'linkedin', 'indeed', 'naukri', 'google'};
-  bool _autoApply = true; // found jobs are applied to (company form, Naukri/LinkedIn, or a tailored email)
-  bool _preview = true; // dry run: drafts and form fills only, nothing is sent
+  bool _autoApply = false;
+  bool _preview = true;
+  bool _applying = false;
+  bool _polling = false;
+  bool _foreground = true;
+  bool _visible = true;
+  int _generation = 0;
   _Phase _phase = _Phase.form;
   String? _runId;
+  String? _applyRun;
   String? _error;
   Map<String, dynamic>? _run;
   List<Map<String, dynamic>> _jobs = [];
   final _picked = <int>{};
   Timer? _timer;
-  bool _applying = false;
-  String? _applyRun;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadCities();
   }
 
   Future<void> _loadCities() async {
     try {
-      final p = await requireClientFrom(ref).profile();
-      final locs = (((p['profile'] as Map?)?['search'] as Map?)?['locations'] as List?) ?? const [];
+      final response = await requireClientFrom(ref).profile();
+      final locations =
+          (((response['profile'] as Map?)?['search'] as Map?)?['locations']
+              as List?) ??
+          const [];
       if (!mounted || _cities.isNotEmpty) return;
-      setState(() => _cities.addAll(locs.map((e) => '$e').where((e) => e.trim().isNotEmpty)));
+      setState(
+        () => _cities.addAll(
+          locations.map((e) => '$e').where((e) => e.trim().isNotEmpty),
+        ),
+      );
     } catch (_) {
-      // offline or not connected yet: the user can still type cities
+      // The form remains usable when profile loading is unavailable.
     }
   }
 
-  /// Adds every comma-separated city in the box (any city name works, or "Remote").
   void _addCities() {
-    for (final c in _location.text.split(',')) {
-      final city = c.trim();
-      if (city.isEmpty) continue;
-      if (!_cities.any((x) => x.toLowerCase() == city.toLowerCase())) _cities.add(city);
-    }
-    setState(_location.clear);
+    setState(() {
+      for (final value in _location.text.split(',')) {
+        final city = value.trim();
+        if (city.isNotEmpty &&
+            !_cities.any((c) => c.toLowerCase() == city.toLowerCase())) {
+          _cities.add(city);
+        }
+      }
+      _location.clear();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && _phase == _Phase.searching) _poll();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _query.dispose();
     _location.dispose();
     super.dispose();
   }
 
-  Future<bool> _confirmLive(String what) async =>
+  Future<bool> _confirmAutomaticApply() async =>
       await showDialog<bool>(
         context: context,
-        builder: (c) => AlertDialog(
-          icon: const Icon(Icons.warning_amber_rounded),
-          title: const Text('Apply for real?'),
-          content: Text('$what will send emails and submit application forms from your accounts.\n\n'
-              'Your daily caps, send window and suppression list still apply.'),
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Apply to new matches automatically?'),
+          content: const Text(
+            'This search can submit forms and send application emails for matching jobs using your saved resume and profile. You can follow the actual outcome of each application in Progress.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Apply live')),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Keep reviewing'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Confirm live search'),
+            ),
           ],
         ),
       ) ??
       false;
 
   Future<void> _search() async {
+    if (_phase == _Phase.searching) return;
     if (_sites.isEmpty) {
-      setState(() => _error = 'Pick at least one job board.');
+      setState(() => _error = 'Choose at least one job board.');
       return;
     }
     if (_location.text.trim().isNotEmpty) _addCities();
-    if (_autoApply && !_preview && !await _confirmLive('Auto-apply')) return;
+    if (_autoApply && !_preview && !await _confirmAutomaticApply()) return;
+    if (!mounted) return;
+    final generation = ++_generation;
+    _timer?.cancel();
     setState(() {
-      _error = null;
       _phase = _Phase.searching;
+      _error = null;
       _run = null;
+      _runId = null;
+      _applyRun = null;
       _picked.clear();
       _jobs = [];
     });
     try {
-      final r = await requireClientFrom(ref).call('global_search', {
+      final result = await requireClientFrom(ref).call('global_search', {
         if (_query.text.trim().isNotEmpty) 'query': _query.text.trim(),
         if (_cities.isNotEmpty) 'locations': _cities.toList(),
         'sites': _sites.toList(),
         'auto_apply': _autoApply,
         'dry_run': _preview,
       });
-      if (r.isError || r.runId == null) throw ApiException(r.error ?? 'could not start the search');
-      _runId = r.runId;
+      if (!mounted || generation != _generation) return;
+      if (result.isError || result.runId == null) {
+        throw ApiException(result.error ?? 'Search could not be started.');
+      }
+      setState(() => _runId = result.runId);
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
       _timer = Timer.periodic(const Duration(seconds: 4), (_) => _poll());
-    } catch (e) {
-      setState(() {
-        _error = '$e';
-        _phase = _Phase.form;
-      });
+      await _poll();
+    } catch (error) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _error = '$error';
+          _phase = _Phase.form;
+        });
+      }
     }
   }
 
   Future<void> _poll() async {
     final id = _runId;
-    if (id == null) return;
+    final generation = _generation;
+    if (!mounted || id == null || _polling || !_foreground || !_visible) return;
+    _polling = true;
     try {
-      final st = await requireClientFrom(ref).run(id, tail: 12);
-      if (!mounted) return;
-      setState(() => _run = st);
-      final queued = st['queued'] == true;
-      if (!queued && st['running'] != true) {
+      final run = await requireClientFrom(ref).run(id, tail: 12);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _run = run;
+        _error = null;
+      });
+      if (run['queued'] != true && run['running'] != true) {
         _timer?.cancel();
-        if (st['state'] == 'ok') {
-          await _loadResults(id);
+        if (run['state'] == 'ok') {
+          await _loadResults(id, generation);
         } else {
           setState(() {
-            _error = 'The search run ${st['state']}. Open the run log for details.';
+            _error =
+                'Search ${statusLabel('${run['state'] ?? 'stopped'}').toLowerCase()}. Open Progress for details, then try again.';
             _phase = _Phase.form;
           });
         }
       }
-    } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+    } catch (error) {
+      if (mounted && generation == _generation) {
+        setState(() => _error = 'Progress is temporarily unavailable: $error');
+      }
+    } finally {
+      _polling = false;
     }
   }
 
-  Future<void> _loadResults(String id) async {
-    final r = await requireClientFrom(ref).call('search_results', {'run_id': id});
-    if (!mounted) return;
-    if (r.isError) {
-      setState(() {
-        _error = r.error;
-        _phase = _Phase.form;
-      });
-      return;
+  Future<void> _loadResults(String id, int generation) async {
+    final result = await requireClientFrom(ref)
+        .call('search_results', {'run_id': id});
+    if (!mounted || generation != _generation) return;
+    if (result.isError || result.result is! Map) {
+      throw ApiException(result.error ?? 'Search results could not be loaded.');
     }
-    final res = (r.result as Map).cast<String, dynamic>();
-    final jobs = ((res['jobs'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final data = (result.result as Map).cast<String, dynamic>();
     setState(() {
-      _jobs = jobs;
+      _jobs = (data['jobs'] as List? ?? const [])
+          .whereType<Map>()
+          .map((j) => j.cast<String, dynamic>())
+          .toList();
       _phase = _Phase.results;
-      _applyRun = (res['auto_apply'] as Map?)?['run_id'] as String?;
+      _error = null;
+      _applyRun ??= (data['auto_apply'] as Map?)?['run_id'] as String?;
     });
+    ref.invalidate(jobsProvider);
   }
 
-  bool _good(Map<String, dynamic> j) => const {'scored', 'queued'}.contains(j['status']) && j['id'] is int;
-
-  Future<void> _apply(List<int> ids) async {
-    if (ids.isEmpty) return;
-    if (!_preview && !await _confirmLive('Applying to ${ids.length} job(s)')) return;
+  Future<void> _apply(List<Map<String, dynamic>> selected) async {
+    if (_applying || selected.isEmpty) return;
     setState(() => _applying = true);
     try {
-      final r = await requireClientFrom(ref).call('apply_to_jobs', {'job_ids': ids, 'dry_run': _preview});
+      final preview = await reviewApplications(
+        context,
+        selected,
+        preview: _preview,
+      );
+      if (!mounted || preview == null) return;
+      final ids = selected.map(jobId).whereType<int>().toList();
+      final result = await requireClientFrom(ref)
+          .call('apply_to_jobs', {'job_ids': ids, 'dry_run': preview});
       if (!mounted) return;
-      if (r.isError) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.error ?? 'could not start')));
-      } else {
-        setState(() {
-          _applyRun = r.runId;
-          _picked.clear();
-        });
-        ref.invalidate(runsProvider);
-        ref.invalidate(queueProvider);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(_preview ? 'Preview started for ${ids.length} job(s)' : 'Applying to ${ids.length} job(s)')));
+      final launch = ApplicationLaunch.fromResult(
+        result.result,
+        ids,
+        failed: result.isError || result.runId == null,
+      );
+      if ((result.isError && launch.skipped.isEmpty) ||
+          (result.runId == null && launch.skipped.isEmpty)) {
+        throw ApiException(
+          result.error ?? 'The application task could not be started.',
+        );
       }
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      setState(() {
+        if (result.runId != null && launch.acceptedIds.isNotEmpty) {
+          _applyRun = result.runId;
+        }
+        _picked.removeAll(launch.acceptedIds);
+        _jobs = _jobs
+            .map(
+              (job) => result.runId != null &&
+                      launch.acceptedIds.contains(jobId(job))
+                  ? {
+                      ...job,
+                      'application_state': 'queued',
+                      'active_run_id': result.runId,
+                    }
+                  : job,
+            )
+            .toList();
+      });
+      ref.invalidate(runsProvider);
+      ref.invalidate(queueProvider);
+      ref.invalidate(jobsProvider);
+      showApplicationLaunchFeedback(
+        context,
+        launch,
+        selected,
+        preview: preview,
+        runId: result.runId,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
     } finally {
       if (mounted) setState(() => _applying = false);
     }
@@ -206,291 +289,366 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _visible = TickerMode.valuesOf(context).enabled;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Search all boards'),
+        title: const Text('Discover'),
         actions: [
-          if (_phase != _Phase.form)
-            IconButton(
-              tooltip: 'New search',
-              icon: const Icon(Icons.restart_alt_rounded),
-              onPressed: () {
-                _timer?.cancel();
-                setState(() => _phase = _Phase.form);
-              },
+          if (_phase == _Phase.results)
+            TextButton.icon(
+              onPressed: _applying
+                  ? null
+                  : () {
+                      _timer?.cancel();
+                      ++_generation;
+                      setState(() => _phase = _Phase.form);
+                    },
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('New search'),
             ),
         ],
       ),
-      body: switch (_phase) {
-        _Phase.form => _form(),
-        _Phase.searching => _searching(),
-        _Phase.results => _results(),
-      },
+      body: ContentFrame(
+        maxWidth: 960,
+        child: switch (_phase) {
+          _Phase.form => _form(),
+          _Phase.searching => _searching(),
+          _Phase.results => _results(),
+        },
+      ),
     );
   }
 
-  Widget _form() {
-    final scheme = Theme.of(context).colorScheme;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text(
-          'Finds jobs for your roles and cities on every board you tick, ranks them against your resume, and can apply to the good ones.',
-          style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
-        ),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _query,
-          decoration: const InputDecoration(
-            labelText: 'Job title (optional)',
-            helperText: 'Empty = all roles in your profile',
-            prefixIcon: Icon(Icons.work_outline_rounded),
+  Widget _form() => ListView(
+    padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+    children: [
+      Text(
+        'Find your next\nright-fit role.',
+        style: Theme.of(context).textTheme.displaySmall,
+      ),
+      const SizedBox(height: 12),
+      const Text(
+        'Search across boards, compare matches to your resume, then choose the applications you want to pursue.',
+      ),
+      const SizedBox(height: 28),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'What are you looking for?',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 20),
+              TextField(
+                controller: _query,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Role or keywords',
+                  hintText: 'For example, Flutter developer',
+                  helperText: 'Leave empty to use roles from your profile.',
+                  helperMaxLines: 2,
+                  prefixIcon: Icon(Icons.work_outline_rounded),
+                ),
+              ),
+              const SizedBox(height: 20),
+              TextField(
+                controller: _location,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _addCities(),
+                decoration: InputDecoration(
+                  labelText: 'City or Remote',
+                  helperText: 'Add several locations, separated by commas.',
+                  helperMaxLines: 2,
+                  prefixIcon: const Icon(Icons.place_outlined),
+                  suffixIcon: IconButton(
+                    tooltip: 'Add location',
+                    onPressed: _addCities,
+                    icon: const Icon(Icons.add_rounded),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final city in _cities)
+                    InputChip(
+                      label: Text(city),
+                      onDeleted: () => setState(() => _cities.remove(city)),
+                    ),
+                ],
+              ),
+              if (_cities.isEmpty)
+                const Text(
+                  'Your profile locations will be used when available. Add a location to make the search specific.',
+                ),
+              const SizedBox(height: 20),
+              Text(
+                'Search these boards',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (id, name) in _boards)
+                    FilterChip(
+                      label: Text(name),
+                      selected: _sites.contains(id),
+                      onSelected: (selected) => setState(
+                        () => selected ? _sites.add(id) : _sites.remove(id),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
+      ),
+      const SizedBox(height: 16),
+      ExpansionTile(
+        title: const Text('Application preferences'),
+        subtitle: Text(
+          _autoApply
+              ? (_preview
+                    ? 'Prepare matching applications in preview'
+                    : 'Apply to matching jobs live')
+              : 'Review matches before applying',
+        ),
+        children: [
+          SwitchListTile(
+            title: const Text('Prepare matching applications automatically'),
+            subtitle: const Text(
+              'Optional. The default search lets you choose jobs first.',
+            ),
+            value: _autoApply,
+            onChanged: (value) => setState(() => _autoApply = value),
+          ),
+          if (_autoApply)
+            SwitchListTile(
+              title: const Text('Preview only'),
+              value: _preview,
+              subtitle: Text(
+                _preview
+                    ? 'Nothing is sent or submitted.'
+                    : 'Live applications require confirmation before search.',
+              ),
+              onChanged: (value) => setState(() => _preview = value),
+            ),
+        ],
+      ),
+      if (_error != null) ...[
         const SizedBox(height: 12),
-        TextField(
-          controller: _location,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => _addCities(),
-          decoration: InputDecoration(
-            labelText: 'Add a city (any city, or Remote)',
-            helperText: 'Every city below is searched. Separate several with commas.',
-            prefixIcon: const Icon(Icons.place_outlined),
-            suffixIcon: IconButton(
-              tooltip: 'Add city',
-              icon: const Icon(Icons.add_location_alt_outlined),
-              onPressed: _addCities,
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 4, children: [
-          for (final c in _cities)
-            InputChip(
-              label: Text(c),
-              onDeleted: () => setState(() => _cities.remove(c)),
-            ),
-          if (_cities.isEmpty)
-            const Text('No city picked: searches all of India', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-        ]),
-        const SizedBox(height: 14),
-        const Text('Boards', style: TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 4, children: [
-          for (final (id, label) in _boards)
-            FilterChip(
-              label: Text(label),
-              selected: _sites.contains(id),
-              onSelected: (v) => setState(() => v ? _sites.add(id) : _sites.remove(id)),
-            ),
-        ]),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Apply automatically to good matches'),
-          subtitle: const Text('Company form (you get a notification if a site needs your login), else a tailored email'),
-          value: _autoApply,
-          onChanged: (v) => setState(() => _autoApply = v),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Preview only (dry run)'),
-          subtitle: Text(_preview
-              ? 'Nothing is sent or submitted. You see what would happen.'
-              : 'LIVE: real emails and applications within your daily caps.'),
-          value: _preview,
-          onChanged: (v) => setState(() => _preview = v),
-        ),
-        if (_error != null)
-          Card(
-            color: scheme.errorContainer,
-            child: Padding(padding: const EdgeInsets.all(12), child: Text(_error!)),
-          ),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          onPressed: _search,
-          icon: const Icon(Icons.travel_explore_rounded),
-          label: Text(_autoApply ? 'Search and apply' : 'Search'),
-        ),
+        InfoNotice(message: _error!, attention: true),
       ],
-    );
-  }
+      if (_error != null && _runId != null)
+        TextButton(
+          onPressed: () =>
+              context.push('/runs/${Uri.encodeComponent(_runId!)}'),
+          child: const Text('View search progress'),
+        ),
+      const SizedBox(height: 20),
+      FilledButton.icon(
+        onPressed: _search,
+        icon: const Icon(Icons.search_rounded),
+        label: Text(
+          _autoApply
+              ? (_preview
+                    ? 'Search and prepare previews'
+                    : 'Search and apply live')
+              : 'Find matching jobs',
+        ),
+      ),
+    ],
+  );
 
   Widget _searching() {
-    final queued = _run?['queued'] == true;
-    final tail = ((_run?['log_tail'] as List?) ?? const []).map((e) => '$e').toList();
+    final queued = _run?['queued'] == true || _run?['state'] == 'queued';
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(24),
       children: [
-        const SizedBox(height: 24),
-        const Center(child: CircularProgressIndicator()),
-        const SizedBox(height: 16),
-        Center(
-          child: Text(
-            queued ? 'Waiting for a free slot (position ${_run?['position']})…' : 'Searching ${_sites.length} boards…',
-            style: const TextStyle(fontWeight: FontWeight.w700),
+        const SizedBox(height: 32),
+        const Center(
+          child: SizedBox(
+            width: 52,
+            height: 52,
+            child: CircularProgressIndicator(strokeWidth: 3),
           ),
         ),
-        const SizedBox(height: 6),
-        const Center(child: Text('This takes a minute or two.', style: TextStyle(color: AppTheme.textSecondary))),
-        const SizedBox(height: 16),
-        if (tail.isNotEmpty)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: AppTheme.surface, borderRadius: BorderRadius.circular(12)),
-            child: Text(tail.join('\n'),
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: AppTheme.textSecondary)),
+        const SizedBox(height: 32),
+        Text(
+          queued
+              ? 'Your search is queued.'
+              : 'Looking for your next opportunity.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          queued ? 'It will begin when the server is ready.' : 'Searching selected boards and comparing results with your profile.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 28),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _query.text.trim().isEmpty
+                      ? 'Roles from your profile'
+                      : _query.text.trim(),
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _cities.isEmpty ? 'Profile locations' : _cities.join(' · '),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (_, name) in _boards.where(
+                      (b) => _sites.contains(b.$1),
+                    ))
+                      StatusChip(name),
+                  ],
+                ),
+              ],
+            ),
           ),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 16),
+          InfoNotice(message: _error!, attention: true),
+        ],
+        if (_error != null)
+          TextButton(
+            onPressed: _poll,
+            child: const Text('Retry progress update'),
+          ),
+        const SizedBox(height: 20),
         if (_runId != null)
-          TextButton.icon(
-            onPressed: () => context.push('/runs/${Uri.encodeComponent(_runId!)}'),
-            icon: const Icon(Icons.terminal),
-            label: const Text('Open full log'),
+          OutlinedButton.icon(
+            onPressed: () =>
+                context.push('/runs/${Uri.encodeComponent(_runId!)}'),
+            icon: const Icon(Icons.timelapse_rounded),
+            label: const Text('View search progress'),
           ),
+        const SizedBox(height: 12),
+        const Text(
+          'You can leave this screen while the search continues on your server.',
+          textAlign: TextAlign.center,
+        ),
       ],
     );
   }
 
   Widget _results() {
-    final good = _jobs.where(_good).toList();
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-          color: AppTheme.surface,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final ready = _jobs.where(canApplyToJob).toList();
+    return RefreshIndicator(
+      onRefresh: () async {
+        try {
+          await _loadResults(_runId!, _generation);
+        } catch (error) {
+          if (mounted) setState(() => _error = '$error');
+        }
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        children: [
+          Text(
+            '${_jobs.length} opportunities to explore',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Review the original posting and your match details before applying. Pull down to refresh application outcomes.',
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Text('${_jobs.length} jobs found · ${good.length} good matches',
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              Row(children: [
-                Expanded(
-                  child: Text(
-                    _preview ? 'Preview mode: nothing is sent.' : 'LIVE mode: real emails and applications.',
-                    style: TextStyle(color: _preview ? AppTheme.textSecondary : AppTheme.warningLight, fontSize: 12.5),
-                  ),
+              OutlinedButton(
+                onPressed: ready.isEmpty || _applying
+                    ? null
+                    : () => setState(() {
+                        _picked
+                          ..clear()
+                          ..addAll(ready.map(jobId).whereType<int>());
+                      }),
+                child: const Text('Select available'),
+              ),
+              if (_picked.isNotEmpty)
+                TextButton(
+                  onPressed: _applying ? null : () => setState(_picked.clear),
+                  child: const Text('Clear'),
                 ),
-                Switch(value: _preview, onChanged: (v) => setState(() => _preview = v)),
-                const Text('Preview', style: TextStyle(fontSize: 12)),
-              ]),
-              Wrap(spacing: 8, children: [
-                OutlinedButton(
-                  onPressed: good.isEmpty
-                      ? null
-                      : () => setState(() {
-                            _picked
-                              ..clear()
-                              ..addAll(good.map((j) => j['id'] as int));
-                          }),
-                  child: Text('Select good (${good.length})'),
-                ),
-                FilledButton.icon(
-                  onPressed: _picked.isEmpty || _applying ? null : () => _apply(_picked.toList()),
-                  icon: _applying
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.send_rounded, size: 18),
-                  label: Text('Apply to ${_picked.length} selected'),
-                ),
-              ]),
-              if (_applyRun != null)
-                TextButton.icon(
-                  onPressed: () => context.push('/runs/${Uri.encodeComponent(_applyRun!)}'),
-                  icon: const Icon(Icons.terminal, size: 18),
-                  label: const Text('Follow the apply run'),
-                ),
+              FilledButton.icon(
+                onPressed: _picked.isEmpty || _applying
+                    ? null
+                    : () => _apply(
+                        _jobs
+                            .where((job) => _picked.contains(jobId(job)))
+                            .toList(),
+                      ),
+                icon: _applying
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.fact_check_outlined),
+                label: Text('Review selected (${_picked.length})'),
+              ),
             ],
           ),
-        ),
-        Expanded(
-          child: _jobs.isEmpty
-              ? const Center(child: Text('No jobs matched your title rules. Try other boards or a wider title.'))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: _jobs.length,
-                  itemBuilder: (_, i) => _JobTile(
-                    job: _jobs[i],
-                    picked: _picked.contains(_jobs[i]['id']),
-                    selectable: _good(_jobs[i]),
-                    onToggle: (v) => setState(() => v ? _picked.add(_jobs[i]['id'] as int) : _picked.remove(_jobs[i]['id'])),
-                    onApply: () => _apply([_jobs[i]['id'] as int]),
-                  ),
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _JobTile extends StatelessWidget {
-  const _JobTile({required this.job, required this.picked, required this.selectable, required this.onToggle, required this.onApply});
-  final Map<String, dynamic> job;
-  final bool picked;
-  final bool selectable;
-  final ValueChanged<bool> onToggle;
-  final VoidCallback onApply;
-
-  @override
-  Widget build(BuildContext context) {
-    final score = (job['score'] is num) ? (job['score'] as num).round() : 0;
-    final matched = ((job['matched'] as List?) ?? const []).take(5).join(', ');
-    final status = '${job['status']}';
-    final color = score >= 70 ? AppTheme.success : (score >= 45 ? AppTheme.warning : AppTheme.textMuted);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (selectable) Checkbox(value: picked, onChanged: (v) => onToggle(v ?? false)),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${job['title']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
-                  const SizedBox(height: 2),
-                  Text('${job['company'] ?? ''}  ·  ${job['location'] ?? ''}',
-                      style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12.5)),
-                ]),
+          if (_applyRun != null) ...[
+            const SizedBox(height: 16),
+            InfoNotice(
+              message: 'An application task has started. Each job will show its actual outcome when confirmed.',
+              action: TextButton(
+                onPressed: () =>
+                    context.push('/runs/${Uri.encodeComponent(_applyRun!)}'),
+                child: const Text('Follow application progress'),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-                child: Text('$score', style: TextStyle(color: color, fontWeight: FontWeight.w800)),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 4, children: [
-              StatusChip('${job['source'] ?? ''}'.replaceAll('jobspy-', ''), isMini: true),
-              StatusChip(status, isMini: true),
-            ]),
-            if (matched.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('Matches: $matched', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-              ),
-            if ('${job['reason'] ?? ''}'.isNotEmpty && !selectable)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text('${job['reason']}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 11.5)),
-              ),
-            const SizedBox(height: 4),
-            Row(children: [
-              TextButton.icon(
-                onPressed: () => launchUrl(Uri.parse('${job['url']}'), mode: LaunchMode.externalApplication),
-                icon: const Icon(Icons.open_in_new, size: 16),
-                label: const Text('Open'),
-              ),
-              const Spacer(),
-              if (selectable)
-                FilledButton.tonalIcon(
-                  onPressed: onApply,
-                  icon: const Icon(Icons.bolt_rounded, size: 16),
-                  label: const Text('Auto-apply'),
-                ),
-            ]),
+            ),
           ],
-        ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            InfoNotice(message: _error!, attention: true),
+          ],
+          const SizedBox(height: 20),
+          if (_jobs.isEmpty)
+            const EmptyState(
+              icon: Icons.search_off_rounded,
+              title: 'No matches this time',
+              message: 'Try a different title, another location or more job boards. Your profile filters may also narrow the results.',
+            ),
+          for (final job in _jobs)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: JobCard(
+                job: job,
+                selected: _picked.contains(jobId(job)),
+                busy: _applying,
+                onSelect: (selected) => setState(() {
+                  final id = jobId(job);
+                  if (id == null) return;
+                  selected ? _picked.add(id) : _picked.remove(id);
+                }),
+                onReview: () => _apply([job]),
+              ),
+            ),
+        ],
       ),
     );
   }

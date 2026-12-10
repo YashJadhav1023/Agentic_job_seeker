@@ -31,3 +31,4 @@ backend/tools/job-automation/applied_jobs.db
 .idea/
 .vscode/
 .DS_Store
+.aider*

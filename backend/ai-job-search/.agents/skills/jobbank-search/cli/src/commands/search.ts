@@ -1,6 +1,7 @@
 import { defineCommand, option } from "@bunli/core"
 import { z } from "zod"
 import { rssFetch, fetchWithUA, writeError, parseRssDescription, extractJobIdFromUrl, BASE_URL, type RssItem } from "../helpers.js"
+import { sourceMetadata } from "../transport.js"
 
 export function normalizeSearchItem(item: RssItem): Record<string, unknown> {
   const parsed = parseRssDescription(item.description)
@@ -171,7 +172,7 @@ export const search = defineCommand({
         results = results.slice(0, flags.limit)
       }
 
-      const output = { meta: { total }, results }
+      const output = { source: sourceMetadata("jobbank-search"), meta: { total }, results }
 
       if (flags.format === "json") {
         console.log(JSON.stringify(output, null, 2))

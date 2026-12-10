@@ -1,4 +1,5 @@
 import { apiGet, toResult, writeError, type FreehireJob, type JobResult } from "../helpers.js"
+import { sourceMetadata } from "../transport.js"
 
 // The agent variant of the job search: the same query, ranking, and facets as the
 // web's /jobs/search, but each hit carries the posting's full description instead
@@ -175,10 +176,9 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
       )
       return 1
     }
-    let rows = (env.data ?? []).map(toResult)
-    // The web search still carries each hit's truncated preview, and the cost
-    // this flag exists to avoid is the share of CLI output descriptions occupy
-    // in agent context - so the lean mode drops them client-side.
+    if (!Array.isArray(env.data)) throw new Error("Invalid freehire response field: data must be an array")
+    let rows = env.data.map(toResult)
+    // The lean web endpoint carries truncated previews; keep discovery output compact.
     if (opts.includeDescription === false) {
       rows = rows.map((r) => ({ ...r, description: null }))
     }
@@ -191,7 +191,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     } else {
       process.stdout.write(
         JSON.stringify(
-          { meta: { count: rows.length, page: opts.page, total }, results: rows },
+          { source: sourceMetadata("freehire-search"), meta: { count: rows.length, page: opts.page, total }, results: rows },
           null,
           2,
         ) + "\n",

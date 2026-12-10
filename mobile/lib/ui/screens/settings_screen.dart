@@ -35,7 +35,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.dispose();
   }
 
-  void _snack(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  void _snack(String m) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    }
+  }
 
   String? _validUrl(String raw) {
     var u = raw.trim();
@@ -69,76 +73,129 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final c = ApiClient(baseUrl: url, token: _token.text.trim());
     try {
       final h = await c.health();
+      if (!mounted) return;
       final tools = await c.tools();
-      await ref.read(settingsProvider.notifier).save(ServerSettings(baseUrl: url, token: _token.text.trim()));
+      if (!mounted) return;
+      await ref
+          .read(settingsProvider.notifier)
+          .save(ServerSettings(baseUrl: url, token: _token.text.trim()));
+      if (!mounted) return;
       ref
         ..invalidate(toolsProvider)
         ..invalidate(statusProvider)
         ..invalidate(runsProvider);
       setState(() {
         _testSuccess = true;
-        _testMsg = 'Connected to server v${h['version']} with ${tools.length} tools available.';
+        _testMsg =
+            'Connected to server v${h['version']} with ${tools.length} tools available.';
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _testSuccess = false;
         _testMsg = 'Connection failed: $e';
       });
     } finally {
+      c.close();
       if (mounted) setState(() => _testing = false);
     }
   }
 
   Future<void> _uploadResume({bool naukriLinked = false}) async {
-    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+    );
     final file = picked.singleOrNull;
     if (file == null || !mounted) return;
-    var replaceSearch = true;
-    var syncNaukri = naukriLinked;
+    var reviewProfile = true;
+    var syncNaukri = false;
     final go = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, setD) => AlertDialog(
           title: const Text('Use this resume'),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(file.name, style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+              Text(
+                file.name,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
               const SizedBox(height: 8),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                value: replaceSearch,
-                onChanged: (v) => setD(() => replaceSearch = v ?? false),
-                title: const Text('Find jobs that match this resume', style: TextStyle(fontSize: 13.5)),
-                subtitle: const Text('Job titles and title filters are taken from the resume (needs AI analysis set up). '
-                    'Skills are always refreshed.', style: TextStyle(fontSize: 11.5)),
+                value: reviewProfile,
+                onChanged: (v) => setD(() => reviewProfile = v ?? false),
+                title: const Text(
+                  'Review profile suggestions after upload',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+                subtitle: const Text(
+                  'Open your profile to review extracted facts before saving changes.',
+                  style: TextStyle(fontSize: 11.5),
+                ),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: syncNaukri,
-                onChanged: naukriLinked ? (v) => setD(() => syncNaukri = v ?? false) : null,
-                title: const Text('Also replace my Naukri profile resume', style: TextStyle(fontSize: 13.5)),
-                subtitle: Text(naukriLinked ? 'Naukri applies with the resume on your Naukri profile.' : 'Link Naukri first.',
-                    style: const TextStyle(fontSize: 11.5)),
+                onChanged: naukriLinked
+                    ? (v) => setD(() => syncNaukri = v ?? false)
+                    : null,
+                title: const Text(
+                  'Also replace my Naukri profile resume',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+                subtitle: Text(
+                  naukriLinked
+                      ? 'Naukri applies with the resume on your Naukri profile.'
+                      : 'Link Naukri first.',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Upload')),
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Upload'),
+            ),
           ],
         ),
       ),
     );
-    if (go != true) return;
+    if (go != true || !mounted) return;
     try {
-      final r = await requireClientFrom(ref)
-          .uploadResume(await file.readAsBytes(), file.name, replaceSearch: replaceSearch, syncNaukri: syncNaukri);
-      final changed = ((r['profile_update'] as Map?)?['changed'] as Map?)?.keys.join(', ') ?? '';
-      final sync = r['naukri_sync'] is Map ? ((r['naukri_sync'] as Map)['error'] ?? 'Naukri update started') : null;
-      _snack('Resume uploaded (${(r['bytes'] / 1024).toStringAsFixed(1)} KB)'
-          '${changed.isEmpty ? '' : ' · profile updated: $changed'}${sync == null ? '' : ' · $sync'}');
+      final r = await requireClientFrom(ref).uploadResume(
+        await file.readAsBytes(),
+        file.name,
+        updateProfile: false,
+        replaceSearch: false,
+        syncNaukri: syncNaukri,
+      );
+      if (!mounted) return;
+      final changed =
+          ((r['profile_update'] as Map?)?['changed'] as Map?)?.keys.join(
+            ', ',
+          ) ??
+          '';
+      final sync = r['naukri_sync'] is Map
+          ? ((r['naukri_sync'] as Map)['error'] ?? 'Naukri update started')
+          : null;
+      _snack(
+        'Resume uploaded (${(r['bytes'] / 1024).toStringAsFixed(1)} KB)'
+        '${changed.isEmpty ? '' : ' · profile updated: $changed'}${sync == null ? '' : ' · $sync'}',
+      );
       ref.invalidate(statusProvider);
+      if (reviewProfile) context.push('/settings/profile');
     } catch (e) {
       _snack('$e');
     }
@@ -154,15 +211,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(help, style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.4)),
+            Text(
+              help,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppTheme.textSecondary,
+                height: 1.4,
+              ),
+            ),
             const SizedBox(height: 12),
-            TextField(controller: ctl, obscureText: true, autofocus: true,
-                decoration: const InputDecoration(labelText: 'Value', prefixIcon: Icon(Icons.key_rounded))),
+            TextField(
+              controller: ctl,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Value',
+                prefixIcon: Icon(Icons.key_rounded),
+              ),
+            ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctl.text), child: const Text('Save')),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, ctl.text),
+            child: const Text('Save'),
+          ),
         ],
       ),
     );
@@ -182,21 +259,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Disconnect $platform?'),
-        content: const Text('The saved login session is deleted from your server. You can link it again any time.'),
+        content: const Text(
+          'The saved login session is deleted from your server. You can link it again any time.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Disconnect')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Disconnect'),
+          ),
         ],
       ),
     );
     if (ok != true) return;
-    final r = await requireClientFrom(ref).call('unlink_platform', {'platform': platform});
+    final r = await requireClientFrom(ref)
+        .call('unlink_platform', {'platform': platform});
     _snack(r.isError ? (r.error ?? 'failed') : '$platform disconnected');
     ref.invalidate(statusProvider);
   }
 
   Future<void> _setGmail(String currentUser) async {
-    final mail = TextEditingController(text: currentUser.contains('example') ? '' : currentUser);
+    final mail = TextEditingController(
+      text: currentUser.contains('example') ? '' : currentUser,
+    );
     final pw = TextEditingController();
     final v = await showDialog<bool>(
       context: context,
@@ -210,19 +298,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               'Applications and HR emails are sent from this Gmail account with your resume attached.\n'
               'Create a 16-character App Password at myaccount.google.com → Security → App passwords '
               '(2-step verification must be on). It is stored on your server only and never shown again.',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+                height: 1.4,
+              ),
             ),
             const SizedBox(height: 12),
-            TextField(controller: mail, keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Gmail address', prefixIcon: Icon(Icons.alternate_email_rounded))),
+            TextField(
+              controller: mail,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'Gmail address',
+                prefixIcon: Icon(Icons.alternate_email_rounded),
+              ),
+            ),
             const SizedBox(height: 10),
-            TextField(controller: pw, obscureText: true,
-                decoration: const InputDecoration(labelText: 'App password (16 characters)', prefixIcon: Icon(Icons.key_rounded))),
+            TextField(
+              controller: pw,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'App password (16 characters)',
+                prefixIcon: Icon(Icons.key_rounded),
+              ),
+            ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Test & Save')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Test & Save'),
+          ),
         ],
       ),
     );
@@ -232,7 +342,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (v != true || email.isEmpty) return;
     try {
       await requireClientFrom(ref).linkGmail(email, pass);
-      _snack(pass.isEmpty ? 'Gmail address saved' : 'Gmail linked and login tested');
+      _snack(
+        pass.isEmpty ? 'Gmail address saved' : 'Gmail linked and login tested',
+      );
       ref.invalidate(statusProvider);
     } catch (e) {
       _snack('$e');
@@ -248,21 +360,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _loaded = true;
     }
     final connected = ref.watch(clientProvider) != null;
-    final status = ref.watch(statusProvider).value;
-    final creds = ((status?['credentials'] as Map?) ?? const {}).cast<String, dynamic>();
-    final sessions = ((status?['login_sessions_saved'] as Map?) ?? const {}).cast<String, dynamic>();
-    final res = ((status?['resume'] as Map?) ?? const {}).cast<String, dynamic>();
+    final statusSnapshot = ref.watch(statusProvider);
+    final status = statusSnapshot.value;
+    final verified = statusSnapshot.hasValue && !statusSnapshot.hasError;
+    final creds = ((status?['credentials'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    final sessions = ((status?['login_sessions_saved'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    final res = ((status?['resume'] as Map?) ?? const {})
+        .cast<String, dynamic>();
     final llm = ((status?['llm'] as Map?) ?? const {}).cast<String, dynamic>();
-    final runs = ((status?['runs'] as Map?) ?? const {}).cast<String, dynamic>();
+    final runs = ((status?['runs'] as Map?) ?? const {})
+        .cast<String, dynamic>();
     final gmailUser = '${creds['gmail_user'] ?? ''}';
     final resumeText = res['exists'] == true
         ? '${res['original_filename'] ?? res['attachment_name']} · ${(((res['bytes'] as num?) ?? 0) / 1024).toStringAsFixed(0)} KB'
-            '${res['uploaded_at'] != null ? ' · uploaded ${'${res['uploaded_at']}'.substring(0, 16).replaceFirst('T', ' ')}' : ''}'
-            '\nUsed for job search, scoring, emails and applications'
+              '${res['uploaded_at'] != null ? ' · uploaded ${'${res['uploaded_at']}'.substring(0, 16).replaceFirst('T', ' ')}' : ''}'
+              '\nUsed for job search, scoring, emails and applications'
         : 'No resume on the server yet. Upload one to start.';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings & Configuration')),
+      appBar: AppBar(title: const Text('Account & preferences')),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
@@ -272,7 +390,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               color: AppTheme.card,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: connected ? AppTheme.success.withValues(alpha: 0.3) : AppTheme.borderSubtle,
+                color: connected
+                    ? AppTheme.success.withValues(alpha: 0.3)
+                    : AppTheme.borderSubtle,
               ),
             ),
             padding: const EdgeInsets.all(16),
@@ -284,13 +404,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: connected ? AppTheme.success.withValues(alpha: 0.12) : AppTheme.surface,
+                        color: connected
+                            ? AppTheme.success.withValues(alpha: 0.12)
+                            : AppTheme.surface,
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Icon(
-                        connected ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                        connected
+                            ? Icons.cloud_done_rounded
+                            : Icons.cloud_off_rounded,
                         size: 20,
-                        color: connected ? AppTheme.successLight : AppTheme.textMuted,
+                        color: connected
+                            ? AppTheme.successLight
+                            : AppTheme.textMuted,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -299,20 +425,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            connected ? 'Server Connected' : 'Server Disconnected',
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                            verified
+                                ? 'Server check succeeded'
+                                : connected
+                                ? 'Connection saved'
+                                : 'Connect your server',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
                           ),
                           Text(
-                            connected ? 'HTTPS · Ready for background automation' : 'Enter URL and token below',
+                            verified
+                                ? 'Last status request succeeded'
+                                : connected
+                                ? 'Use Save & Test to verify access'
+                                : 'Enter URL and token below',
                             style: TextStyle(
                               fontSize: 12,
-                              color: connected ? AppTheme.successLight : AppTheme.textMuted,
+                              color: connected
+                                  ? AppTheme.successLight
+                                  : AppTheme.textMuted,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    StatusChip(connected ? 'ONLINE' : 'OFFLINE', isMini: true),
+                    StatusChip(
+                      verified
+                          ? 'checked'
+                          : connected
+                          ? 'configured'
+                          : 'not connected',
+                      isMini: true,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -336,7 +483,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     labelText: 'API Token',
                     prefixIcon: const Icon(Icons.key_rounded),
                     suffixIcon: IconButton(
-                      icon: Icon(_obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded),
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_rounded
+                            : Icons.visibility_off_rounded,
+                      ),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),
                   ),
@@ -347,28 +498,48 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: FilledButton.icon(
                     onPressed: _testing ? null : _saveAndTest,
                     icon: _testing
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
                         : const Icon(Icons.link_rounded, size: 18),
-                    label: Text(_testing ? 'Connecting...' : 'Save & Test Connection'),
+                    label: Text(
+                      _testing ? 'Connecting...' : 'Save & Test Connection',
+                    ),
                   ),
                 ),
                 if (_testMsg != null) ...[
                   const SizedBox(height: 10),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
-                      color: _testSuccess ? AppTheme.success.withValues(alpha: 0.12) : AppTheme.error.withValues(alpha: 0.12),
+                      color: _testSuccess
+                          ? AppTheme.success.withValues(alpha: 0.12)
+                          : AppTheme.error.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
-                        color: _testSuccess ? AppTheme.success.withValues(alpha: 0.3) : AppTheme.error.withValues(alpha: 0.3),
+                        color: _testSuccess
+                            ? AppTheme.success.withValues(alpha: 0.3)
+                            : AppTheme.error.withValues(alpha: 0.3),
                       ),
                     ),
                     child: Row(
                       children: [
                         Icon(
-                          _testSuccess ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+                          _testSuccess
+                              ? Icons.check_circle_rounded
+                              : Icons.error_outline_rounded,
                           size: 16,
-                          color: _testSuccess ? AppTheme.successLight : AppTheme.error,
+                          color: _testSuccess
+                              ? AppTheme.successLight
+                              : AppTheme.error,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -376,7 +547,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             _testMsg!,
                             style: TextStyle(
                               fontSize: 12,
-                              color: _testSuccess ? AppTheme.successLight : const Color(0xFFFCA5A5),
+                              color: _testSuccess
+                                  ? AppTheme.successLight
+                                  : const Color(0xFFFCA5A5),
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -390,7 +563,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 18),
           // Job Profile Section
-          const SectionHeader(title: 'Candidate Profile & Assets', icon: Icons.person_outline_rounded),
+          const SectionHeader(
+            title: 'Candidate Profile & Assets',
+            icon: Icons.person_outline_rounded,
+          ),
           Container(
             decoration: BoxDecoration(
               color: AppTheme.card,
@@ -399,7 +575,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: Column(
               children: [
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -407,16 +583,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       color: AppTheme.primary.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.badge_rounded, size: 20, color: AppTheme.primaryLight),
+                    child: const Icon(
+                      Icons.badge_rounded,
+                      size: 20,
+                      color: AppTheme.primaryLight,
+                    ),
                   ),
-                  title: const Text('Edit Job Profile', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                  subtitle: const Text('Target cities, keywords, compensation, notice period & safety toggle',
-                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+                  title: const Text(
+                    'Edit Job Profile',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Target cities, keywords, compensation, notice period & safety toggle',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppTheme.textMuted,
+                  ),
                   onTap: () => context.push('/settings/profile'),
                 ),
                 const Divider(height: 1),
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -424,17 +615,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       color: const Color(0xFF38BDF8).withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.picture_as_pdf_rounded, size: 20, color: Color(0xFF38BDF8)),
+                    child: const Icon(
+                      Icons.picture_as_pdf_rounded,
+                      size: 20,
+                      color: Color(0xFF38BDF8),
+                    ),
                   ),
-                  title: Text(res['exists'] == true ? 'Resume (replace)' : 'Upload Resume (PDF)',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                  subtitle: Text(resumeText, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                  title: Text(
+                    res['exists'] == true
+                        ? 'Resume (replace)'
+                        : 'Upload Resume (PDF)',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  subtitle: Text(
+                    resumeText,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
                   isThreeLine: res['exists'] == true,
-                  trailing: const Icon(Icons.upload_file_rounded, color: AppTheme.textSecondary, size: 20),
-                  onTap: () => _uploadResume(naukriLinked: sessions['naukri'] == true),
+                  trailing: const Icon(
+                    Icons.upload_file_rounded,
+                    color: AppTheme.textSecondary,
+                    size: 20,
+                  ),
+                  onTap: () =>
+                      _uploadResume(naukriLinked: sessions['naukri'] == true),
                 ),
                 const Divider(height: 1),
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -442,19 +655,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       color: AppTheme.success.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.fact_check_rounded, size: 20, color: AppTheme.successLight),
+                    child: const Icon(
+                      Icons.fact_check_rounded,
+                      size: 20,
+                      color: AppTheme.successLight,
+                    ),
                   ),
-                  title: const Text('Check Resume for ATS', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                  subtitle: const Text('Extract and audit text layer, font encoding, and contact info',
-                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+                  title: const Text(
+                    'Check Resume for ATS',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Extract and audit text layer, font encoding, and contact info',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppTheme.textMuted,
+                  ),
                   onTap: () => context.push('/tools/verify_resume_pdf'),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          const SectionHeader(title: 'Linked Accounts', icon: Icons.link_rounded),
+          const SectionHeader(
+            title: 'Linked Accounts',
+            icon: Icons.link_rounded,
+          ),
           Container(
             decoration: BoxDecoration(
               color: AppTheme.card,
@@ -468,42 +699,81 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ('naukri', 'Naukri', Icons.work_rounded),
                   ('indeed', 'Indeed', Icons.search_rounded),
                 ]) ...[
-                  ListTile(
+                  _SettingsTile(
                     enabled: connected,
-                    leading: Icon(icon, color: sessions[id] == true ? AppTheme.successLight : AppTheme.textMuted),
-                    title: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    leading: Icon(
+                      icon,
+                      color: sessions[id] == true
+                          ? AppTheme.successLight
+                          : AppTheme.textMuted,
+                    ),
+                    title: Text(
+                      label,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
                     subtitle: Text(
-                      sessions[id] == true ? 'Linked · session saved on your server' : 'Not linked · sign in once in the remote browser',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                      sessions[id] == true
+                          ? 'Linked · session saved on your server'
+                          : 'Not linked · sign in once in the remote browser',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
                     trailing: sessions[id] == true
-                        ? TextButton(onPressed: () => _unlink(id), child: const Text('Disconnect'))
+                        ? TextButton(
+                            onPressed: () => _unlink(id),
+                            child: const Text('Disconnect'),
+                          )
                         : FilledButton.tonal(
-                            onPressed: () => context.push('/tools/login_platform', extra: {'platform': id}),
-                            child: const Text('Link')),
+                            onPressed: () => context.push(
+                              '/tools/login_platform',
+                              extra: {'platform': id},
+                            ),
+                            child: const Text('Link'),
+                          ),
                   ),
                   const Divider(height: 1),
                 ],
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
-                  leading: Icon(Icons.mail_lock_rounded,
-                      color: creds['gmail_app_password'] == true ? AppTheme.successLight : AppTheme.textMuted),
-                  title: const Text('Gmail', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  leading: Icon(
+                    Icons.mail_lock_rounded,
+                    color: creds['gmail_app_password'] == true
+                        ? AppTheme.successLight
+                        : AppTheme.textMuted,
+                  ),
+                  title: const Text(
+                    'Gmail',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
                   subtitle: Text(
                     creds['gmail_app_password'] == true && gmailUser.isNotEmpty
                         ? 'Linked · $gmailUser'
                         : 'Not linked · emails and applications are sent from here',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                   trailing: FilledButton.tonal(
-                      onPressed: () => _setGmail(gmailUser),
-                      child: Text(creds['gmail_app_password'] == true ? 'Change' : 'Link')),
+                    onPressed: () => _setGmail(gmailUser),
+                    child: Text(
+                      creds['gmail_app_password'] == true ? 'Change' : 'Link',
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          const SectionHeader(title: 'AI Post Analysis & Alerts', icon: Icons.auto_awesome_rounded),
+          const SectionHeader(
+            title: 'AI Post Analysis & Alerts',
+            icon: Icons.auto_awesome_rounded,
+          ),
           Container(
             decoration: BoxDecoration(
               color: AppTheme.card,
@@ -512,85 +782,176 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: Column(
               children: [
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
-                  leading: Icon(Icons.psychology_rounded,
-                      color: llm['ready'] == true ? AppTheme.successLight : AppTheme.textMuted),
-                  title: Text('AI provider: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  leading: Icon(
+                    Icons.psychology_rounded,
+                    color: llm['ready'] == true
+                        ? AppTheme.successLight
+                        : AppTheme.textMuted,
+                  ),
+                  title: Text(
+                    'AI provider: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
                   subtitle: Text(
                     llm['ready'] == true
                         ? 'Ready · hiring posts, career forms, and resumes are analysed by AI'
                         : '${llm['reason'] ?? 'Not set'} · configured in profile.yaml',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
                 const Divider(height: 1),
-                if ((llm['provider'] ?? '').toString().toLowerCase() == 'ollama') ...[
-                  ListTile(
+                if ((llm['provider'] ?? '').toString().toLowerCase() ==
+                    'ollama') ...[
+                  _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(Icons.memory_rounded, color: AppTheme.successLight),
-                    title: const Text('Self-Hosted Ollama', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    leading: const Icon(
+                      Icons.memory_rounded,
+                      color: AppTheme.successLight,
+                    ),
+                    title: const Text(
+                      'Self-Hosted Ollama',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
                     subtitle: Text(
                       'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Local execution on server · Zero token cost',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
                   ),
                   const Divider(height: 1),
-                  ListTile(
+                  _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(Icons.bolt_rounded, color: AppTheme.primaryLight),
-                    title: const Text('Cloud Fallback (Groq API key)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                    subtitle: Text(
-                      creds['groq_api_key'] == true || creds['llm_api_key'] == true
-                          ? 'Key saved on server (encrypted)'
-                          : 'Optional cloud fallback key (gsk_...)',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    leading: const Icon(
+                      Icons.bolt_rounded,
+                      color: AppTheme.primaryLight,
                     ),
-                    onTap: () => _setSecret('groq_api_key', 'Groq API Key', 'Key for fast cloud inference fallback.'),
+                    title: const Text(
+                      'Cloud Fallback (Groq API key)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      creds['llm_api_key'] == true
+                          ? 'Key saved on server'
+                          : 'Optional cloud fallback key (gsk_...)',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'llm_api_key',
+                      'Groq API Key',
+                      'Key for fast cloud inference fallback.',
+                    ),
                   ),
-                ] else if ((llm['provider'] ?? '').toString().toLowerCase() == 'kiro') ...[
-                  ListTile(
+                ] else if ((llm['provider'] ?? '').toString().toLowerCase() ==
+                    'kiro') ...[
+                  _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(Icons.vpn_key_rounded, color: AppTheme.primaryLight),
-                    title: const Text('Kiro API key', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                    subtitle: Text(creds['kiro_api_key'] == true ? 'Saved on server (encrypted)' : 'For llm.provider: kiro (Kiro Pro and above)',
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                    onTap: () => _setSecret('kiro_api_key', 'Kiro API key',
-                        'Generate an API key in your Kiro account settings. Used only to analyse posts and forms.'),
+                    leading: const Icon(
+                      Icons.vpn_key_rounded,
+                      color: AppTheme.primaryLight,
+                    ),
+                    title: const Text(
+                      'Kiro API key',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      creds['kiro_api_key'] == true
+                          ? 'Saved on server'
+                          : 'For llm.provider: kiro (Kiro Pro and above)',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'kiro_api_key',
+                      'Kiro API key',
+                      'Generate an API key in your Kiro account settings. Used only to analyse posts and forms.',
+                    ),
                   ),
                 ] else ...[
-                  ListTile(
+                  _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(Icons.bolt_rounded, color: AppTheme.primaryLight),
-                    title: const Text('Groq / OpenAI API key', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                    subtitle: Text(
-                      creds['groq_api_key'] == true || creds['llm_api_key'] == true
-                          ? 'Saved on server (encrypted)'
-                          : 'API key for cloud inference (Groq / OpenRouter / OpenAI)',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    leading: const Icon(
+                      Icons.bolt_rounded,
+                      color: AppTheme.primaryLight,
                     ),
-                    onTap: () => _setSecret('groq_api_key', 'AI API key', 'Key for the fast cloud API set in llm.'),
+                    title: const Text(
+                      'Groq / OpenAI API key',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      creds['llm_api_key'] == true ? 'Saved on server' : 'API key for cloud inference (Groq / OpenRouter / OpenAI)',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'llm_api_key',
+                      'AI API key',
+                      'Key for the fast cloud API set in llm.',
+                    ),
                   ),
                 ],
                 const Divider(height: 1),
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
-                  leading: const Icon(Icons.notifications_active_rounded, color: AppTheme.primaryLight),
-                  title: const Text('Telegram Alerts & Human Verification', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  leading: const Icon(
+                    Icons.notifications_active_rounded,
+                    color: AppTheme.primaryLight,
+                  ),
+                  title: const Text(
+                    'Telegram Alerts & Human Verification',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
                   subtitle: Text(
-                      creds['telegram_bot_token'] == true
-                          ? 'Bot active · Instant alerts for CAPTCHAs, recruiter replies & missing fields'
-                          : 'Set up bot token to get human-in-the-loop CAPTCHA notifications',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                  onTap: () => _setSecret('telegram_bot_token', 'Telegram bot token',
-                      'Create a bot with @BotFather and paste its token. Put your chat id in notifications.telegram_chat_id.'),
+                    creds['telegram_bot_token'] == true
+                        ? 'Bot active · Instant alerts for CAPTCHAs, recruiter replies & missing fields'
+                        : 'Set up bot token to get human-in-the-loop CAPTCHA notifications',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  onTap: () => _setSecret(
+                    'telegram_bot_token',
+                    'Telegram bot token',
+                    'Create a bot with @BotFather and paste its token. Put your chat id in notifications.telegram_chat_id.',
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 18),
-          const SectionHeader(title: 'Recruiter Email Intelligence', icon: Icons.mark_email_read_rounded),
+          const SectionHeader(
+            title: 'Recruiter Email Intelligence',
+            icon: Icons.mark_email_read_rounded,
+          ),
           Container(
             decoration: BoxDecoration(
               color: AppTheme.card,
@@ -599,13 +960,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: Column(
               children: [
-                ListTile(
+                _SettingsTile(
                   enabled: connected,
-                  leading: const Icon(Icons.auto_fix_high_rounded, color: AppTheme.successLight),
-                  title: const Text('Recruiter Inbox Scanner & AI Replies', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  leading: const Icon(
+                    Icons.auto_fix_high_rounded,
+                    color: AppTheme.successLight,
+                  ),
+                  title: const Text(
+                    'Recruiter inbox',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: connected ? () => context.push('/inbox') : null,
                   subtitle: const Text(
-                    'Scans replies from HR, extracts questions (CTC, notice period), and prepares smart drafts using your profile facts.',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    'Read recruiter replies, review and edit drafts, then choose what to send.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
               ],
@@ -625,10 +997,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.shield_outlined, size: 18, color: AppTheme.primaryLight),
+                    const Icon(
+                      Icons.shield_outlined,
+                      size: 18,
+                      color: AppTheme.primaryLight,
+                    ),
                     const SizedBox(width: 8),
-                    const Text('Safety & Operational Policy',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+                    const Text(
+                      'Safety & Operational Policy',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -639,7 +1021,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
                   '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
                   '• Instant kill-switch toggle from Home screen',
-                  style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.5),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.textSecondary,
+                    height: 1.5,
+                  ),
                 ),
               ],
             ),
@@ -649,4 +1035,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
   }
+}
+
+class _SettingsTile extends StatelessWidget {
+  const _SettingsTile({
+    this.enabled = true,
+    this.isThreeLine = false,
+    this.leading,
+    this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+  });
+  final bool enabled;
+  final bool isThreeLine;
+  final Widget? leading;
+  final Widget? title;
+  final Widget? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: ListTile(
+      enabled: enabled,
+      isThreeLine: isThreeLine,
+      leading: leading,
+      title: title,
+      subtitle: subtitle,
+      trailing: trailing,
+      onTap: enabled ? onTap : null,
+    ),
+  );
 }

@@ -1,5 +1,7 @@
 import { parse as parseHtml } from "node-html-parser"
 
+import { requestDeadline, requestSignal, waitBeforeRetry } from "./transport.js"
+
 export const BASE_URL = "https://jobbank.dk"
 
 export const USER_AGENT = "Mozilla/5.0 (compatible; jobbank-cli/1.0)"
@@ -9,19 +11,19 @@ export function writeError(error: string, code: string): void {
 }
 
 export async function fetchWithUA(url: string): Promise<Response> {
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const response = await fetch(url, {
       headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(deadline),
     })
     if (response.status === 429 || response.status >= 500) {
       if (attempt === maxRetries) {
         throw new Error(`Request failed: ${response.status} ${response.statusText}`)
       }
-      const jitter = Math.floor(Math.random() * 500)
-      await new Promise((resolve) => setTimeout(resolve, delay + jitter))
+      await waitBeforeRetry(response, delay, deadline)
       delay = Math.min(delay * 2, 5000)
       continue
     }

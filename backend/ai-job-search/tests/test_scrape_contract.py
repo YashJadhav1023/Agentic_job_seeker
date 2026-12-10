@@ -149,7 +149,8 @@ class SeenJobsDedupContinuityTests(unittest.TestCase):
 
     def test_step4_presentation_mentions_url_deduplication(self):
         text = SCRAPER_SKILL.read_text(encoding="utf-8")
-        self.assertRegex(text, r"matched by URL or\s+company\+title")
+        self.assertRegex(text, r"matched by posting\s+identity or canonical URL")
+        self.assertIn("when either record lacks a usable posting identifier", text)
 
 
 if __name__ == "__main__":

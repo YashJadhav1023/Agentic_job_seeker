@@ -1,3 +1,4 @@
+import { sourceMetadata } from "../transport.js"
 import {
   SEARCH_URL,
   htmlFetch,
@@ -73,7 +74,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     } else {
       process.stdout.write(
         JSON.stringify(
-          { meta: { count: cards.length, page: opts.page }, results: cards },
+          { source: sourceMetadata("linkedin-search"), meta: { count: cards.length, page: opts.page }, results: cards },
           null,
           2,
         ) + "\n",

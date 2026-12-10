@@ -33,6 +33,10 @@ def _s(desc, **props):
 TOOLS = {
     "hub_status": ("Readiness report: profile, missing fields, credentials present, daily counters, safety gate. Call first.",
                    _s("")),
+    "review_application": ("Record your check of the original posting after an uncertain application result. "
+                           "applied records an existing application; not_submitted permits a separately confirmed new attempt. This tool never submits.",
+                           _s("", job_id={"type": "integer", "minimum": 1}, task_id={"type": "integer", "minimum": 1},
+                              outcome={"type": "string", "enum": ["applied", "not_submitted"]}, note={"type": "string", "maxLength": 2000})),
     "login_platform": ("Open a visible Chrome so YOU log in to naukri|indeed|linkedin (Google/OTP fine). Saves only the browser "
                        "session in .profiles/ - the hub never sees your password. Close the window when done.",
                        _s("", platform={"type": "string", "enum": ["naukri", "indeed", "linkedin"]})),
@@ -47,7 +51,7 @@ TOOLS = {
                                        "description": "Run even if the platform is currently on cooldown."})),
     "search_jobs": ("Discover jobs via LinkedIn's PUBLIC job pages (no login) using the ai-job-search CLI; results are filtered "
                     "by profile title include/exclude (drops Senior/Lead etc.). Searching is read-only. save=true stores and scores the "
-                    "matches in the hub; auto_apply=true also applies to the good ones (company form, else a tailored email), "
+                    "matches in the hub; auto_apply=true prepares the matching LinkedIn or employer application forms, "
                     "DRY-RUN unless dry_run=false and the profile allows live actions.",
                     _s("", query={"type": "string", "description": "e.g. 'devops engineer'; default: profile keywords[0]"},
                        location={"type": "string", "description": "any city or Remote (default: first profile location)"},
@@ -127,7 +131,10 @@ TOOLS = {
                          apply={"type": "boolean", "default": True, "description": "also run the Easy-Apply/Naukri bots"},
                          email={"type": "boolean", "default": True}, max_discover={"type": "integer", "minimum": 1, "maximum": 80})),
     "list_jobs": ("Jobs discovered by the autopilot with score, matched skills, status, chosen contact.",
-                  _s("", status={"type": "string"}, min_score={"type": "number"}, limit={"type": "integer", "minimum": 1, "maximum": 100})),
+                  _s("", status={"type": "string"}, min_score={"type": "number"}, limit={"type": "integer", "minimum": 1, "maximum": 100},
+                     offset={"type": "integer", "minimum": 0}, needs_review={"type": "boolean"})),
+    "job_match": ("Explain resume evidence, recognized skill gaps and stated experience for a saved job. Local analysis; no application is sent.",
+                  _s("", job_id={"type": "integer"})),
     "find_contact": ("Find the best email to apply to for a company / job (address in the JD, company site, or SMTP-verified role "
                      "inbox like careers@). Returns candidates with confidence and how each was found.",
                      _s("", company={"type": "string"}, jd_text={"type": "string"}, website={"type": "string"},
@@ -243,10 +250,11 @@ TOOLS = {
                          dry_run={"type": "boolean"})),
     "search_results": ("Ranked jobs found by a finished global_search run (score, matched skills, status, apply link).",
                        _s("", run_id={"type": "string"})),
-    "apply_to_jobs": ("Apply to jobs you picked (ids from search_results / list_jobs): fills the company career-page form when the job is on "
-                      "the company site, otherwise finds the verified contact and sends a JD-tailored email with your resume. DRY-RUN unless "
-                      "dry_run=false and the profile allows live actions; daily caps, send window and suppression list always apply. Background run.",
-                      _s("", job_ids={"type": "array", "items": {"type": "integer"}}, dry_run={"type": "boolean"})),
+    "apply_to_jobs": ("Apply only to selected postings using their LinkedIn, Naukri or employer application form. "
+                      "Uses your saved platform session and confirmed profile; asks for missing required answers. "
+                      "DRY-RUN previews forms without submitting. Live runs enforce daily caps and require submission evidence.",
+                      _s("", job_ids={"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "integer", "minimum": 1}},
+                         dry_run={"type": "boolean"})),
     "alarm_list": ("Alarms: clock times at which the server runs tasks by itself (find HR emails, send emails, bulk email, LinkedIn "
                    "apply, Naukri apply, post scan, global search, autopilot), with next and last run.", _s("")),
     "alarm_set": ("Create or change an alarm (like a phone alarm). time HH:MM 24h server-local; days empty = every day; tasks any of "
@@ -305,7 +313,7 @@ READ_NET = dict(READ, openWorldHint=True)
 WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}
 ACT = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True}  # applies / sends
 ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "tracker_report": READ, "hiring_post_queries": READ,
-         "list_jobs": READ, "compose_email": READ, "generate_linkedin_pitch": READ, "tailor_application": READ, "search_jobs": dict(WRITE, openWorldHint=True), "job_detail": READ_NET,
+         "list_jobs": READ, "job_match": READ, "compose_email": READ, "generate_linkedin_pitch": READ, "tailor_application": READ, "search_jobs": dict(WRITE, openWorldHint=True), "job_detail": READ_NET,
          "find_contact": READ_NET, "verify_email": READ_NET, "guard_job_posting": READ, "verify_resume_pdf": READ,
          "find_company_emails": READ_NET, "mailscout_find_emails": READ_NET, "verdict_email_tool": READ_NET, "lead_finder_search": READ_NET, "multi_board_search": READ_NET,
          "login_platform": WRITE, "prepare_linkedin": WRITE, "add_hr_contact": WRITE,
@@ -313,7 +321,7 @@ ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "trac
          "autopilot_run": ACT, "cancel_run": dict(WRITE, idempotentHint=True), "autopilot_stop": dict(WRITE, idempotentHint=True),
          "suppress_contact": dict(WRITE, idempotentHint=True), "resume_info": READ, "scheduler_status": READ,
          "resume_to_profile": WRITE, "sync_resume": ACT, "unlink_platform": dict(WRITE, destructiveHint=True),
-         "global_search": dict(WRITE, openWorldHint=True), "search_results": READ, "apply_to_jobs": ACT, "queue_status": READ,
+         "global_search": dict(WRITE, openWorldHint=True), "search_results": READ, "apply_to_jobs": ACT, "review_application": WRITE, "queue_status": READ,
          "whatsapp_status": READ_NET, "whatsapp_link": dict(WRITE, openWorldHint=True), "whatsapp_unlink": dict(WRITE, destructiveHint=True),
          "whatsapp_settings": dict(WRITE, idempotentHint=True), "whatsapp_import_numbers": WRITE, "whatsapp_contacts": READ, "whatsapp_send": ACT,
          "alarm_list": READ, "alarm_set": dict(WRITE, idempotentHint=True), "alarm_delete": dict(WRITE, destructiveHint=True),
@@ -323,7 +331,7 @@ REQUIRED = {"apply_jobs": ["platform"], "attention_resolve": ["id"], "form_answe
             "find_hr_emails": ["city"], "login_platform": ["platform"], "add_hr_contact": ["email", "source_url"], "job_detail": ["id"], "tailor_application": ["job_url_or_id"],
             "verify_email": ["email"], "guard_job_posting": ["jd_text"], "cancel_run": ["run_id"], "autopilot_stop": ["on"], "suppress_contact": ["email_or_domain"],
             "mailscout_find_emails": ["domain"], "unlink_platform": ["platform"],
-            "search_results": ["run_id"], "apply_to_jobs": ["job_ids"], "alarm_delete": ["id"]}
+            "search_results": ["run_id"], "apply_to_jobs": ["job_ids"], "review_application": ["job_id", "task_id", "outcome"], "job_match": ["job_id"], "alarm_delete": ["id"]}
 
 
 def tool_list():
@@ -376,7 +384,12 @@ def login_platform(a):
 def hub_status(_):
     p = core.load_profile()
     ok, why = core.real_actions_allowed(p)
-    chrome = any((core.ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome"))
+    import browser_runtime
+    try:
+        browser_runtime.installed_executable()
+        chrome, chrome_error = True, ""
+    except Exception as exc:
+        chrome, chrome_error = False, str(exc)
     return {
         "candidate": p["applicant"]["name"],
         "target_ctc": {"min": p["compensation"].get("min_ctc_inr"), "expected": p["compensation"].get("expected_ctc_inr")},
@@ -402,6 +415,7 @@ def hub_status(_):
                  "queued": [q["run_id"] for q in core.queue_state()["queued"]]},
         "login_sessions_saved": {pl: _has_session(pl) for pl in ("naukri", "indeed", "linkedin")},
         "chromium_installed": chrome,
+        "chromium_error": chrome_error,
         "autopilot": {"stopped": autopilot.stopped(), "cooldowns": {k: autopilot.platform_blocked(k) for k in
                       ("linkedin", "naukri", "linkedin_search", "naukri_search") if autopilot.platform_blocked(k)},
                       "reacher_configured": bool(contacts._reacher_url())},
@@ -451,6 +465,7 @@ def _write_job_automation_config(p, limit):
                       "expected_ctc": str(c["expected_ctc_inr"]), "current_ctc": str(c["current_ctc_inr"]),
                       "notice_period": str(c["notice_period_days"]), "experience_years": a["experience_years"],
                       "willing_to_relocate": a["willing_to_relocate"], "current_location": a["current_location"]},
+        "screening_answers": {**(p.get("screening_answers") or {}), **(a.get("screening_answers") or {})},
         "cover_note": cover_note(p),
         "limits": {"max_per_platform": limit, "delay_between_jobs": p["limits"]["delay_between_jobs_sec"],
                    "delay_between_searches": p["limits"]["delay_between_searches_sec"]},
@@ -482,12 +497,17 @@ def apply_jobs(a):
     import attention
     if platform == "naukri" and "headless" not in a and attention.available(p):
         headless = False  # Naukri blocks headless Chrome; visible on the server display so a human check can be handed to you
+    import browser_runtime
+    try:
+        chrome = browser_runtime.installed_executable()
+    except Exception as exc:
+        return {"error": f"Chromium is unavailable: {exc}"}
     env = {"JOBHUB_HUB_DIR": str(core.ROOT / "hub"), "PYTHONUNBUFFERED": "1", "JOBHUB_DRY_RUN": "1" if dry else "0", "JOBHUB_TITLE_INCLUDE": p["search"]["title_include"],
            "JOBHUB_TITLE_EXCLUDE": p["search"]["title_exclude"], "JOBHUB_HEADLESS": "1" if headless else "0",
            "JOBHUB_PROFILES": str(core.ROOT / ".profiles"), "JOBHUB_LINKEDIN_PROFILE": str(core.ROOT / ".profiles" / "linkedin"),
            "DISPLAY": os.environ.get("DISPLAY", ":0"),
            "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers"),
-           "JOBHUB_CHROME": str(next((core.ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome"), ""))}
+           "JOBHUB_CHROME": chrome}
     if platform == "linkedin":
         prepare_linkedin({}, limit=limit)
         argv, cwd = [core.PY, str(core.ROOT / "hub" / "linkedin_runner.py")], core.ROOT
@@ -581,33 +601,22 @@ def search_results(a):
                 f"SELECT id,status,reason,contact FROM jobs WHERE id IN ({','.join('?' * len(ids))})", ids)}
         for j in out["jobs"]:
             j.update({k: v for k, v in now.get(j["id"], {}).items() if k != "id"})
+    import selected_apply
+    selected_apply.reconcile()
+    selected_apply.decorate(out.get("jobs", []))
     out["run_id"] = rid
     return out
 
 
 def apply_to_jobs(a):
-    """Apply to chosen jobs: company career-page form, else a tailored email to the verified contact."""
-    ids = [int(x) for x in a.get("job_ids") or []]
-    if not ids:
-        return {"error": "job_ids is empty"}
+    """Route exact selections through the durable application runner."""
+    import selected_apply
     p = core.load_profile()
-    dry = a.get("dry_run")
-    dry = p["safety"]["dry_run_default"] if dry is None else bool(dry)
-    if not dry:
-        ok, why = core.real_actions_allowed(p)
-        if not ok:
-            return {"error": "live applications blocked: " + why, "hint": "run with dry_run=true to preview drafts"}
-        if autopilot.stopped():
-            return {"error": f"kill-switch active ({autopilot.STOP_FILE}); autopilot_stop(on=false) to clear"}
-    opts = {"job_ids": ids, "dry_run": dry, "discover": False, "posts": False, "career": False, "careerops": False, "apply": False,
-            "form": True, "email": True}
-    env = {"PYTHONUNBUFFERED": "1", "DISPLAY": os.environ.get("DISPLAY", ":0"),
-           "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
-    r = core.spawn("autopilot-selected", [core.PY, str(core.ROOT / "hub" / "autopilot.py"), json.dumps(opts)], core.ROOT, env, dry, opts)
-    r["jobs"] = len(ids)
-    r["note"] = ("DRY-RUN: forms are filled and emails drafted, nothing is submitted or sent."
-                 if dry else f"LIVE: applying to {len(ids)} job(s) within your daily caps.")
-    return r
+    try:
+        return selected_apply.enqueue(p, selected_apply.job_ids(a.get("job_ids")),
+                                      selected_apply.dry_mode(a.get("dry_run"), p))
+    except ValueError as exc:
+        return {"error": str(exc)}
 
 
 def whatsapp_status(_):
@@ -747,6 +756,7 @@ def prepare_linkedin(_, limit=None):
     first, _, last = a["name"].partition(" ")
     loc = _location(p)
     edu = a.get("education") if isinstance(a.get("education"), dict) else {}
+    screening = {**(p.get("screening_answers") or {}), **(a.get("screening_answers") or {})}
     yrs = float(re.findall(r"\d+(?:\.\d+)?", str(a.get("experience_years", "0")))[0]) if re.findall(r"\d", str(a.get("experience_years", "0"))) else 0
     levels = ["Internship", "Entry Level", "Associate"] if yrs < 2 else ["Associate", "Mid-Senior Level"] if yrs < 8 else ["Mid-Senior Level", "Director"]
     note = cover_note(p)
@@ -754,7 +764,7 @@ def prepare_linkedin(_, limit=None):
 PERSONAL = {{"first_name": {first!r}, "last_name": {last!r}, "email": {a["email"]!r}, "phone": {a["phone"]!r},
   "location": {loc["display"]!r}, "city": {loc["city"]!r}, "state": {loc["state"]!r}, "country": {loc["country"]!r}, "zip_code": "",
   "linkedin_url": {a["linkedin"]!r}, "resume_path": {a["resume_path"]!r}, "gender": "", "ethnicity": "", "age": "",
-  "veteran": "No", "disability": "No"}}
+  "veteran": {a.get("veteran", "")!r}, "disability": {a.get("disability", "")!r}}}
 LINKEDIN = {{"email": {a["email"]!r}, "password": ""}}
 INDEED = {{"email": {a["email"]!r}, "password": ""}}
 NAUKRI = {{"email": {a["email"]!r}, "password": ""}}
@@ -767,25 +777,19 @@ COMPANY_BLOCKLIST = {p.get("autopilot", {}).get("company_blocklist", [])!r}
 CONCURRENT_TABS = False
 
 MAX_CONCURRENT_JOBS = 1
-WORK_AUTH = {{"authorized_to_work": "Yes", "require_sponsorship": "No", "notice_period": {str(c["notice_period_days"])!r},
-  "willing_to_relocate": {("Yes" if str(a.get("willing_to_relocate", "")).lower().startswith("y") else "No")!r}, "remote_work": "Yes", "us_timezone": "No"}}
-EDUCATION = {{"highest_level": {edu.get("highest_level", "Bachelor's")!r}, "degree": {edu.get("degree", "")!r},
+WORK_AUTH = {{"authorized_to_work": {a.get("work_authorization", "")!r}, "require_sponsorship": {a.get("requires_sponsorship", "")!r}, "notice_period": {str(c.get("notice_period_days") if c.get("notice_period_days") is not None else "")!r},
+  "willing_to_relocate": {a.get("willing_to_relocate", "")!r}, "remote_work": {a.get("remote_work", "")!r}, "us_timezone": {a.get("us_timezone", "")!r}}}
+EDUCATION = {{"highest_level": {edu.get("highest_level", "")!r}, "degree": {edu.get("degree", "")!r},
   "university": {edu.get("university", "")!r}, "graduation_year": {str(edu.get("graduation_year", ""))!r}, "gpa": {str(edu.get("gpa", ""))!r}}}
 EXPERIENCE = {{"total_years": {a["experience_years"]!r}, "current_company": {(p.get("experience") or {}).get("current_company", "")!r}, "current_title": {(p.get("experience") or {}).get("current_title", "")!r},
   "current_salary": {str(c["current_ctc_inr"])!r}, "expected_salary": {str(c["expected_ctc_inr"])!r}, "currency": "INR"}}
-SAVED_ANSWERS = {{"english": "Yes", "speak english": "Yes", "highest education": {edu.get("highest_level", "Bachelor's")!r}, "degree": {edu.get("highest_level", "Bachelor's")!r},
-  "years of experience": {a["experience_years"]!r}, "notice period": {str(c["notice_period_days"])!r},
-  "expected ctc": {str(c["expected_ctc_inr"])!r}, "expected salary": {str(c["expected_ctc_inr"])!r},
-  "current ctc": {str(c["current_ctc_inr"])!r}, "relocate": {("Yes" if str(a.get("willing_to_relocate", "")).lower().startswith("y") else "No")!r}, "authorized": "Yes", "work authorization": "Yes",
-  "sponsorship": "No", "visa": "No", "disability": "No", "veteran": "No",
-  "cover letter": {(note + " - " + a["name"])!r}}}
+SAVED_ANSWERS = {screening!r}
 '''
     d = core.TOOLS / "multi-platform-job-apply-bot"
     (d / "config.py").write_text(cfg)
     return {"config_written": str(d / "config.py"),
             "run_in_terminal": f"cd {d} && {core.PY} main.py   # choose 1=LinkedIn or 5=Foundit, then log in manually and press ENTER",
-            "note": "Assisted mode: this bot has no dry-run and asks you to log in, so the hub does not launch it unattended. "
-                    "Empty CTC/notice answers were written because profile.yaml has them unset - fill them first."}
+            "note": "Profile-derived configuration saved. Review missing screening answers before running; live actions require confirmation."}
 
 
 CITY_MAP = {"pune": ("Maharashtra", "Pune"), "mumbai": ("Maharashtra", "Mumbai"), "hyderabad": ("Telangana", "Hyderabad"),
@@ -851,7 +855,7 @@ def career_scan(a):
 def career_apply(a):
     p = core.load_profile()
     dry = a.get("dry_run", p["safety"]["dry_run_default"])
-    params = {"dry": bool(dry), "job_ids": a.get("job_ids"), "limit": a.get("limit", 3)}
+    params = {"dry": bool(dry), "job_ids": a.get("job_ids"), "limit": a.get("limit", 3), "resolve_links": True}
     env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
     r = core.spawn("career-apply", [core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)], core.ROOT, env, bool(dry),
                    params)
@@ -1027,27 +1031,51 @@ def autopilot_run(a):
 
 
 def list_jobs(a):
-    q, args = "SELECT id,source,title,company,location,score,matched,status,reason,contact,url FROM jobs WHERE 1=1", []
+    import selected_apply
+    selected_apply.reconcile()
+    where, args = " WHERE 1=1", []
     if a.get("status"):
-        q += " AND status=?"
+        where += " AND status=?"
         args.append(a["status"])
     if a.get("min_score") is not None:
-        q += " AND score>=?"
+        where += " AND score>=?"
         args.append(a["min_score"])
-    q += " ORDER BY score DESC, id DESC LIMIT ?"
-    args.append(a.get("limit", 30))
+    if a.get("needs_review"):
+        where += " AND status!='applied' AND (status IN ('form_unconfirmed','requires_input','login_required','needs_review','error','no_contact') OR (SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1) IN ('requires_input','login_required','needs_review','form_unconfirmed','failed') OR (status IN ('scored','queued') AND EXISTS (SELECT 1 FROM form_attempts f WHERE f.job_id=jobs.id AND f.id=(SELECT MAX(id) FROM form_attempts WHERE job_id=jobs.id) AND f.status IN ('unresolved','login','captcha','error'))))"
+    limit = max(1, min(100, int(a.get("limit", 30))))
+    offset = max(0, int(a.get("offset", 0)))
     with core.db() as c:
-        rows = [dict(r) for r in c.execute(q, args)]
+        total = c.execute("SELECT COUNT(*) FROM jobs" + where, args).fetchone()[0]
+        rows = [dict(r) for r in c.execute("SELECT id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,resolve_note FROM jobs" + where + " ORDER BY score DESC, id DESC LIMIT ? OFFSET ?", (*args, limit, offset))]
         counts = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
-    for r in rows:
-        r["matched"] = json.loads(r["matched"] or "[]")
-    return {"counts": counts, "jobs": rows}
+        import career_apply
+        for r in rows:
+            r["matched"] = json.loads(r["matched"] or "[]")
+            if career_apply.is_company_page(r.get("apply_url")) or career_apply.is_company_page(r["url"]):
+                r["application_method"] = "career"
+            attempt = c.execute("SELECT status,reason,at,dry FROM form_attempts WHERE job_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+            if attempt:
+                r["application_outcome"] = dict(attempt)
+                if r["status"] in ("new", "scored", "queued", "no_contact"):
+                    r["application_state"] = {"unresolved": "requires_input", "login": "login_required", "captcha": "needs_review", "error": "error"}.get(attempt["status"], r["status"])
+    selected_apply.decorate(rows)
+    has_more = offset + len(rows) < total
+    return {"counts": counts, "jobs": rows, "total": total, "offset": offset, "limit": limit,
+            "has_more": has_more, "next_offset": offset + len(rows) if has_more else None}
 
 
 def _job(job_id):
     with core.db() as c:
         r = c.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
     return dict(r) if r else None
+
+
+def job_match(a):
+    import match_insights
+    job = _job(a["job_id"])
+    if not job:
+        return {"error": "Job not found"}
+    return match_insights.assess(core.load_profile(), job)
 
 
 def find_contact(a):
@@ -1104,6 +1132,14 @@ def generate_linkedin_pitch(a):
         rec = a.get("recruiter", "")
     pitch = composer.compose_linkedin_pitch(p, jd_text=jd, role=role, company=co, recruiter=rec)
     return {"pitch": pitch, "length": len(pitch), "max_allowed": 300, "candidate": p["applicant"]["name"]}
+
+
+def review_application(a):
+    import selected_apply
+    try:
+        return selected_apply.review(a.get("job_id"), a.get("task_id"), a.get("outcome"), a.get("note", ""))
+    except ValueError as exc:
+        return {"error": str(exc)}
 
 
 def cancel_run(a):

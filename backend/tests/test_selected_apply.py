@@ -1,0 +1,330 @@
+"""Selected applications use isolated DBs and fake executors; no portal is contacted."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+
+import pytest
+
+import autopilot
+import career_apply
+import core
+import selected_apply
+import server
+
+
+@pytest.fixture
+def candidate(tmp_path, monkeypatch):
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"fixture document")
+    profile = {
+        "applicant": {"name": "Example Applicant", "email": "candidate@example.test", "resume_path": str(resume)},
+        "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},
+        "safety": {"dry_run_default": True, "confirmed_by_user": True},
+        "limits": {"max_applies_per_day_total": 20, "max_applies_per_run_per_platform": 5},
+        "autopilot": {"career_apply_max_per_run": 5},
+    }
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(core, "applied_today", lambda: 0)
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(autopilot, "platform_blocked", lambda _: "")
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": True, "state": "running"})
+    spawned = []
+
+    def spawn(kind, argv, cwd, env, dry_run, args):
+        run = {"run_id": f"selected-{len(spawned) + 1}", "dry_run": dry_run}
+        spawned.append({"kind": kind, "argv": argv, "args": args, **run})
+        return run
+
+    monkeypatch.setattr(core, "spawn", spawn)
+    profile["_spawned"] = spawned
+    with core.db():
+        pass
+    return profile
+
+
+def add_job(url="https://www.linkedin.com/jobs/view/123456789", *, source="linkedin", title="Software Engineer",
+            company="Example", status="scored", apply_url=""):
+    with core.db() as db:
+        row = db.execute("INSERT INTO jobs(source,url,title,company,status,score,matched,apply_url) VALUES(?,?,?,?,?,80,'[]',?)",
+                         (source, url, title, company, status, apply_url))
+        return row.lastrowid
+
+
+def tasks():
+    with core.db() as db:
+        return [dict(r) for r in db.execute("SELECT * FROM application_tasks ORDER BY id")]
+
+
+@pytest.mark.parametrize("url,method", [
+    ("https://www.linkedin.com/jobs/view/123456789", "linkedin"),
+    ("https://www.naukri.com/job-listings-engineer-example-123", "naukri"),
+    ("https://careers.example.com/jobs/123", "career"),
+    ("https://docs.google.com/forms/d/e/example/viewform", "career"),
+])
+def test_route_matches_actual_application_target(url, method):
+    assert selected_apply.route({"id": 1, "url": url})["application_method"] == method
+
+
+def test_explicit_employer_target_wins_over_discovery_board():
+    item = selected_apply.route({"id": 1, "url": "https://www.linkedin.com/jobs/view/123456789",
+                                 "apply_url": "https://boards.greenhouse.io/example/jobs/123"})
+    assert item["application_method"] == "career"
+    assert item["target_url"].endswith("/jobs/123")
+
+
+@pytest.mark.parametrize("url", ["file:///tmp/form", "http://127.0.0.1/apply", "http://localhost/apply",
+                                 "https://user:password@example.com/apply", "https://www.linkedin.com/jobs/search/",
+                                 "https://www.naukri.com/nlogin/login", "https://indeed.com/jobs?q=engineer"])
+def test_search_pages_and_nonpublic_targets_are_rejected(url):
+    with pytest.raises(ValueError):
+        selected_apply.route({"id": 1, "url": url})
+
+
+@pytest.mark.parametrize("values", [None, [], [True], ["1"], [-1], [0], "1,2"])
+def test_job_ids_reject_ambiguous_input(values):
+    with pytest.raises(ValueError):
+        selected_apply.job_ids(values)
+
+
+def test_dry_run_does_not_coerce_false_string(candidate):
+    with pytest.raises(ValueError, match="true or false"):
+        selected_apply.dry_mode("false", candidate)
+
+
+def test_enqueue_keeps_exact_selection_and_platform_routes(candidate):
+    linkedin = add_job()
+    naukri = add_job("https://www.naukri.com/job-listings-engineer-example-234", source="naukri")
+    unselected = add_job("https://careers.example.com/another")
+    result = selected_apply.enqueue(candidate, [linkedin, naukri, linkedin], True)
+    assert result["jobs"] == 2
+    assert {r["job_id"] for r in result["routes"]} == {linkedin, naukri}
+    assert {r["application_method"] for r in result["routes"]} == {"linkedin", "naukri"}
+    assert {r["job_id"] for r in tasks()} == {linkedin, naukri}
+    assert unselected not in candidate["_spawned"][0]["args"]["job_ids"]
+    assert candidate["_spawned"][0]["kind"] == "applications-selected"
+    assert "selected_apply.py" in candidate["_spawned"][0]["argv"][1]
+
+
+def test_unknown_job_rejects_entire_request_without_partial_queue(candidate):
+    jid = add_job()
+    assert "error" in selected_apply.enqueue(candidate, [jid, 99999], True)
+    assert tasks() == []
+    assert candidate["_spawned"] == []
+
+
+def test_two_discovery_rows_resolving_to_same_target_are_reserved_once(candidate):
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    first = add_job(apply_url=target)
+    second = add_job("https://www.naukri.com/job-listings-engineer-example-345", source="naukri", apply_url=target)
+    result = selected_apply.enqueue(candidate, [first, second], True)
+    assert result["jobs"] == 1
+    assert len(result["skipped"]) == 1
+    assert len(tasks()) == 1
+
+
+def test_concurrent_requests_reserve_the_job_once(candidate):
+    jid = add_job()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: selected_apply.enqueue(candidate, [jid], True), range(2)))
+    assert sum("run_id" in r for r in results) == 1
+    assert len(tasks()) == len(candidate["_spawned"]) == 1
+
+
+@pytest.mark.parametrize("status", ["applied", "form_unconfirmed", "form_submitted"])
+def test_previously_submitted_job_cannot_be_resubmitted(candidate, status):
+    jid = add_job(status=status)
+    result = selected_apply.enqueue(candidate, [jid], False)
+    assert "error" in result
+    assert result["skipped"][0]["job_id"] == jid
+    assert candidate["_spawned"] == []
+
+
+def test_resume_and_profile_gate_are_checked_before_spawn(candidate):
+    jid = add_job()
+    candidate["safety"]["confirmed_by_user"] = False
+    assert "blocked" in selected_apply.enqueue(candidate, [jid], False)["error"]
+    assert candidate["_spawned"] == []
+
+
+def test_platform_cooldown_is_not_bypassed(candidate, monkeypatch):
+    jid = add_job()
+    monkeypatch.setattr(autopilot, "platform_blocked", lambda _: "Retry later")
+    assert "cooldown" in selected_apply.enqueue(candidate, [jid], True)["skipped"][0]["reason"]
+
+
+def test_worker_uses_persisted_target_and_never_replays_completed_task(candidate, monkeypatch):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], True)
+    seen, records = [], []
+    monkeypatch.setattr(career_apply, "record", lambda *a, **kw: records.append((a, kw)))
+    with core.db() as db:
+        db.execute("UPDATE jobs SET url='https://example.com/changed' WHERE id=?", (jid,))
+
+    def execute(job, method, dry):
+        seen.append((job, method, dry))
+        return {"status": "dry_filled", "reason": "All steps reviewed", "filled": 7}
+
+    result = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **kw: None)
+    selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **kw: None)
+    assert result["previewed"] == 1 and result["applied"] == 0
+    assert len(seen) == len(records) == 1
+    assert seen[0][0]["url"] == "https://www.linkedin.com/jobs/view/123456789"
+    assert seen[0][1:] == ("linkedin", True)
+    assert tasks()[0]["state"] == "previewed"
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0] == "scored"
+
+
+def test_live_executor_exception_is_uncertain_not_success(candidate, monkeypatch):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    recorded = []
+    monkeypatch.setattr(career_apply, "record", lambda job, result, dry, **kw: recorded.append(result))
+
+    def broken(*args):
+        raise RuntimeError("browser closed after a click")
+
+    result = selected_apply.run(queued["task_id"], profile=candidate, execute=broken, emit=lambda *a, **kw: None)
+    assert result["applied"] == 0
+    assert tasks()[0]["state"] == "form_unconfirmed"
+    assert recorded[0]["status"] == "unconfirmed"
+
+
+def test_cancelled_queued_run_releases_reservation(candidate, monkeypatch):
+    jid = add_job()
+    selected_apply.enqueue(candidate, [jid], False)
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": False, "state": "cancelled"})
+    selected_apply.reconcile()
+    assert tasks()[0]["state"] == "cancelled"
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0] == "scored"
+
+
+def test_interrupted_live_submission_needs_review_before_retry(candidate, monkeypatch):
+    jid = add_job()
+    selected_apply.enqueue(candidate, [jid], False)
+    with core.db() as db:
+        db.execute("UPDATE application_tasks SET state='running'")
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": False, "state": "failed"})
+    selected_apply.reconcile()
+    assert tasks()[0]["state"] == "needs_review"
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0] == "form_unconfirmed"
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+
+def test_recovery_keeps_submission_already_recorded(candidate, monkeypatch):
+    jid = add_job()
+    selected_apply.enqueue(candidate, [jid], False)
+    with core.db() as db:
+        db.execute("UPDATE application_tasks SET state='running'")
+        db.execute("INSERT INTO applications(platform,url,status,at) VALUES('linkedin',?,'applied',?)",
+                   ("https://www.linkedin.com/jobs/view/123456789", core.now_iso()))
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": False, "state": "failed"})
+    selected_apply.reconcile()
+    assert tasks()[0]["state"] == "applied"
+    assert json.loads(tasks()[0]["result"])["submission_confirmed"] is True
+
+
+def test_api_returns_pagination_and_active_task_metadata(candidate):
+    ids = [add_job(f"https://careers.example.com/job/{i}", source="career") for i in range(3)]
+    queued = selected_apply.enqueue(candidate, [ids[-1]], True)
+    first = server.list_jobs({"limit": 2})
+    assert first["total"] == 3 and first["has_more"] is True and first["next_offset"] == 2
+    assert first["jobs"][0]["active_run_id"] == queued["run_id"]
+    assert first["jobs"][0]["application_method"] == "career"
+    last = server.list_jobs({"limit": 2, "offset": first["next_offset"]})
+    assert len(last["jobs"]) == 1 and last["next_offset"] is None
+
+
+def test_review_filter_includes_latest_task_needing_login(candidate):
+    jid = add_job()
+    selected_apply.enqueue(candidate, [jid], True)
+    with core.db() as db:
+        db.execute("UPDATE application_tasks SET state='login_required',result=?", (json.dumps({"status": "login", "reason": "Refresh session"}),))
+    response = server.list_jobs({"needs_review": True})
+    assert response["total"] == 1
+    assert response["jobs"][0]["application_state"] == "login_required"
+    assert response["jobs"][0]["application_outcome"]["reason"] == "Refresh session"
+
+
+def test_selected_runs_lock_all_reused_browser_profiles():
+    groups = core._profile_groups("applications-selected")
+    for other in ("apply-linkedin", "login-naukri", "career-apply"):
+        assert groups & core._profile_groups(other)
+
+
+def test_tracking_aliases_cannot_queue_the_same_application_twice(candidate):
+    first = add_job("https://in.linkedin.com/jobs/view/role-123456789?trk=search")
+    second = add_job("https://www.linkedin.com/jobs/view/123456789/?utm_source=other")
+    result = selected_apply.enqueue(candidate, [first, second], True)
+    assert result["jobs"] == 1 and len(result["skipped"]) == 1
+
+
+def test_success_without_confirmation_is_not_counted_as_applied(candidate):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    result = selected_apply.run(queued["task_id"], profile=candidate,
+                               execute=lambda *args: {"status": "applied", "filled": 2}, emit=lambda *a, **kw: None)
+    assert result["applied"] == 0 and result["needs_review"] == 1
+    assert tasks()[0]["state"] == "form_unconfirmed"
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+
+def test_preview_that_observes_historical_application_blocks_resubmission(candidate):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], True)
+    result = selected_apply.run(queued["task_id"], profile=candidate,
+                               execute=lambda *args: {"status": "already_applied", "submission_confirmed": False},
+                               emit=lambda *a, **kw: None)
+    assert result["already_applied"] == 1 and result["applied"] == 0
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+
+def test_open_context_uses_live_cookies_without_reading_locked_cookie_database(candidate, monkeypatch):
+    from types import SimpleNamespace
+    import composer
+    import form_qa
+    import login_helper
+
+    executor = selected_apply.BrowserExecutor(candidate)
+    executor.context = SimpleNamespace(cookies=lambda urls: [{"name": "li_at", "value": "synthetic-session", "expires": -1}])
+    executor.method = "linkedin"
+    monkeypatch.setattr(login_helper, "has_cookie", lambda *a: pytest.fail("open context must use live cookies"))
+    monkeypatch.setattr(composer, "resume_text", lambda path: "")
+    monkeypatch.setattr(career_apply, "facts", lambda *a: {})
+    monkeypatch.setattr(form_qa, "answers", lambda **kw: {})
+    monkeypatch.setattr(career_apply, "tailored_cover", lambda *a: "")
+    monkeypatch.setattr(career_apply, "make_asker", lambda *a: None)
+    monkeypatch.setattr(career_apply, "apply_one", lambda *a, **kw: {"status": "dry_filled"})
+    result = executor({"id": 1, "url": "https://www.linkedin.com/jobs/view/12345678"}, "linkedin", True)
+    assert result["status"] == "dry_filled"
+
+
+def test_browser_start_failure_is_known_not_to_have_submitted(candidate, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import attention
+    import browser_runtime
+
+    def failed_launch(*a, **kw):
+        raise RuntimeError("profile busy")
+
+    executor = selected_apply.BrowserExecutor(candidate)
+    executor.playwright = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=failed_launch))
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    monkeypatch.setattr(attention, "available", lambda *a: False)
+    monkeypatch.setattr(browser_runtime, "executable", lambda *a: "fixture-browser")
+    result = executor({"id": 1, "url": "https://careers.example.test/jobs/100"}, "career", False)
+    assert result["status"] == "error" and result["submission_attempted"] is False
+
+
+def test_autopilot_native_phase_uses_only_ranked_saved_postings(candidate, monkeypatch):
+    wanted = add_job()
+    add_job("https://www.linkedin.com/jobs/view/987654321", status="skip")
+    add_job("https://careers.example.com/jobs/1", source="career")
+    seen = []
+    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry: seen.append((ids, dry)) or {"run_id": "ranked-1", "jobs": len(ids)})
+    monkeypatch.setattr(core, "run_status", lambda *a: {"state": "ok", "running": False, "exit_code": 0, "application_outcomes": []})
+    monkeypatch.setattr(server, "apply_jobs", lambda *a: pytest.fail("must not launch a second discovery bot"))
+    result = autopilot.apply_platform(candidate, autopilot.cfg(candidate), "linkedin", True)
+    assert seen == [([wanted], True)]
+    assert result["run_id"] == "ranked-1"

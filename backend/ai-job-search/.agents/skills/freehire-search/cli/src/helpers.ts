@@ -4,6 +4,9 @@
 // reshape it into the portal-skill contract's result fields. The base URL is
 // swappable via FREEHIRE_API_URL for self-hosting.
 
+import { requestDeadline, requestSignal } from "./transport.js"
+import { parseEnvelope, parseJob } from "./validation.js"
+
 export const DEFAULT_BASE_URL = "https://freehire.me"
 
 /** API base URL: FREEHIRE_API_URL (for a self-hosted instance) or the default. */
@@ -54,12 +57,13 @@ export function retryAfterMs(header: string | null, now = Date.now()): number | 
 /**
  * GET a JSON envelope from the freehire API. Retries 429/5xx (transient server
  * states) with backoff, waiting at least as long as a `Retry-After` header asks
- * within a total budget of RETRY_BUDGET_MS; returns `null` on a 404. A connection failure fails fast
+ * within a 30s total sleep budget and 45s request deadline; returns `null` on a 404. A connection failure fails fast
  * with a clear message — no retry, so an outage degrades this source quickly
  * rather than hanging the caller (the graceful-degradation contract).
  */
 export async function apiGet<T>(path: string): Promise<Envelope<T> | null> {
   const url = `${baseUrl()}${path}`
+  const deadline = requestDeadline()
   const maxRetries = 6
   let delay = 500
   let waited = 0
@@ -70,7 +74,7 @@ export async function apiGet<T>(path: string): Promise<Envelope<T> | null> {
       response = await fetch(url, {
         headers: { "User-Agent": UA, Accept: "application/json" },
         redirect: "follow",
-        signal: AbortSignal.timeout(15000),
+        signal: requestSignal(deadline),
       })
     } catch (e) {
       // Connection refused / DNS failure / timeout: the API is unreachable.
@@ -92,6 +96,8 @@ export async function apiGet<T>(path: string): Promise<Envelope<T> | null> {
             `the server asked to retry in ${Math.ceil(wait / 1000)}s, past this CLI's ${RETRY_BUDGET_MS / 1000}s retry budget`,
         )
       }
+      if (wait >= deadline - Date.now()) throw new Error("Request time budget exhausted before retry")
+      await response.body?.cancel().catch(() => {})
       await sleep(wait)
       waited += wait
       delay = Math.min(delay * 2, 8000)
@@ -101,19 +107,20 @@ export async function apiGet<T>(path: string): Promise<Envelope<T> | null> {
 
     // Read the body once, tolerantly: an error response's JSON gives us its
     // `error` message; a 2xx must parse (a malformed one is surfaced, not swallowed).
-    const body = (await response.json().catch(() => null)) as Envelope<T> | null
+    const body: unknown = await response.json().catch(() => null)
     if (!response.ok) {
-      throw new Error(body?.error || `freehire API request failed: ${response.status} ${response.statusText}`)
+      const message = body && typeof body === "object" && "error" in body ? body.error : null
+      throw new Error(typeof message === "string" && message ? message : `freehire API request failed: ${response.status} ${response.statusText}`)
     }
     if (!body) throw new Error("freehire API returned an unparseable response body")
-    return body
+    return parseEnvelope<T>(body)
   }
   // Unreachable in practice; the loop returns or throws on the last attempt.
   throw new Error("freehire API request failed after retries")
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms))
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /**
@@ -203,6 +210,7 @@ export function contractDate(value: string | null | undefined): string | null {
 }
 
 export function toResult(j: FreehireJob): JobResult {
+  j = parseJob(j)
   return {
     id: j.public_slug,
     title: decodeHtmlEntities(j.title || "").trim() || "(untitled)",
@@ -221,6 +229,7 @@ export function toResult(j: FreehireJob): JobResult {
 
 /** Reshape a freehire job into the detail result (adds cleaned description + enrichment). */
 export function toDetail(j: FreehireJob): JobDetailResult {
+  j = parseJob(j)
   const e = j.enrichment
   return {
     ...toResult(j),

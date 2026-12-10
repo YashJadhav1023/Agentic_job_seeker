@@ -56,6 +56,10 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
       return 1
     }
     const job = parseJobDetail(html, id)
+    if (job.availability === "unknown" || job.title === "(untitled)") {
+      writeError("The response is not a recognizable job page (it may be a consent page, challenge, or changed markup)", "UNRECOGNIZED_PAGE")
+      return 1
+    }
 
     if (opts.format === "plain") {
       const lines = [
@@ -66,7 +70,7 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
         job.employmentType ? `Employment: ${job.employmentType}` : "",
         job.jobFunction ? `Function: ${job.jobFunction}` : "",
         job.industries ? `Industries: ${job.industries}` : "",
-        `Status: ${job.isActive ? "ACTIVE" : "CLOSED / EXPIRED"}`,
+        `Status: ${job.availability === "closed" ? "CLOSED / EXPIRED" : "NOT KNOWN CLOSED (verify on the source page)"}`,
         "",
         job.description || "(no description)",
         "",

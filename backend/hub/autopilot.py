@@ -3,8 +3,8 @@
 Flow of one run (all inside one background process, see server.autopilot_run):
   1. discover  LinkedIn (public pages via ai-job-search CLI) + Naukri (read-only Playwright) -> `jobs` table with full JD
   2. score     title filter, years-of-experience, skills overlap with the resume -> jobs.score / status scored|skip
-  3. apply     optional Easy-Apply/Naukri bots (existing apply_jobs, own caps). If a bot log shows a restriction
-               (captcha, limit, verification, session expired) the platform is put on cooldown.
+  3. apply     ranked stored LinkedIn/Naukri postings through the same durable selected-application runner as the app.
+               A confirmed restriction puts the platform on cooldown; uncertain submissions require review.
   3b. forms    good jobs on company career pages: fill + submit the application form (career_apply.py). A form that
                cannot be completed safely (CAPTCHA, login, unanswerable required field) falls through to step 4.
   4. email     for good jobs: address in the JD (best) -> company site -> verified role inbox. A job is emailed when
@@ -22,6 +22,7 @@ from pathlib import Path
 import composer
 import contacts
 import core
+from posting_identity import PostingIndex
 
 STOP_FILE = core.ROOT / "data" / "STOP"
 BUN = os.environ.get("JOBHUB_BUN") or str(core.ROOT / ".tools" / "node_modules" / ".bin" / "bun")
@@ -80,36 +81,13 @@ def restriction_in(text: str) -> str:
 
 
 # ---------------------------------------------------------------- job store
-def normalize_job_key(company: str, title: str) -> tuple[str, str]:
-    """Normalize company name and job title to deduplicate postings across different URLs/boards."""
-    co = re.sub(r"[^a-z0-9]", "", (company or "").lower())
-    for w in ("technologies", "technology", "services", "solutions", "limited", "pvt", "ltd", "inc", "llc", "group", "india", "global", "systems"):
-        if co.endswith(w) and len(co) > len(w):
-            co = co[:-len(w)]
-    clean_t = re.sub(r"[,\(\)\[\]\{\}\-\–—|/]", " ", (title or "").lower())
-    tokens = [w for w in clean_t.split() if w not in (
-        "india", "pune", "mumbai", "hyderabad", "bangalore", "bengaluru", "delhi", "noida",
-        "remote", "hybrid", "walkin", "drive", "urgent", "immediate", "fresher", "experienced"
-    )]
-    norm_t = " ".join(tokens)
-    return co, norm_t
-
-
 def save_job(j: dict) -> bool:
-    norm_co, norm_ti = normalize_job_key(j.get("company", ""), j.get("title", ""))
-    if norm_co and norm_ti:
-        with core.db() as c:
-            existing = c.execute(
-                "SELECT id, company, title FROM jobs WHERE status IN ('new', 'scored', 'emailed', 'applied', 'queued', 'form_submitted')"
-            ).fetchall()
-            for ex in existing:
-                eco, eti = normalize_job_key(ex["company"], ex["title"])
-                if eco == norm_co and eti == norm_ti:
-                    # Duplicate posting detected (different URL/tracking code); do not save duplicate
-                    return False
-
     emails = contacts.extract_emails(j.get("description", ""))
     with core.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        known = PostingIndex(dict(row) for row in c.execute("SELECT id,source,ext_id,url,company,title FROM jobs"))
+        if known.find(j) is not None:
+            return False
         cur = c.execute(
             "INSERT OR IGNORE INTO jobs(source,ext_id,url,title,company,location,posted,description,company_site,recruiter,apply_type,"
             "jd_emails,status,found_at,updated_at,apply_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -147,7 +125,14 @@ def known_urls() -> set:
 
 def _job_id(url: str) -> int:
     with core.db() as c:
-        return c.execute("SELECT id FROM jobs WHERE url=?", (url,)).fetchone()[0]
+        exact = c.execute("SELECT id FROM jobs WHERE url=?", (url,)).fetchone()
+        if exact:
+            return exact[0]
+        known = PostingIndex(dict(row) for row in c.execute("SELECT id,source,ext_id,url,company,title FROM jobs"))
+    matched = known.find({"url": url})
+    if matched is None:
+        raise ValueError("The posting has not been saved")
+    return matched["id"]
 
 
 # ---------------------------------------------------------------- discovery
@@ -308,18 +293,14 @@ def score_new(profile: dict, c: dict) -> dict:
     with core.db() as db:
         rows = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='new'")]
         active = [dict(r) for r in db.execute(
-            "SELECT id, company, title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted')"
+            "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted', 'form_unconfirmed')"
         )]
-    seen_keys: dict[tuple[str, str], int] = {}
-    for r in active:
-        k = normalize_job_key(r.get("company", ""), r.get("title", ""))
-        if k[0] and k[1] and k not in seen_keys:
-            seen_keys[k] = r["id"]
+    seen = PostingIndex(active)
 
     for j in rows:
-        key = normalize_job_key(j.get("company", ""), j.get("title", ""))
-        if key[0] and key[1] and key in seen_keys:
-            prev_id = seen_keys[key]
+        previous = seen.find(j)
+        if previous is not None:
+            prev_id = previous["id"]
             set_job(j["id"], status="skip", score=0.0, matched="[]", reason=f"duplicate of job #{prev_id}")
             out["skipped"] += 1
             continue
@@ -331,8 +312,7 @@ def score_new(profile: dict, c: dict) -> dict:
         else:
             set_job(j["id"], status="scored", score=sc, matched=json.dumps(matched), reason="")
             out["scored"] += 1
-            if key[0] and key[1]:
-                seen_keys[key] = j["id"]
+            seen.add(j)
             if sc >= float(c.get("alert_score") or 101):
                 high_match_alert(profile, j, sc, matched)
     return out
@@ -356,26 +336,51 @@ def high_match_alert(profile: dict, j: dict, sc: float, matched: list) -> bool:
         return False
 
 
-# ---------------------------------------------------------------- platform apply (existing bots) + restriction detection
+# ---------------------------------------------------------------- ranked platform apply + restriction detection
 def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
     if platform_blocked(platform):
         return {"platform": platform, "skipped": f"cooldown: {platform_blocked(platform)}"}
-    import server  # lazy: server only imports core at module level, so there is no import cycle
-    r = server.apply_jobs({"platform": platform, "dry_run": dry, "limit": c["apply_limits"].get(platform, 5)})
+    import selected_apply
+    with core.db() as db:
+        candidates = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE status='scored' ORDER BY score DESC,id DESC")]
+    ids = []
+    limit = max(0, min(100, int(c["apply_limits"].get(platform, 5))))
+    for job in candidates:
+        if len(ids) >= limit:
+            break
+        try:
+            chosen = selected_apply.route(job)
+        except ValueError:
+            continue
+        if chosen["application_method"] == platform:
+            ids.append(job["id"])
+    if not ids:
+        return {"platform": platform, "skipped": "No ranked postings are ready for this platform."}
+    r = selected_apply.enqueue(profile, ids, dry)
     if "error" in r:
         return {"platform": platform, "error": r["error"]}
     deadline = time.time() + 40 * 60
     st = {}
     while time.time() < deadline:
+        if stopped():
+            core.cancel_run(r["run_id"])
+            selected_apply.reconcile(r["run_id"])
+            return {"platform": platform, "state": "cancelled", "run_id": r["run_id"]}
         st = core.run_status(r["run_id"], 400)
         if not st.get("running") and not st.get("queued"):  # a queued bot run starts when a slot frees up
             break
         time.sleep(10)
-    text = "\n".join(st.get("log_tail", []))
-    hit = restriction_in(text) or ("" if st.get("exit_code") in (0, None) else f"exit code {st.get('exit_code')}")
+    else:
+        core.cancel_run(r["run_id"])
+        selected_apply.reconcile(r["run_id"])
+        return {"platform": platform, "state": "needs_review", "run_id": r["run_id"], "error": "Application run timed out; review its recorded results before retrying."}
+    outcomes = st.get("application_outcomes") or []
+    hit = next((str(item.get("reason") or item.get("status")) for item in outcomes
+                if item.get("status") in ("captcha", "login", "restricted")), "")
     if hit and not dry and not platform_blocked(platform):
         block_platform(platform, c["platform_cooldown_hours"], hit)
-    return {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"]}
+    return {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],
+            "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}
 
 
 # ---------------------------------------------------------------- company career-page application forms
@@ -664,9 +669,10 @@ def sync_existing_job_contacts() -> int:
 
 # ---------------------------------------------------------------- entry point
 def run(opts: dict) -> dict:
+    import selected_apply
     p = core.load_profile()
     c = cfg(p)
-    dry = opts.get("dry_run", p["safety"]["dry_run_default"])
+    dry = selected_apply.dry_mode(opts.get("dry_run"), p)
     platforms = opts.get("platforms") or ["linkedin", "naukri"]
     summary = {"dry_run": dry, "platforms": platforms}
     if stopped():

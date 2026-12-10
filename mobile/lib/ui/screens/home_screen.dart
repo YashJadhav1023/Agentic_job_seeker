@@ -10,7 +10,14 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/queue_banner.dart';
-import 'runs_screen.dart' show runIsFailed, runIsRunning, runIsQueued, runTitle;
+import 'runs_screen.dart'
+    show
+        runIsFailed,
+        runIsRunning,
+        runIsQueued,
+        runTitle,
+        runOriginLabel,
+        runOutcomeText;
 import 'tool_run_screen.dart' show requireClientFrom;
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -454,7 +461,14 @@ class _RecentProgress extends ConsumerWidget {
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           subtitle: Text(
-                            '${statusLabel('${run['state'] ?? 'unknown'}')}${run['dry_run'] == true ? ' · Preview' : ''}',
+                            [
+                              statusLabel('${run['state'] ?? 'unknown'}'),
+                              if (run['dry_run'] == true) 'Preview',
+                              if (runOriginLabel(run).isNotEmpty)
+                                runOriginLabel(run),
+                              if (runOutcomeText(run).isNotEmpty)
+                                runOutcomeText(run),
+                            ].join(' · '),
                           ),
                           trailing: const Icon(
                             Icons.chevron_right_rounded,

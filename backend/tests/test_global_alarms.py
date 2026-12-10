@@ -116,6 +116,49 @@ def test_one_failing_task_does_not_stop_the_rest(monkeypatch, prof):
     assert "no chrome" in res[0]["error"] and res[1]["run_id"] == "ok"
 
 
+def test_interval_preview_does_not_override_manual_live(monkeypatch, prof):
+    prof["safety"]["dry_run_default"] = True
+    prof["autopilot"]["schedule_every_hours"] = 2
+    prof["post_scan"]["schedule_every_hours"] = 0
+    prof["inbox_scan"] = {"schedule_every_hours": 0}
+    monkeypatch.setattr(core, "load_profile", lambda: prof)
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (True, ""))
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    calls = []
+    def spawn(kind, argv, cwd, env, dry, args):
+        calls.append((dry, json.loads(argv[-1]), args))
+        return {"run_id": "mock"}
+    monkeypatch.setattr(core, "spawn", spawn)
+    assert scheduler.tick(datetime(2026, 10, 28, 9, 0))["autopilot"]["origin"] == "interval"
+    assert server.autopilot_run({"dry_run": False})["origin"] == "manual"
+    assert [item[0] for item in calls] == [True, False]
+    assert [item[1]["origin"] for item in calls] == ["interval", "manual"]
+    assert scheduler.run_origin.get() == "manual"
+    assert "dry_run" in scheduler.alarm_set(
+        {"time": "09:00", "tasks": ["autopilot"], "dry_run": "false"})["error"]
+
+
+def test_autopilot_summary_never_confuses_previews_and_confirmed_submissions():
+    result = {
+        "dry_run": False,
+        "platform_apply": [{"application_outcomes": [
+            {"status": "applied", "submission_confirmed": True, "dry_run": False},
+            {"status": "applied", "submission_confirmed": False, "dry_run": False},
+            {"status": "applied", "submission_confirmed": True, "dry_run": True},
+            {"status": "no_form", "state": "needs_review", "dry_run": False},
+        ]}],
+        "career_apply": {"applied": 1, "failed": 2},
+        "email": {"emailed": 2, "dry_drafts": []},
+    }
+    counts = autopilot.outcome_summary(result)
+    assert counts["applications_submitted"] == 2
+    assert counts["emails_sent"] == 2
+    assert counts["applications_needing_review"] == 3
+    result["dry_run"] = True
+    counts = autopilot.outcome_summary(result)
+    assert counts["applications_submitted"] == counts["emails_sent"] == 0
+
+
 # ---------------------------------------------------------------- global search
 def _job(i, title="DevOps Engineer", site="linkedin", company=None):
     return {"site": site, "title": title, "company": company or f"Co{i}", "location": "Pune", "url": f"https://jobs.example/{site}/{i}"}

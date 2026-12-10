@@ -7,6 +7,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'resume_ats_screen.dart';
 import 'tool_run_screen.dart';
 
 export 'profile_screen.dart' show ProfileEditorScreen;
@@ -27,6 +28,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String? _testMsg;
   bool _testSuccess = false;
   bool _loaded = false;
+  bool _uploadingResume = false;
+  int _resumeRevision = 0;
 
   @override
   void dispose() {
@@ -102,6 +105,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _uploadResume({bool naukriLinked = false}) async {
+    if (_uploadingResume) return;
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
@@ -173,6 +177,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
     );
     if (go != true || !mounted) return;
+    setState(() => _uploadingResume = true);
     try {
       final r = await requireClientFrom(ref).uploadResume(
         await file.readAsBytes(),
@@ -182,6 +187,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         syncNaukri: syncNaukri,
       );
       if (!mounted) return;
+      setState(() => _resumeRevision++);
       final changed =
           ((r['profile_update'] as Map?)?['changed'] as Map?)?.keys.join(
             ', ',
@@ -198,6 +204,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (reviewProfile) context.push('/settings/profile');
     } catch (e) {
       _snack('$e');
+    } finally {
+      if (mounted) setState(() => _uploadingResume = false);
     }
   }
 
@@ -608,7 +616,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 const Divider(height: 1),
                 _SettingsTile(
-                  enabled: connected,
+                  enabled: connected && !_uploadingResume,
                   leading: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
@@ -622,7 +630,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   title: Text(
-                    res['exists'] == true
+                    _uploadingResume
+                        ? 'Uploading resume…'
+                        : res['exists'] == true
                         ? 'Resume (replace)'
                         : 'Upload Resume (PDF)',
                     style: const TextStyle(
@@ -647,36 +657,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _uploadResume(naukriLinked: sessions['naukri'] == true),
                 ),
                 const Divider(height: 1),
-                _SettingsTile(
-                  enabled: connected,
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.success.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: ResumeAtsPanel(
+                    enabled: connected && !_uploadingResume,
+                    savedResumeAvailable: verified
+                        ? res['exists'] == true
+                        : null,
+                    savedResumeVersion: (
+                      _resumeRevision,
+                      res['sha256'],
+                      res['uploaded_at'],
                     ),
-                    child: const Icon(
-                      Icons.fact_check_rounded,
-                      size: 20,
-                      color: AppTheme.successLight,
-                    ),
+                    showDetails: false,
                   ),
-                  title: const Text(
-                    'Check Resume for ATS',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                  subtitle: const Text(
-                    'Extract and audit text layer, font encoding, and contact info',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                  trailing: const Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppTheme.textMuted,
-                  ),
-                  onTap: () => context.push('/tools/verify_resume_pdf'),
                 ),
               ],
             ),

@@ -61,6 +61,65 @@ void main() {
   );
 
   testWidgets(
+    'inline ATS checks a temporary PDF and clears the score when source changes',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final requests = <http.Request>[];
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: ListView(
+              children: [
+                ResumeAtsPanel(
+                  savedResumeAvailable: true,
+                  showDetails: false,
+                  pickPdf: () async => (
+                    name: 'temporary.pdf',
+                    bytes: utf8.encode('%PDF-1.4 test fixture'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          client: testClient(
+            handler: (request) async {
+              requests.add(request);
+              expect(request.url.path, '/api/v1/resume/ats');
+              return http.Response(
+                jsonEncode({'readable': true, 'keyword_coverage_pct': 100}),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Resume ATS keyword match'), findsOneWidget);
+      await tester.tap(find.text('Upload a PDF'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'AWS');
+      await tester.tap(find.text('Check resume'));
+      await tester.pumpAndSettle();
+      expect(requests.single.body, contains('temporary.pdf'));
+      expect(find.text('100% keyword match'), findsOneWidget);
+      await tester.tap(find.text('Use saved resume'));
+      await tester.pumpAndSettle();
+      expect(find.text('100% keyword match'), findsNothing);
+      await tester.tap(find.text('Check resume'));
+      await tester.pumpAndSettle();
+      expect(requests.length, 2);
+      expect(requests.last.body, isNot(contains('filename=')));
+      expect(find.text('100% keyword match'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Docker');
+      await tester.pumpAndSettle();
+      expect(find.text('100% keyword match'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'profile requires explicit confirmation and save before enabling live actions',
     (tester) async {
       tester.view.physicalSize = const Size(800, 1200);

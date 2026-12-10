@@ -80,10 +80,13 @@ TOOLS = {
                        "only if the post explicitly asks candidates to email their resume.",
                        _s("", email={"type": "string"}, company={"type": "string"}, source_url={"type": "string"},
                           role={"type": "string"}, city={"type": "string"}, post_asks_for_resume={"type": "boolean"})),
-    "find_hr_emails": ("Discover HR/recruiter emails at companies in a target city (public sources + MX checks). "
+    "find_hr_emails": ("Discover HR/recruiter emails at companies by country, state and/or city (public sources + MX checks). "
+                       "Provide at least one location. Omit industry for a broad search across industries. "
                        "Stored in hub DB. Background; poll run_status.",
-                       _s("", city={"type": "string", "description": "a city from hr_outreach.cities in the profile"},
-                          industry={"type": "string"},
+                       _s("", country={"type": "string", "maxLength": 100, "description": "Country (optional), e.g. India"},
+                          state={"type": "string", "maxLength": 100, "description": "State or region (optional), e.g. Maharashtra"},
+                          city={"type": "string", "maxLength": 100, "description": "City (optional), e.g. Pune"},
+                          industry={"type": "string", "maxLength": 100, "description": "Optional industry, e.g. IT services, or All Industries (default)"},
                           limit={"type": "integer", "minimum": 1, "maximum": 100, "default": 100,
                                  "description": "companies to check"})),
     "list_hr_contacts": ("List stored HR contacts.", _s("", min_confidence={"type": "string", "enum": ["low", "medium", "high"]},
@@ -100,9 +103,9 @@ TOOLS = {
                       "for good jobs find the poster's/company's email (JD, company site, verified role inbox) and send a JD-tailored "
                       "professional email with the resume attached. If a platform shows a restriction it goes on cooldown and email "
                       "takes over. Automated guards instead of prompts (caps, dedupe, suppression, send window, data/STOP). "
-                      "Dry-run unless profile.yaml has dry_run_default:false and confirmed_by_user:true. Background; poll run_status.",
+                      "Explicit Dry Run selection overrides the profile default; live execution requires confirmed profile. Background; poll run_status.",
                       _s("", platforms={"type": "array", "items": {"type": "string", "enum": ["linkedin", "naukri"]}},
-                         dry_run={"type": "boolean"}, discover={"type": "boolean", "default": True},
+                         dry_run={"type": "boolean", "description": "true = preview; false = live (requires confirmed profile)"}, discover={"type": "boolean", "default": True},
                          apply={"type": "boolean", "default": True, "description": "also run the Easy-Apply/Naukri bots"},
                          email={"type": "boolean", "default": True}, max_discover={"type": "integer", "minimum": 1, "maximum": 80})),
     "list_jobs": ("Jobs discovered by the autopilot with score, matched skills, status, chosen contact.",
@@ -302,7 +305,7 @@ ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "trac
          "alarm_run_now": ACT, "attention_list": READ, "attention_history": READ, "form_questions": READ, "form_answer": dict(WRITE, idempotentHint=True), "attention_resolve": dict(WRITE, idempotentHint=True)}
 
 REQUIRED = {"apply_jobs": ["platform"], "attention_resolve": ["id"], "form_answer": ["id", "answer"], "run_status": ["run_id"], "send_email": ["to", "subject", "body"],
-            "find_hr_emails": ["city"], "login_platform": ["platform"], "add_hr_contact": ["email", "source_url"], "job_detail": ["id"], "tailor_application": ["job_url_or_id"],
+            "login_platform": ["platform"], "add_hr_contact": ["email", "source_url"], "job_detail": ["id"], "tailor_application": ["job_url_or_id"],
             "verify_email": ["email"], "guard_job_posting": ["jd_text"], "cancel_run": ["run_id"], "autopilot_stop": ["on"], "suppress_contact": ["email_or_domain"],
             "mailscout_find_emails": ["domain"], "unlink_platform": ["platform"],
             "search_results": ["run_id"], "apply_to_jobs": ["job_ids"], "review_application": ["job_id", "task_id", "outcome"], "job_match": ["job_id"], "alarm_delete": ["id"]}

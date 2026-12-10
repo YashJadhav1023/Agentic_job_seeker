@@ -95,6 +95,43 @@ def test_real_tool_guard_job_posting(client):
     assert r["tool"] == "guard_job_posting" and isinstance(r["result"], dict)
 
 
+@pytest.mark.parametrize("args, expected", [({}, True), ({"dry_run": True}, True),
+                                             ({"dry_run": False}, False)])
+def test_autopilot_request_mode_reaches_launcher(client, monkeypatch, args, expected):
+    import json
+    import autopilot
+    monkeypatch.setattr(core, "load_profile", lambda: {"safety": {"dry_run_default": True}})
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (True, ""))
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    calls = []
+    def spawn(kind, argv, cwd, env, dry, opts):
+        calls.append((dry, json.loads(argv[-1]), opts))
+        return {"run_id": "test-only"}
+    monkeypatch.setattr(core, "spawn", spawn)
+    r = client.post("/api/v1/tools/autopilot_run", headers=H, json=args).json()
+    assert not r["is_error"] and r["result"]["dry_run"] is expected
+    assert len(calls) == 1
+    dry, argv, opts = calls[0]
+    assert dry is expected and argv["dry_run"] is expected and opts["dry_run"] is expected
+    assert argv["origin"] == opts["origin"] == r["result"]["origin"] == "manual"
+
+
+@pytest.mark.parametrize("value", [False, None, "false", 0, 1])
+def test_autopilot_rejected_live_or_invalid_request_never_spawns(client, monkeypatch, value):
+    monkeypatch.setattr(core, "load_profile", lambda: {"safety": {"dry_run_default": True}})
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (False, "confirmed_by_user is false"))
+    def no_spawn(*a, **kw):
+        pytest.fail("blocked requests must not spawn a process")
+    monkeypatch.setattr(core, "spawn", no_spawn)
+    r = client.post("/api/v1/tools/autopilot_run", headers=H, json={"dry_run": value}).json()
+    assert r["is_error"] and "run_id" not in r["result"]
+    if value is False:
+        assert r["result"]["requested_dry_run"] is False
+        assert "blocked" in r["result"]["error"]
+    else:
+        assert "must be true or false" in r["result"]["error"]
+
+
 def test_runs_listing_and_status(client):
     res = core.spawn("unit", [sys.executable, "-c", "print('hi')"], Path.cwd(), {}, True, {})
     import time

@@ -656,6 +656,34 @@ def application_outcomes(rid: str) -> list:
              "dry_run": bool(r["dry_run"])} for r in rows]
 
 
+def run_origin(row) -> str:
+    """Historical runs without a recorded origin must remain unknown."""
+    try:
+        origin = json.loads(row["args"] or "{}").get("origin")
+    except (ValueError, TypeError, AttributeError):
+        origin = None
+    return origin if origin in ("manual", "interval", "alarm") else "unknown"
+
+
+def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
+    """Persist only numeric, non-sensitive outcome counts for the current worker."""
+    rid = os.environ.get("JOBHUB_RUN_ID")
+    if rid:
+        safe = {k: v for k, v in summary.items()
+                if k in ("contacts_found", "emails_sent", "drafts", "email_failures",
+                         "applications_submitted", "applications_needing_review", "previewed")
+                and type(v) is int and v >= 0}
+        try:
+            if kind:
+                with db() as c:
+                    row = c.execute("SELECT kind FROM runs WHERE id=?", (rid,)).fetchone()
+                if not row or row["kind"] != kind:
+                    return  # a subprocess can inherit its parent's run ID
+            kv_set("run_summary:" + rid, safe)
+        except sqlite3.Error:
+            print("Run outcome counts could not be stored; review the worker log.", flush=True)
+
+
 def run_status(rid: str, tail: int = 40) -> dict:
     with db() as c:
         r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
@@ -665,7 +693,7 @@ def run_status(rid: str, tail: int = 40) -> dict:
         return {"run_id": rid, "kind": q["kind"], "running": False, "queued": True, "position": pos, "state": "queued",
                 "exit_code": None, "dry_run": bool(q["dry_run"]), "started": q["queued_at"],
                 "log_tail": [f"queued (position {pos}); starts when one of the {MAX_PARALLEL} slots and its browser profile are free"],
-                "application_outcomes": application_outcomes(rid)}
+                "application_outcomes": application_outcomes(rid), "origin": run_origin(q)}
     if not r:
         return {"error": f"unknown run_id {rid}"}
     exitf = Path(str(r["log"]) + ".exit")
@@ -686,11 +714,25 @@ def run_status(rid: str, tail: int = 40) -> dict:
                                       else "ok" if code == 0 else "failed" if code is not None else "unknown")
     lines = Path(r["log"]).read_text(errors="replace").splitlines()[-tail:] if tail > 0 and Path(r["log"]).exists() else []
     result = {"run_id": rid, "kind": r["kind"], "running": alive, "state": state, "exit_code": code,
-              "dry_run": bool(r["dry_run"]), "started": r["started"], "log_tail": [redact(l) for l in lines]}
+              "dry_run": bool(r["dry_run"]), "started": r["started"], "log_tail": [redact(l) for l in lines],
+              "origin": run_origin(r)}
     if r["kind"] == "applications-selected":
         import selected_apply
         selected_apply.reconcile(rid, statuses={rid: result})
     result["application_outcomes"] = application_outcomes(rid)
+    summary = kv_get("run_summary:" + rid)
+    if isinstance(summary, dict):
+        result["outcome_summary"] = summary
+    elif r["kind"] == "applications-selected":
+        outcomes = result["application_outcomes"]
+        result["outcome_summary"] = {
+            "applications_submitted": sum(x.get("submission_confirmed") is True and
+                                          x.get("status") == "applied" and not x["dry_run"] for x in outcomes),
+            "applications_needing_review": sum(x.get("state") in
+                ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed", "blocked")
+                for x in outcomes),
+            "previewed": sum(x.get("status") in ("dry_filled", "preview_ready") for x in outcomes),
+        }
     return result
 
 

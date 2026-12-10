@@ -21,6 +21,7 @@ import os
 import threading
 import uuid
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 
 import core
@@ -29,6 +30,15 @@ TICK_SEC = 60
 QUEUE_TICK_SEC = 5
 JOBS = {"autopilot": ("autopilot", "autopilot_run"), "posts": ("post_scan", "scan_hiring_posts")}
 _thread = None
+run_origin = ContextVar("run_origin", default="manual")
+
+
+def _invoke(origin, handler, args):
+    token = run_origin.set(origin)
+    try:
+        return handler(args)
+    finally:
+        run_origin.reset(token)
 
 
 def _due(key: str, hours: float, now: datetime) -> bool:
@@ -61,7 +71,7 @@ def tick(now: datetime | None = None) -> dict:
         if autopilot.stopped():
             out[key] = {"skipped": "kill-switch on"}
             continue
-        res = server.HANDLERS[tool]({})
+        res = _invoke("interval", server.HANDLERS[tool], {})
         if res.get("error") and "still running" in res["error"]:
             out[key] = {"skipped": res["error"]}
             continue  # try again on the next tick
@@ -135,7 +145,9 @@ def _clean(a: dict, existing: dict | None = None) -> dict:
     out["tasks"] = list(dict.fromkeys(tasks))
     out["enabled"] = bool(out.get("enabled", True))
     out["label"] = str(out.get("label") or " + ".join(TASKS[t] for t in out["tasks"][:2]))[:60]
-    out["dry_run"] = None if out.get("dry_run") is None else bool(out["dry_run"])
+    if out.get("dry_run") is not None and type(out["dry_run"]) is not bool:
+        raise ValueError("dry_run must be true, false or omitted")
+    out["dry_run"] = out.get("dry_run")
     out["bulk_limit"] = max(1, min(int(out.get("bulk_limit") or 20), 100))
     out["auto_apply"] = bool(out.get("auto_apply", False))
     return out
@@ -222,7 +234,7 @@ def run_alarm(al: dict) -> list:
                 res = core.spawn("task-" + tool, [core.PY, str(core.ROOT / "hub" / "toolrun.py"), tool, json.dumps(args)],
                                  core.ROOT, env, bool(args.get("dry_run", p["safety"]["dry_run_default"])), args)
             else:
-                res = server.HANDLERS[tool](args)
+                res = _invoke("alarm", server.HANDLERS[tool], args)
         except Exception as e:  # noqa: BLE001 - one broken task must not stop the others
             res = {"error": f"{type(e).__name__}: {e}"}
         out.append({"task": task, "run_id": res.get("run_id"), "queued": bool(res.get("queued")), "error": res.get("error")})

@@ -137,13 +137,18 @@ def location_str(country, state, city):
 
 def discover_companies(s, industry, country, state, city, size_keys, limit, log):
     """Returns dict domain -> company info."""
-    loc = location_str(country, state, city)
+    industry = industry.strip()
+    if industry.casefold() in ("all", "all industries", "any", "any industry"):
+        industry = ""
+    loc = " ".join(f'"{part}"' for part in (city, state, country) if part)
     companies = {}
 
     def add(domain, name, size=None, source="", snippet=""):
         if not domain or is_skipped(domain) or domain in companies:
             if domain in companies and size and not companies[domain]["size"]:
                 companies[domain]["size"] = size
+            return
+        if len(companies) >= limit * 2:
             return
         companies[domain] = {"domain": domain, "name": clean_company_name(name, domain),
                              "size": size, "source": source, "snippet": snippet[:300]}
@@ -152,7 +157,8 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
     size_terms = [f'"{k} employees"' for k in size_keys] or [""]
     li_hits = []
     for st in size_terms:
-        q = f'site:linkedin.com/company "{industry}" "{state or city or country}" {st}'.strip()
+        term = f'"{industry}" ' if industry else ""
+        q = f'site:linkedin.com/company {term}{loc} {st}'.strip()
         log(f"searching: {q}")
         li_hits += s.text(q, max_results=30)
     for h in li_hits:
@@ -167,8 +173,12 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
         add(domain, name, rng, "linkedin", h.get("body", ""))
 
     # Channel 2: open web search for company sites.
-    queries = [f"{industry} {loc}", f"top {industry} in {loc}", f"{industry} company {loc} founder",
-               f"{industry} {loc} about us our team"]
+    if industry:
+        queries = [f"{industry} {loc}", f"top {industry} in {loc}", f"{industry} company {loc} founder",
+                   f"{industry} {loc} about us our team"]
+    else:
+        queries = [f"companies in {loc}", f"employers careers {loc}",
+                   f"company hiring {loc}", f"businesses about us our team {loc}"]
     for q in queries:
         if len(companies) >= limit * 2:
             break
@@ -461,43 +471,56 @@ def mx_host(domain):
     return host
 
 
-_smtp_ok = None  # None = untested, False = port 25 blocked on this network
+_smtp_ok = None  # None = untested, False = initial SMTP connection failed
 
 
 def smtp_check(emails, domain):
     """Returns dict email -> 'valid'|'invalid'|'catch-all'|'unknown'."""
     global _smtp_ok
     out = {e: "unknown" for e in emails}
-    host = mx_host(domain)
-    if not host or _smtp_ok is False:
+    if _smtp_ok is False:
         return out
+    host = mx_host(domain)
+    if not host:
+        return out
+    srv = None
     try:
         srv = smtplib.SMTP(host, 25, timeout=8)
-        srv.helo("mail.example.com")
-        srv.mail("verify@example.com")
         _smtp_ok = True
+        if srv.helo("mail.example.com")[0] != 250 or srv.mail("verify@example.com")[0] != 250:
+            return out
         junk = "".join(random.choices(string.ascii_lowercase, k=14)) + "@" + domain
-        if srv.rcpt(junk)[0] in (250, 251):
-            srv.quit()
+        junk_code = srv.rcpt(junk)[0]
+        if junk_code in (250, 251):
             return {e: "catch-all" for e in emails}
+        if not 500 <= junk_code < 600:
+            return out  # temporary failure or inconclusive catch-all check
         for e in emails:
             code = srv.rcpt(e)[0]
             out[e] = "valid" if code in (250, 251) else ("invalid" if 500 <= code < 600 else "unknown")
-        srv.quit()
     except (socket.timeout, OSError, smtplib.SMTPException):
         if _smtp_ok is None:
-            _smtp_ok = False  # most home ISPs block outbound 25; stop trying
+            _smtp_ok = False  # stop further attempts; port 25 may be blocked
+    finally:
+        if srv is not None:
+            try:
+                srv.quit()
+            except (OSError, smtplib.SMTPException):
+                srv.close()
     return out
 
 
 def smtp_status():
-    return {None: "untested", True: "working", False: "blocked on this network"}[_smtp_ok]
+    return {None: "untested", True: "connection established",
+            False: "unavailable (port 25 may be blocked; mailbox status unknown)"}[_smtp_ok]
 
 
 # ---------- full pipeline ----------
 
 def run_search(params, emit, log, should_stop):
-    industry = params["industry"].strip()
+    industry = params.get("industry", "").strip()
+    if industry.casefold() in ("all", "all industries", "any", "any industry"):
+        industry = ""
     country, state, city = (params.get(k, "").strip() for k in ("country", "state", "city"))
     size_keys = params.get("sizes") or []
     strict_size = params.get("strict_size", False)
@@ -533,7 +556,7 @@ def run_search(params, emit, log, should_stop):
         for group in ([r for r in roles if r != "hr"], [r for r in roles if r == "hr"]):
             if group:
                 found, urls = search_people(s, c["name"], domain,
-                                            location_str("", state, city) or country, group, log)
+                                            location_str(country, state, city), group, log)
                 people = merge_people(people, found)
                 li_urls.update(urls)
 
@@ -551,9 +574,10 @@ def run_search(params, emit, log, should_stop):
             on_site = [e for e in personal if e in cands or e.split("@")[0] == first]
             if on_site:
                 email, conf, note = on_site[0], "high", "published on website"
-            elif pattern is not None and cands:
-                email, conf, note = cands[pattern], "medium", "matches company email pattern"
             elif cands and verify and has_mx:
+                if pattern is not None and pattern < len(cands):
+                    preferred = cands[pattern]
+                    cands = [preferred] + [e for e in cands if e != preferred]
                 res = smtp_check(cands, domain)
                 valid = [e for e in cands if res[e] == "valid"]
                 if valid:
@@ -561,9 +585,17 @@ def run_search(params, emit, log, should_stop):
                 elif all(v == "catch-all" for v in res.values()):
                     email, conf, note = cands[0], "low", "guess (domain accepts all)"
                 else:
-                    email, conf, note = cands[0], "low", "pattern guess, unverified"
+                    unknown = [e for e in cands if res[e] == "unknown"]
+                    if not unknown:
+                        continue  # rejected candidates are not usable leads
+                    email, conf, note = unknown[0], "low", "pattern guess; mailbox unverified"
+                    if _smtp_ok is False:
+                        note = "pattern guess; SMTP unavailable, mailbox status unknown"
             elif cands:
-                email, conf, note = cands[0], "low", "pattern guess, unverified"
+                if pattern is not None and pattern < len(cands):
+                    email, conf, note = cands[pattern], "low", "matches company email pattern; mailbox unverified"
+                else:
+                    email, conf, note = cands[0], "low", "pattern guess, unverified"
             else:
                 continue
             leads.append({"name": name, "role": role, "email": email, "confidence": conf,
@@ -573,7 +605,7 @@ def run_search(params, emit, log, should_stop):
 
         emit({
             "company": c["name"], "domain": domain, "size": size_label(c["size"]),
-            "location": location_str(country, state, city), "industry": industry,
+            "location": location_str(country, state, city), "industry": industry or "All Industries",
             "generic_emails": ", ".join(generic[:3]),
             "hr_emails": ", ".join(hr_inbox[:3]),
             "other_emails": ", ".join(sorted(set(personal) - {l["email"] for l in leads})[:3]),

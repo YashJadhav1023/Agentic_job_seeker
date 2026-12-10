@@ -753,8 +753,32 @@ def run(opts: dict) -> dict:
     return summary
 
 
+def outcome_summary(summary: dict) -> dict:
+    """Count recorded external outcomes, never treat a preview or exit code as a submission."""
+    dry = summary.get("dry_run") is not False
+    outcomes = [x for phase in summary.get("platform_apply", [])
+                for x in phase.get("application_outcomes", [])]
+    career = summary.get("career_apply") or {}
+    mail = summary.get("email") or {}
+    return {
+        "emails_sent": 0 if dry else int(mail.get("emailed", 0)),
+        "drafts": len(mail.get("dry_drafts") or []),
+        "applications_submitted": 0 if dry else int(career.get("applied", 0)) + sum(
+            x.get("status") == "applied" and x.get("submission_confirmed") is True
+            and x.get("dry_run") is False for x in outcomes),
+        "applications_needing_review": int(career.get("failed", 0)) + sum(
+            x.get("state") in ("requires_input", "login_required", "needs_review",
+                               "form_unconfirmed", "failed", "blocked")
+            for x in outcomes),
+        "previewed": int(career.get("dry_filled", 0)) + sum(
+            x.get("status") in ("dry_filled", "preview_ready") for x in outcomes),
+    }
+
+
 
 if __name__ == "__main__":
     opts = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
     res = run(opts)
+    if "dry_run" in res:
+        core.save_run_summary(outcome_summary(res))
     print("SUMMARY " + json.dumps(res, indent=2, default=str), flush=True)

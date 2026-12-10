@@ -210,4 +210,10 @@ def main(params: dict) -> dict:
 
 if __name__ == "__main__":
     import core
-    print("SUMMARY " + json.dumps(main(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}), indent=2, default=str), flush=True)
+    result = main(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {})
+    core.save_run_summary({
+        "applications_submitted": 0 if result["dry_run"] else result["applied"],
+        "applications_needing_review": result["failed"],
+        "previewed": result["dry_filled"],
+    }, kind="career-apply")
+    print("SUMMARY " + json.dumps(result, indent=2, default=str), flush=True)

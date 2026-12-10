@@ -31,7 +31,11 @@ class SchemaFormState extends State<SchemaForm> {
   void initState() {
     super.initState();
     widget.properties.forEach((name, p) {
-      final init = widget.initial[name] ?? p['default'];
+      // An omitted dry_run must never look like a live request in the UI.
+      final init =
+          widget.initial[name] ??
+          p['default'] ??
+          (name == 'dry_run' && p['type'] == 'boolean' ? true : null);
       if (init != null) {
         if (_isFreeArray(p) && init is String) {
           _values[name] = init
@@ -114,8 +118,16 @@ class SchemaFormState extends State<SchemaForm> {
     if (type == 'boolean') {
       return SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text(_label(name)),
-        subtitle: help == null ? null : Text(help),
+        title: Text(name == 'dry_run' ? 'Dry Run' : _label(name)),
+        subtitle: name == 'dry_run'
+            ? Text(
+                _values[name] == true
+                    ? 'Preview only — no emails or applications submitted.'
+                    : 'Live mode — requires your confirmed profile.',
+              )
+            : help == null
+            ? null
+            : Text(help),
         value: _values[name] == true,
         onChanged: (v) => _set(name, v),
       );

@@ -28,9 +28,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   Object? _error;
 
   /// A call is "live" when the tool can act on the outside world and dry-run is not explicitly on.
-  bool _isLive(ToolSpec t) =>
-      (t.destructive || _args['auto_apply'] == true) &&
-      _args['dry_run'] != true;
+  bool _isLive(ToolSpec t, Map<String, dynamic> args) =>
+      (t.destructive || args['auto_apply'] == true) && args['dry_run'] != true;
 
   Future<bool> _confirmLive(ToolSpec t) async {
     return await showDialog<bool>(
@@ -60,7 +59,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   Future<void> _run(ToolSpec t) async {
     if (_busy) return;
     if (!(_form.currentState?.validate() ?? true)) return;
-    if (_isLive(t) && !await _confirmLive(t)) return;
+    final args = Map<String, dynamic>.of(_form.currentState?.values ?? _args);
+    if (_isLive(t, args) && !await _confirmLive(t)) return;
     if (!mounted) return;
     setState(() {
       _busy = true;
@@ -68,7 +68,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       _result = null;
     });
     try {
-      final r = await requireClientFrom(ref).call(t.name, _args);
+      final r = await requireClientFrom(ref).call(t.name, args);
       if (!mounted) return;
       setState(() => _result = r);
       if (r.runId != null) {
@@ -189,11 +189,17 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           Expanded(
             child: Text(
               needsProfile
-                  ? 'Live sending or applying is disabled until you review and confirm your profile.'
+                  ? 'Live request blocked. No preview was started instead. Review and confirm your profile before retrying.'
                   : r.isError
                   ? (r.error ?? 'Tool reported an error')
                   : r.runId != null
-                  ? 'Task started'
+                  ? (r.tool == 'find_hr_emails'
+                        ? 'Contact discovery accepted'
+                        : res is Map && res['dry_run'] is bool
+                        ? (res['dry_run'] == true
+                              ? 'Preview task accepted'
+                              : 'Live task accepted')
+                        : 'Task accepted')
                   : 'Finished',
             ),
           ),

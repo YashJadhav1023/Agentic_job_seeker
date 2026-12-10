@@ -110,9 +110,9 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if kind == "file":
         if d.get("uploaded"):
             return ("skip", None, "resume already selected")
-        if it in ("resume", None) and not re.search(r"cover", norm(label)):
+        if it == "resume":
             return ("upload", F["resume_path"], "resume") if F.get("resume_path") else unresolved("no resume file")
-        return unresolved("cover letter file")
+        return unresolved("cover letter file" if it == "cover_file" else "unidentified attachment (manual review required)")
     if kind == "checkbox":
         if it == "consent" and req and re.search(r"privacy|terms|data (processing|protection)", norm(label)) and not re.search(r"certif|declare|accurate|background|authori[sz]e", norm(label)):
             return ("check", None, "consent")

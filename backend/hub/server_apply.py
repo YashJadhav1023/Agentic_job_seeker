@@ -112,22 +112,33 @@ def career_apply(a):
 
 
 def autopilot_run(a):
+    import selected_apply
+    import scheduler
     p = core.load_profile()
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    if "dry_run" in a and type(a["dry_run"]) is not bool:
+        return {"error": "dry_run must be true or false"}
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
     if not dry:
         ok, why = core.real_actions_allowed(p)
         if not ok:
-            return {"error": "live autopilot blocked: " + why, "hint": "call with dry_run=true to preview drafts"}
+            return {"error": "live autopilot blocked: " + why, "requested_dry_run": False,
+                    "hint": "Review and confirm your profile to retry live; no preview was started."}
         if autopilot.stopped():
             return {"error": f"kill-switch active ({autopilot.STOP_FILE}); autopilot_stop(on=false) to clear"}
     opts = {k: a[k] for k in ("platforms", "discover", "apply", "email", "max_discover") if k in a}
     opts["dry_run"] = dry
+    opts["origin"] = scheduler.run_origin.get()
     env = {"PYTHONUNBUFFERED": "1", "DISPLAY": os.environ.get("DISPLAY", ":0"),
            "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
     kind = "autopilot"
     if not opts.get("discover", True) and not opts.get("apply", True) and opts.get("email", True):
         kind = "autopilot-email"
     r = core.spawn(kind, [core.PY, str(core.ROOT / "hub" / "autopilot.py"), json.dumps(opts)], core.ROOT, env, dry, opts)
+    r["dry_run"] = dry
+    r["origin"] = opts["origin"]
     r["note"] = ("DRY-RUN: discovers + scores for real, drafts emails, sends/applies nothing." if dry else
                  "LIVE: will email real contacts and run the apply bots within caps. Stop with autopilot_stop(on=true) or cancel_run.")
     return r

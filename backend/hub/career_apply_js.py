@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 
-# ---------------------------------------------------------------- page-side scripts
-COLLECT_JS = r"""
-() => {
+# Use the same application root for fields, navigation and validation. Prefer the
+# actual application dialog over unrelated cookie, sign-in or messaging popups.
+_SURFACE_HELPERS = r"""
   const vis = el => {
+    if (!el || el.closest('[hidden],[aria-hidden=true],[inert]')) return false;
     if (!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) return false;
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) return false;
@@ -14,9 +15,24 @@ COLLECT_JS = r"""
     return true;
   };
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const known = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[data-test-modal-id="easy-apply-modal"],.apply-form,#apply-form,.application-form,.application-modal,.apply-modal';
+  const surfaces = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true],' + known)].filter(vis);
+  const application = e => {
+    if (!e || e === document) return false;
+    const headings = [e.getAttribute('aria-label') || '', ...[...e.querySelectorAll('h1,h2,h3,legend,[role=heading]')].filter(vis).map(txt)].join(' ');
+    const ab = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => txt(document.getElementById(id))).join(' ');
+    return e.matches(known) || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
+  };
+  const appSurfaces = surfaces.filter(application);
+  // Outermost application wrapper contains both content and its navigation footer.
+  const root = appSurfaces.find(e => !appSurfaces.some(other => other !== e && other.contains(e)))
+      || surfaces[surfaces.length - 1] || document;
+"""
+
+# ---------------------------------------------------------------- page-side scripts
+COLLECT_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
   document.querySelectorAll('[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
-  const dialogs = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true]')].filter(vis);
-  const root = dialogs.length ? dialogs[dialogs.length - 1] : document;
   const out = [], seenGroup = new Set();
   let n = 0;
   const labelOf = el => {
@@ -25,13 +41,23 @@ COLLECT_JS = r"""
     const w = el.closest('label'); if (w) p.push(txt(w));
     const ab = el.getAttribute('aria-labelledby');
     if (ab) ab.split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) p.push(txt(x)); });
-    p.push(el.getAttribute('aria-label') || '', el.placeholder || '');
+    p.push(el.getAttribute('aria-label') || '', el.placeholder || '', el.getAttribute('title') || '');
     if (!p.join('').trim()) {
       const wrap = el.closest('div,li,p,fieldset');
       const l = wrap && wrap.querySelector('label,legend,[class*=label],[class*=question]');
       if (l) p.push(txt(l));
     }
-    return p.join(' | ').slice(0, 300);
+    if (el.type === 'file' && !p.join('').trim()) {
+      // Custom upload widgets often put "Curriculum" in a sibling heading or
+      // text node instead of a real label. Inspect only the nearby widget.
+      let w = el.parentElement;
+      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+        const t = txt(w);
+        if (w.querySelectorAll('input,select,textarea').length !== 1 || t.length > 250) break;
+        if (/resume|curriculum|\bcv\b|cover[ -]?letter|attachment|upload/i.test(t)) { p.push(t); break; }
+      }
+    }
+    return [...new Set(p.filter(Boolean))].join(' | ').slice(0, 300);
   };
   const groupQuestion = el => {
     const g = el.closest('fieldset,[role=radiogroup],[role=group]');
@@ -49,14 +75,17 @@ COLLECT_JS = r"""
     return '';
   };
   for (const el of root.querySelectorAll('input,textarea,select')) {
-    if (el.closest('header,nav,footer,[role=search],[role=banner]')) continue;
+    if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     const type = (el.type || 'text').toLowerCase();
     if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
     const visible = vis(el);
     const labelledControl = ['radio','checkbox'].includes(type) && [...(el.labels || [])].some(vis);
-    if (!visible && type !== 'file' && !labelledControl) continue;   // hidden text inputs are honeypots
-    if (el.closest('[hidden],[aria-hidden=true]')) continue;
-    if (el.getAttribute('aria-hidden') === 'true' || el.tabIndex === -1 && type !== 'radio' && type !== 'checkbox' && type !== 'file') continue;
+    const fileLabel = type === 'file' ? labelOf(el) : '';
+    const fileHint = /resume|curriculum|\bcv\b|cover[ _-]?letter|attachment|upload/i.test([fileLabel,el.name,el.id].join(' '));
+    const labelledFile = type === 'file' && fileHint && (vis(el.parentElement) || [...(el.labels || [])].some(vis));
+    if (!visible && !labelledFile && !labelledControl) continue;   // hidden text inputs and unlabelled file inputs are honeypots
+    if (el.parentElement?.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    if (type !== 'file' && (el.closest('[hidden],[aria-hidden=true],[inert]') || el.tabIndex === -1 && type !== 'radio' && type !== 'checkbox')) continue;
     if (el.readOnly) continue;
     const d = {tag: el.tagName.toLowerCase(), type, name: el.name || '', id: el.id || '', required: false, value: el.value || '',
                checked: !!el.checked, maxlength: el.maxLength > 0 ? el.maxLength : 0, role: el.getAttribute('role') || '',
@@ -75,7 +104,7 @@ COLLECT_JS = r"""
       d.kind = 'radio';
     } else {
       el.setAttribute('data-ajs', 'e' + (++n)); d.i = el.getAttribute('data-ajs');
-      d.label = type === 'checkbox' ? (labelOf(el) || groupQuestion(el)) : labelOf(el);
+      d.label = type === 'checkbox' ? (labelOf(el) || groupQuestion(el)) : type === 'file' ? fileLabel : labelOf(el);
       d.required = el.required || el.getAttribute('aria-required') === 'true' || (/\*/.test(d.label) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
@@ -109,33 +138,57 @@ COLLECT_JS = r"""
 
 BLOCKERS_JS = r"""
 () => {
-  const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+      && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden';
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
   const frames = [...document.querySelectorAll('iframe')].filter(f => vis(f) && big(f)).map(f => f.src || '');
   const challenge = frames.some(s => /hcaptcha|turnstile|arkoselabs|funcaptcha|recaptcha\/api2\/(anchor|bframe)/i.test(s))
       || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
   const body = (document.body && document.body.innerText || '').slice(0, 20000);
-  return {challenge, password, body};
+  const humanPrompt = /(?:verify (?:that )?you(?: are|'re) (?:a )?human|confirm (?:that )?you are human|checking your browser|security verification|complete the captcha|access denied)/i.test(body.slice(0,1500));
+  return {challenge: challenge || humanPrompt, password, body};
 }
 """
 
-BUTTONS_JS = r"""
-() => {
-  const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+BUTTONS_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
   document.querySelectorAll('[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  const dialogs = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true]')].filter(vis);
-  const root = dialogs.length ? dialogs[dialogs.length - 1] : document;
   for (const el of root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href]')) {
-    if (!vis(el) || el.closest('header,nav,footer')) continue;
-    const t = ((el.innerText || el.value || el.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
-    if (!t || t.length > 50) continue;
+    if (!vis(el) || el.closest('nav,[role=search]') || (root === document && el.closest('header,footer'))) continue;
+    if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
+    const aria = (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || '').trim().slice(0,250);
+    const t = ((el.innerText || el.value || aria) + '').replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
-    out.push({i: 'b' + n, text: t, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
+    out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
+      type: el.type || '', form: !!el.form, id:el.id || '',
+      portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message'),
       cookie:!!el.closest('[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk'),
       disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true'});
   }
   return out;
+}
+"""
+
+SURFACE_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  const heading = [...root.querySelectorAll('h1,h2,h3,legend,[role=heading],[role=progressbar],[aria-current=step]')]
+    .filter(vis).map(e => txt(e) + ' ' + (e.getAttribute('aria-valuenow') || '')).join(' ').slice(0,1500);
+  return {dialog:root !== document, application:application(root),
+    form:!!(root.matches?.('form') || root.querySelector('form')),
+    heading, key:root.id || '', text:(root.innerText || root.body?.innerText || '').slice(0,12000)};
+}
+"""
+
+FIELD_ERRORS_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  return [...root.querySelectorAll('input,select,textarea,[aria-invalid=true]')]
+    .filter(e => !e.disabled && (vis(e) || e.type === 'file' && e.hasAttribute('data-ajs'))
+      && (e.getAttribute('aria-invalid') === 'true' || e.validity?.valid === false))
+    .map(e => ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
+      + (e.validationMessage || 'invalid value')).slice(0,180)).slice(0,5);
 }
 """

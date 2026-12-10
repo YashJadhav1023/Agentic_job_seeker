@@ -11,7 +11,7 @@ ALREADY_APPLIED_RX = re.compile(r"\b(?:you(?:'ve| have)? already applied|already
                                 r"application (?:was |has been )?already (?:submitted|received)|you applied (?:on|for this))\b", re.I)
 
 APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for this (job|position|role)| to this (job|position|role)| online| with resume)?|i'?m interested|"
-                      r"start (your )?application|submit (your )?application|quick apply|easy apply|apply on (the )?(company|employer)(?:'s)? (site|website))\W*$", re.I)
+                      r"start (your )?application|quick apply|easy apply(?: (?:to|for) .{1,200})?|apply on (the )?(company|employer)(?:'s)? (site|website))\W*$", re.I)
 NEXT_RX = re.compile(r"^(next( step)?|continue( to (review|application|next step))?|save (and|&) continue|"
                      r"proceed( to (review|next step))?|review( (your )?application)?)\W*$", re.I)
 SUBMIT_RX = re.compile(r"^(submit( (my |your )?application)?|send( (my |your )?application)?|apply( now)?|finish|"
@@ -21,8 +21,8 @@ SUCCESS_RX = re.compile(r"thanks for applying|thank you for (applying|your appli
                         r"(?:your )?application (?:has been |was |is )?(?:successfully )?(?:received|submitted|sent|complete(?:d)?)\b|"
                         r"(?:successfully applied|applied successfully)|(?:we(?:'ve| have)|has been) received your application|"
                         r"(?:you(?:'ve| have) (?:successfully )?applied|application (?:is )?under review)|your response has been recorded", re.I)
-LOGIN_WALL_RX = re.compile(r"(sign|log) ?in to (apply|continue)|create (an )?account to apply|register to apply|"
-                           r"you (must|need to) (be )?(log|sign)ged? ?in", re.I)
+LOGIN_WALL_RX = re.compile(r"(sign|log)[ -]?in to (apply|continue)|create (an )?account to apply|register to apply|"
+                           r"you (must|need to) (be )?(?:logged|signed) ?in|sign in or register to apply", re.I)
 CLOSED_RX = re.compile(r"no longer (accepting|available|open|active)|position (has been |is )?(filled|closed)|job (is |has been )?(closed|expired|removed)|"
                        r"this (job|position|role|posting) (is|has) (closed|expired|been (filled|removed))|(page|job) not found|404", re.I)
 SUCCESS_URL_RX = re.compile(r"thank|confirm|success|submitted|applied|complete|formresponse", re.I)
@@ -198,7 +198,7 @@ CONSENT_RX = re.compile(r"agree|consent|privacy|terms|acknowledg|certif|accurate
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),
     ("resume", re.compile(r"resume|\bcv\b|curriculum")),
-    ("cover_file", re.compile(r"cover ?letter.*(upload|file|attach)|(upload|file|attach).*cover ?letter")),
+    ("cover_file", re.compile(r"cover[ _-]?letter.*(upload|file|attach)|(upload|file|attach).*cover[ _-]?letter")),
     ("first", re.compile(r"first[\s_-]*name|given[\s_-]*name|\bfname\b|forename")),
     ("last", re.compile(r"last[\s_-]*name|sur[\s_-]*name|family[\s_-]*name|\blname\b")),
     ("email", re.compile(r"e-?mail")),
@@ -235,6 +235,14 @@ RULES = [
 
 def intent(d: dict) -> str | None:
     b = blob(d)
+    if d.get("kind") == "file":
+        # A file field is not a general text question. In particular, a resume must not
+        # be attached to a cover letter, identity document or unrelated attachment slot.
+        if re.search(r"cover[ _-]?letter", b):
+            return "cover_file"
+        if re.search(r"resume|\bcv\b|curriculum", b):
+            return "resume"
+        return None
     if d.get("kind") == "checkbox":
         if MARKETING_RX.search(b):
             return "marketing"

@@ -12,22 +12,55 @@ from server_apply import CITY_MAP
 
 
 def find_hr_emails(a):
-    p = core.load_profile()
-    h = p["hr_outreach"]
-    key = a["city"].strip().lower()
-    known = {str(x.get("city", "")).lower(): x for x in h.get("cities") or [] if isinstance(x, dict)}
-    if key in known:
-        state, city, country = known[key].get("state", ""), known[key]["city"], known[key].get("country", "India")
-    elif key in CITY_MAP:
-        (state, city), country = CITY_MAP[key], "India"
-    else:
-        return {"error": f"add {a['city']!r} to hr_outreach.cities in the profile ({{country, state, city}}) first"}
-    key = re.sub(r"[^a-z0-9]+", "-", key)
-    params = {"industry": a.get("industry") or h["industries"][0], "country": country, "state": state, "city": city,
-              "sizes": h["company_sizes"], "roles": ["hr"], "limit": max(1, min(int(a.get("limit", 100)), 100)), "verify": True}
+    values = {}
+    for field in ("city", "state", "country", "industry"):
+        value = a.get(field, "")
+        if not isinstance(value, str):
+            return {"error": f"{field} must be text"}
+        value = " ".join(value.split())
+        if len(value) > 100 or (value and not any(c.isalnum() for c in value)):
+            return {"error": f"{field} must be a name of up to 100 characters"}
+        values[field] = value
+    city, state, country = (values[k] for k in ("city", "state", "country"))
+    if not any((city, state, country)):
+        return {"error": "Enter at least one location: country, state or city."}
+    limit = a.get("limit", 100)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        return {"error": "limit must be a whole number from 1 to 100"}
+    h = core.load_profile()["hr_outreach"]
+
+    # Preserve legacy city aliases, but never replace an explicit location with
+    # a similarly named city from the profile or the Indian city map.
+    if city:
+        known = [x for x in h.get("cities") or [] if isinstance(x, dict)]
+        if city.casefold() in CITY_MAP:
+            mapped_state, mapped_city = CITY_MAP[city.casefold()]
+            known.append({"city": city, "state": mapped_state, "country": "India",
+                          "display_city": mapped_city})
+        for loc in known:
+            if str(loc.get("city", "")).casefold() != city.casefold():
+                continue
+            if any(given and str(loc.get(k, "")).casefold() != given.casefold()
+                   for k, given in (("state", state), ("country", country))):
+                continue
+            city = loc.get("display_city") or loc["city"]
+            state = state or loc.get("state") or ""
+            country = country or loc.get("country") or ""
+            break
+
+    industry = values["industry"]
+    if industry.casefold() in ("all", "all industries", "any", "any industry"):
+        industry = ""
+    location = ", ".join(x for x in (city, state, country) if x)
+    key = re.sub(r"[^a-z0-9]+", "-", location.lower()).strip("-")[:80] or "location"
+    params = {"industry": industry, "country": country, "state": state, "city": city,
+              "sizes": h["company_sizes"], "roles": ["hr"], "limit": limit, "verify": True}
     r = core.spawn("hr-" + key, [core.PY, str(core.ROOT / "hub" / "hr_runner.py"), json.dumps(params)],
                    core.ROOT, {}, True, params)
-    r["note"] = "Collects only publicly published HR inboxes and pattern-inferred person emails (confidence-labelled)."
+    r["location"] = location
+    r["industry"] = industry or "All Industries"
+    r["note"] = (r.get("note", "") + " Collects publicly published HR inboxes and confidence-labelled person emails; "
+                 "unverified addresses remain unconfirmed.").strip()
     return r
 
 
@@ -58,14 +91,21 @@ def list_hr_contacts(a):
 
 
 def send_hr_emails(a):
+    import selected_apply
     p = core.load_profile()
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    if "dry_run" in a and type(a["dry_run"]) is not bool:
+        return {"error": "dry_run must be true or false"}
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
     h = p["hr_outreach"]
     remaining = h["max_emails_per_day"] - core.sent_today()
     if not dry:
         ok, why = core.real_actions_allowed(p)
         if not ok:
-            return {"error": "sending blocked: " + why, "hint": "use dry_run=true to preview drafts"}
+            return {"error": "sending blocked: " + why, "requested_dry_run": False,
+                    "hint": "Review and confirm your profile to retry live; no preview was started."}
         if not autopilot.in_send_window(autopilot.cfg(p)):
             return {"error": "outside send window: " + autopilot.send_window_text(autopilot.cfg(p))}
         if remaining <= 0:
@@ -84,7 +124,10 @@ def send_hr_emails(a):
     n = min(a.get("limit", 5), max(remaining, 0) if not dry else a.get("limit", 5))
     contacts = core.eligible_contacts(p, n)
     if not contacts:
-        return {"result": "no eligible contacts (run find_hr_emails first, or lower min_confidence in profile.yaml)"}
+        return {"result": "no eligible contacts", "dry_run": dry, "results": [], "emails_sent": 0, "drafts": 0,
+                "note": "No eligible contacts. Discover contacts first and review mailbox verification, "
+                        "confidence, suppression and company duplicate rules. SMTP verification may be unavailable; "
+                        "unverified mailboxes are not sent to."}
     out = []
     for i, ct in enumerate(contacts):
         if not dry and not autopilot.in_send_window(autopilot.cfg(p)):  # a long run can outlast the window

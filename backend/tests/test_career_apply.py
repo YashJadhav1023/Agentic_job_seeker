@@ -790,3 +790,84 @@ def test_exception_after_click_remains_unconfirmed(browser, site, F, tmp_path, m
     monkeypatch.setattr(cb, "_click_button", fails_after_dispatch)
     r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
     assert r["status"] == "unconfirmed" and r["submission_attempted"] and not r["submission_confirmed"], r
+
+
+def test_stalled_next_is_clicked_once(browser, site, F, tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "STEP_WAIT_MS", 400)
+    html = """<h1>DevOps Engineer</h1>
+    <div role=dialog aria-label="Job application">
+      <label for=notice>Notice period (days) *</label><input id=notice required>
+      <button type=button onclick="localStorage.nextClicks=Number(localStorage.nextClicks||0)+1">Next</button>
+    </div>"""
+    url = fixture_url(tmp_path, site, "stalled.html", html)
+    ctx = browser.new_context()
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
+                         platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.nextClicks") == "1"
+    finally:
+        ctx.close()
+    assert r["status"] == "unresolved" and "did not advance" in r["reason"] and r["steps"] == 1, r
+    assert not r["submission_attempted"]
+
+
+def test_stalled_apply_is_clicked_once(browser, site, F, tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "STEP_WAIT_MS", 400)
+    html = """<h1>DevOps Engineer</h1>
+      <button class=jobs-apply-button aria-label="Easy Apply to DevOps Engineer at Acme"
+      onclick="localStorage.applyClicks=Number(localStorage.applyClicks||0)+1">Apply</button>"""
+    url = fixture_url(tmp_path, site, "stalled-entry.html", html)
+    ctx = browser.new_context()
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
+                         platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.applyClicks") == "1"
+    finally:
+        ctx.close()
+    assert r["status"] == "no_form" and not r["submission_attempted"], r
+
+
+def test_curriculum_hidden_file_and_dialog_footer_controls(browser, site, F, tmp_path):
+    html = """<h1>DevOps Engineer</h1>
+      <button class=jobs-apply-button aria-label="Easy Apply to DevOps Engineer at Acme"
+        onclick="wizard.hidden=false">Apply</button>
+      <div class=jobs-easy-apply-modal role=dialog id=wizard hidden>
+        <header><h2>Apply to Acme</h2></header>
+        <div class=jobs-easy-apply-content>
+          <div><span>Curriculum *</span><input id=documentFile type=file required style="display:none"
+            onchange="localStorage.resumeSelected=this.files.length"></div>
+          <div><label for=other>Passport attachment (optional)</label><input type=file id=other
+            onchange="localStorage.unrelatedFile=this.files.length"></div>
+        </div>
+        <footer><button type=button aria-label="Review your application"
+          onclick="if(documentFile.files.length){wizard.innerHTML='<h2>Review application</h2><button type=button onclick=localStorage.submitted=1>Submit application</button>'}">Review</button></footer>
+      </div>"""
+    url = fixture_url(tmp_path, site, "curriculum.html", html)
+    ctx = browser.new_context()
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
+                         platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.resumeSelected") == "1"
+        assert probe.evaluate("localStorage.unrelatedFile") is None
+        assert probe.evaluate("localStorage.submitted") is None
+    finally:
+        ctx.close()
+    assert r["status"] == "dry_filled" and r["steps"] == 2, r
+
+
+def test_unidentified_required_attachment_is_not_filled(F):
+    assert ca.decide(field("Curriculum", "file"), F, {})[:2] == ("upload", F["resume_path"])
+    for label in ("Passport", "Attachment", "Cover letter", "Cover letter (resume optional)"):
+        assert ca.decide(field(label, "file"), F, {})[0] == "unresolved"
+
+
+def test_login_redirect_without_job_title_is_classified_as_login(browser, site, F, tmp_path):
+    url = fixture_url(tmp_path, site, "authwall.html", "<h1>Sign in to continue</h1><input type=email>")
+    r = platform_run(browser, F, tmp_path, url, "linkedin", dry=True)
+    assert r["status"] == "login" and not r["submission_attempted"], r

@@ -24,13 +24,16 @@ bool runIsFailed(Map<String, dynamic> run) =>
 
 String runTitle(String kind) => switch (kind) {
   'global-search' || 'multi-board-search' => 'Job discovery',
-  'autopilot-selected' || 'selected-apply' => 'Selected applications',
+  'autopilot-selected' ||
+  'selected-apply' ||
+  'applications-selected' => 'Selected applications',
   'apply-linkedin' => 'LinkedIn applications',
   'apply-naukri' => 'Naukri applications',
   'apply-indeed' => 'Indeed applications',
   'career-apply' => 'Company applications',
   'career' => 'Company job discovery',
-  'autopilot' => 'Scheduled job search',
+  'autopilot' => 'Full Autopilot',
+  'autopilot-email' => 'Autopilot email',
   'post-scan' => 'Hiring post discovery',
   'naukri-resume' => 'Naukri resume update',
   _ =>
@@ -49,15 +52,56 @@ List<Map<String, dynamic>> runOutcomes(Map<String, dynamic> run) {
       : const [];
 }
 
-bool runNeedsReview(Map<String, dynamic> run) => runOutcomes(run).any(
-  (outcome) => const {
+bool runNeedsReview(Map<String, dynamic> run) {
+  final summary = run['outcome_summary'];
+  final review = summary is Map ? summary['applications_needing_review'] : null;
+  if (review is num && review > 0) return true;
+  const reviewStates = {
     'form_unconfirmed',
     'requires_input',
     'login_required',
     'needs_review',
     'blocked',
-  }.contains(outcome['status'] ?? outcome['state']),
-);
+  };
+  const reviewStatuses = {
+    'no_form',
+    'unresolved',
+    'unconfirmed',
+    'login',
+    'captcha',
+  };
+  return runOutcomes(run).any(
+    (outcome) =>
+        reviewStates.contains(outcome['state']) ||
+        reviewStates.contains(outcome['status']) ||
+        reviewStatuses.contains(outcome['status']),
+  );
+}
+
+String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
+  'manual' => 'Manual',
+  'interval' => 'Scheduled interval',
+  'alarm' => 'Alarm task',
+  _ => '',
+};
+
+String runOutcomeText(Map<String, dynamic> run) {
+  final summary = run['outcome_summary'];
+  if (summary is! Map) return '';
+  const labels = {
+    'contacts_found': 'new contacts',
+    'emails_sent': 'emails sent',
+    'applications_submitted': 'confirmed applications',
+    'drafts': 'email drafts',
+    'previewed': 'application previews',
+    'applications_needing_review': 'need review / failed',
+    'email_failures': 'email failures',
+  };
+  return labels.entries
+      .where((entry) => summary[entry.key] is num)
+      .map((entry) => '${summary[entry.key]} ${entry.value}')
+      .join(' · ');
+}
 
 String _runDescription(Map<String, dynamic> run) {
   if (runIsQueued(run)) {
@@ -76,9 +120,12 @@ String _runDescription(Map<String, dynamic> run) {
     return 'This task was stopped.';
   }
   if (run['state'] == 'ok') {
+    if ('${run['kind']}'.startsWith('hr-')) {
+      return 'Contact discovery finished. This does not send emails.';
+    }
     return run['dry_run'] == true
-        ? 'Preview finished. Review what was prepared.'
-        : 'Task finished. Check individual application outcomes.';
+        ? 'Preview finished. No emails or applications submitted.'
+        : 'Process finished. Check confirmed outcomes below.';
   }
   return 'Open this task to see its latest status.';
 }
@@ -312,6 +359,8 @@ class _RunCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(_runDescription(run)),
+            if (runOriginLabel(run).isNotEmpty) Text(runOriginLabel(run)),
+            if (runOutcomeText(run).isNotEmpty) Text(runOutcomeText(run)),
             if (run['started'] != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -459,6 +508,10 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                           _runDescription(run),
                           style: Theme.of(context).textTheme.bodyLarge,
                         ),
+                        if (runOriginLabel(run).isNotEmpty)
+                          Text(runOriginLabel(run)),
+                        if (runOutcomeText(run).isNotEmpty)
+                          Text(runOutcomeText(run)),
                         const SizedBox(height: 12),
                         if (run['started'] != null)
                           Text(

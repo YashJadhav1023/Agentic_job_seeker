@@ -53,12 +53,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: "17"}
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle*
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
+            mobile/pubspec.lock
       - uses: subosito/flutter-action@v2
         with: {flutter-version: "3.47.8", channel: stable, cache: true}
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Test APK retry policy
+        run: python3 -m unittest discover -s tool -p 'test_build_apk.py'
       - name: Decode release keystore (optional)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -69,12 +78,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: flutter build apk --release
+        run: python3 tool/build_apk.py
       - run: cp build/app/outputs/flutter-apk/app-release.apk build/agentic-job-seeker.apk
       - uses: actions/upload-artifact@v4
         with:
           name: agentic-job-seeker-apk
           path: mobile/build/agentic-job-seeker.apk
+          if-no-files-found: error
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

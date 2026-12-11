@@ -29,6 +29,7 @@ import random
 import re
 import sys
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,7 +53,57 @@ from career_apply_browser import (  # noqa: E402,F401
     SHOTS, MAX_STEPS, CONFIRMATION_WAIT_MS, submission_evidence, _field_errors, _application_surface, settle, _scopes, _collect, _looks_like_application, _find_form, _blockers, _buttons,
     _click_button, _dismiss_cookies, _open_apply, _apply_action, _body_text, _new_text, _wait_render,
     _reach_form, apply_one, make_account, make_user_asker, make_human)
-from career_apply_select import BOARD_RX, is_company_page, _cfg, _day_start, eligible, record  # noqa: E402,F401
+from career_apply_select import BOARD_RX, is_company_page, _cfg, _day_start, eligible as _eligible, record as _record  # noqa: E402,F401
+
+
+def eligible(profile, ids=None, limit=None, dry=True):
+    """Keep the existing limits and also enforce shared route/history guards."""
+    import core
+    import selected_apply
+    budget = max(0, min(int(_cfg(profile)["career_apply_max_per_run"] if limit is None else limit),
+                        int(_cfg(profile)["career_apply_max_per_run"])))
+    if not budget:
+        return [], "career application cap reached"
+    jobs, why = _eligible(profile, ids, max(budget, 100), dry)
+    if not jobs:
+        return jobs, why
+    ready = []
+    with core.db() as db:
+        for job in jobs:
+            try:
+                chosen = selected_apply.route({**job, "url": job.get("board_url") or job["url"]})
+            except ValueError:
+                continue
+            target = chosen["target_url"]
+            if chosen["application_method"] != "career" or target != selected_apply._web_url(job["url"]):
+                continue
+            if selected_apply._submission_guard(db, job, target) or selected_apply.retry_reason(db, "career", target, dry):
+                continue
+            if selected_apply.active_task(db, job, target):
+                continue
+            # Legacy standalone attempts did not store their target URL.
+            # Bound repeated failed previews of this job without charging live caps.
+            if dry and not db.execute("SELECT 1 FROM application_tasks WHERE job_id=?", (job["id"],)).fetchone():
+                last = db.execute("SELECT at,status FROM form_attempts WHERE job_id=? AND dry=1 ORDER BY id DESC LIMIT 1", (job["id"],)).fetchone()
+                if last and last["status"] in ("captcha", "login", "error", "unresolved", "no_form"):
+                    from datetime import datetime, timedelta
+                    try:
+                        at = datetime.fromisoformat(last["at"])
+                        if at + timedelta(hours=24) > datetime.now(at.tzinfo):
+                            continue
+                    except (ValueError, TypeError):
+                        pass
+            ready.append({**job, "url": target})
+            if len(ready) >= budget:
+                break
+    return ready, "" if ready else "no eligible company-page jobs (recent outcome or application guard)"
+
+
+def record(job, r, dry, platform="career"):
+    import selected_apply
+    r.update(selected_apply.normalize_outcome(r, dry))
+    _record(job, r, dry, platform=platform)
+    selected_apply.remember_route(platform, job["url"], dry, r)
 
 
 # ---------------------------------------------------------------- batch runner (CLI used by the autopilot)
@@ -99,6 +150,8 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
     results = []
     can_help = make_human(profile, {}) is not None and not dry
     retry = []  # indexes into results
+    batch_id = uuid.uuid4().hex
+    task_ids = {}
 
     def one(ctx, j, human):
         ctx.set_default_timeout(15000)
@@ -116,51 +169,115 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
     def stopped() -> bool:
         return (ROOT / "data" / "STOP").exists()
 
+    def can_start(j):
+        import core
+        import selected_apply
+        import autopilot
+        if stopped() or autopilot.stopped():
+            return False
+        # The standalone runner receives saved jobs; the low-level batch
+        # helper also supports callers passing in-memory postings.
+        if type(j.get("id")) is not int:
+            return True
+        if not dry and (not core.real_actions_allowed(profile)[0] or
+                        core.applied_today() >= int(profile["limits"]["max_applies_per_day_total"])):
+            return False
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT * FROM jobs WHERE id=?", (j["id"],)).fetchone()
+            tid = task_ids.get(j["id"], 0)
+            if not current or selected_apply._submission_guard(db, dict(current), j["url"], task_id=tid):
+                return False
+            if selected_apply.active_task(db, dict(current), j["url"], task_id=tid):
+                return False
+            if selected_apply.retry_reason(db, "career", j["url"], dry):
+                return False
+            if not selected_apply.career_cap_available(profile, db, dry):
+                return False
+            if not tid:
+                now = core.now_iso()
+                task_ids[j["id"]] = db.execute(
+                    "INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) "
+                    "VALUES(?,?,?,'career',?,?,'running',?,?,?)",
+                    (batch_id, j["id"], os.environ.get("JOBHUB_RUN_ID", ""), j["url"], int(dry), current["status"], now, now)
+                ).lastrowid
+                if not dry:
+                    db.execute("UPDATE jobs SET status='queued',updated_at=? WHERE id=?", (now, j["id"]))
+        return True
+
+    def complete(j, r):
+        import core
+        import selected_apply
+        tid = task_ids.get(j["id"])
+        if tid:
+            r.update(selected_apply.normalize_outcome(r, dry))
+            r.update(state=selected_apply.result_state(r), application_method="career", dry_run=dry)
+        if on_result is not None:
+            on_result(j, r)
+        elif tid:
+            record(j, r, dry)
+        if tid:
+            with core.db() as db:
+                db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?",
+                           (r["state"], json.dumps(r), core.now_iso(), tid))
+                if not dry:
+                    db.execute("UPDATE jobs SET status=(SELECT previous_status FROM application_tasks WHERE id=?),updated_at=? "
+                               "WHERE id=? AND status='queued'", (tid, core.now_iso(), j["id"]))
+        emit("RESULT " + json.dumps(r))
+
     with sync_playwright() as p:
         browser = launch_fn(p, headless=True)
         try:
             for j in jobs:
                 if stopped():
                     break
+                if not can_start(j):
+                    continue
                 ctx = browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=False, locale="en-IN")
                 try:
-                    r = one(ctx, j, None)
+                    if stopped():
+                        r = {"job_id": j["id"], "status": "cancelled", "reason": "Applications paused.",
+                             "submission_attempted": False}
+                    else:
+                        r = one(ctx, j, None)
+                except Exception as exc:
+                    r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
+                         "reason": f"Application interrupted ({type(exc).__name__})",
+                         "submission_confirmed": False}
                 finally:
                     try:
                         ctx.close()
                     except Exception:  # noqa: BLE001
                         pass
                 results.append(r)
-                if can_help and r.get("status") in NEEDS_WINDOW:
-                    retry.append(len(results) - 1)
+                if can_help and r.get("status") in NEEDS_WINDOW and r.get("submission_attempted") is False:
+                    retry.append((len(results) - 1, j))
                 else:
-                    if on_result is not None:
-                        on_result(j, r)  # persist before another job can start or the batch can be interrupted
-                    emit("RESULT " + json.dumps(r))
+                    complete(j, r)
                 time.sleep(random.uniform(*pause))
         finally:
             browser.close()
 
         shared = None
         try:
-            for i in retry:
-                if not stopped():
-                    j = jobs[i]
+            for i, j in retry:
+                if can_start(j):
                     try:
                         if shared is None or not shared.pages:
                             shared = visible_fn(p)
                         results[i] = one(shared, j, make_human(profile, j))
                     except Exception as e:  # noqa: BLE001 - the first-pass result stands
                         emit(f"visible retry failed for {j.get('id')}: {type(e).__name__}")
+                        results[i] = {**results[i], "status": "unconfirmed",
+                                      "submission_attempted": True, "submission_confirmed": False,
+                                      "reason": "Assisted application interrupted; review before retrying."}
                     finally:
                         try:
                             while shared is not None and len(shared.pages) > 1:
                                 shared.pages[-1].close()
                         except Exception:  # noqa: BLE001
                             pass
-                if on_result is not None:
-                    on_result(jobs[i], results[i])
-                emit("RESULT " + json.dumps(results[i]))
+                complete(j, results[i])
         finally:
             if shared is not None:
                 shared.close()
@@ -178,8 +295,9 @@ def alert(profile: dict, job: dict, r: dict) -> None:
 
 def main(params: dict) -> dict:
     import core
+    import selected_apply
     profile = core.load_profile()
-    dry = bool(params.get("dry", True))
+    dry = selected_apply.dry_mode(params.get("dry"), profile)
     jobs, why = eligible(profile, params.get("job_ids"), params.get("limit"), dry)
     resolution = None
     if params.get("resolve_links") and (jobs or why == "no eligible company-page jobs"):
@@ -189,22 +307,30 @@ def main(params: dict) -> dict:
             params.get("job_ids"), int(c.get("career_resolve_max_per_run", 15)),
             use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))
         jobs, why = eligible(profile, params.get("job_ids"), params.get("limit"), dry)
-    summary = {"dry_run": dry, "selected": len(jobs), "applied": 0, "already_applied": 0, "dry_filled": 0, "failed": 0, "results": []}
+    summary = {"dry_run": dry, "selected": len(jobs), "applied": 0, "already_applied": 0,
+               "dry_filled": 0, "failed": 0, "retryable": 0, "closed": 0, "cancelled": 0, "results": []}
     if resolution is not None:
         summary["career_resolve"] = resolution
     if not jobs:
         summary["skipped"] = why
         return summary
-    results = run_batch(profile, jobs, dry, on_result=lambda j, r: record(j, r, dry))
+    # Persist each outcome before progressing to another posting.
+    def completed(j, r):
+        record(j, r, dry)
+    results = run_batch(profile, jobs, dry, on_result=completed)
     by_id = {j["id"]: j for j in jobs}
     for r in results:
         j = by_id[r["job_id"]]
+        r.update(selected_apply.normalize_outcome(r, dry))
         if r["status"] in ("applied", "unconfirmed") and not dry:
             alert(profile, j, r)
-        key = {"applied": "applied", "already_applied": "already_applied", "dry_filled": "dry_filled"}.get(r["status"], "failed")
+        state = selected_apply.result_state(r)
+        key = {"applied": "applied", "already_applied": "already_applied", "previewed": "dry_filled",
+               "retryable": "retryable", "closed": "closed", "cancelled": "cancelled"}.get(state, "failed")
         summary[key] += 1
-        summary["results"].append({"job": f"{j.get('title')} @ {j.get('company')}", "status": r["status"], "reason": r["reason"],
-                                   "filled": r["filled"]})
+        summary["results"].append({"job": f"{j.get('title')} @ {j.get('company')}", "status": r["status"], "state": state,
+                                   "reason": r.get("reason", ""), "filled": r.get("filled", 0),
+                                   "reason_code": r.get("reason_code"), "network_error": r.get("network_error")})
     return summary
 
 
@@ -214,6 +340,9 @@ if __name__ == "__main__":
     core.save_run_summary({
         "applications_submitted": 0 if result["dry_run"] else result["applied"],
         "applications_needing_review": result["failed"],
+        "applications_retryable": result["retryable"],
+        "applications_closed": result["closed"],
+        "applications_cancelled": result["cancelled"],
         "previewed": result["dry_filled"],
     }, kind="career-apply")
     print("SUMMARY " + json.dumps(result, indent=2, default=str), flush=True)

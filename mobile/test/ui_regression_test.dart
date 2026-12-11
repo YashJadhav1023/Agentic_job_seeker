@@ -115,7 +115,40 @@ Widget testApp(
 );
 
 void main() {
+  test('technical and closed outcomes remain separate from review', () {
+    final run = <String, dynamic>{
+      'application_outcomes': [
+        {'status': 'error', 'state': 'retryable'},
+        {'status': 'closed', 'state': 'closed'},
+      ],
+      'outcome_summary': {
+        'applications_needing_review': 0,
+        'applications_retryable': 1,
+        'applications_closed': 1,
+      },
+    };
+    expect(runNeedsReview(run), isFalse);
+    expect(runOutcomeText(run), contains('1 technical errors'));
+    expect(runOutcomeText(run), contains('1 closed postings'));
+    expect(
+      runNeedsReview({
+        'application_outcomes': [
+          {'status': 'unconfirmed', 'state': 'form_unconfirmed'},
+        ],
+      }),
+      isTrue,
+    );
+  });
+
   test('unconfirmed or active applications cannot be launched again', () {
+    expect(
+      canApplyToJob({...sampleJob, 'application_state': 'closed'}),
+      isFalse,
+    );
+    expect(
+      jobNeedsReview({...sampleJob, 'application_state': 'retryable'}),
+      isFalse,
+    );
     expect(
       canApplyToJob({...sampleJob, 'status': 'form_unconfirmed'}),
       isFalse,

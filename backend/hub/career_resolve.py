@@ -143,6 +143,60 @@ def owned_by(url: str, company: str) -> bool:
                for lbl in labels[:-1])
 
 
+def verify_explicit_route(job: dict, value: str, http=None) -> str:
+    """Verify only the exact employer link advertised by a platform posting.
+
+    Public ATS links must identify the employer tenant and match the exact
+    posting returned by that tenant. Other employer links need manual review.
+    Never guess a new role or follow a redirect to discover a fallback.
+    """
+    from urllib.parse import unquote, urlsplit
+    from selected_apply import _web_url
+    import career_apply
+    target = _web_url(value)
+    if not target or not career_apply.is_company_page(target):
+        return ""
+    parsed = urlsplit(target)
+    if parsed.scheme != "https" or parsed.port not in (None, 443) or not job.get("company") or not job.get("title"):
+        return ""
+    if not owned_by(target, job["company"]):
+        return ""
+    host = parsed.hostname or ""
+    parts = [unquote(s).lower() for s in parsed.path.split("/") if s]
+    legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
+    company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
+    if ATS_HOST_RX.search(host):
+        if not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
+            return ""
+        # Only documented public endpoints whose exact result can be verified
+        # without opening the application form.
+        import ats_preflight
+        endpoint = ats_preflight.endpoint(target)
+        if not endpoint:
+            return ""
+        try:
+            response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,
+                                              headers={"Accept": "application/json"})
+            body = response.json() if response.status_code == 200 else {}
+        except (requests.RequestException, ValueError):
+            return ""
+        expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
+        if not isinstance(body, dict) or str(body.get("id")) != expected:
+            return ""
+        title = body.get("title") or body.get("text") or ""
+        if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):
+            return ""
+        # If both locations are known, a conflicting named city is not safe.
+        location = str(job.get("location") or "").split(",")[0].strip().lower()
+        published_location = body.get("location") or (body.get("categories") or {}).get("location")
+        if isinstance(published_location, dict):
+            published_location = published_location.get("name")
+        if location and published_location and location not in str(published_location).lower():
+            return ""
+        return target
+    return ""
+
+
 def search_role(company: str, title: str, location: str = "", search=None) -> dict:
     """Web search (DuckDuckGo, free) for this role on the company's career site or ATS. -> {title, url} or {}."""
     import career_apply
@@ -238,7 +292,14 @@ def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: b
             rows = [dict(r) for r in db.execute(
                 "SELECT * FROM jobs WHERE status IN ('scored','queued','no_contact') "
                 "AND COALESCE(resolve_note,'')='' ORDER BY score DESC")]
+    # A LinkedIn/Naukri posting may be routed externally only by the
+    # selected runner's explicit link evidence. Do not bypass that decision
+    # with guessed ATS tenants or web-search matches in the later form phase.
+    from urllib.parse import urlsplit
     rows = [j for j in rows if j["status"] not in ("applied", "emailed", "form_submitted", "form_unconfirmed")
+            and not any((urlsplit(j.get("url") or "").hostname or "").lower().endswith("." + board)
+                        or (urlsplit(j.get("url") or "").hostname or "").lower() == board
+                        for board in ("linkedin.com", "naukri.com"))
             and not career_apply.is_company_page(j.get("apply_url") or "")
             and not career_apply.is_company_page(j.get("url") or "")]
     out = {"checked": 0, "found": 0, "not_found": 0}
@@ -256,7 +317,14 @@ def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: b
         if r.get("domain") and not j.get("company_site"):
             upd["company_site"] = r["domain"]
         if r.get("apply_url"):
-            upd["apply_url"] = r["apply_url"]
+            # Lookup results are suggestions, not permission to submit a
+            # different posting. Only a direct, already advertised link is
+            # an automatic route; exact platform fallbacks are verified by
+            # the selected runner.
+            if r.get("how") in ("direct apply link from the job board", "already on the company site"):
+                upd["apply_url"] = r["apply_url"]
+            else:
+                upd["resolve_note"] = ("Review suggested employer URL: " + str(r["apply_url"]))[:200]
             out["found"] += 1
             log(f"[resolve] {j.get('title')} @ {j.get('company')}: {r['how']}")
         else:

@@ -5,6 +5,7 @@ career_apply re-exports every name.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import time
 from pathlib import Path
@@ -17,6 +18,12 @@ from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS
 
 CONFIRMATION_WAIT_MS = 12000
 STEP_WAIT_MS = 3000
+NAVIGATION_TIMEOUT_MS = 20000
+NAVIGATION_RETRIES = 1
+TRANSIENT_NETWORK_CODES = {"ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_ABORTED",
+                           "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_NETWORK_CHANGED",
+                           "ERR_INTERNET_DISCONNECTED", "ERR_EMPTY_RESPONSE", "ERR_TEMPORARILY_THROTTLED",
+                           "ERR_HTTP2_PROTOCOL_ERROR", "ERR_QUIC_PROTOCOL_ERROR", "ERR_CONNECTION_REFUSED"}
 
 ROOT = Path(__file__).resolve().parent.parent  # same as career_apply.ROOT; SHOTS is built from it at import, as before
 
@@ -34,7 +41,16 @@ def settle(page, ms: int = 5000, extra: int = 400) -> None:
 
 
 def _scopes(page):
-    return [page] + [f for f in page.frames if f != page.main_frame]
+    scopes = [page]
+    for frame in page.frames:
+        if frame == page.main_frame:
+            continue
+        try:
+            if frame.frame_element().is_visible():
+                scopes.append(frame)
+        except Exception:
+            continue  # detached frames are not application surfaces
+    return scopes
 
 
 def _collect(scope) -> list:
@@ -69,13 +85,14 @@ def _find_form(page, in_progress: bool = False):
 
 
 def _blockers(page) -> dict:
-    out = {"challenge": False, "password": False, "body": ""}
+    out = {"challenge": False, "denied": False, "password": False, "body": ""}
     for sc in _scopes(page):
         try:
             r = sc.evaluate(BLOCKERS_JS)
         except Exception:  # noqa: BLE001
             continue
         out["challenge"] |= r["challenge"]
+        out["denied"] |= r.get("denied", False)
         out["password"] |= r["password"]
         out["body"] += "\n" + r["body"]
     return out
@@ -96,14 +113,139 @@ def _apply_candidates(page, platform="career"):
     cands = [b for b in _buttons(page) if not b["disabled"] and _button_match(b, APPLY_RX)
              and not (b.get("form") and b.get("type") == "submit")]
     if platform == "linkedin":
-        easy = [b for b in cands if any(re.match(r"^easy apply\b", t, re.I) for t in (b.get("text", ""), b.get("aria", "")))]
+        easy = [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)
+                and any(re.match(r"^easy apply\b", t, re.I) for t in (b.get("text", ""), b.get("aria", "")))]
         # LinkedIn's plain Apply commonly opens an employer site. Keep the
         # LinkedIn application route separate from the employer-career route.
         return easy
     if platform == "naukri":
-        return [b for b in cands if not any(re.match(r"^apply on (?:the )?(?:company|employer)", t, re.I)
-                                            for t in (b.get("text", ""), b.get("aria", "")))]
+        return [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)]
     return cands
+
+
+def _external_control(button):
+    return any(re.match(r"^(?:apply on (?:the )?(?:company|employer)(?:'s)? (?:site|website)|external apply|apply externally)\W*$", t, re.I)
+               for t in (button.get("text", ""), button.get("aria", "")))
+
+
+def _native_apply_target(button, source):
+    href = button.get("href") or ""
+    if not href:
+        return button.get("tag") != "a"
+    try:
+        from urllib.parse import urljoin
+        return _same_application_origin(source, urljoin(source, href))
+    except ValueError:
+        return False
+
+
+def _same_application_origin(source, target):
+    """No implicit trust of a different employer/ATS or a downgraded origin."""
+    try:
+        a, b = urlparse(source), urlparse(target)
+        if a.scheme not in ("http", "https") or b.scheme not in ("http", "https") or b.username or b.password:
+            return False
+        if not a.hostname or not b.hostname:
+            return False
+        return (a.hostname.lower().removeprefix("www.") == b.hostname.lower().removeprefix("www.")
+                and a.port == b.port and (a.scheme == b.scheme or a.scheme == "http" and b.scheme == "https"))
+    except (TypeError, ValueError):
+        return False
+
+
+def _route_changed(job, res, page, scope=None):
+    if _same_application_origin(job["url"], page.url) and (scope is None or _same_application_origin(job["url"], scope.url)):
+        return False
+    res.update(status="unconfirmed" if res["submission_attempted"] else "no_form",
+               reason_code="unverified_redirect", reason="Application moved to an unverified destination; manual review required")
+    return True
+
+
+def _public_external_url(value, source):
+    """Return only a direct public-looking employer/ATS link, without following it.
+
+    This is evidence of the advertised destination, not proof that the target
+    belongs to the employer. The caller must independently validate that route.
+    """
+    from career_apply_select import is_company_page
+    try:
+        if not isinstance(value, str) or not value or len(value) > 2048 or re.search(r"[\s\\\x00-\x1f\x7f]", value):
+            return ""
+        u = urlparse(value)
+        host = (u.hostname or "").lower().rstrip(".")
+        source_host = (urlparse(source).hostname or "").lower().rstrip(".")
+        if u.scheme not in ("https", "http") or not host or u.username or u.password or host == source_host:
+            return ""
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".test", ".invalid", ".example")):
+            return ""
+        try:
+            ipaddress.ip_address(host)
+            return ""  # do not hand off literal IP destinations
+        except ValueError:
+            if "." not in host or not re.fullmatch(r"[a-z0-9.-]+", host):
+                return ""
+        if u.port not in (None, 80, 443) or not (is_company_page(value) or is_form_host(value)):
+            return ""
+        return value
+    except (TypeError, ValueError):
+        return ""
+
+
+def _external_route(page, job, buttons):
+    """Single explicit link on a matched job detail, never a guessed or clicked redirect."""
+    body = _body_text(page)
+    if not job.get("title") or not title_matches(job["title"], body, need=1.0):
+        return ""
+    if job.get("company") and not title_matches(job["company"], body, need=1.0):
+        return ""
+    candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
+    # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
+    urls = {_public_external_url(b.get("href", ""), page.url) if b["tag"] == "a" else "" for b in candidates}
+    return next(iter(urls)) if len(urls) == 1 and "" not in urls else ""
+
+
+def _navigation_error(exc):
+    """Sanitized classification, excluding URLs, stack traces and page content."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    code = re.search(r"net::(ERR_[A-Z0-9_]+)\b", str(exc))
+    if code:
+        return code.group(1), code.group(1) in TRANSIENT_NETWORK_CODES
+    if isinstance(exc, PlaywrightTimeout):
+        return "NAVIGATION_TIMEOUT", True
+    return "NAVIGATION_ERROR", False
+
+
+def _navigate_initial(page, url, res):
+    """One bounded retry of initial GET navigation only; never retry an application action."""
+    for attempt in range(NAVIGATION_RETRIES + 1):
+        if (ROOT / "data" / "STOP").exists():
+            res.update(status="stopped", reason="kill switch requested before opening posting")
+            return False
+        res["navigation_attempts"] = attempt + 1
+        try:
+            response = page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        except Exception as exc:
+            code, retryable = _navigation_error(exc)
+            if _blocked(page, res):
+                return False
+            if retryable and attempt < NAVIGATION_RETRIES:
+                page.wait_for_timeout(500)
+                continue
+            res.update(status="error", reason_code="navigation_failed", network_error=code,
+                       reason=f"Posting navigation failed ({code}); no application action was taken")
+            return False
+        status = response.status if response else None
+        if status and status >= 400:
+            if _blocked(page, res):
+                return False
+            if status in (404, 410):
+                res.update(status="closed", reason_code="posting_unavailable", reason=f"Posting unavailable (HTTP {status})")
+            else:
+                res.update(status="error", reason_code="access_denied" if status in (401, 403) else "rate_limited" if status == 429 else "http_error",
+                           reason=f"Posting returned HTTP {status}; no application action was taken")
+            return False
+        return True
+    return False
 
 
 def _login_required(page, blockers):
@@ -116,7 +258,10 @@ def _login_required(page, blockers):
 def _blocked(page, res) -> bool:
     b = _blockers(page)
     if b["challenge"]:
-        res.update(status="captcha", reason="CAPTCHA / human verification on the page")
+        res.update(status="captcha", reason_code="human_verification", reason="CAPTCHA / human verification on the page")
+        return True
+    if b.get("denied"):
+        res.update(status="error", reason_code="access_denied", reason="Site denied access; manual review required")
         return True
     if _login_required(page, b):
         res.update(status="login", reason="needs an account / login")
@@ -243,13 +388,15 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
 def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
     """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why."""
     platform = res.get("application_method", "career")
+    if _route_changed(job, res, page):
+        return page, None, []
     if _blocked(page, res):
         return page, None, []
     scope, descs = _find_form(page)
     if check_title and scope is not None and not is_form_host(page.url) and not title_matches(job.get("title", ""), _body_text(page)):
         res.update(status="no_form", reason="the form does not mention the selected job title")
         return page, None, []
-    if ALREADY_APPLIED_RX.search(_body_text(page)):
+    if ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
         res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
         return page, None, []
     if scope is None and check_title:
@@ -270,14 +417,27 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if _blocked(page, res):
             return page, None, []
         cands = _apply_candidates(page, platform)
+        if platform == "career":
+            cands = [b for b in cands if _native_apply_target(b, page.url)]
         if not cands:
             buttons = _buttons(page)
-            if platform in ("linkedin", "naukri") and any(_button_match(x, APPLY_RX) and not x["disabled"] for x in buttons):
-                res.update(status="no_form", reason=f"no supported {platform.title()} Apply control; this posting may use an external application route")
+            external = _external_route(page, job, buttons) if platform in ("linkedin", "naukri") and not res["submission_attempted"] else ""
+            if external:
+                res.update(status="no_form", reason_code="external_route", external_url=external,
+                           external_evidence="explicit_apply_link", reason="Posting advertises a separate employer application link")
+                return page, None, []
+            if res["submission_attempted"]:
+                res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
+            elif platform in ("linkedin", "naukri") and any(_button_match(x, APPLY_RX) and not x["disabled"] for x in buttons):
+                res.update(status="no_form", reason_code="external_route_unresolved" if platform == "linkedin" else "unsupported_control",
+                           reason=f"no supported {platform.title()} Apply control; external destination not verified")
             elif any(_button_match(x, APPLY_RX) for x in buttons):
                 res.update(status="no_form", reason="application control is disabled or requires manual review")
             else:
-                res.update(status="no_form", reason="no supported Apply control or application form found")
+                res.update(status="no_form", reason_code="unsupported_control", reason="no supported Apply control or application form found")
+            return page, None, []
+        if res["submission_attempted"]:
+            res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             return page, None, []
         if _unique_apply(cands) is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list or an ambiguous application route")
@@ -295,6 +455,9 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return page, None, []
+        if not res.get("dry_run"):
+            # An Apply handler may submit rather than open a form. If its outcome
+            # is unclear, never retry it or hand off to a different route.
             res["submission_attempted"] = True
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
@@ -304,10 +467,18 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if nxt is not page:
             page = nxt
         settle(page)
+        if _route_changed(job, res, page):
+            return page, None, []
         _dismiss_cookies(page)
         if _blocked(page, res):
             return page, None, []
         scope, descs = _find_form(page, in_progress=True)
+        if not one_click and res["submission_attempted"]:
+            evidence = submission_evidence(before_apply, _body_text(page))
+            if evidence:
+                res.update(status="applied", reason="new application confirmation after Apply", submission_confirmed=True,
+                           evidence=evidence, confirmation_url=page.url)
+                return page, None, []
         if one_click:
             deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
             while True:
@@ -343,9 +514,17 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
                     break
             if scope is None and page.url == entry_url:
                 break
+        if scope is not None and not one_click and res["submission_attempted"]:
+            if _route_changed(job, res, page, scope):
+                return page, None, []
+            # A distinct, trusted application form appeared: the entry action
+            # opened that form rather than providing submission evidence.
+            res["submission_attempted"] = False
     if scope is None:
         if not _blocked(page, res):
             res.update(status="no_form", reason="no application form found")
+    elif _route_changed(job, res, page, scope):
+        return page, None, []
     return page, scope, descs
 
 
@@ -400,13 +579,17 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     try:
         page = ctx.new_page()
         opened_pages.add(page)
-        page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
-        settle(page)
-        _dismiss_cookies(page)
-        page, scope, descs = _reach_form(ctx, page, job, res)
+        if _navigate_initial(page, job["url"], res):
+            settle(page)
+            if _route_changed(job, res, page):
+                return res
+            _dismiss_cookies(page)
+            page, scope, descs = _reach_form(ctx, page, job, res)
+        else:
+            scope, descs = None, []
         if page not in opened_pages:
             opened_pages.add(page)
-        if scope is None and res["status"] in ("login", "captcha"):
+        if scope is None and res["status"] in ("login", "captcha") and not res["submission_attempted"]:
             ok = past_login(res["reason"]) if res["status"] == "login" else hand_over("human_check", res["reason"])
             if ok:
                 settle(page)
@@ -418,10 +601,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if scope is None:
             return res
 
-        for step in range(MAX_STEPS):
+        step = 0
+        replans = 0
+        while step < MAX_STEPS:
             res["steps"] = step + 1
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
+                return res
+            if _route_changed(job, res, page, scope):
                 return res
             b = _blockers(page)
             if b["challenge"]:
@@ -430,6 +617,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="captcha", reason="CAPTCHA on the form")
                 return res
             if _login_required(page, b):
+                if res["submission_attempted"]:
+                    res.update(status="unconfirmed", reason="Login required after a possible submission; review before retrying")
+                    return res
                 how = past_login("the form asks to create an account / log in")
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
                     res.update(status="error", reason="")
@@ -479,7 +669,22 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         return res
             page.wait_for_timeout(step_pause_ms)
             if _blocked(page, res):
-                return res
+                if res["status"] == "captcha" and hand_over("human_check", res["reason"]):
+                    settle(page)
+                    if _blocked(page, res):
+                        return res
+                    res.update(status="error", reason="", reason_code="")
+                else:
+                    return res
+            # Conditional questions and replacement upload controls may appear
+            # after filling. Re-plan a bounded number of times before advancing.
+            refreshed = _collect(scope)
+            if _field_structure(refreshed) != _field_structure(descs):
+                replans += 1
+                if replans > 3:
+                    res.update(status="unresolved", reason_code="unstable_form", reason="Form fields kept changing after filling; manual review required")
+                    return res
+                continue
             errors = _field_errors(scope)
             if errors:
                 res.update(status="unresolved", reason="field validation failed: " + "; ".join(errors)[:400])
@@ -490,11 +695,38 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             submit_controls = [x for x in btns if _button_match(x, SUBMIT_RX) and x["tag"] != "a"]
             nxt = next((x for x in next_controls if not x["disabled"]), None)
             submit = next((x for x in submit_controls if not x["disabled"]), None)
+            # Asynchronous upload/validation may keep navigation disabled briefly.
+            deadline = time.monotonic() + STEP_WAIT_MS / 1000
+            while ((next_controls and not nxt) or (not next_controls and submit_controls and not submit)) and time.monotonic() < deadline:
+                if _blocked(page, res):
+                    return res
+                page.wait_for_timeout(250)
+                btns = _buttons(scope)
+                next_controls = [x for x in btns if _button_match(x, NEXT_RX)]
+                submit_controls = [x for x in btns if _button_match(x, SUBMIT_RX) and x["tag"] != "a"]
+                nxt = next((x for x in next_controls if not x["disabled"]), None)
+                submit = next((x for x in submit_controls if not x["disabled"]), None)
+            refreshed = _collect(scope)
+            if _field_structure(refreshed) != _field_structure(descs):
+                replans += 1
+                if replans > 3:
+                    res.update(status="unresolved", reason_code="unstable_form", reason="Form fields kept changing after validation; manual review required")
+                    return res
+                continue
+            errors = _field_errors(scope)
+            if errors:
+                res.update(status="unresolved", reason="field validation failed: " + "; ".join(errors)[:400])
+                return res
             if next_controls and not nxt:
                 res.update(status="unresolved", reason="Next/Review is disabled after filling the form")
                 return res
             if not nxt and submit_controls and not submit:
                 res.update(status="unresolved", reason="Submit is disabled after filling the form")
+                return res
+            if _route_changed(job, res, page, scope):
+                return res
+            if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and sum(not x["disabled"] for x in submit_controls) > 1):
+                res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
             if final or nxt is None:
@@ -519,6 +751,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 after = before
                 while time.monotonic() < deadline:
                     page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
+                    if _route_changed(job, res, page):
+                        return res
                     after = _body_text(page)
                     evidence = submission_evidence(before, after)
                     if evidence:
@@ -540,12 +774,23 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="application returned to a previously visited step; stopped to avoid repeated clicks")
                 return res
             advanced.add(signature)
+            prior_attempt = res["submission_attempted"]
+            if not dry:
+                res["submission_attempted"] = True  # uncertain until a distinct next form is observed
             _click_button(scope, nxt)
             settle(page, 4000, 800)
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
             while True:
-                if _blocked(page, res):
+                if _route_changed(job, res, page):
                     return res
+                if _blocked(page, res):
+                    if res["status"] == "captcha" and hand_over("human_check", res["reason"]):
+                        settle(page)
+                        if _blocked(page, res):
+                            return res
+                        res.update(status="error", reason="", reason_code="")
+                    else:
+                        return res
                 sc2, desc2 = _find_form(page, in_progress=True)
                 if sc2 is not None:
                     updated = _step_signature(sc2, descs=desc2)
@@ -554,6 +799,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             res.update(status="unresolved", reason="application returned to a previously visited step; stopped to avoid repeated clicks")
                             return res
                         scope = sc2
+                        if _route_changed(job, res, page, scope):
+                            return res
+                        res["submission_attempted"] = prior_attempt
+                        step += 1
+                        replans = 0
                         break
                 if time.monotonic() >= deadline:
                     errors = _field_errors(sc2) if sc2 is not None else []
@@ -564,10 +814,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         res.update(status="unresolved", reason=f"form has more than {MAX_STEPS} steps")
         return res
     except Exception as e:  # noqa: BLE001 - one broken site must not stop the batch
+        code, _ = _navigation_error(e)
         res.update(status="unconfirmed" if res["submission_attempted"] else "error",
-                   reason=("submission may have been sent; " if res["submission_attempted"] else "") + f"{type(e).__name__}: {str(e)[:150]}")
+                   reason_code="browser_action_error", network_error=code,
+                   reason=("submission may have been sent; " if res["submission_attempted"] else "") + f"browser action failed ({code})")
         return res
     finally:
+        if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
+            res["status"] = "unconfirmed"
         for p in list(opened_pages):
             try:
                 p.close()
@@ -656,8 +910,12 @@ def _step_signature(scope, descs=None, buttons=None):
     surface = _application_surface(scope)
     descs = _collect(scope) if descs is None else descs
     buttons = _buttons(scope) if buttons is None else buttons
-    fields = tuple((d["kind"], norm(d.get("label")), d.get("name", ""), d.get("id", ""),
-                    tuple(norm(o.get("text")) for o in d.get("options", []))) for d in descs)
+    fields = _field_structure(descs)
     actions = tuple((norm(b.get("text")), norm(b.get("aria"))) for b in buttons
                     if _button_match(b, NEXT_RX) or _button_match(b, SUBMIT_RX))
     return (scope.url, surface.get("key"), norm(surface.get("heading")), fields, actions)
+
+
+def _field_structure(descs):
+    return tuple((d["kind"], norm(d.get("label")), d.get("name", ""), d.get("id", ""), bool(d.get("required")),
+                  tuple(norm(o.get("text")) for o in d.get("options", []))) for d in descs)

@@ -70,12 +70,12 @@ bool runNeedsReview(Map<String, dynamic> run) {
     'login',
     'captcha',
   };
-  return runOutcomes(run).any(
-    (outcome) =>
-        reviewStates.contains(outcome['state']) ||
-        reviewStates.contains(outcome['status']) ||
-        reviewStatuses.contains(outcome['status']),
-  );
+  return runOutcomes(run).any((outcome) {
+    final state = outcome['state'];
+    if (state != null) return reviewStates.contains(state);
+    return reviewStates.contains(outcome['status']) ||
+        reviewStatuses.contains(outcome['status']);
+  });
 }
 
 String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
@@ -95,6 +95,9 @@ String runOutcomeText(Map<String, dynamic> run) {
     'drafts': 'email drafts',
     'previewed': 'application previews',
     'applications_needing_review': 'need review / failed',
+    'applications_retryable': 'technical errors · retry later',
+    'applications_closed': 'closed postings',
+    'applications_cancelled': 'cancelled applications',
     'email_failures': 'email failures',
   };
   return labels.entries

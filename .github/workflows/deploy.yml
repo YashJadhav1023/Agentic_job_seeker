@@ -91,6 +91,23 @@ jobs:
           cd deploy
           docker builder prune -af
           docker compose build jobhub
+          # CI/build can take long enough for a scheduled job to start.
+          # Check the running container again immediately before replacing it.
+          RUNNING_SERVICES=$(docker compose ps --status running --services)
+          if printf '%s\n' "$RUNNING_SERVICES" | grep -Fxq jobhub; then
+            docker compose exec -T -w /app/hub jobhub python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          import core
+          with sqlite3.connect("file:" + str(core.DB_PATH) + "?mode=ro", uri=True) as db:
+              active = sum(not Path(str(log) + ".exit").exists() and core._check_alive(pid, log)
+                           for pid, log in db.execute("SELECT pid,log FROM runs"))
+              queued = db.execute("SELECT count(*) FROM run_queue").fetchone()[0]
+          print(f"Deployment preflight: {active} active, {queued} queued runs")
+          if active or queued:
+              raise SystemExit("Deployment deferred to avoid interrupting application tasks.")
+          PY
+          fi
           docker compose up -d --no-deps jobhub
           docker builder prune -af
           docker image prune -f

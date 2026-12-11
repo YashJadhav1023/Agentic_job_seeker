@@ -146,14 +146,20 @@ def test_autopilot_summary_never_confuses_previews_and_confirmed_submissions():
             {"status": "applied", "submission_confirmed": False, "dry_run": False},
             {"status": "applied", "submission_confirmed": True, "dry_run": True},
             {"status": "no_form", "state": "needs_review", "dry_run": False},
+            {"status": "error", "state": "retryable", "dry_run": False},
+            {"status": "closed", "state": "closed", "dry_run": False},
+            {"status": "cancelled", "state": "cancelled", "dry_run": False},
         ]}],
-        "career_apply": {"applied": 1, "failed": 2},
+        "career_apply": {"applied": 1, "failed": 2, "retryable": 2, "closed": 1, "cancelled": 1},
         "email": {"emailed": 2, "dry_drafts": []},
     }
     counts = autopilot.outcome_summary(result)
     assert counts["applications_submitted"] == 2
     assert counts["emails_sent"] == 2
     assert counts["applications_needing_review"] == 3
+    assert counts["applications_retryable"] == 3
+    assert counts["applications_closed"] == 2
+    assert counts["applications_cancelled"] == 2
     result["dry_run"] = True
     counts = autopilot.outcome_summary(result)
     assert counts["applications_submitted"] == counts["emails_sent"] == 0

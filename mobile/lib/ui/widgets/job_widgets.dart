@@ -38,14 +38,22 @@ bool jobNeedsReview(Map<String, dynamic> job) => const {
   'failed',
 }.contains(jobState(job));
 
+bool jobHasUncertainOutcome(Map<String, dynamic> job) {
+  final outcome = job['application_outcome'];
+  return jobState(job) == 'form_unconfirmed' ||
+      (jobState(job) == 'needs_review' &&
+          (outcome is! Map || outcome['submission_attempted'] != false));
+}
+
 bool canApplyToJob(Map<String, dynamic> job) =>
     jobId(job) != null &&
     jobText(job, 'active_run_id').isEmpty &&
+    !jobHasUncertainOutcome(job) &&
     !const {
       'applied',
       'already_applied',
+      'closed',
       'form_unconfirmed',
-      'needs_review',
       'queued',
       'running',
     }.contains(jobState(job));
@@ -465,6 +473,12 @@ Future<void> showJobDetails(
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
+          if (job['application_dry_run'] is bool)
+            Text(
+              job['application_dry_run'] == true
+                  ? 'Preview attempt — nothing submitted'
+                  : 'Live attempt',
+            ),
           for (final entry in (job['application_outcome'] as Map).entries)
             if (const {
                   'status',
@@ -474,11 +488,19 @@ Future<void> showJobDetails(
                   'evidence',
                   'method',
                 }.contains(entry.key) &&
-                entry.value != null)
+                entry.value != null &&
+                entry.value.toString().trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text('${entry.key}: ${entry.value}'),
               ),
+          const SizedBox(height: 16),
+        ],
+        if (jobState(job) == 'retryable') ...[
+          const InfoNotice(
+            message: 'A technical error occurred before submission. Retry after the route cooldown. No application was confirmed.',
+            attention: true,
+          ),
           const SizedBox(height: 16),
         ],
         if (jobState(job) == 'form_unconfirmed') ...[
@@ -491,10 +513,7 @@ Future<void> showJobDetails(
         if (jobId(job) != null &&
             int.tryParse(jobText(job, 'application_task_id')) != null &&
             jobText(job, 'active_run_id').isEmpty &&
-            const {
-              'form_unconfirmed',
-              'needs_review',
-            }.contains(jobState(job))) ...[
+            jobHasUncertainOutcome(job)) ...[
           ApplicationOutcomeReview(
             jobId: jobId(job)!,
             taskId: int.parse(jobText(job, 'application_task_id')),

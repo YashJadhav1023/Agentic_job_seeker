@@ -671,7 +671,8 @@ def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
     if rid:
         safe = {k: v for k, v in summary.items()
                 if k in ("contacts_found", "emails_sent", "drafts", "email_failures",
-                         "applications_submitted", "applications_needing_review", "previewed")
+                         "applications_submitted", "applications_needing_review", "previewed",
+                         "applications_retryable", "applications_closed", "applications_cancelled")
                 and type(v) is int and v >= 0}
         try:
             if kind:
@@ -731,6 +732,9 @@ def run_status(rid: str, tail: int = 40) -> dict:
             "applications_needing_review": sum(x.get("state") in
                 ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed", "blocked")
                 for x in outcomes),
+            "applications_retryable": sum(x.get("state") == "retryable" for x in outcomes),
+            "applications_closed": sum(x.get("state") == "closed" for x in outcomes),
+            "applications_cancelled": sum(x.get("state") == "cancelled" for x in outcomes),
             "previewed": sum(x.get("status") in ("dry_filled", "preview_ready") for x in outcomes),
         }
     return result

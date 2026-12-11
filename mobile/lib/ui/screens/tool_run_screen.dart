@@ -135,6 +135,14 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                 ],
               ),
               const SizedBox(height: 16),
+              if (widget.name == 'autopilot_run')
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: InfoNotice(
+                    message: 'Dry Run below controls this manual run only. Scheduled runs use their saved mode or the profile default. Review your profile and schedule separately.',
+                    icon: Icons.info_outline,
+                  ),
+                ),
               SchemaForm(
                 key: _form,
                 properties: t.properties,
@@ -210,7 +218,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: FilledButton.icon(
-            onPressed: () => context.push('/settings/profile'),
+            onPressed: () async {
+              await context.push('/settings/profile');
+              if (!mounted) return;
+              ref.invalidate(statusProvider);
+            },
             icon: const Icon(Icons.manage_accounts_outlined),
             label: const Text('Review profile & enable live actions'),
           ),

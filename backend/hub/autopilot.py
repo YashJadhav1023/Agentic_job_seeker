@@ -354,6 +354,9 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         except ValueError:
             continue
         if chosen["application_method"] == platform:
+            with core.db() as db:
+                if selected_apply.retry_reason(db, platform, chosen["target_url"], dry):
+                    continue
             ids.append(job["id"])
     if not ids:
         return {"platform": platform, "skipped": "No ranked postings are ready for this platform."}
@@ -377,8 +380,9 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         return {"platform": platform, "state": "needs_review", "run_id": r["run_id"], "error": "Application run timed out; review its recorded results before retrying."}
     outcomes = st.get("application_outcomes") or []
     hit = next((str(item.get("reason") or item.get("status")) for item in outcomes
-                if item.get("status") in ("captcha", "login", "restricted")), "")
-    if hit and not dry and not platform_blocked(platform):
+                if item.get("status") in ("captcha", "login", "restricted")
+                or item.get("reason_code") in ("human_verification", "rate_limited", "access_denied")), "")
+    if hit and not platform_blocked(platform):
         block_platform(platform, c["platform_cooldown_hours"], hit)
     return {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],
             "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}
@@ -518,6 +522,23 @@ def domain_recently_emailed(domain: str, days: int) -> bool:
         return c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (domain, cutoff)).fetchone() is not None
 
 
+def fresh_valid_contact(email: str) -> bool:
+    email = (email or "").strip().lower()
+    with core.db() as db:
+        if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, contacts.domain_of(email))).fetchone():
+            return False
+        contacts._invalidate_legacy_verification_cache(db)
+        row = db.execute("SELECT result,checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
+    if not row or row["result"] != "valid" or not row["checked_at"]:
+        return False
+    try:
+        at = datetime.fromisoformat(row["checked_at"])
+        now = datetime.now(at.tzinfo)
+        return now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now
+    except (ValueError, TypeError):
+        return False
+
+
 def pick_contact(profile: dict, c: dict, job: dict, restricted: bool) -> dict:
     """Best recipient for a job or {} - provenance is limited to JD text, the company site, or a verified role inbox."""
     minrank = core.CONF_RANK[profile["hr_outreach"]["min_confidence"]]
@@ -532,6 +553,8 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool) -> dict:
             continue
         if contacts.is_personal(ct["email"]) and ct["source"] != "jd":
             continue
+        if ct.get("verify") != "valid" or not fresh_valid_contact(ct["email"]):
+            continue
         return ct
     return {}
 
@@ -540,7 +563,7 @@ def known_contact(job: dict) -> dict:
     """The contact an earlier run already picked for this job (stored on jobs.contact and in hr_contacts), unless it
     has since bounced or opted out."""
     email = (job.get("contact") or "").strip().lower()
-    if not email or job.get("status") != "queued":
+    if not email or job.get("status") != "queued" or not fresh_valid_contact(email):
         return {}
     with core.db() as db:
         if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, contacts.domain_of(email))).fetchone():
@@ -557,6 +580,8 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
     live_ok, why = core.real_actions_allowed(profile)
     if not dry and not live_ok:
         return {"error": "live sending not allowed: " + why}
+    if stopped():
+        return {**out, "paused": True}
     if not dry:
         out["inbox"] = process_inbox(profile)
     remaining = h["max_emails_per_day"] - core.sent_today()
@@ -574,7 +599,14 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         if out["emailed"] + len(out["dry_drafts"]) >= budget or stopped():
             break
         restricted = bool(platform_blocked(j["source"]))
+        import selected_apply
+        with core.db() as db:
+            if selected_apply._submission_guard(db, j, j.get("apply_url") or j["url"]):
+                continue
         ct = known_contact(j)  # found on an earlier run (e.g. held back by the send window): no new lookup
+        if ct and (core.CONF_RANK.get(ct["confidence"], -1) < core.CONF_RANK[h["min_confidence"]]
+                   or (contacts.is_personal(ct["email"]) and ct["source"] != "jd")):
+            ct = {}
         if not ct:
             if out["lookups"] >= lookup_cap and not json.loads(j.get("jd_emails") or "[]"):
                 out["deferred"] += 1  # contact lookup (web search + SMTP probes) is slow; continue next run
@@ -613,9 +645,19 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
                                       "attach": profile["applicant"]["resume_path"], "body": body})
             set_job(j["id"], contact=ct["email"], reason="DRY-RUN draft")
             continue
+        if stopped():
+            break
+        if not fresh_valid_contact(ct["email"]):
+            out["deferred"] += 1
+            continue
+        if core.sent_today() >= h["max_emails_per_day"]:
+            break
         try:
             core.send_via_gmail(profile, ct["email"], mail["subject"], body, attach_resume=True)
             res = "sent"
+        except core.EmailPaused:
+            out["paused"] = True
+            break
         except Exception as e:  # noqa: BLE001
             res = f"error: {type(e).__name__}: {str(e)[:100]}"
         with core.db() as db:
@@ -770,6 +812,12 @@ def outcome_summary(summary: dict) -> dict:
             x.get("state") in ("requires_input", "login_required", "needs_review",
                                "form_unconfirmed", "failed", "blocked")
             for x in outcomes),
+        "applications_retryable": int(career.get("retryable", 0)) + sum(
+            x.get("state") == "retryable" for x in outcomes),
+        "applications_closed": int(career.get("closed", 0)) + sum(
+            x.get("state") == "closed" for x in outcomes),
+        "applications_cancelled": int(career.get("cancelled", 0)) + sum(
+            x.get("state") == "cancelled" for x in outcomes),
         "previewed": int(career.get("dry_filled", 0)) + sum(
             x.get("status") in ("dry_filled", "preview_ready") for x in outcomes),
     }

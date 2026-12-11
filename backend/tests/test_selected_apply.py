@@ -460,3 +460,138 @@ def test_reviewed_task_is_not_reopened_by_an_old_form_error(candidate):
                    (jid, core.now_iso()))
     selected_apply.review(jid, tid, "not_submitted")
     assert server.list_jobs({"needs_review": True})["total"] == 0
+
+
+def external_result(target, **extra):
+    return {"status": "no_form", "reason_code": "external_route",
+            "external_evidence": "explicit_apply_link", "external_url": target,
+            "submission_attempted": False, "submission_confirmed": False, **extra}
+
+
+def test_verified_fallback_records_both_routes_and_blocks_alias(candidate, monkeypatch):
+    import career_resolve
+    jid = add_job()
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    seen = []
+    monkeypatch.setattr(career_resolve, "verify_explicit_route", lambda job, url: target if url == target else "")
+    def execute(job, method, dry):
+        seen.append((job["url"], method))
+        return external_result(target) if method == "linkedin" else {
+            "status": "applied", "submission_attempted": True, "submission_confirmed": True}
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **k: None)
+    assert out["applied"] == 1 and len(seen) == 2
+    assert seen[1] == (target, "career")
+    assert tasks()[0]["target_url"] == target
+    with core.db() as db:
+        job = dict(db.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
+        assert job["apply_url"] == target and job["url"] == seen[0][0]
+        assert job["resolve_note"] == "verified explicit employer application link"
+        assert db.execute("SELECT count(*) FROM applications WHERE status='applied'").fetchone()[0] == 1
+    alias = add_job(target, source="career")
+    assert "error" in selected_apply.enqueue(candidate, [alias], False)
+    assert career_apply.eligible(candidate, [alias], dry=False)[0] == []
+
+
+def test_native_career_reservation_consumes_fallback_budget(candidate, monkeypatch):
+    import career_resolve
+    candidate["autopilot"]["career_apply_max_per_run"] = 1
+    board = add_job()
+    native = add_job("https://careers.example.com/jobs/88", source="career")
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    monkeypatch.setattr(career_resolve, "verify_explicit_route", lambda *a: pytest.fail("career cap is reserved"))
+    seen = []
+    def execute(job, method, dry):
+        seen.append(method)
+        return external_result(target) if method == "linkedin" else {"status": "dry_filled"}
+    queued = selected_apply.enqueue(candidate, [board, native], True)
+    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **k: None)
+    assert seen == ["career", "linkedin"]
+    assert out["previewed"] == 1 and out["needs_review"] == 1
+
+
+@pytest.mark.parametrize("block", ["stop", "global_cap", "unverified"])
+def test_fallback_rechecks_stop_cap_and_identity(candidate, monkeypatch, block):
+    import career_resolve
+    jid = add_job()
+    candidate["limits"]["max_applies_per_day_total"] = 1
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    stopped = False
+    seen = []
+    monkeypatch.setattr(autopilot, "stopped", lambda: stopped)
+    def verify(job, url):
+        nonlocal stopped
+        if block == "stop":
+            stopped = True
+        elif block == "global_cap":
+            with core.db() as db:
+                db.execute("INSERT INTO applications(platform,url,status,at) VALUES('linkedin',?,'applied',?)",
+                           ("https://www.linkedin.com/jobs/view/999", core.now_iso()))
+        elif block == "unverified":
+            return ""
+        return target
+    monkeypatch.setattr(career_resolve, "verify_explicit_route", verify)
+    def execute(job, method, dry):
+        seen.append(method)
+        assert method == "linkedin"
+        return external_result(target)
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **k: None)
+    assert seen == ["linkedin"] and out["applied"] == 0
+    assert tasks()[0]["method"] == "linkedin"
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_possible_submission_never_falls_back(candidate, monkeypatch, dry):
+    import career_resolve
+    jid = add_job()
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    monkeypatch.setattr(career_resolve, "verify_explicit_route", lambda *a: pytest.fail("possible submission must not fall back"))
+    queued = selected_apply.enqueue(candidate, [jid], dry)
+    def execute(*a):
+        return {**external_result(target), "submission_attempted": True}
+    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **k: None)
+    assert out["needs_review"] == 1 and tasks()[0]["state"] == "form_unconfirmed"
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+
+def test_uncertain_human_verification_still_sets_provider_cooldown(candidate, monkeypatch):
+    jid = add_job()
+    seen = []
+    monkeypatch.setattr(autopilot, "block_platform", lambda *args: seen.append(args))
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    out = selected_apply.run(queued["task_id"], profile=candidate,
+        execute=lambda *a: {"status": "unconfirmed", "reason_code": "human_verification",
+                            "submission_attempted": True, "submission_confirmed": False},
+        emit=lambda *a, **k: None)
+    assert out["needs_review"] == 1 and seen[0][0] == "linkedin"
+
+
+def test_retryable_filter_and_route_cooldown_are_mode_specific(candidate):
+    jid = add_job()
+    queued = selected_apply.enqueue(candidate, [jid], True)
+    selected_apply.run(queued["task_id"], profile=candidate,
+        execute=lambda *a: {"status": "error", "submission_attempted": False, "submission_confirmed": False},
+        emit=lambda *a, **k: None)
+    assert tasks()[0]["state"] == "retryable"
+    assert server.list_jobs({"status": "retryable"})["total"] == 1
+    assert server.list_jobs({"needs_review": True})["total"] == 0
+    assert "error" in selected_apply.enqueue(candidate, [jid], True)
+    assert selected_apply.enqueue(candidate, [jid], False)["jobs"] == 1
+
+
+def test_closed_filter_and_standalone_route_cooldown(candidate):
+    jid = add_job("https://careers.example.com/jobs/88", source="career")
+    jobs, _ = career_apply.eligible(candidate, [jid])
+    assert len(jobs) == 1
+    career_apply.record(jobs[0], {"status": "closed", "submission_attempted": False}, True)
+    assert career_apply.eligible(candidate, [jid])[0] == []
+    assert server.list_jobs({"status": "closed"})["total"] == 1
+    assert server.list_jobs({"needs_review": True})["total"] == 0
+
+
+def test_zero_career_cap_prevents_attempts(candidate):
+    candidate["autopilot"]["career_apply_max_per_run"] = 0
+    jid = add_job("https://careers.example.com/jobs/88", source="career")
+    assert career_apply.eligible(candidate, [jid])[0] == []
+    assert "error" in selected_apply.enqueue(candidate, [jid], True)

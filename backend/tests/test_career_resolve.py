@@ -1,9 +1,13 @@
 """Board job -> the same role on the company's own careers site (career_resolve), and the hand-off to the form filler."""
 import json
+from datetime import datetime, timedelta
+
+import pytest
 
 import autopilot
 import career_apply
 import career_resolve as cr
+import contacts
 import core
 
 
@@ -100,7 +104,7 @@ def test_falls_back_to_the_careers_page_through_firecrawl():
     assert r["apply_url"] == "https://acme.com/careers/42" and r["domain"] == "acme.com"
 
 
-def test_resolved_link_is_what_the_form_filler_opens(tmp_path, monkeypatch):
+def test_board_job_does_not_auto_resolve_guessed_role(tmp_path, monkeypatch):
     p = core.load_profile()
     pdf = tmp_path / "r.pdf"
     pdf.write_bytes(b"%PDF-1.4")
@@ -111,26 +115,103 @@ def test_resolved_link_is_what_the_form_filler_opens(tmp_path, monkeypatch):
         jid = db.execute("SELECT id FROM jobs").fetchone()[0]
         db.execute("UPDATE jobs SET status='scored', score=80 WHERE id=?", (jid,))
     assert career_apply.eligible(p, [jid])[0] == []                     # board link only: nothing to fill
-    monkeypatch.setattr(cr, "ats_jobs", lambda slug, http=None: ("greenhouse", GH["jobs"] and
-                        [{"title": "DevOps Engineer", "url": "https://boards.greenhouse.io/acme/jobs/2", "location": "Pune"}]))
+    def unexpected_lookup(*args, **kwargs):
+        pytest.fail("Board posting must not resolve a speculative employer role")
+    monkeypatch.setattr(cr, "resolve", unexpected_lookup)
     out = cr.resolve_phase([jid], log=lambda *_: None)
-    assert out == {"checked": 1, "found": 1, "not_found": 0}
+    assert out == {"checked": 0, "found": 0, "not_found": 0}
+    assert career_apply.eligible(p, [jid])[0] == []
+
+
+def test_verified_explicit_link_is_what_the_form_filler_opens(tmp_path):
+    p = core.load_profile()
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    p["applicant"]["resume_path"] = str(pdf)
+    target = "https://boards.greenhouse.io/acme/jobs/2"
+    job = board_job(company="Acme", location="Pune")
+    autopilot.save_job({**job, "source": "jobspy-linkedin"})
+    def get(url, **kwargs):
+        assert url == "https://boards-api.greenhouse.io/v1/boards/acme/jobs/2"
+        assert kwargs["allow_redirects"] is False
+        return R({"id": 2, "title": job["title"], "location": {"name": "Pune, India"}})
+    verified = cr.verify_explicit_route(job, target, http=get)
+    assert verified == target
+    with core.db() as db:
+        jid = db.execute("SELECT id FROM jobs").fetchone()[0]
+        db.execute("UPDATE jobs SET status='scored',score=80,apply_url=?,resolve_note=? WHERE id=?",
+                   (verified, "verified explicit employer application link", jid))
     jobs, _ = career_apply.eligible(p, [jid])
     assert jobs[0]["url"] == "https://boards.greenhouse.io/acme/jobs/2" and jobs[0]["board_url"].startswith("https://www.linkedin.com")
+
+
+@pytest.mark.parametrize("change", [
+    {"id": 3}, {"title": "Senior DevOps Engineer"}, {"location": {"name": "Austin"}},
+])
+def test_explicit_route_rejects_mismatched_posting(change):
+    body = {"id": 2, "title": "DevOps Engineer", "location": {"name": "Pune"}, **change}
+    assert cr.verify_explicit_route(board_job(company="Acme"), "https://boards.greenhouse.io/acme/jobs/2",
+                                    http=lambda *a, **k: R(body)) == ""
+
+
+def test_explicit_route_rejects_wrong_tenant_or_untrusted_destination():
+    def unexpected(*a, **k):
+        pytest.fail("Untrusted URL must not be requested")
+    job = board_job(company="Acme")
+    for target in ("https://boards.greenhouse.io/acme-other/jobs/2",
+                   "http://boards.greenhouse.io/acme/jobs/2",
+                   "https://careers.acme.com/jobs/2",
+                   "https://boards.greenhouse.io:444/acme/jobs/2"):
+        assert cr.verify_explicit_route(job, target, http=unexpected) == ""
 
 
 def test_queued_job_reuses_its_contact_without_a_new_lookup():
     autopilot.save_job({"source": "jobspy-indeed", "url": "https://in.indeed.com/viewjob?jk=1", "title": "DevOps Engineer", "company": "Acme"})
     with core.db() as db:
+        contacts._invalidate_legacy_verification_cache(db)
         jid = db.execute("SELECT id FROM jobs").fetchone()[0]
         db.execute("UPDATE jobs SET status='queued', contact='hr@acme.com' WHERE id=?", (jid,))
         db.execute("INSERT INTO hr_contacts(email,domain,confidence,kind) VALUES('hr@acme.com','acme.com','high','site')")
+        db.execute("INSERT INTO email_checks VALUES(?,?,?)", ("hr@acme.com", "valid", core.now_iso()))
         job = dict(db.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     assert autopilot.known_contact(job) == {"email": "hr@acme.com", "confidence": "high", "source": "site"}
     with core.db() as db:
         db.execute("INSERT INTO suppression(key,reason,at) VALUES('hr@acme.com','bounce','now')")
     assert autopilot.known_contact(job) == {}
     assert autopilot.known_contact({**job, "status": "scored"}) == {}
+
+
+@pytest.mark.parametrize("result,age", [(None, 0), ("valid", 15), ("valid", -1), ("invalid", 0), ("catch_all", 0), ("unknown", 0)])
+def test_contact_requires_fresh_valid_mailbox(result, age, monkeypatch):
+    email = "hr@acme.com"
+    with core.db() as db:
+        contacts._invalidate_legacy_verification_cache(db)
+        db.execute("INSERT INTO hr_contacts(email,domain,confidence,kind) VALUES(?,?,?,?)",
+                   (email, "acme.com", "high", "jd"))
+        if result:
+            db.execute("INSERT INTO email_checks VALUES(?,?,?)",
+                       (email, result, (datetime.now() - timedelta(days=age)).isoformat()))
+    job = {"status": "queued", "contact": email, "company": "Acme",
+           "apply_type": "easy", "jd_emails": json.dumps([email])}
+    monkeypatch.setattr(contacts, "find_contacts", lambda *a, **k:
+                        [{"email": email, "confidence": "high", "source": "jd", "verify": "valid"}])
+    assert autopilot.known_contact(job) == {}
+    assert autopilot.pick_contact(core.load_profile(), {}, job, False) == {}
+
+
+def test_jd_contact_with_verified_mailbox_and_domain_suppression(monkeypatch):
+    email = "hr@acme.com"
+    candidate = {"email": email, "confidence": "high", "source": "jd", "verify": "valid"}
+    with core.db() as db:
+        contacts._invalidate_legacy_verification_cache(db)
+        db.execute("INSERT INTO email_checks VALUES(?,?,?)", (email, "valid", core.now_iso()))
+    job = {"status": "queued", "contact": email, "company": "Acme",
+           "apply_type": "easy", "jd_emails": json.dumps([email])}
+    monkeypatch.setattr(contacts, "find_contacts", lambda *a, **k: [candidate])
+    assert autopilot.pick_contact(core.load_profile(), {}, job, False) == candidate
+    with core.db() as db:
+        db.execute("INSERT INTO suppression(key,reason,at) VALUES('acme.com','opt-out','now')")
+    assert autopilot.pick_contact(core.load_profile(), {}, job, False) == {}
 
 
 def test_old_database_gets_the_new_columns(tmp_db):

@@ -47,14 +47,14 @@ COLLECT_JS = r"""() => {
       const l = wrap && wrap.querySelector('label,legend,[class*=label],[class*=question]');
       if (l) p.push(txt(l));
     }
-    if (el.type === 'file' && !p.join('').trim()) {
+    if (el.type === 'file' && !/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(p.join(' '))) {
       // Custom upload widgets often put "Curriculum" in a sibling heading or
       // text node instead of a real label. Inspect only the nearby widget.
       let w = el.parentElement;
       for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
         const t = txt(w);
         if (w.querySelectorAll('input,select,textarea').length !== 1 || t.length > 250) break;
-        if (/resume|curriculum|\bcv\b|cover[ -]?letter|attachment|upload/i.test(t)) { p.push(t); break; }
+        if (/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(t)) { p.push(t); break; }
       }
     }
     return [...new Set(p.filter(Boolean))].join(' | ').slice(0, 300);
@@ -81,7 +81,7 @@ COLLECT_JS = r"""() => {
     const visible = vis(el);
     const labelledControl = ['radio','checkbox'].includes(type) && [...(el.labels || [])].some(vis);
     const fileLabel = type === 'file' ? labelOf(el) : '';
-    const fileHint = /resume|curriculum|\bcv\b|cover[ _-]?letter|attachment|upload/i.test([fileLabel,el.name,el.id].join(' '));
+    const fileHint = /resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|attachment|upload/i.test([fileLabel,el.name,el.id].join(' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' '));
     const labelledFile = type === 'file' && fileHint && (vis(el.parentElement) || [...(el.labels || [])].some(vis));
     if (!visible && !labelledFile && !labelledControl) continue;   // hidden text inputs and unlabelled file inputs are honeypots
     if (el.parentElement?.closest('[hidden],[aria-hidden=true],[inert]')) continue;
@@ -146,8 +146,11 @@ BLOCKERS_JS = r"""
       || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
   const body = (document.body && document.body.innerText || '').slice(0, 20000);
-  const humanPrompt = /(?:verify (?:that )?you(?: are|'re) (?:a )?human|confirm (?:that )?you are human|checking your browser|security verification|complete the captcha|access denied)/i.test(body.slice(0,1500));
-  return {challenge: challenge || humanPrompt, password, body};
+  const humanPrompt = /(?:verify (?:that )?you(?: are|'re) (?:a )?human|confirm (?:that )?you are human|checking your browser|complete the captcha)/i.test(body.slice(0,1500))
+    || /^(?:security verification|human verification|captcha challenge)$/i.test((document.title || '').trim());
+  const denied = /^(?:access denied|403 forbidden|request blocked|forbidden)(?:\b|\s|$)/i.test(body.trim()) ||
+    /^(?:access denied|403 forbidden|request blocked|forbidden)$/i.test((document.title || '').trim());
+  return {challenge: challenge || humanPrompt, denied, password, body};
 }
 """
 

@@ -6,7 +6,8 @@ sessions and the existing form engine are reused for LinkedIn, Naukri and ATS si
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import ipaddress
 import json
 import os
@@ -25,6 +26,62 @@ REVIEW_STATES = ("requires_input", "login_required", "needs_review", "form_uncon
 OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
             "no_form": "needs_review", "unconfirmed": "form_unconfirmed", "error": "failed",
             "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled"}
+
+
+def _retry_key(method, target, dry):
+    return "apply_cooldown:" + hashlib.sha256(f"{method}:{canonical_posting_url(target)}:{int(dry)}".encode()).hexdigest()
+
+
+def retry_reason(db, method, target, dry):
+    row = db.execute("SELECT value FROM kv WHERE key=?", (_retry_key(method, target, dry),)).fetchone()
+    if row:
+        try:
+            data = json.loads(row[0])
+            if datetime.fromisoformat(data["until"]) > datetime.now(timezone.utc):
+                return f"Application route on cooldown ({data['status']}); retry after {data['until']}."
+        except (ValueError, TypeError, KeyError):
+            pass
+    # Older selected attempts predate route cooldown records.
+    rows = db.execute("SELECT state, result, updated_at FROM application_tasks WHERE target_url=? AND method=? AND dry_run=? "
+                      "AND state IN ('previewed','requires_input','login_required','needs_review','failed','closed','retryable') "
+                      "ORDER BY id DESC LIMIT 1", (canonical_posting_url(target), method, int(dry))).fetchone()
+    if rows:
+        try:
+            result = json.loads(rows["result"] or "{}")
+            hours = cooldown_hours(result, dry)
+            if hours and datetime.fromisoformat(rows["updated_at"]).astimezone(timezone.utc) + timedelta(hours=hours) > datetime.now(timezone.utc):
+                return "Application route on cooldown after its recent outcome."
+        except (ValueError, TypeError, KeyError):
+            pass
+    return ""
+
+
+def cooldown_hours(result, dry):
+    status = result.get("status")
+    if status == "closed":
+        return 24 * 7
+    if status == "error" and result.get("submission_attempted") is False:
+        return 1
+    if dry and status in ("captcha", "login", "restricted", "no_form", "unresolved", "dry_filled", "preview_ready", "error"):
+        return 24
+    if status == "no_form" and result.get("submission_attempted") is False:
+        return 24
+    return 0
+
+
+def remember_route(method, target, dry, result):
+    hours = cooldown_hours(result, dry)
+    if hours:
+        core.kv_set(_retry_key(method, target, dry),
+                    {"status": result["status"], "until": (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()})
+
+
+def result_state(result):
+    if result.get("status") == "error" and result.get("submission_attempted") is False:
+        return "retryable"
+    if result.get("status") == "restricted":
+        return "requires_input"
+    return OUTCOMES.get(result["status"], result["status"])
 
 
 def job_ids(values) -> list[int]:
@@ -68,6 +125,11 @@ def route(job: dict) -> dict:
     import career_apply
     original = _web_url(job.get("url"))
     external = _web_url(job.get("apply_url"))
+    # Old resolver suggestions inferred from a company name or fuzzy title
+    # are not evidence of an employer's exact advertised application URL.
+    note = str(job.get("resolve_note") or "")
+    if note and note not in ("verified explicit employer application link", "direct apply link from the job board", "already on the company site"):
+        external = ""
     target = external if external and (career_apply.is_company_page(external) or career_apply.is_form_host(external)) else original
     if not target:
         raise ValueError("The posting has no usable public HTTP(S) application URL")
@@ -87,10 +149,16 @@ def route(job: dict) -> dict:
     return {"job_id": job["id"], "application_method": method, "target_url": target}
 
 
-def _matching_history(db, job: dict, target: str) -> list[dict]:
-    """Include legacy ledger URLs that predate canonical target storage."""
-    urls = {canonical_posting_url(value) for value in (target, job.get("url", ""), job.get("board_url", "")) if value}
+def _posting_urls(job: dict, target: str) -> set:
+    urls = {canonical_posting_url(value) for value in
+            (target, job.get("url", ""), job.get("board_url", ""), job.get("apply_url", "")) if value}
     urls.discard("")
+    return urls
+
+
+def _matching_history(db, job: dict, target: str) -> list[dict]:
+    """Include legacy ledger URLs and both sides of an employer fallback."""
+    urls = _posting_urls(job, target)
     return [dict(row) for row in db.execute(
         "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")
         if canonical_posting_url(row["url"]) in urls]
@@ -99,16 +167,18 @@ def _matching_history(db, job: dict, target: str) -> list[dict]:
 def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
     """Recheck durable evidence before reservation and immediately before execution."""
     history = _matching_history(db, job, target)
+    urls = _posting_urls(job, target)
     observed = [dict(row) for row in db.execute(
-        "SELECT id,job_id,state,dry_run,result FROM application_tasks "
-        "WHERE id<>? AND (job_id=? OR target_url=?) AND state IN ('applied','already_applied','form_unconfirmed','needs_review') ORDER BY id DESC",
-        (task_id, job["id"], target))]
+        "SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,j.url,j.apply_url FROM application_tasks t "
+        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? "
+        "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC",
+        (task_id,)) if row["job_id"] == job["id"] or urls.intersection(_posting_urls(dict(row), row["target_url"]))]
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     if (job.get("status") == "applied" or any(row["status"] in ("applied", "already_applied") for row in history)
             or any(row["state"] in ("applied", "already_applied") for row in observed)):
         return {**base, "status": "already_applied", "reason": "An existing application is already recorded for this posting. No new form was opened."}
     for row in observed:
-        if row["dry_run"]:
+        if row["dry_run"] and row["state"] != "form_unconfirmed":
             continue
         try:
             result = json.loads(row["result"] or "{}")
@@ -116,12 +186,48 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict |
             result = {}
         if not isinstance(result, dict):
             result = {}
-        if row["state"] == "form_unconfirmed" or (row["state"] == "needs_review" and result.get("submission_attempted") is not False):
+        if (row["state"] == "form_unconfirmed" or result.get("submission_attempted") is True
+                or (row["state"] == "needs_review" and result.get("submission_attempted") is not False)):
             return {**base, "status": "unresolved", "blocking_job_id": row["job_id"], "blocking_task_id": row["id"],
                     "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
     if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
         return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
     return None
+
+
+def active_task(db, job, target, *, task_id=0):
+    urls = _posting_urls(job, target)
+    return next((dict(row) for row in db.execute(
+        "SELECT t.id,t.job_id,t.run_id,t.target_url,j.url,j.apply_url FROM application_tasks t "
+        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? AND t.state IN ('queued','running')", (task_id,))
+        if row["job_id"] == job["id"] or urls.intersection(_posting_urls(dict(row), row["target_url"]))), None)
+
+
+def normalize_outcome(result, dry):
+    """Preserve uncertainty after any possible submission; only pre-click failures retry."""
+    if dry and result.get("submission_attempted") is True:
+        return {**result, "status": "unconfirmed", "submission_confirmed": False,
+                "reason": "A preview reported a possible submission; review the posting."}
+    if dry and result.get("status") == "applied":
+        return {**result, "status": "error", "reason": "A preview returned a submission outcome; review the posting."}
+    if not dry and ((result.get("status") == "applied" and result.get("submission_confirmed") is not True)
+                    or (result.get("submission_attempted") is True and result.get("status") != "applied")):
+        return {**result, "status": "unconfirmed", "submission_confirmed": False,
+                "reason": result.get("reason") or "A submission may have been sent. Review before retrying."}
+    return result
+
+
+def career_cap_available(profile, db, dry):
+    if dry:
+        return True
+    import autopilot
+    limits = profile.get("limits") or {}
+    total = db.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND at>=?",
+                       (core.start_of_today_iso(),)).fetchone()[0]
+    career = db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND at>=?",
+                        (core.start_of_today_iso(),)).fetchone()[0]
+    return (total < int(limits.get("max_applies_per_day_total", 20))
+            and career < int(autopilot.cfg(profile)["career_apply_max_per_day"]))
 
 
 def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> None:
@@ -184,8 +290,8 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
     config = autopilot.cfg(profile)
     limits = profile.get("limits") or {}
     remaining = 100 if dry else max(0, int(limits.get("max_applies_per_day_total", 20)) - core.applied_today())
-    per_platform = max(1, int(limits.get("max_applies_per_run_per_platform", 5)))
-    method_limits = {"career": max(1, int(config.get("career_apply_max_per_run", 3))),
+    per_platform = max(0, int(limits.get("max_applies_per_run_per_platform", 5)))
+    method_limits = {"career": max(0, int(config.get("career_apply_max_per_run", 3))),
                      "linkedin": per_platform, "naukri": per_platform}
     task_id = uuid.uuid4().hex
     routes, skipped, counts = [], [], Counter()
@@ -204,10 +310,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
             except ValueError as exc:
                 skipped.append({"job_id": jid, "reason": str(exc)})
                 continue
-            active = db.execute("SELECT run_id FROM application_tasks WHERE (job_id=? OR target_url=?) AND state IN ('queued','running')",
-                                (jid, chosen["target_url"])).fetchone()
+            active = active_task(db, job, chosen["target_url"])
             if active:
-                skipped.append({"job_id": jid, "reason": "An application run is already active for this job.", "active_run_id": active[0]})
+                skipped.append({"job_id": jid, "reason": "An application run is already active for this job.", "active_run_id": active["run_id"]})
                 continue
             guarded = _submission_guard(db, job, chosen["target_url"])
             if guarded:
@@ -220,10 +325,14 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
                 reason = "This company is excluded by your preferences."
             elif chosen["application_method"] in ("linkedin", "naukri") and autopilot.platform_blocked(chosen["application_method"]):
                 reason = "This platform is on cooldown; retry after it becomes available."
+            elif retry_reason(db, chosen["application_method"], chosen["target_url"], dry):
+                reason = retry_reason(db, chosen["application_method"], chosen["target_url"], dry)
             elif len(routes) >= remaining:
                 reason = "The daily application limit has been reached."
             elif counts[chosen["application_method"]] >= method_limits[chosen["application_method"]]:
                 reason = "The application limit for this route has been reached for this run."
+            elif chosen["application_method"] == "career" and not career_cap_available(profile, db, dry):
+                reason = "The career application daily cap has been reached."
             if reason:
                 skipped.append({"job_id": jid, "reason": reason, "application_method": chosen["application_method"]})
                 continue
@@ -294,7 +403,11 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
         job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not task or not job or task["id"] != task_id:
             raise ValueError("The application changed. Refresh and review its latest result.")
-        if task["state"] not in ("form_unconfirmed", "needs_review"):
+        prior = json.loads(task["result"] or "{}")
+        if task["state"] != "form_unconfirmed" and not (
+                task["state"] == "needs_review" and prior.get("submission_attempted") is not False) and not (
+                not task["dry_run"] and task["state"] not in ACTIVE and prior.get("submission_attempted") is True
+                and task["state"] not in ("applied", "already_applied", "reviewed_not_submitted")):
             raise ValueError("Only a completed attempt with an uncertain outcome can be reviewed")
         if db.execute("SELECT 1 FROM application_tasks WHERE target_url=? AND state IN ('queued','running')", (task["target_url"],)).fetchone():
             raise ValueError("Wait for the active application attempt to finish before reviewing it")
@@ -413,7 +526,13 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
         tasks = [dict(r) for r in db.execute("SELECT * FROM application_tasks WHERE batch_id=? ORDER BY method,id", (task_id,))]
     executor = BrowserExecutor(profile) if execute is None else None
     execute = execute or executor
-    summary = {"task_id": task_id, "selected": len(tasks), "applied": 0, "already_applied": 0, "previewed": 0, "needs_review": 0, "results": []}
+    summary = {"task_id": task_id, "selected": len(tasks), "applied": 0, "already_applied": 0, "previewed": 0,
+               "needs_review": 0, "retryable": 0, "closed": 0, "cancelled": 0, "results": []}
+    config = autopilot.cfg(profile)
+    # Reserve every native career task in this batch before granting fallback
+    # slots. A failed or interrupted browser attempt still consumes a slot.
+    career_started = sum(task["method"] == "career" for task in tasks)
+    native_started = 0
     last_attempt = None
     try:
         for task in tasks:
@@ -448,23 +567,89 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                     current = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
                     result = (_submission_guard(db, dict(current), task["target_url"], task_id=task["id"])
                               if current else {"status": "error", "reason": "The selected job was removed."})
+                    if result is None:
+                        reason = retry_reason(db, task["method"], task["target_url"], dry)
+                        if reason:
+                            result = {"status": "cancelled", "reason": reason, "submission_attempted": False}
+            if result is None and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
+                result = {"status": "cancelled", "reason": "Platform on cooldown", "submission_attempted": False}
             if result is None:
                 emit("PROGRESS " + json.dumps({"job_id": task["job_id"], "application_method": task["method"], "state": "running"}), flush=True)
                 try:
-                    result = execute(job, task["method"], dry)
+                    if task["method"] == "career":
+                        with core.db() as db:
+                            can_apply = career_cap_available(profile, db, dry)
+                        if not can_apply or native_started >= int(config["career_apply_max_per_run"]):
+                            result = {"status": "cancelled", "reason": "Career application cap reached.", "submission_attempted": False}
+                        else:
+                            native_started += 1
+                    if result is None:
+                        result = execute(job, task["method"], dry)
                     if not isinstance(result, dict) or not result.get("status"):
                         raise ValueError("The form runner returned an invalid result")
+                    if task["method"] in ("linkedin", "naukri"):
+                        if result.get("status") in ("captcha", "restricted", "login") or result.get("reason_code") in ("human_verification", "rate_limited", "access_denied"):
+                            autopilot.block_platform(task["method"], min(48, max(1, float(config["platform_cooldown_hours"]))),
+                                                     str(result.get("reason") or result["status"]))
+                        if (result.get("status") == "no_form" and result.get("reason_code") == "external_route"
+                                and result.get("external_evidence") == "explicit_apply_link"
+                                and result.get("submission_attempted") is False and result.get("submission_confirmed") is False):
+                            import career_resolve
+                            remember_route(task["method"], task["target_url"], dry, result)
+                            target = ""
+                            if (config.get("career_apply", True) and career_started < int(config["career_apply_max_per_run"])
+                                    and not autopilot.stopped()):
+                                try:
+                                    target = career_resolve.verify_explicit_route(job, result.get("external_url", ""))
+                                except Exception:
+                                    # The original platform was confirmed pre-submission.
+                                    # A verification lookup failure is not a submitted form.
+                                    result["fallback_reason"] = "Employer link could not be verified."
+                            if target and not autopilot.stopped():
+                                with core.db() as db:
+                                    db.execute("BEGIN IMMEDIATE")
+                                    active = active_task(db, job, target, task_id=task["id"])
+                                    current = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+                                    guard = _submission_guard(db, {**dict(current), "board_url": job["board_url"]}, target, task_id=task["id"]) if current else True
+                                    retry = retry_reason(db, "career", target, dry)
+                                    if (not active and not guard and not retry and not autopilot.stopped()
+                                            and career_cap_available(profile, db, dry)
+                                            and (dry or core.real_actions_allowed(profile)[0])):
+                                        db.execute("UPDATE application_tasks SET method='career',target_url=?,updated_at=? WHERE id=?",
+                                                   (target, core.now_iso(), task["id"]))
+                                        db.execute("UPDATE jobs SET apply_url=?,resolve_note=? WHERE id=?",
+                                                   (target, "verified explicit employer application link", task["job_id"]))
+                                    else:
+                                        target = ""
+                                        if guard and isinstance(guard, dict):
+                                            result = {**result, **guard}
+                                if target:
+                                    original_method = task["method"]
+                                    task["method"], task["target_url"] = "career", target
+                                    job = {**job, "url": target}
+                                    career_started += 1
+                                    with core.db() as db:
+                                        can_apply = career_cap_available(profile, db, dry)
+                                    if not dry and core.applied_today() >= int((profile.get("limits") or {}).get("max_applies_per_day_total", 20)):
+                                        can_apply = False
+                                    if autopilot.stopped() or not can_apply or (not dry and not core.real_actions_allowed(profile)[0]):
+                                        result = {"status": "cancelled", "reason": "Application paused or cap reached.", "submission_attempted": False}
+                                    else:
+                                        result = execute(job, "career", dry)
+                                    if not isinstance(result, dict) or not result.get("status"):
+                                        raise ValueError("The employer form runner returned an invalid result")
+                                    result["fallback_from"] = original_method
+                            if not target:
+                                result.setdefault("fallback_reason", "Employer link was not verified or route is not eligible.")
                 except Exception as exc:
                     # A live browser error may happen after a click. Do not automatically retry.
                     result = {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}
                 finally:
                     last_attempt = time.monotonic()
-            if result.get("status") == "applied" and result.get("submission_confirmed") is not True:
-                result = {**result, "status": "unconfirmed", "reason": "The employer did not provide confirmed submission evidence. Review before retrying."}
-            if dry and result.get("status") in ("applied", "unconfirmed"):
-                result = {**result, "status": "error", "reason": "A preview returned a submission outcome; no application was recorded."}
+            result = normalize_outcome(result, dry)
             result.update(job_id=task["job_id"], application_method=task["method"], dry_run=dry)
-            state = OUTCOMES.get(result["status"], result["status"])
+            state = result_state(result)
+            result["state"] = state
             if job:
                 career_apply.record(job, result, dry, platform=task["method"])
             with core.db() as db:
@@ -473,7 +658,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                 if not dry:
                     db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
                                (task["previous_status"], core.now_iso(), task["job_id"]))
-            summary[state if state in ("applied", "already_applied", "previewed") else "needs_review"] += 1
+            summary[state if state in ("applied", "already_applied", "previewed", "retryable", "closed", "cancelled") else "needs_review"] += 1
             summary["results"].append(result)
             emit("RESULT " + json.dumps(result), flush=True)
     finally:

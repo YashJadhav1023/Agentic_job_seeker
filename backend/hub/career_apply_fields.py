@@ -10,9 +10,9 @@ import re
 ALREADY_APPLIED_RX = re.compile(r"\b(?:you(?:'ve| have)? already applied|already applied to this (?:job|position|role)|"
                                 r"application (?:was |has been )?already (?:submitted|received)|you applied (?:on|for this))\b", re.I)
 
-APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for this (job|position|role)| to this (job|position|role)| online| with resume)?|i'?m interested|"
-                      r"start (your )?application|quick apply|easy apply(?: (?:to|for) .{1,200})?|apply on (the )?(company|employer)(?:'s)? (site|website))\W*$", re.I)
-NEXT_RX = re.compile(r"^(next( step)?|continue( to (review|application|next step))?|save (and|&) continue|"
+APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for (this |the )?(job|position|role)| to this (job|position|role)| online| with resume)?|i'?m interested|"
+                      r"start (your )?application|quick apply|easy apply(?: (?:to|for) .{1,200})?|apply on (the )?(company|employer)(?:'s)? (site|website)|external apply|apply externally)\W*$", re.I)
+NEXT_RX = re.compile(r"^(next( step)?|continue( to (review|application|next step))?|save (and|&) (continue|next)|"
                      r"proceed( to (review|next step))?|review( (your )?application)?)\W*$", re.I)
 SUBMIT_RX = re.compile(r"^(submit( (my |your )?application)?|send( (my |your )?application)?|apply( now)?|finish|"
                        r"complete( application)?|confirm( and submit)?)\W*$", re.I)
@@ -238,9 +238,13 @@ def intent(d: dict) -> str | None:
     if d.get("kind") == "file":
         # A file field is not a general text question. In particular, a resume must not
         # be attached to a cover letter, identity document or unrelated attachment slot.
-        if re.search(r"cover[ _-]?letter", b):
+        raw = " ".join(str(d.get(k) or "") for k in ("label", "name", "id"))
+        b = norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", raw).replace("_", " ").replace("-", " "))
+        if re.search(r"cover\s*letter", b):
             return "cover_file"
-        if re.search(r"resume|\bcv\b|curriculum", b):
+        if re.search(r"\b(passport|identity|certificate|transcript|photograph|photo|portfolio)\b", b):
+            return None
+        if re.search(r"resume|résumé|\bcv\b|curriculum", b):
             return "resume"
         return None
     if d.get("kind") == "checkbox":

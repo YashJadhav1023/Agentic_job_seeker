@@ -19,6 +19,7 @@ class ProfileEditorScreen extends ConsumerStatefulWidget {
 
 class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   bool _loading = true;
+  bool _loadFailed = false;
   bool _saving = false;
   bool _syncingResume = false;
   bool _liveConfirmed = false;
@@ -136,7 +137,12 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+      _msg = null;
+      _isError = false;
+    });
     try {
       final client = requireClientFrom(ref);
       final p = await client.profile();
@@ -231,6 +237,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     } catch (e) {
       _msg = 'Error loading profile: $e';
       _isError = true;
+      _loadFailed = true;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -694,7 +701,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: FilledButton.icon(
-              onPressed: _saving || _loading ? null : _saveForm,
+              onPressed: _saving || _loading || _loadFailed ? null : _saveForm,
               icon: _saving
                   ? const SizedBox(
                       width: 14,
@@ -713,6 +720,29 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       body: _loading
           ? const Center(
               child: CircularProgressIndicator(color: AppTheme.primaryLight),
+            )
+          : _loadFailed
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.cloud_off_outlined, size: 40),
+                    const SizedBox(height: 12),
+                    Text(
+                      _msg ?? 'Could not load your profile.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry loading profile'),
+                    ),
+                  ],
+                ),
+              ),
             )
           : RefreshIndicator(
               onRefresh: _load,

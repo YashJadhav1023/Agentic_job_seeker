@@ -57,10 +57,6 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
               builder: (_, _) => const SettingsScreen(),
               routes: [
                 GoRoute(
-                  path: 'profile',
-                  builder: (_, _) => const ProfileEditorScreen(),
-                ),
-                GoRoute(
                   path: 'resume',
                   builder: (_, _) => const SettingsScreen(resumeOnly: true),
                 ),
@@ -69,6 +65,13 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
       ],
+    ),
+    // Full-screen editor on the root navigator. It must be pushable from
+    // another root-level screen (e.g. Autopilot) without replacing that
+    // screen with a different shell branch. Keep the existing URL.
+    GoRoute(
+      path: '/settings/profile',
+      builder: (_, _) => const ProfileEditorScreen(),
     ),
     // Purpose-built screens for tools that used to open as a raw form + JSON dump.
     GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),

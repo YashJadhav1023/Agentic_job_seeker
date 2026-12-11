@@ -101,8 +101,14 @@ def career_scan(a):
 
 
 def career_apply(a):
+    import selected_apply
     p = core.load_profile()
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if autopilot.stopped():
+        return {"error": "Applications are paused."}
     params = {"dry": bool(dry), "job_ids": a.get("job_ids"), "limit": a.get("limit", 3), "resolve_links": True}
     env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
     r = core.spawn("career-apply", [core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)], core.ROOT, env, bool(dry),
@@ -148,20 +154,32 @@ def list_jobs(a):
     import selected_apply
     selected_apply.reconcile()
     where, args = " WHERE 1=1", []
+    latest_task = "(SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
+    latest_form = "(SELECT status FROM form_attempts WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
+    # Legacy form records lack explicit submission flags. Do not classify an
+    # old generic error as proven safe to retry.
+    effective = (f"CASE WHEN status='applied' THEN status "
+                 f"WHEN {latest_task} IN ('already_applied','reviewed_not_submitted') THEN {latest_task} "
+                 f"WHEN status='form_unconfirmed' THEN status "
+                 f"WHEN {latest_task} IS NOT NULL THEN {latest_task} "
+                 f"WHEN {latest_form}='closed' AND status='skip' THEN 'closed' "
+                 f"WHEN status IN ('new','scored','queued','no_contact') THEN CASE {latest_form} "
+                 "WHEN 'unresolved' THEN 'requires_input' WHEN 'login' THEN 'login_required' "
+                 "WHEN 'captcha' THEN 'requires_input' WHEN 'error' THEN 'failed' "
+                 "WHEN 'closed' THEN 'closed' WHEN 'dry_filled' THEN 'previewed' "
+                 "WHEN 'preview_ready' THEN 'previewed' WHEN 'unconfirmed' THEN 'form_unconfirmed' "
+                 "ELSE status END ELSE status END")
     if a.get("status"):
-        where += " AND status=?"
+        where += f" AND {effective}=?" if a["status"] in (
+            "retryable", "closed", "previewed", "requires_input", "login_required", "needs_review",
+            "form_unconfirmed", "already_applied", "reviewed_not_submitted", "failed") else " AND status=?"
         args.append(a["status"])
     if a.get("min_score") is not None:
         where += " AND score>=?"
         args.append(a["min_score"])
     if a.get("needs_review"):
-        where += (" AND status!='applied' AND (status IN ('form_unconfirmed','requires_input','login_required','needs_review','error','no_contact') "
-                  "OR (SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1) "
-                  "IN ('requires_input','login_required','needs_review','form_unconfirmed','failed') "
-                  "OR (status IN ('scored','queued') AND NOT EXISTS (SELECT 1 FROM application_tasks WHERE job_id=jobs.id) "
-                  "AND EXISTS (SELECT 1 FROM form_attempts f WHERE f.job_id=jobs.id "
-                  "AND f.id=(SELECT MAX(id) FROM form_attempts WHERE job_id=jobs.id) "
-                  "AND f.status IN ('unresolved','login','captcha','error'))))")
+        where += (f" AND {effective} IN ('form_unconfirmed','requires_input','login_required',"
+                  "'needs_review','error','no_contact','failed','blocked')")
     limit = max(1, min(100, int(a.get("limit", 30))))
     offset = max(0, int(a.get("offset", 0)))
     with core.db() as c:
@@ -176,8 +194,10 @@ def list_jobs(a):
             attempt = c.execute("SELECT status,reason,at,dry FROM form_attempts WHERE job_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
             if attempt:
                 r["application_outcome"] = dict(attempt)
-                if r["status"] in ("new", "scored", "queued", "no_contact"):
-                    r["application_state"] = {"unresolved": "requires_input", "login": "login_required", "captcha": "needs_review", "error": "error"}.get(attempt["status"], r["status"])
+                if r["status"] in ("new", "scored", "queued", "no_contact") or (r["status"] == "skip" and attempt["status"] == "closed"):
+                    r["application_state"] = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
+                                              "error": "failed", "closed": "closed", "dry_filled": "previewed",
+                                              "preview_ready": "previewed", "unconfirmed": "form_unconfirmed"}.get(attempt["status"], r["status"])
     selected_apply.decorate(rows)
     has_more = offset + len(rows) < total
     return {"counts": counts, "jobs": rows, "total": total, "offset": offset, "limit": limit,

@@ -10,6 +10,51 @@ import 'package:http/http.dart' as http;
 import 'ui_regression_test.dart' show testApp, testClient;
 
 void main() {
+  testWidgets('failed profile read shows retry and cannot save empty profile', (
+    tester,
+  ) async {
+    var attempts = 0;
+    var writes = 0;
+    await tester.pumpWidget(
+      testApp(
+        const ProfileEditorScreen(),
+        client: testClient(
+          handler: (request) async {
+            if (request.method == 'PATCH') writes++;
+            if (request.url.path.contains('form-questions')) {
+              return http.Response('{"questions":[]}', 200);
+            }
+            attempts++;
+            if (attempts == 1) {
+              return http.Response('{"error":"Unavailable"}', 503);
+            }
+            return http.Response(
+              '{"profile":{"safety":{"confirmed_by_user":false}},"yaml":""}',
+              200,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Retry loading profile'), findsOneWidget);
+    expect(find.text('Enable live emails and applications'), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Save Profile'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Retry loading profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enable live emails and applications'), findsOneWidget);
+    expect(find.text('Retry loading profile'), findsNothing);
+    expect(writes, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test(
     'optional numeric facts preserve unknown values and reject invalid numbers',
     () {

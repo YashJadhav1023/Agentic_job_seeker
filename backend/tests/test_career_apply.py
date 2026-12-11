@@ -589,8 +589,10 @@ def _batch_rig(monkeypatch, tmp_path, human_available=True):
     def apply_one(ctx, job, F, dry, ask=None, human=None, account=None, ask_user=None, **k):
         rig["ran"].append((job["id"], ctx.mode, human is not None))
         if ctx.mode == "headless" and job["id"] in ("c", "l"):
-            return {"job_id": job["id"], "status": "captcha" if job["id"] == "c" else "login", "reason": "x"}
-        return {"job_id": job["id"], "status": "applied", "reason": "confirmation shown"}
+            return {"job_id": job["id"], "status": "captcha" if job["id"] == "c" else "login", "reason": "x",
+                    "submission_attempted": False, "submission_confirmed": False}
+        return {"job_id": job["id"], "status": "applied", "reason": "confirmation shown",
+                "submission_attempted": True, "submission_confirmed": True}
     monkeypatch.setattr(ca, "apply_one", apply_one)
     monkeypatch.setattr(ca, "make_human", lambda profile, job: (lambda page, kind, reason: True) if human_available else None)
     monkeypatch.setattr(ca, "make_account", lambda *a: None)
@@ -871,3 +873,144 @@ def test_login_redirect_without_job_title_is_classified_as_login(browser, site, 
     url = fixture_url(tmp_path, site, "authwall.html", "<h1>Sign in to continue</h1><input type=email>")
     r = platform_run(browser, F, tmp_path, url, "linkedin", dry=True)
     assert r["status"] == "login" and not r["submission_attempted"], r
+
+
+def test_initial_transient_navigation_retries_once(browser, site, F, tmp_path):
+    ctx = browser.new_context()
+    attempts = []
+    url = site + "/ok.html"
+    def route(r):
+        attempts.append(r.request.url)
+        if len(attempts) == 1:
+            r.abort("connectionreset")
+        else:
+            r.continue_()
+    ctx.route(url, route)
+    try:
+        result = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
+                              shot_dir=tmp_path / "shots", step_pause_ms=20)
+    finally:
+        ctx.close()
+    assert result["status"] == "dry_filled" and result["navigation_attempts"] == 2, result
+    assert len(attempts) == 2 and not result["submission_attempted"]
+
+
+@pytest.mark.parametrize("error,attempts,code", [
+    ("connectionreset", 2, "ERR_CONNECTION_RESET"),
+    ("namenotresolved", 1, "ERR_NAME_NOT_RESOLVED"),
+    ("blockedbyclient", 1, "ERR_BLOCKED_BY_CLIENT"),
+])
+def test_navigation_failure_retry_is_bounded(browser, site, F, tmp_path, error, attempts, code):
+    ctx = browser.new_context()
+    url = site + "/ok.html"
+    seen = []
+    def route(r):
+        seen.append(r.request.url)
+        r.abort(error)
+    ctx.route(url, route)
+    try:
+        result = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, False,
+                              platform="naukri", shot_dir=tmp_path / "shots")
+    finally:
+        ctx.close()
+    assert result["status"] == "error" and result["network_error"] == code, result
+    assert result["navigation_attempts"] == attempts == len(seen)
+    assert not result["submission_attempted"]
+
+
+@pytest.mark.parametrize("platform", ["linkedin", "naukri"])
+def test_external_apply_link_handoff_without_click(browser, site, F, tmp_path, platform):
+    url = fixture_url(tmp_path, site, "external.html",
+                      '<h1>DevOps Engineer</h1><p>Acme</p><a href="https://careers.acme.com/jobs/123" onclick="localStorage.clicked=1">Apply on company website</a>')
+    result = platform_run(browser, F, tmp_path, url, platform, dry=True)
+    assert result["reason_code"] == "external_route" and result["external_url"] == "https://careers.acme.com/jobs/123", result
+    assert not result["submission_attempted"]
+
+
+@pytest.mark.parametrize("href", ["http://127.0.0.1/private", "https://linkedin.com/jobs/view/123", "https://user:pw@acme.com/jobs/1", "javascript:void(0)"])
+def test_unsafe_external_links_are_not_handed_off(browser, site, F, tmp_path, href):
+    url = fixture_url(tmp_path, site, "unsafe.html", f'<h1>DevOps Engineer</h1><p>Acme</p><a href="{href}">Apply on company website</a>')
+    result = platform_run(browser, F, tmp_path, url, "naukri", dry=True)
+    assert result["status"] == "no_form" and not result.get("external_url") and not result["submission_attempted"], result
+
+
+def test_access_denied_is_not_captcha(browser, site, F, tmp_path):
+    url = fixture_url(tmp_path, site, "denied.html", "<title>Access Denied</title><h1>Access Denied</h1>")
+    result = platform_run(browser, F, tmp_path, url, "naukri", dry=True)
+    assert result["status"] == "error" and result["reason_code"] == "access_denied", result
+
+
+def test_upload_with_generic_title_and_delayed_review(browser, site, F, tmp_path):
+    html = """<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">
+      <div><span>Curriculum *</span><input id=documentFile title="Choose file" type=file required style="display:none"
+        onchange="setTimeout(()=>document.getElementById('next').disabled=false,1200)"></div>
+      <button id=next disabled type=button onclick="this.parentElement.innerHTML='<h2>Review application</h2><button>Submit application</button>'">Review</button>
+      </div>"""
+    url = fixture_url(tmp_path, site, "upload-delay.html", html)
+    result = platform_run(browser, F, tmp_path, url, "linkedin", dry=True)
+    assert result["status"] == "dry_filled" and result["steps"] == 2, result
+    assert not result["submission_attempted"]
+
+
+def test_conditional_required_field_is_replanned(browser, site, F, tmp_path):
+    html = """<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">
+      <label for=notice>Notice period (days) *</label><input id=notice required
+        oninput="if(!document.getElementById('extra'))this.insertAdjacentHTML('afterend','<label for=extra>What is your passport number? *</label><input id=extra required>')">
+      <button type=button>Submit application</button></div>"""
+    url = fixture_url(tmp_path, site, "conditional.html", html)
+    result = platform_run(browser, F, tmp_path, url, "linkedin", dry=True)
+    assert result["status"] == "unresolved" and "passport" in result["reason"].lower(), result
+    assert not result["submission_attempted"]
+
+
+def test_external_route_redirect_is_not_filled(browser, site, site2, F, tmp_path):
+    url = site + "/redirect-fixture.html"
+    ctx = browser.new_context()
+    def redirect(route):
+        route.fulfill(status=302, headers={"Location": site2 + "/ok.html"})
+    ctx.route(url, redirect)
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer", "company": "Acme"}, F, False,
+                         platform="career", shot_dir=tmp_path / "shots", step_pause_ms=20)
+    finally:
+        ctx.close()
+    assert r["status"] == "no_form" and r["reason_code"] == "unverified_redirect", r
+    assert r["filled"] == 0 and not r["submission_attempted"] and not r["submission_confirmed"]
+
+
+def test_naukri_click_followed_by_captcha_is_uncertain_and_never_repeated(browser, site, F, tmp_path):
+    html = """<h1>DevOps Engineer</h1><button onclick="localStorage.clicks=Number(localStorage.clicks||0)+1;document.body.innerHTML='<h1>Verify that you are a human</h1>'">Apply</button>"""
+    url = fixture_url(tmp_path, site, "naukri-post-action.html", html)
+    ctx = browser.new_context()
+    handed = []
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, False,
+                         platform="naukri", shot_dir=tmp_path / "shots", step_pause_ms=20,
+                         human=lambda *a: handed.append(1) or True)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.clicks") == "1"
+    finally:
+        ctx.close()
+    assert r["status"] == "unconfirmed" and r["submission_attempted"] and not r["submission_confirmed"], r
+    assert not handed
+
+
+def test_live_next_without_verified_transition_is_uncertain(browser, site, F, tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "STEP_WAIT_MS", 400)
+    html = """<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">
+      <label for=notice>Notice period (days) *</label><input id=notice required>
+      <button type=button onclick="document.body.innerHTML='<h1>Unexpected page</h1>'">Next</button></div>"""
+    url = fixture_url(tmp_path, site, "unknown-next.html", html)
+    r = platform_run(browser, F, tmp_path, url, "linkedin")
+    assert r["status"] == "unconfirmed" and r["submission_attempted"] and not r["submission_confirmed"], r
+
+
+def test_multiple_submit_controls_are_not_clicked(browser, site, F, tmp_path):
+    html = """<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">
+      <label for=notice>Notice period (days) *</label><input id=notice required>
+      <button type=button>Submit application</button><button type=button>Submit</button></div>"""
+    url = fixture_url(tmp_path, site, "ambiguous-submit.html", html)
+    r = platform_run(browser, F, tmp_path, url, "linkedin")
+    assert r["status"] == "unresolved" and "Multiple active" in r["reason"], r
+    assert not r["submission_attempted"]

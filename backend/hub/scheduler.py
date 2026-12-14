@@ -28,6 +28,7 @@ import core
 
 TICK_SEC = 60
 QUEUE_TICK_SEC = 5
+APPLY_CONFIRM_HOURS = 0.5
 JOBS = {"autopilot": ("autopilot", "autopilot_run"), "posts": ("post_scan", "scan_hiring_posts")}
 _thread = None
 run_origin = ContextVar("run_origin", default="manual")
@@ -91,6 +92,18 @@ def tick(now: datetime | None = None) -> dict:
             out["inbox_scan"] = scan_res
         except Exception as e:
             out["inbox_scan"] = {"error": str(e)}
+
+    # Confirm uncertain live applications from the employer's "thank you for applying" mail (read-only, every 30 min)
+    if _due("apply_confirm", APPLY_CONFIRM_HOURS, now):
+        core.kv_set("scheduler:apply_confirm:last", now.isoformat(timespec="seconds"))  # once per window, even on error
+        try:
+            import apply_confirm
+            res = apply_confirm.reconcile(p)
+        except Exception as e:  # noqa: BLE001 - mail trouble must not stop the scheduler
+            res = {"error": type(e).__name__}
+        core.kv_set("scheduler:apply_confirm:result", {"at": now.isoformat(timespec="seconds"), "result": res})
+        if res.get("checked") or res.get("error"):
+            out["apply_confirm"] = res
 
     return out
 

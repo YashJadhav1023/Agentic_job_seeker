@@ -369,22 +369,28 @@ def create_app() -> FastAPI:
     @app.post("/api/v1/form-questions/answer", dependencies=auth)
     def answer_form_question(body: dict = Body(...)):
         import form_qa
-        qid = int(body.get("id", 0))
-        ans = str(body.get("answer", ""))
+        qid = body.get("id")
+        ans = body.get("answer")
+        if type(qid) is not int or qid <= 0:
+            raise HTTPException(422, "id must be a positive integer")
+        if qid > 9223372036854775807:
+            raise HTTPException(422, "id must not exceed 9223372036854775807")
+        if not isinstance(ans, str) or not ans.strip():
+            raise HTTPException(422, "answer must be a nonempty string")
         return {"saved": form_qa.save_answer(qid, ans)}
 
     @app.post("/api/v1/form-questions/custom", dependencies=auth)
     def add_custom_form_question(body: dict = Body(...)):
         import form_qa
-        q = str(body.get("question", "")).strip()
-        ans = str(body.get("answer", "")).strip()
-        if not q or not ans:
+        q = body.get("question")
+        ans = body.get("answer")
+        if not isinstance(q, str) or not isinstance(ans, str) or not q.strip() or not ans.strip():
             raise HTTPException(422, "question and answer are required")
-        form_qa.record_unanswered(q, [])
-        with form_qa._db() as c:
-            row = c.execute("SELECT id FROM form_qa WHERE qkey=?", (form_qa.key(q),)).fetchone()
-            if row:
-                form_qa.save_answer(row["id"], ans)
+        if len(form_qa.key(q)) < 3:
+            raise HTTPException(422, "question is too short")
+        if form_qa.scope_for(q):
+            raise HTTPException(422, "Employer-specific answers must be saved from that employer's pending question")
+        form_qa.remember(q.strip(), ans.strip())
         return {"ok": True}
 
     @app.get("/api/v1/resume", dependencies=auth)

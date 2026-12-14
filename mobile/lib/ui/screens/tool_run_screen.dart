@@ -23,6 +23,7 @@ class ToolRunScreen extends ConsumerStatefulWidget {
 
 class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   final _form = GlobalKey<SchemaFormState>();
+  final _errorCard = GlobalKey();
   Map<String, dynamic> _args = {};
   bool _busy = false;
   ToolResult? _result;
@@ -61,6 +62,24 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     if (_busy) return;
     if (!(_form.currentState?.validate() ?? true)) return;
     final args = Map<String, dynamic>.of(_form.currentState?.values ?? _args);
+    if (t.name == 'find_hr_emails' &&
+        !const ['country', 'state', 'city'].any(
+          (field) =>
+              args[field] is String &&
+              (args[field] as String).trim().isNotEmpty,
+        )) {
+      setState(() {
+        _result = null;
+        _error = 'Enter at least one location: country, state or city.';
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final errorContext = _errorCard.currentContext;
+        if (mounted && errorContext != null) {
+          Scrollable.ensureVisible(errorContext);
+        }
+      });
+      return;
+    }
     if (_isLive(t, args) && !await _confirmLive(t)) return;
     if (!mounted) return;
     setState(() {
@@ -165,6 +184,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
               const SizedBox(height: 16),
               if (_error != null)
                 Card(
+                  key: _errorCard,
                   color: Theme.of(context).colorScheme.errorContainer,
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -181,6 +201,9 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
 
   List<Widget> _resultWidgets(ToolResult r) {
     final res = r.result;
+    final badSyntax =
+        r.tool == 'verify_email' && res is Map && res['result'] == 'bad_syntax';
+    final rejected = r.isError || badSyntax;
     final remote = res is Map ? res['remote_browser_url'] as String? : null;
     final needsProfile =
         (r.error ?? '').contains('confirmed_by_user') ||
@@ -189,8 +212,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       Row(
         children: [
           Icon(
-            r.isError ? Icons.error_outline : Icons.check_circle_outline,
-            color: r.isError
+            rejected ? Icons.error_outline : Icons.check_circle_outline,
+            color: rejected
                 ? Theme.of(context).colorScheme.error
                 : AppTheme.primaryLight,
           ),
@@ -201,6 +224,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                   ? 'Live request blocked. No preview was started instead. Review and confirm your profile before retrying.'
                   : r.isError
                   ? (r.error ?? 'Tool reported an error')
+                  : badSyntax
+                  ? 'Invalid email address syntax.'
                   : r.runId != null
                   ? (r.tool == 'find_hr_emails'
                         ? 'Contact discovery accepted'

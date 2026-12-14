@@ -75,6 +75,7 @@ def test_inline_send_stops_when_the_send_window_closes(monkeypatch):
     cts = [{"email": f"hr{i}@c{i}.example", "company": f"C{i}", "domain": f"c{i}.example", "confidence": "high"}
            for i in range(3)]
     monkeypatch.setattr(core, "eligible_contacts", lambda *a, **k: cts)
+    monkeypatch.setattr(autopilot, "fresh_valid_contact", lambda email: True)
     sent = []
     monkeypatch.setattr(core, "send_via_gmail", lambda p, to, *a, **k: sent.append(to))
     monkeypatch.setattr(server.time, "sleep", lambda s: None)

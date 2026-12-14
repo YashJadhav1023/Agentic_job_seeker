@@ -16,8 +16,15 @@ class ContactsScreen extends ConsumerStatefulWidget {
 }
 
 class _ContactsScreenState extends ConsumerState<ContactsScreen> {
+  final _search = TextEditingController();
   String _query = '';
   String? _filterConfidence; // null for all, 'high', 'low'
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,13 +82,18 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: TextField(
+              controller: _search,
               decoration: InputDecoration(
                 hintText: 'Search email, company, role or location',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                suffixIcon: _query.isNotEmpty
+                suffixIcon: _search.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear_rounded, size: 18),
-                        onPressed: () => setState(() => _query = ''),
+                        tooltip: 'Clear contact search',
+                        onPressed: () {
+                          _search.clear();
+                          setState(() => _query = '');
+                        },
                       )
                     : null,
                 contentPadding: const EdgeInsets.symmetric(
@@ -95,14 +107,15 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
           // Filter Chips
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-            child: Row(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
               children: [
                 ChoiceChip(
                   label: const Text('All Contacts'),
                   selected: _filterConfidence == null,
                   onSelected: (_) => setState(() => _filterConfidence = null),
                 ),
-                const SizedBox(width: 8),
                 ChoiceChip(
                   avatar: const Icon(
                     Icons.verified_rounded,
@@ -114,7 +127,6 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                   onSelected: (on) =>
                       setState(() => _filterConfidence = on ? 'high' : null),
                 ),
-                const SizedBox(width: 8),
                 ChoiceChip(
                   label: const Text('General'),
                   selected: _filterConfidence == 'low',
@@ -158,45 +170,49 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
 
                 if (list.isEmpty) {
                   return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: AppTheme.card,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: AppTheme.borderSubtle),
+                    child: SingleChildScrollView(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: AppTheme.card,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppTheme.borderSubtle,
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.people_outline_rounded,
+                                size: 40,
+                                color: AppTheme.textMuted,
+                              ),
                             ),
-                            child: const Icon(
-                              Icons.people_outline_rounded,
-                              size: 40,
-                              color: AppTheme.textMuted,
+                            const SizedBox(height: 16),
+                            Text(
+                              _query.isNotEmpty || _filterConfidence != null
+                                  ? 'No recruiters match your search'
+                                  : 'No HR contacts yet',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            _query.isNotEmpty
-                                ? 'No recruiters match your search'
-                                : 'No HR contacts yet',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Discover HR and talent acquisition contacts. Confidence and mailbox verification are separate.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppTheme.textSecondary,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Discover HR and talent acquisition contacts. Confidence and mailbox verification are separate.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );

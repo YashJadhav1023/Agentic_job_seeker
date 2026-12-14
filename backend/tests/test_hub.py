@@ -99,7 +99,13 @@ def test_inbound_bounce_and_unsubscribe_classification():
 
 
 def test_email_phase_dry_run_drafts_and_dedupes(profile, monkeypatch):
-    monkeypatch.setattr(contacts, "find_contacts", lambda *a, **k: [{"email": "careers@acme.in", "confidence": "high", "source": "jd", "verify": ""}])
+    # A JD address alone is not a verified mailbox. Seed the synthetic
+    # verifier's positive result so this test exercises draft/dedupe logic.
+    with core.db() as c:
+        contacts._invalidate_legacy_verification_cache(c)
+        c.execute("INSERT INTO email_checks(email,result,checked_at) VALUES(?,?,?)",
+                  ("careers@acme.in", "valid", datetime.now().isoformat()))
+    monkeypatch.setattr(contacts, "find_contacts", lambda *a, **k: [{"email": "careers@acme.in", "confidence": "high", "source": "jd", "verify": "valid"}])
     autopilot.save_job({"source": "linkedin", "url": "https://x/1", "title": "DevOps Engineer", "company": "Acme", "description": JD})
     autopilot.score_new(profile, autopilot.cfg(profile))
     out = autopilot.email_phase(profile, autopilot.cfg(profile), dry=True)

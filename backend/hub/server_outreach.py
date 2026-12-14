@@ -99,6 +99,9 @@ def send_hr_emails(a):
         dry = selected_apply.dry_mode(a.get("dry_run"), p)
     except ValueError as exc:
         return {"error": str(exc)}
+    limit = a.get("limit", 5)
+    if type(limit) is not int or not 1 <= limit <= 100:
+        return {"error": "limit must be a whole number from 1 to 100"}
     h = p["hr_outreach"]
     remaining = h["max_emails_per_day"] - core.sent_today()
     if not dry:
@@ -118,25 +121,32 @@ def send_hr_emails(a):
             # Live sends wait 45-90 s between mails, far past the app's and Caddy's 300 s timeouts: run them in the
             # background (log + queue; two email runs never overlap) and send from there.
             # the child sends at most what its time limit covers (it recounts the daily remaining itself)
-            args = {**a, "dry_run": False, "limit": min(a.get("limit", 5), remaining)}
+            args = {**a, "dry_run": False, "limit": min(limit, remaining)}
             r = core.spawn("task-send_hr_emails", [core.PY, str(core.ROOT / "hub" / "toolrun.py"), "send_hr_emails",
                                                    json.dumps(args)], core.ROOT,
                            {"PYTHONUNBUFFERED": "1", "JOBHUB_RUN_TIMEOUT": core.email_run_timeout(p, args["limit"])},
                            False, args)
             r["note"] = "Sending in the background; follow it with run_status."
             return r
-    n = min(a.get("limit", 5), max(remaining, 0) if not dry else a.get("limit", 5))
-    contacts = core.eligible_contacts(p, n)
-    if not contacts:
-        return {"result": "no eligible contacts", "dry_run": dry, "results": [], "emails_sent": 0, "drafts": 0,
-                "note": "No eligible contacts. Discover contacts first and review mailbox verification, "
-                        "confidence, suppression and company duplicate rules. SMTP verification may be unavailable; "
-                        "unverified mailboxes are not sent to."}
+    n = min(limit, max(remaining, 0)) if not dry else limit
+    eligibility = {}
+    recipients = core.eligible_contacts(p, n, eligibility)
     out = []
-    for i, ct in enumerate(contacts):
-        if not dry and not autopilot.in_send_window(autopilot.cfg(p)):  # a long run can outlast the window
-            return {"dry_run": dry, "results": out,
-                    "stopped": "send window closed: " + autopilot.send_window_text(autopilot.cfg(p))}
+    skipped = 0
+
+    def outcome(**extra):
+        return {"dry_run": dry, "results": out, "eligibility": eligibility,
+                "emails_sent": sum(x.get("result") == "sent" for x in out),
+                "drafts": len(out) if dry else 0,
+                "email_failures": sum(str(x.get("result", "")).startswith("error:") for x in out),
+                "skipped": skipped, **extra}
+
+    if not recipients:
+        return outcome(result="no eligible contacts",
+                       note="No eligible contacts. Review the eligibility counts for mailbox verification, "
+                            "confidence, suppression and company duplicate rules. SMTP verification may be unavailable; "
+                            "unverified mailboxes are not sent to.")
+    for i, ct in enumerate(recipients):
         role_title = ct.get("role") or (p["search"].get("keywords") or ["open position"])[0]
         mail = composer.compose(p, {"title": role_title, "company": ct.get("company", ""), "description": ""},
                                 recruiter=ct.get("name", ""), cold=True)
@@ -146,31 +156,48 @@ def send_hr_emails(a):
                         "body_preview": body[:400]})
             continue
         try:
-            core.check_email_not_paused()
-            core.send_via_gmail(p, ct["email"], subject, body)
+            core.dispatch_outreach(p, ct["email"], subject, body)
             res = "sent"
         except core.EmailPaused as exc:
-            return {"dry_run": False, "results": out, "error": str(exc), "stopped": str(exc)}
+            return outcome(error=str(exc), stopped=str(exc))
+        except core.EmailRejected as exc:
+            if (isinstance(exc, core.EmailBusy) or str(exc) == "daily email cap reached"
+                    or str(exc).startswith("send window closed:")):
+                return outcome(stopped=str(exc))
+            skipped += 1
+            out.append({"to": ct["email"], "company": ct["company"], "result": "skipped", "reason": str(exc)})
+            continue
         except Exception as e:  # noqa: BLE001
             res = "error: " + type(e).__name__ + ": " + str(e)[:120]
         with core.db() as c:
-            c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                      (ct["email"], ct["domain"], subject, core.now_iso(), res))
+            if res != "sent":
+                c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
+                          (ct["email"], ct["domain"], subject, core.now_iso(), res))
             c.execute("UPDATE hr_contacts SET status=? WHERE email=?", ("emailed" if res == "sent" else "error", ct["email"]))
         out.append({"to": ct["email"], "company": ct["company"], "result": res})
         if res != "sent" and "password" in res.lower():
             break
-        if i < len(contacts) - 1:
+        if i < len(recipients) - 1:
             lo, hi = h["send_delay_sec"]
             time.sleep(random.uniform(lo, hi))
-    return {"dry_run": dry, "results": out}
+    return outcome()
 
 
 def send_email(a):
+    import selected_apply
     p = core.load_profile()
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    if "dry_run" in a and type(a["dry_run"]) is not bool:
+        return {"error": "dry_run must be true or false"}
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    to = a.get("to")
+    if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to.strip()):
+        return {"error": "Exactly one valid recipient email address is required."}
+    to = to.strip().lower()
     if dry:
-        return {"dry_run": True, "from": p["hr_outreach"]["gmail_user"], "to": a["to"], "subject": a["subject"],
+        return {"dry_run": True, "from": p["hr_outreach"]["gmail_user"], "to": to, "subject": a["subject"],
                 "attach_resume": a.get("attach_resume", True)}
     try:
         core.check_email_not_paused()
@@ -183,23 +210,18 @@ def send_email(a):
         return {"error": "outside send window: " + autopilot.send_window_text(autopilot.cfg(p))}
     if core.sent_today() >= p["hr_outreach"]["max_emails_per_day"]:
         return {"error": "daily email cap reached"}
-    if contacts.is_suppressed(a["to"]):
-        return {"error": f"recipient {a['to']} is suppressed (opt-out / bounce)"}
-    dom = a["to"].split("@")[-1].lower()
-    from datetime import datetime, timedelta
-    cutoff = (datetime.now() - timedelta(days=p["hr_outreach"]["one_email_per_company_days"])).isoformat()
-    with core.db() as c:
-        if c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (dom, cutoff)).fetchone():
-            return {"error": f"domain {dom} already emailed within {p['hr_outreach']['one_email_per_company_days']} days"}
+    if contacts.is_suppressed(to):
+        return {"error": "recipient is suppressed (opt-out / bounce)"}
+    dom = contacts.domain_of(to)
+    if autopilot.domain_recently_emailed(dom, p["hr_outreach"]["one_email_per_company_days"]):
+        return {"error": "domain already emailed within the configured duplicate window"}
+    if contacts.verify_email(to, p["hr_outreach"]["gmail_user"]) != "valid":
+        return {"error": "Recipient mailbox could not be verified."}
     try:
-        core.check_email_not_paused()
-        core.send_via_gmail(p, a["to"], a["subject"], a["body"], a.get("attach_resume", True))
-    except core.EmailPaused as exc:
+        core.dispatch_outreach(p, to, a["subject"], a["body"], a.get("attach_resume", True))
+    except (core.EmailPaused, core.EmailRejected) as exc:
         return {"error": str(exc)}
-    with core.db() as c:
-        c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                  (a["to"], dom, a["subject"], core.now_iso(), "sent"))
-    return {"sent": True, "to": a["to"]}
+    return {"sent": True, "to": to}
 
 
 

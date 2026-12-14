@@ -463,12 +463,13 @@ def send_approved_reply(reply_id: int, profile: dict | None = None, *, draft: st
         subj = f"Re: {subj}"
 
     try:
-        core.check_email_not_paused()
-        core.send_via_gmail(p, to=recipient, subject=subj, body=reviewed, attach_resume=attach_resume)
-        with core.db() as db:
-            db.execute("UPDATE email_replies SET status='sent', sent_at=? WHERE id=? AND status='sending'", (core.now_iso(), reply_id))
+        with core.email_dispatch_guard():
+            core.check_email_not_paused()
+            core.send_via_gmail(p, to=recipient, subject=subj, body=reviewed, attach_resume=attach_resume)
+            with core.db() as db:
+                db.execute("UPDATE email_replies SET status='sent', sent_at=? WHERE id=? AND status='sending'", (core.now_iso(), reply_id))
         return {"ok": True, "sent_to": recipient, "subject": subj, "attach_resume": attach_resume}
-    except core.EmailPaused as e:
+    except (core.EmailPaused, core.EmailBusy) as e:  # nothing was sent: back to review, safe to send later
         with core.db() as db:
             db.execute("UPDATE email_replies SET status='pending_review' WHERE id=? AND status='sending'", (reply_id,))
         return {"ok": False, "error": str(e)}

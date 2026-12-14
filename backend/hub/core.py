@@ -1,6 +1,6 @@
 """job-hub core: profile, tracker DB, background runner, Gmail mailer. Stdlib + PyYAML only."""
 import json, os, random, re, smtplib, sqlite3, ssl, subprocess, sys, threading, time, uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -77,8 +77,19 @@ def read_env_file(name: str) -> dict:
 # ---------------------------------------------------------------- DB
 _INITIALIZED_DBS = set()
 
+
+class _ClosingConnection(sqlite3.Connection):
+    """`with db() as c:` commits or rolls back, then closes (sqlite3's own one leaves the file open)."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def db() -> sqlite3.Connection:
-    c = sqlite3.connect(DB_PATH, timeout=15.0)
+    c = sqlite3.connect(DB_PATH, timeout=15.0, factory=_ClosingConnection)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA busy_timeout = 10000;")
     db_key = str(DB_PATH)
@@ -250,7 +261,9 @@ def _profile_groups(kind: str) -> set:
     Non-browser runs return empty set so they run concurrently without blocking browser profiles."""
     k = (kind or "").lower()
     if k == "autopilot":
-        return {"autopilot", "naukri", "linkedin", "career-apply"}
+        return {"autopilot", "naukri", "linkedin", "career-apply", "hr-email"}
+    if k == "autopilot-email":
+        return {"hr-email"}
     if k.startswith(("applications-selected", "autopilot-selected")):
         return {"career-apply", "linkedin", "naukri"}
     if k.startswith("career-apply"):
@@ -291,12 +304,13 @@ def running_conflict(kind: str, exclude: str = "") -> str:
 # At most this many runs execute at once; further runs wait in a FIFO queue and start by themselves.
 MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "6"))
 _SPAWN_LOCK = threading.RLock()
+_EMAIL_LOCK = threading.RLock()
 DISPATCH_LOCK_TIMEOUT = 10.0
 
 
 @contextmanager
-def _dispatcher_guard(timeout: float | None = None):
-    """Serialize queue decisions across threads and processes sharing this DB.
+def _dispatcher_guard(timeout: float | None = None, *, email: bool = False):
+    """Serialize queue decisions or email dispatch across processes sharing this DB.
 
     The OS releases the advisory lock even when its owner crashes. Keep the lock
     file in place: unlinking it could give another process a different lock inode.
@@ -304,13 +318,14 @@ def _dispatcher_guard(timeout: float | None = None):
     import errno
     duration = DISPATCH_LOCK_TIMEOUT if timeout is None else max(0.0, timeout)
     deadline = time.monotonic() + duration
-    message = "The run dispatcher is busy; retry shortly."
-    if not _SPAWN_LOCK.acquire(timeout=duration):
+    message = "Email dispatch is busy; retry shortly." if email else "The run dispatcher is busy; retry shortly."
+    mutex = _EMAIL_LOCK if email else _SPAWN_LOCK
+    if not mutex.acquire(timeout=duration):
         raise TimeoutError(message)
     handle = None
     locked = False
     try:
-        lock_path = DB_PATH.with_name(DB_PATH.name + ".dispatch.lock")
+        lock_path = DB_PATH.with_name(DB_PATH.name + (".email.lock" if email else ".dispatch.lock"))
         handle = lock_path.open("a+b")
         if handle.tell() == 0:
             handle.write(b"\0")
@@ -349,7 +364,7 @@ def _dispatcher_guard(timeout: float | None = None):
                 finally:
                     handle.close()
         finally:
-            _SPAWN_LOCK.release()
+            mutex.release()
 
 
 def running_runs() -> list:
@@ -793,8 +808,16 @@ def redact(s: str) -> str:
 CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
-def eligible_contacts(p: dict, limit: int) -> list:
+def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> list:
     import contacts
+    if diagnostics is not None:
+        diagnostics.update(examined=0, eligible=0, excluded={})
+
+    def exclude(reason):
+        if diagnostics is not None:
+            counts = diagnostics["excluded"]
+            counts[reason] = counts.get(reason, 0) + 1
+
     if limit <= 0:
         return []
     hr = p["hr_outreach"]
@@ -804,23 +827,36 @@ def eligible_contacts(p: dict, limit: int) -> list:
     with db() as c:
         rows = c.execute("SELECT * FROM hr_contacts WHERE status IN ('new','queued') ORDER BY "
                          "CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, id").fetchall()
+        if diagnostics is not None:
+            diagnostics["candidates"] = len(rows)
         for r in rows:
+            if diagnostics is not None:
+                diagnostics["examined"] += 1
             if CONF_RANK.get(r["confidence"], 0) < minrank:
+                exclude("below_confidence")
                 continue
             # Suppression check
             if c.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (r["email"].lower(), r["domain"].lower())).fetchone():
+                exclude("suppressed")
                 continue
             # 60-day company/domain deduplication
             if c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?",
                          (r["domain"], cutoff)).fetchone():
+                exclude("recently_emailed")
                 continue
             if r["domain"] in {x["domain"] for x in out}:
+                exclude("duplicate_domain")
                 continue
             # Always go through the verifier's freshness and evidence checks.
             # Catch-all is not proof that this mailbox exists.
-            if contacts.verify_email(r["email"], hr.get("gmail_user", "")) != "valid":
+            verification = contacts.verify_email(r["email"], hr.get("gmail_user", ""))
+            if verification != "valid":
+                exclude("verification_" + (verification if verification in
+                        ("unknown", "catch_all", "invalid", "no_mx", "bad_syntax") else "unknown"))
                 continue
             out.append(dict(r))
+            if diagnostics is not None:
+                diagnostics["eligible"] += 1
             if len(out) >= limit:
                 break
     return out
@@ -829,6 +865,56 @@ def eligible_contacts(p: dict, limit: int) -> list:
 
 class EmailPaused(RuntimeError):
     """No message was dispatched because the global STOP switch is active."""
+
+
+class EmailRejected(RuntimeError):
+    """Preflight refused an outreach message before SMTP."""
+
+
+class EmailBusy(EmailRejected):
+    """Another process holds the email lock; nothing was sent, so callers defer instead of failing."""
+
+
+@contextmanager
+def email_dispatch_guard():
+    """One cross-process dispatch lock per hub DB, independent of the run queue."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_dispatcher_guard(timeout=90.0, email=True))
+        except TimeoutError as exc:
+            raise EmailBusy(str(exc)) from None
+        yield
+
+
+def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: bool = True) -> None:
+    """Serialize preflight, SMTP and recording across all outreach entry points."""
+    import autopilot
+    import contacts
+    if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to):
+        raise EmailRejected("Exactly one valid recipient email address is required.")
+    to = to.lower()
+    domain = contacts.domain_of(to)
+    h = p["hr_outreach"]
+    with email_dispatch_guard():
+        check_email_not_paused()
+        allowed, why = real_actions_allowed(p)
+        if not allowed:
+            raise EmailRejected("sending blocked: " + why)
+        if not autopilot.in_send_window(autopilot.cfg(p)):
+            raise EmailRejected("send window closed: " + autopilot.send_window_text(autopilot.cfg(p)))
+        if sent_today() >= h["max_emails_per_day"]:
+            raise EmailRejected("daily email cap reached")
+        if contacts.is_suppressed(to):
+            raise EmailRejected("recipient is suppressed (opt-out / bounce)")
+        if autopilot.domain_recently_emailed(domain, h["one_email_per_company_days"]):
+            raise EmailRejected("domain already emailed within the configured duplicate window")
+        if not autopilot.fresh_valid_contact(to):
+            raise EmailRejected("Mailbox verification is no longer valid or recipient is suppressed.")
+        check_email_not_paused()
+        send_via_gmail(p, to, subject, body, attach_resume=attach_resume)
+        with db() as c:
+            c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
+                      (to, domain, subject, now_iso(), "sent"))
 
 
 def check_email_not_paused() -> None:

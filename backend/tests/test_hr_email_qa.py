@@ -152,3 +152,111 @@ def test_ignored_reply_cannot_be_drafted_or_sent(p, monkeypatch):
     assert not es.update_draft(rid, "new draft")
     assert not es.send_approved_reply(rid, p)["ok"]
     send.assert_not_called()
+
+
+def add_contact(email, confidence="high"):
+    with core.db() as db:
+        db.execute("INSERT INTO hr_contacts(email,domain,company,confidence,status) VALUES(?,?,?,?,?)",
+                   (email, email.split("@")[1], "Fixture", confidence, "new"))
+
+
+def test_preview_reports_actual_exclusion_reasons(p, monkeypatch):
+    add_contact("low@low.test", "low")
+    add_contact("hr@unknown.test")
+    add_contact("hr@catchall.test")
+    add_contact("hr@suppressed.test")
+    with core.db() as db:
+        db.execute("INSERT INTO suppression(key,reason) VALUES('suppressed.test','fixture')")
+    verify = MagicMock(side_effect=lambda email, *a: {
+        "hr@unknown.test": "unknown", "hr@catchall.test": "catch_all"}[email])
+    monkeypatch.setattr(contacts, "verify_email", verify)
+    send = MagicMock()
+    monkeypatch.setattr(core, "send_via_gmail", send)
+    result = outreach.send_hr_emails({"dry_run": True, "limit": 5})
+    assert result["result"] == "no eligible contacts"
+    assert result["drafts"] == result["emails_sent"] == result["email_failures"] == 0
+    assert result["eligibility"]["examined"] == 4
+    assert result["eligibility"]["excluded"] == {
+        "below_confidence": 1, "verification_unknown": 1, "verification_catch_all": 1, "suppressed": 1}
+    assert verify.call_count == 2
+    send.assert_not_called()
+
+
+def test_preview_success_has_counts_without_sending(p, monkeypatch):
+    add_contact("hr@valid.test")
+    monkeypatch.setattr(contacts, "verify_email", lambda *a: "valid")
+    monkeypatch.setattr(outreach.composer, "compose", lambda *a, **k: {"subject": "Fixture", "body": "Body"})
+    send = MagicMock()
+    monkeypatch.setattr(core, "send_via_gmail", send)
+    result = outreach.send_hr_emails({"dry_run": True})
+    assert result["drafts"] == 1 and result["emails_sent"] == result["email_failures"] == 0
+    assert result["eligibility"]["eligible"] == 1
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "", "false", [], {}])
+def test_custom_email_requires_boolean_dry_mode(p, monkeypatch, value):
+    send = MagicMock()
+    monkeypatch.setattr(core, "send_via_gmail", send)
+    result = outreach.send_email({"dry_run": value, "to": "hr@fixture.test", "subject": "x", "body": "x"})
+    assert "error" in result
+    send.assert_not_called()
+
+
+def test_autopilot_unverified_contact_is_counted_and_lookup_route_preserved(p, monkeypatch):
+    import autopilot
+    with core.db() as db:
+        jid = db.execute("INSERT INTO jobs(source,url,title,company,status,apply_type,jd_emails) VALUES(?,?,?,?,?,?,?)",
+                         ("linkedin", "https://www.linkedin.com/jobs/view/123", "Engineer", "Fixture", "scored", "external", "[]")).lastrowid
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(autopilot, "pick_contact", lambda *a: {})
+    result = autopilot.email_phase(p, autopilot.cfg(p), True, [jid])
+    assert result["no_contact"] == 1
+    assert result["dry_drafts"] == [] and result["emailed"] == 0
+    with core.db() as db:
+        row = db.execute("SELECT status,apply_type FROM jobs WHERE id=?", (jid,)).fetchone()
+    assert tuple(row) == ("scored", "external")
+
+
+def test_bulk_partial_stop_retains_actual_counts(p, monkeypatch):
+    monkeypatch.setenv("JOBHUB_RUN_ID", "fixture")
+    add_contact("hr@one.test")
+    add_contact("hr@two.test")
+    monkeypatch.setattr(contacts, "verify_email", lambda *a: "valid")
+    monkeypatch.setattr(outreach.autopilot, "fresh_valid_contact", lambda *a: True)
+    monkeypatch.setattr(outreach.composer, "compose", lambda *a, **k: {"subject": "x", "body": "x"})
+    send = MagicMock(side_effect=lambda *a, **k: stop())
+    monkeypatch.setattr(core, "send_via_gmail", send)
+    result = outreach.send_hr_emails({"dry_run": False, "limit": 2})
+    assert result["emails_sent"] == 1 and result["email_failures"] == result["drafts"] == 0
+    assert "stopped" in result
+    assert send.call_count == 1
+
+
+def test_bulk_rechecks_mailbox_before_send(p, monkeypatch):
+    monkeypatch.setenv("JOBHUB_RUN_ID", "fixture")
+    add_contact("hr@fixture.test")
+    monkeypatch.setattr(contacts, "verify_email", lambda *a: "valid")
+    monkeypatch.setattr(outreach.autopilot, "fresh_valid_contact", lambda *a: False)
+    monkeypatch.setattr(outreach.composer, "compose", lambda *a, **k: {"subject": "x", "body": "x"})
+    send = MagicMock()
+    monkeypatch.setattr(core, "send_via_gmail", send)
+    result = outreach.send_hr_emails({"dry_run": False, "limit": 1})
+    assert result["emails_sent"] == result["email_failures"] == 0
+    assert result["skipped"] == 1
+    send.assert_not_called()
+
+
+def test_historical_http2_error_is_bounded_and_retryable(p, monkeypatch):
+    import career_apply_browser as browser
+    import selected_apply
+    monkeypatch.setattr(browser, "ROOT", core.ROOT)
+    monkeypatch.setattr(browser, "_blocked", lambda *a: False)
+    page = MagicMock()
+    page.goto.side_effect = RuntimeError("net::ERR_HTTP2_PROTOCOL_ERROR")
+    result = {"submission_attempted": False, "submission_confirmed": False}
+    assert not browser._navigate_initial(page, "https://example.test/posting", result)
+    assert page.goto.call_count == result["navigation_attempts"] == 2
+    assert result["network_error"] == "ERR_HTTP2_PROTOCOL_ERROR"
+    assert result["submission_attempted"] is False
+    assert selected_apply.result_state(result) == "retryable"

@@ -1,0 +1,233 @@
+"""Workday application wizard (myworkdayjobs.com / wd*.myworkdaysite.com): the per-page widgets.
+
+The generic runner opens Apply -> Apply Manually, hands the account wall to account_step / site_accounts, presses
+Save and Continue (through Workday's click_filter overlay) and stops at Review in a dry run. This module fills what the
+generic filler cannot read on My Information, My Experience, Application Questions, Voluntary Disclosures and
+Self-Identify: listbox buttons ("Select One"), search prompts (How did you hear, phone code, school, field of study),
+date sections, the resume drop zone and the disability-declaration checkboxes.
+
+Adapted from deepmroot/log-apply (MIT License, Copyright (c) 2026 ListeningKit): src/fillers/workday.mjs
+(myInformation, myExperience, questions, dropdownById, promptPick, selectedNear). Answers come from decide().
+"""
+from __future__ import annotations
+
+import re
+import time
+from datetime import date
+from pathlib import Path
+
+from career_apply_fields import DECLINE_RX, intent, norm
+
+from ats import kit
+
+PHONE_TYPE = [r"^Mobile$", r"Personal Mobile", r"^Cell", r"Mobile", r"Personal Primary"]
+UPLOAD_WAIT_MS = 9000
+
+STEP_JS = r"""() => (((document.querySelector('[data-automation-id=progressBarActiveStep]') || {}).innerText || '') + ' :: '
+  + [...document.querySelectorAll('h2, h3')].map(h => h.innerText.trim()).filter(Boolean).join(' / ')).replace(/\s+/g, ' ')"""
+
+SELECTED_NEAR_JS = r"""(e) => {
+  let n = e;
+  for (let k = 0; k < 4 && n; k++) {
+    n = n.parentElement;
+    const s = n && n.querySelector('[data-automation-id=selectedItem]');
+    if (s && s.innerText.trim()) return s.innerText.trim();
+  }
+  return '';
+}"""
+
+# Disability self-identification: one checkbox per answer inside a fieldset / CheckboxGroup.
+DECLINE_GROUPS_JS = r"""() => {
+  const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const out = [];
+  for (const g of document.querySelectorAll('fieldset, [data-automation-id$=-CheckboxGroup]')) {
+    if (g.closest('[data-ajs-skip]')) continue;
+    const boxes = [...g.querySelectorAll('input[type=checkbox]')].filter(c => vis(c) || (c.labels && [...c.labels].some(vis)));
+    if (boxes.length < 2 || boxes.some(c => c.checked)) continue;
+    const k = 'g' + Math.random().toString(36).slice(2, 10);
+    g.setAttribute('data-ajs-g', k);
+    out.push({k, options: boxes.map((c, i) => { c.setAttribute('data-ajs-gi', k + '_' + i);
+      return txt(c.labels && c.labels[0]) || c.getAttribute('aria-label') || c.value || ''; })});
+  }
+  return out;
+}"""
+
+
+def _step(scope) -> str:
+    try:
+        return scope.evaluate(STEP_JS)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _selected(loc) -> str:
+    try:
+        return loc.evaluate(SELECTED_NEAR_JS)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _fill_if_empty(scope, element_id: str, value) -> None:
+    """log-apply fillIf: a known Workday id the generic labels miss (postal code)."""
+    loc = scope.locator(f'[id="{element_id}"]')
+    try:
+        if value and loc.count() and not loc.first.input_value():
+            loc.first.fill(str(value), timeout=6000)
+            kit.mark(loc.first)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _prompt_search(w: dict, F: dict):
+    """What to type into a search prompt so the right leaf shows; None = open the list without typing."""
+    b = w["id"] + " " + w["label"]
+    if re.search(r"countryPhoneCode|phone code|country code", b, re.I):
+        return F.get("country") or None
+    it = intent({"kind": "select", "label": w["label"], "name": "", "id": w["id"], "autocomplete": "", "type": "select"})
+    if it == "university":
+        return F.get("university") or None
+    if it == "branch":
+        return F.get("branch") or None
+    return None
+
+
+def _alt_labels(w: dict) -> tuple:
+    """Workday wording that decide() reads better under the profile's own term (log-apply's degreeLevel patterns)."""
+    b = w["id"] + " " + w["label"]
+    if re.search(r"--degree\b|^degree\b", b, re.I):
+        return ("Highest education level",)
+    if re.search(r"countryPhoneCode|phone code|country code", b, re.I):
+        return ("Country",)
+    return ()
+
+
+def _date_value(w: dict, F: dict) -> str:
+    """Value for one date-section input (Month / Day / Year), or "" when the profile does not know it."""
+    b = w["id"] + " " + w["label"]
+    part = "Month" if re.search(r"Month", w["id"]) else "Day" if re.search(r"Day", w["id"]) else "Year" if re.search(r"Year", w["id"]) else ""
+    today = date.today()
+    if re.search(r"dateSignedOn|signature date|today.?s date|^date\b", b, re.I) and not re.search(r"birth|start|end|attended", b, re.I):
+        return {"Month": f"{today.month:02d}", "Day": f"{today.day:02d}", "Year": str(today.year)}.get(part, "")
+    if re.search(r"lastYearAttended|graduat", b, re.I) and part == "Year":
+        return str(F.get("grad_year") or "")
+    return ""
+
+
+def _upload_resume(scope, F: dict) -> None:
+    """My Experience: put the resume into the drop zone once (log-apply myExperience, without deleting old uploads)."""
+    path = F.get("resume_path") or ""
+    files = kit.widgets(scope, 'input[type=file]', hidden_ok=True)
+    if not files:
+        return
+    name = Path(path).name if path else ""
+    try:
+        body = scope.evaluate("() => document.body.innerText")
+    except Exception:  # noqa: BLE001
+        body = ""
+    target = None
+    for w in files:
+        loc = kit.at(scope, w)
+        try:
+            near = loc.evaluate(r"""e => { let n = e; for (let k = 0; k < 6 && n; k++) { n = n.parentElement;
+              const t = (n && n.innerText || ''); if (/resume|\bcv\b|curriculum/i.test(t)) return true; } return false; }""")
+        except Exception:  # noqa: BLE001
+            near = False
+        if near and target is None:
+            target = loc  # other attachment slots stay with the generic rules
+    if target is None or not path or not Path(path).exists():
+        return  # no resume: the generic filler reports the required upload as unresolved
+    if name not in body:
+        try:
+            target.set_input_files(path, timeout=8000)
+            end = time.monotonic() + UPLOAD_WAIT_MS / 1000
+            while time.monotonic() < end and name not in scope.evaluate("() => document.body.innerText"):
+                kit.pause(scope, 300)
+        except Exception:  # noqa: BLE001 - the generic check of required fields reports it
+            return
+    kit.mark(target)
+
+
+def _decline_self_identify(scope) -> None:
+    """Self-Identify (disability): tick the 'I do not want to answer' box, as decide() declines demographic questions."""
+    try:
+        groups = scope.evaluate(DECLINE_GROUPS_JS)
+    except Exception:  # noqa: BLE001
+        return
+    for g in groups:
+        hits = [i for i, o in enumerate(g["options"]) if DECLINE_RX.search(o)]
+        if len(hits) != 1:
+            continue
+        box = scope.locator(f'[data-ajs-gi="{g["k"]}_{hits[0]}"]').first
+        try:
+            box.check(timeout=6000, force=True)
+        except Exception:  # noqa: BLE001
+            continue
+        kit.mark(scope.locator(f'[data-ajs-g="{g["k"]}"]').first)
+
+
+def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
+    missing = []
+    step = _step(scope)
+    _fill_if_empty(scope, "address--postalCode", F.get("postal_code"))
+
+    # listbox buttons: Country, Phone Device Type, Degree, every "Select One" question
+    for w in kit.widgets(scope, 'button[aria-haspopup=listbox]'):
+        loc = kit.at(scope, w)
+        if w["value"] and not kit.PLACEHOLDER_RX.match(w["value"]):
+            kit.mark(loc)
+            continue
+
+        def chosen(loc=loc):
+            try:
+                v = loc.inner_text(timeout=2000).strip()
+            except Exception:  # noqa: BLE001
+                return False
+            return bool(v) and not kit.PLACEHOLDER_RX.match(v)
+        if re.search(r"phoneNumber--phoneType|phone device type", w["id"] + " " + w["label"], re.I):
+            ok = kit.choose_pattern(scope, loc, PHONE_TYPE, verify=chosen)
+        else:
+            ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, alt_labels=_alt_labels(w), verify=chosen)
+        kit.mark(loc)
+        if not ok and w["required"]:
+            missing.append(w["label"])
+
+    # search prompts: How Did You Hear About Us, phone code, school, field of study
+    for w in kit.widgets(scope, '[data-automation-id=multiselectInputContainer] input, input[placeholder="Search"]'):
+        loc = kit.at(scope, w)
+        if _selected(loc):
+            kit.mark(loc)
+            continue
+        typed = _prompt_search(w, F)
+        ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, typed=typed, enter=bool(typed),
+                        alt_labels=_alt_labels(w), depth=3, verify=lambda loc=loc: bool(_selected(loc)))
+        kit.mark(loc)
+        if not ok and w["required"]:
+            missing.append(w["label"])
+
+    # date sections (Month / Day / Year typed key by key)
+    for w in kit.widgets(scope, 'input[data-automation-id^=dateSection], input[id*="-dateSection"]'):
+        loc = kit.at(scope, w)
+        value = "" if w["value"] else _date_value(w, F)
+        if value:
+            kit.type_into(scope, loc, value)
+        kit.mark(loc)
+        if not w["value"] and not value and w["required"]:
+            missing.append(w["label"] or "date")
+
+    # My Experience: resume and the company of an already open work-experience block
+    if re.search(r"experience", step, re.I):
+        _upload_resume(scope, F)
+        for w in kit.widgets(scope, 'input[id$="--companyName"]'):
+            loc = kit.at(scope, w)
+            if not w["value"] and F.get("company"):
+                try:
+                    loc.fill(F["company"], timeout=6000)
+                except Exception:  # noqa: BLE001
+                    pass
+            kit.mark(loc)
+
+    if re.search(r"self.?identify|disabilit", step, re.I):
+        _decline_self_identify(scope)
+    seen = set()
+    return [m for m in missing if not (norm(m) in seen or seen.add(norm(m)))]

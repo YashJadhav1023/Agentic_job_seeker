@@ -76,6 +76,7 @@ COLLECT_JS = r"""() => {
   };
   for (const el of root.querySelectorAll('input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
+    if (el.closest('[data-ajs-skip]')) continue;   // filled by an ATS adapter (hub/ats)
     const type = (el.type || 'text').toLowerCase();
     if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
     const visible = vis(el);
@@ -113,7 +114,7 @@ COLLECT_JS = r"""() => {
     out.push(d);
   }
   for (const group of root.querySelectorAll('[role=radiogroup]')) {
-    if (!vis(group) || group.querySelector('input[type=radio]')) continue;
+    if (!vis(group) || group.querySelector('input[type=radio]') || group.closest('[data-ajs-skip]')) continue;
     const radios = [...group.querySelectorAll('[role=radio]')].filter(r => vis(r) && r.getAttribute('aria-disabled') !== 'true');
     if (!radios.length) continue;
     const label = group.getAttribute('aria-label') || (group.getAttribute('aria-labelledby') || '').split(/\s+/)
@@ -125,7 +126,8 @@ COLLECT_JS = r"""() => {
       required:group.getAttribute('aria-required') === 'true' || /\*|required/i.test(label), value:'', name:group.id || ''});
   }
   for (const el of root.querySelectorAll('[role=checkbox]')) {
-    if (!vis(el) || el.tagName === 'INPUT' || el.querySelector('input') || el.getAttribute('aria-disabled') === 'true') continue;
+    if (!vis(el) || el.tagName === 'INPUT' || el.querySelector('input') || el.getAttribute('aria-disabled') === 'true'
+        || el.closest('[data-ajs-skip]')) continue;
     el.setAttribute('data-ajs', 'e' + (++n));
     const label = labelOf(el) || txt(el);
     out.push({kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
@@ -180,7 +182,9 @@ SURFACE_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   const heading = [...root.querySelectorAll('h1,h2,h3,legend,[role=heading],[role=progressbar],[aria-current=step]')]
     .filter(vis).map(e => txt(e) + ' ' + (e.getAttribute('aria-valuenow') || '')).join(' ').slice(0,1500);
-  return {dialog:root !== document, application:application(root),
+  // Workday's application wizard is a full page with a step progress bar, not a dialog.
+  const wizard = !!document.querySelector('[data-automation-id=progressBarActiveStep]');
+  return {dialog:root !== document, application:application(root) || wizard,
     form:!!(root.matches?.('form') || root.querySelector('form')),
     heading, key:root.id || '', text:(root.innerText || root.body?.innerText || '').slice(0,12000)};
 }

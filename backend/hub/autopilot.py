@@ -341,6 +341,9 @@ def high_match_alert(profile: dict, j: dict, sc: float, matched: list) -> bool:
 def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
     if platform_blocked(platform):
         return {"platform": platform, "skipped": f"cooldown: {platform_blocked(platform)}"}
+    import session_check
+    if not session_check.gate(platform, profile):  # expired / missing sign-in: the user was asked once to sign in
+        return {"platform": platform, "skipped": "login expired"}
     import selected_apply
     with core.db() as db:
         candidates = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE status='scored' ORDER BY score DESC,id DESC")]

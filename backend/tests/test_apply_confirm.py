@@ -103,6 +103,19 @@ def test_confirmation_mail_marks_unconfirmed_applied():
     assert all(imap.readonly), "mailboxes are opened read-only"
 
 
+def test_confirmed_application_keeps_its_original_attempt_time():
+    import apply_confirm
+    jid = _task("SRE", "Globex", "https://careers.globex.com/jobs/7")
+    with core.db() as db:
+        before = db.execute("SELECT at FROM applications WHERE url=?", ("https://careers.globex.com/jobs/7",)).fetchone()["at"]
+    mail = _mail("Globex <jobs@globex.com>", "Application received", "Thanks for applying to the SRE role.", T0 + 900)
+    apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([mail]))
+    with core.db() as db:
+        row = db.execute("SELECT status, at FROM applications WHERE url=?", ("https://careers.globex.com/jobs/7",)).fetchone()
+    assert row["status"] == "applied"
+    assert row["at"] == before, "the application happened at the attempt, not when the mail was read"
+
+
 def test_ats_sender_naming_the_employer_confirms_and_rejections_do_not():
     import apply_confirm
     wd = _task("Cloud Engineer", "Globex Pvt Ltd", "https://globex.wd5.myworkdayjobs.com/en-US/jobs/job/2")

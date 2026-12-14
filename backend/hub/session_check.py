@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 import core
 
 CACHE_SEC = 6 * 3600
+PING_EVERY_SEC = 6 * 3600  # while a sign-in stays expired, remind the user at most this often
 SITE = {"linkedin": "LinkedIn", "naukri": "Naukri"}
 HOST = {"linkedin": "linkedin.com", "naukri": "naukri.com"}
 SIGNED_IN_PAGE = {"linkedin": "https://www.linkedin.com/feed/", "naukri": "https://www.naukri.com/mnjuser/homepage"}
@@ -104,26 +105,36 @@ def check(platform: str, profile: dict | None = None, open_page=None, now=time.t
     return out
 
 
-def _ping(platform: str, reason: str, profile: dict | None) -> None:
-    """One open login request per platform; attention.request sends the phone notification."""
+def _ping_key(platform: str) -> str:
+    return f"session_check:ping:{platform}"
+
+
+def _ping(platform: str, reason: str, profile: dict | None, now=time.time) -> None:
+    """One open login request per platform, and at most one per PING_EVERY_SEC while the sign-in stays broken;
+    attention.request sends the phone notification."""
     try:
         import attention
         if any(r["kind"] == "login" and r["site"] == SITE[platform] for r in attention.pending()):
             return
+        if now() - float(core.kv_get(_ping_key(platform), 0) or 0) < PING_EVERY_SEC:
+            return
         attention.request("login", SITE[platform], SIGN_IN_URL[platform],
                           f"{reason}. Sign in to {SITE[platform]} again from the app; runs skip it until then.",
                           profile=profile)
+        core.kv_set(_ping_key(platform), now())
     except Exception:  # noqa: BLE001 - a failed alert must never break the run
         pass
 
 
 def ensure(platform: str, profile: dict | None = None, **kw) -> bool:
-    """False when the saved session is expired or missing (and the user is asked once to sign in again).
-    True when it works, and also when it could not be checked (unknown): the run then goes ahead as before."""
+    """False when the saved session is expired or missing (and the user is asked to sign in again, at most once per
+    PING_EVERY_SEC). True when it works, and also when it could not be checked (unknown): the run then goes ahead."""
     r = check(platform, profile, **kw)
     if r["state"] in ("expired", "missing"):
-        _ping(platform, r["reason"], profile)
+        _ping(platform, r["reason"], profile, now=kw.get("now", time.time))
         return False
+    if r["state"] == "ok" and core.kv_get(_ping_key(platform), 0):
+        core.kv_set(_ping_key(platform), 0)  # a working sign-in re-arms the alert for the next expiry
     return True
 
 

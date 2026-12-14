@@ -13,12 +13,17 @@ import core
 from email_scanner import _decode_str
 
 CODE_RX = re.compile(r"(?:code|otp|passcode|pin|verification|one[- ]time)\D{0,40}?\b(\d{4,8})\b", re.I)
+# Greenhouse's "Security code for your application to <Company>" mail carries 8 letters/digits after '#'
+# (same rule as deepmroot/log-apply, MIT). Only used for that subject, from the site's own sender.
+SECURITY_SUBJECT_RX = re.compile(r"security code for your application", re.I)
+SECURITY_CODE_RX = re.compile(r"#\s*([A-Za-z0-9]{8})\b")
 LINK_RX = re.compile(r"https://[^\s\"'<>]+")
 ACTION_RX = re.compile(r"verif|confirm|activat|token", re.I)
 SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu"}
 BOXES = ("INBOX", "[Gmail]/Spam")
 # ATS sites whose mail comes from another domain of the same vendor (site -> sender domains)
 ATS_SENDERS = {"myworkdayjobs.com": {"myworkday.com", "workday.com"}, "icims.com": {"icims.com"},
+               "greenhouse.io": {"greenhouse.io", "greenhouse-mail.io"},
                "successfactors.com": {"successfactors.com", "sap.com"}, "taleo.net": {"taleo.net", "oracle.com"}}
 GENERIC_LABEL_RX = re.compile(r"^(www|careers?|jobs?|apply|boards?|login|my|hr|recruit\w*|talent|portal|app|en|wd\d+|\d+)$", re.I)
 
@@ -62,15 +67,20 @@ def extract(subject: str, body: str, host: str, sender: str = "") -> dict:
     verification action; a number counts only next to a word like code / OTP / verification, and only in a mail from
     the site (its domain or ATS vendor) or naming the company, so another site's or a bank's OTP is never typed in."""
     text = f"{subject}\n{body}"
-    plain = re.sub(r"<[^>]+>", " ", text)
-    m = CODE_RX.search(plain) if _from_site(sender, plain, host) else None
+    plain = re.sub(r"<[^>]+>", " ", re.sub(r"<(style|script)\b.*?</\1\s*>", " ", text, flags=re.I | re.S))
+    from_site = _from_site(sender, plain, host)
+    m = CODE_RX.search(plain) if from_site else None
+    code = m.group(1) if m else None
+    if from_site and SECURITY_SUBJECT_RX.search(subject or ""):
+        g = SECURITY_CODE_RX.search(plain)
+        code = g.group(1) if g else code
     site, link = _site(host), None
     for url in LINK_RX.findall(text):
         url = url.rstrip(".,;)")
         if _site(urlparse(url).hostname or "") == site and ACTION_RX.search(url):
             link = url
             break
-    return {"code": m.group(1) if m else None, "link": link}
+    return {"code": code, "link": link}
 
 
 def _body(msg) -> str:

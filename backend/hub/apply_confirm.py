@@ -162,7 +162,8 @@ def _confirm(c: dict, mail: dict) -> bool:
         job = {**dict(row), "board_url": row["url"], "url": c["target_url"]}
         career_apply.record(job, {"status": "applied", "submission_confirmed": True, "submission_attempted": True,
                                   "reason": "Confirmed by the employer's application email."},
-                            False, platform=c["method"] if c["method"] in ("career", "linkedin", "naukri") else "career")
+                            False, platform=c["method"] if c["method"] in ("career", "linkedin", "naukri") else "career",
+                            keep_attempt_time=True)
     return True
 
 

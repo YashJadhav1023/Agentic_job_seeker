@@ -1,6 +1,7 @@
 """Login check before LinkedIn/Naukri runs. Fake pages only: no browser, no network."""
 import json
 import sqlite3
+import time
 
 import pytest
 
@@ -96,7 +97,29 @@ def test_ensure_pings_once_per_open_request(root, monkeypatch):
     assert reqs[0]["site"] == "LinkedIn" and reqs[0]["url"] == "https://www.linkedin.com/login"
     attention.resolve(reqs[0]["id"], "skipped")
     assert session_check.ensure("linkedin", {}, open_page=expired) is False
-    assert len(pushes) == 2  # a new request once the earlier one is closed
+    assert len(pushes) == 1  # closed, but pinged less than 6 hours ago: no repeat on every run
+
+
+def test_ping_at_most_every_6_hours_and_rearmed_by_a_working_sign_in(root, monkeypatch):
+    signed_in(root)
+    pushes = []
+    monkeypatch.setattr(attention, "_notify", lambda rid, profile=None: pushes.append(rid) or True)
+    monkeypatch.setenv("JOBHUB_API_TOKEN", "t" * 40)
+    t = [time.time()]
+    clock = lambda: t[0]  # noqa: E731
+    expired = page("https://www.linkedin.com/authwall")
+    assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
+    attention.resolve(login_requests()[-1]["id"], "skipped")
+    t[0] += 3600
+    assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
+    assert len(pushes) == 1
+    t[0] += 6 * 3600
+    assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
+    assert len(pushes) == 2
+    attention.resolve(login_requests()[-1]["id"], "skipped")
+    t[0] += 6 * 3600 + 60
+    assert session_check.ensure("linkedin", {}, open_page=page("https://www.linkedin.com/feed/"), now=clock) is True
+    assert not core.kv_get("session_check:ping:linkedin", 0)  # the next expiry pings straight away
 
 
 def test_missing_profile_dir(root):

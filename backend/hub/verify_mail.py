@@ -115,6 +115,46 @@ def _scan(m, host: str, since: float) -> dict:
     return {}
 
 
+def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100) -> list | None:
+    """Read-only: mails sent at/after `since` (one minute of clock skew), inbox then spam, newest first.
+    -> [{"message_id", "sent_at", "sender", "subject", "body"}], [] when Gmail cannot be reached,
+    None when Gmail is not linked. Mailboxes are selected read-only, so nothing is marked as read."""
+    pw = core.read_secret("gmail_app_password")
+    user = (profile.get("hr_outreach") or {}).get("gmail_user", "")
+    if not pw or not user:
+        return None
+    factory = imap_factory or (lambda: imaplib.IMAP4_SSL("imap.gmail.com", timeout=25))
+    day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
+    out = []
+    try:
+        m = factory()
+        m.login(user, pw.replace(" ", ""))
+        try:
+            for box in BOXES:
+                typ, _ = m.select(box, readonly=True)
+                if typ != "OK":
+                    continue
+                typ, data = m.search(None, f'(SINCE "{day}")')
+                if typ != "OK" or not data or not data[0]:
+                    continue
+                for num in reversed(data[0].split()[-limit:]):
+                    typ, msg_data = m.fetch(num, "(RFC822)")
+                    if typ != "OK" or not msg_data or not msg_data[0]:
+                        continue
+                    msg = emaillib.message_from_bytes(msg_data[0][1])
+                    sent = _sent_at(msg)
+                    if sent < since - 60:
+                        continue
+                    out.append({"message_id": (msg.get("Message-ID") or "").strip(), "sent_at": sent,
+                                "sender": _decode_str(msg.get("From", "")),
+                                "subject": _decode_str(msg.get("Subject", "")), "body": _body(msg)})
+        finally:
+            m.logout()
+    except (imaplib.IMAP4.error, OSError):
+        return []
+    return out
+
+
 def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll: float = 10, imap_factory=None,
              sleep=time.sleep, now=time.time) -> dict:
     """Poll Gmail until the site's verification mail arrives. -> {"code", "link"} or {} (timeout / Gmail not set up)."""

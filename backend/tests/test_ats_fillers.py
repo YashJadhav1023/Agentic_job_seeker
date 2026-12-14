@@ -439,3 +439,30 @@ def test_generic_site_is_unchanged(browser, F, tmp_path):
     page = LV_PAGE.replace("oninput=\"lv(this)\"", "")
     res, _ = run(browser, F, tmp_path, url, {url: page}, dry=True)
     assert "ats" not in res and res["status"] in ("dry_filled", "unresolved"), res
+
+
+# ---------------------------------------------------------------- review fixes (OpenQodex 2026-12-14)
+GH_POSTAL_PAGE = GH_PAGE.replace("hit('code-requested');", "hit('stays'); return;").replace(
+    ' <button type=button onclick="submit1()">',
+    ' <div><label for=postal_code>Postal code</label><input id=postal_code></div>\n <button type=button onclick="submit1()">', 1)
+
+
+def test_greenhouse_postal_code_is_not_a_security_code_step(browser, F, tmp_path):
+    calls = []
+    res, events = run(browser, F, tmp_path, GH_JOB, {GH_JOB: GH_POSTAL_PAGE}, dry=False,
+                      wait_mail=lambda host, since: calls.append(host) or {"code": "AB12CD34"})
+    assert calls == [] and events.count("stays") == 1, (res, events)  # no mail wait, no second Submit
+    assert res.get("security_code") is None and res["status"] != "applied", (res, events)
+
+
+def test_workday_apply_that_opens_no_form_is_never_retried(browser, F, tmp_path):
+    pages = {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": "<title>Acme Careers</title><p>Loading</p>"}
+    res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert res["submission_attempted"] is True and res["status"] in ("unconfirmed", "no_form"), res
+
+
+def test_workday_apply_that_shows_a_confirmation_is_applied(browser, F, tmp_path):
+    pages = {WD_JOB: WD_JOB_PAGE,
+             WD_JOB + "/apply": "<title>Acme Careers</title><h2>Thank you for applying</h2><p>Your application has been received.</p>"}
+    res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"] is True and res["submission_attempted"] is True, res

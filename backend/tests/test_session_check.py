@@ -122,6 +122,19 @@ def test_ping_at_most_every_6_hours_and_rearmed_by_a_working_sign_in(root, monke
     assert not core.kv_get("session_check:ping:linkedin", 0)  # the next expiry pings straight away
 
 
+def test_cache_survives_the_cookie_refresh_of_its_own_visit(root):
+    signed_in(root)
+    calls = []
+
+    def refreshing(platform, target):
+        calls.append(target)
+        signed_in(root)  # loading the signed-in page refreshes the saved cookies
+        return {"url": "https://www.linkedin.com/feed/", "status": 200, "title": ""}
+    assert session_check.check("linkedin", {}, open_page=refreshing, now=lambda: 1000.0)["state"] == "ok"
+    assert session_check.check("linkedin", {}, open_page=refreshing, now=lambda: 1060.0)["state"] == "ok"
+    assert len(calls) == 1  # the second check used the 6-hour cache instead of opening a browser again
+
+
 def test_missing_profile_dir(root):
     fake = page("https://www.naukri.com/mnjuser/homepage")
     r = session_check.check("naukri", {}, open_page=fake)

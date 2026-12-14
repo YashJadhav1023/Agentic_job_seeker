@@ -516,6 +516,9 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             return page, None, []
         scope, descs = _find_form(page)
     hops = 0
+    # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
+    # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
+    ats_clicked = False
     if scope is None and check_title:
         body = _blockers(page)["body"]
         if CLOSED_RX.search(body):
@@ -531,6 +534,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
         if not cands:
+            if ats_clicked:
+                res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             buttons = _buttons(page)
             external = (_external_route(page, job, buttons, ctx, platform)
                         if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
@@ -576,6 +581,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")
             return page, None, []
+        if res.get("ats") and not res.get("dry_run"):
+            ats_clicked = True
         hops += 1
         if nxt is not page:
             page = nxt
@@ -586,11 +593,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if _blocked(page, res):
             return page, None, []
         scope, descs = _find_form(page, in_progress=True)
-        if not one_click and res["submission_attempted"]:
+        if not one_click and (res["submission_attempted"] or ats_clicked):
             evidence = submission_evidence(before_apply, _body_text(page))
             if evidence:
                 res.update(status="applied", reason="new application confirmation after Apply", submission_confirmed=True,
-                           evidence=evidence, confirmation_url=page.url)
+                           submission_attempted=True, evidence=evidence, confirmation_url=page.url)
                 return page, None, []
         if one_click:
             deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
@@ -635,6 +642,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             res["submission_attempted"] = False
     if scope is None:
         if not _blocked(page, res):
+            if ats_clicked:
+                res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope):
         return page, None, []

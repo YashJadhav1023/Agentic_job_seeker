@@ -24,8 +24,12 @@ HAS_VALUE_JS = r"""e => {
 CODE_INPUTS_JS = r"""() => {
   const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
   document.querySelectorAll('[data-ajs-code]').forEach(e => e.removeAttribute('data-ajs-code'));
+  // Only Greenhouse's own "Security code" step: the page says so, and zip / postal / promo style fields never count.
+  if (!/security code/i.test(document.body ? document.body.innerText : '')) return [];
+  const other = /zip|postal|post code|promo|coupon|referr|invite|country|area|phone/i;
+  const attrs = e => e.id + ' ' + (e.name || '') + ' ' + (e.getAttribute('aria-label') || '');
   const ins = [...document.querySelectorAll('input')].filter(e => vis(e) && !['hidden', 'checkbox', 'radio', 'file', 'submit'].includes(e.type)
-    && (/security|code/i.test(e.id + ' ' + (e.name || '') + ' ' + (e.getAttribute('aria-label') || '')) || e.maxLength === 1));
+    && !other.test(attrs(e)) && (/security|code/i.test(attrs(e)) || e.maxLength === 1));
   ins.forEach((e, i) => e.setAttribute('data-ajs-code', String(i)));
   return ins.map(e => e.maxLength);
 }"""

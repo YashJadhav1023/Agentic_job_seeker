@@ -101,7 +101,8 @@ def check(platform: str, profile: dict | None = None, open_page=None, now=time.t
             state, reason = "unknown", f"Could not reach {SITE[platform]} ({type(exc).__name__})"
     out = {"platform": platform, "state": state, "reason": reason, "checked_at": t}
     if state != "unknown":  # an outage must not hide an expiry for 6 hours
-        core.kv_set(key, {**out, "fp": fp})
+        # Fingerprint read after the visit: loading the signed-in page refreshes the cookies itself.
+        core.kv_set(key, {**out, "fp": _fingerprint(platform)})
     return out
 
 

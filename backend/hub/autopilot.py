@@ -399,11 +399,18 @@ def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -
     jobs, why = career_apply.eligible(profile, job_ids or None, None, dry)
     if not jobs:
         return {"skipped": why}
+    rid = os.environ.get("JOBHUB_RUN_ID", "")
     try:
         r = subprocess.run([core.PY, str(core.ROOT / "hub" / "career_apply.py"),
                             json.dumps({"dry": dry, "limit": len(jobs), "job_ids": [j["id"] for j in jobs] if job_ids else None})],
                            capture_output=True, text=True, timeout=FORM_TIMEOUT_SEC, cwd=str(core.ROOT))
     except subprocess.TimeoutExpired:
+        r = None
+    finally:
+        if rid:  # the career worker has exited; its unfinished tasks of this run have no live process
+            import selected_apply
+            selected_apply.reconcile(rid, statuses={rid: {"running": False}})
+    if r is None:
         return {"error": "career form run timed out"}
     out = r.stdout
     i = out.rfind("SUMMARY ")
@@ -614,12 +621,14 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             out["lookups"] += 1
             ct = pick_contact(profile, c, j, restricted)
         if not ct:
-            # Fall back to portal application if job has an application link / URL
-            if j.get("url") or j.get("apply_url"):
-                set_job(j["id"], status="scored", apply_type="portal", reason="portal apply fallback: apply via URL")
-            elif json.loads(j.get("jd_emails") or "[]") or restricted or j["apply_type"] != "easy":
-                set_job(j["id"], status="no_contact", reason="no verified contact")
+            # No verified recipient is an outreach outcome, not proof of a
+            # usable portal route. Retain the existing application type.
+            if json.loads(j.get("jd_emails") or "[]") or restricted or j["apply_type"] != "easy":
                 out["no_contact"] += 1
+                if j.get("url") or j.get("apply_url"):
+                    set_job(j["id"], reason="no verified contact; application route unchanged")
+                else:
+                    set_job(j["id"], status="no_contact", reason="no verified contact")
             continue
         dom = contacts.domain_of(ct["email"])
         with core.db() as cdb:
@@ -653,16 +662,28 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         if core.sent_today() >= h["max_emails_per_day"]:
             break
         try:
-            core.send_via_gmail(profile, ct["email"], mail["subject"], body, attach_resume=True)
+            core.dispatch_outreach(profile, ct["email"], mail["subject"], body, attach_resume=True)
             res = "sent"
         except core.EmailPaused:
             out["paused"] = True
             break
+        except core.EmailRejected as exc:
+            if isinstance(exc, core.EmailBusy) or str(exc) == "daily email cap reached":
+                break
+            if "already emailed" in str(exc):
+                set_job(j["id"], status="skip", reason=str(exc))
+                out["skipped_dupe"] += 1
+            else:
+                if str(exc).startswith("send window closed:"):
+                    set_job(j["id"], status="queued", reason="outside send window", contact=ct["email"])
+                out["deferred"] += 1
+            continue
         except Exception as e:  # noqa: BLE001
             res = f"error: {type(e).__name__}: {str(e)[:100]}"
-        with core.db() as db:
-            db.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                       (ct["email"], dom, mail["subject"], core.now_iso(), res))
+        if res != "sent":
+            with core.db() as db:
+                db.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
+                           (ct["email"], dom, mail["subject"], core.now_iso(), res))
         set_job(j["id"], status="emailed" if res == "sent" else "error", contact=ct["email"], reason=res)
         log(f"{res}: {j['title']} @ {j['company']} -> {ct['email']} ({ct['source']})")
         if res == "sent":
@@ -737,6 +758,7 @@ def run(opts: dict) -> dict:
     summary = {"dry_run": dry, "platforms": platforms}
     if stopped():
         return {"stopped": f"kill-switch file exists: {STOP_FILE}"}
+    selected_apply.reconcile()  # a killed earlier run must not leave tasks that look active
     # an email-only run (discover and apply off) skips the scanners and the browser form phase unless asked for
     if not opts.get("discover", True) and not opts.get("apply", True):
         for k in ("posts", "career", "careerops", "form"):

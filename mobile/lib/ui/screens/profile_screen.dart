@@ -632,7 +632,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Add answers to common questions (e.g. "Notice period negotiable?", "Experience in Kubernetes?") so the AI never stops to ask you.',
+              'Save reusable candidate facts, such as your notice period or total experience. Answer employer-specific screening questions from their pending request.',
               style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 16),
@@ -640,7 +640,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
               controller: qCtrl,
               decoration: const InputDecoration(
                 labelText: 'Question or Field Label',
-                hintText: 'e.g. Are you willing to work in hybrid mode?',
+                hintText: 'e.g. Notice period (days)',
               ),
             ),
             const SizedBox(height: 12),
@@ -648,7 +648,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
               controller: aCtrl,
               decoration: const InputDecoration(
                 labelText: 'Your Saved Answer',
-                hintText: 'e.g. Yes, absolutely.',
+                hintText: 'e.g. 30',
               ),
             ),
             const SizedBox(height: 16),

@@ -44,6 +44,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   String? _runId;
   String? _applyRun;
   String? _error;
+  String? _searchWarning;
   Map<String, dynamic>? _run;
   List<Map<String, dynamic>> _jobs = [];
   final _picked = <int>{};
@@ -138,6 +139,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     setState(() {
       _phase = _Phase.searching;
       _error = null;
+      _searchWarning = null;
       _run = null;
       _runId = null;
       _applyRun = null;
@@ -212,6 +214,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       throw ApiException(result.error ?? 'Search results could not be loaded.');
     }
     final data = (result.result as Map).cast<String, dynamic>();
+    final failedSites =
+        (data['provider_outcomes'] is List
+                ? data['provider_outcomes'] as List
+                : const [])
+            .whereType<Map>()
+            .where((o) => o['status'] == 'failed' || o['status'] == 'partial')
+            .map((o) => '${o['site'] ?? ''}'.toLowerCase())
+            .toSet();
+    final affected = _boards
+        .where((b) => failedSites.contains(b.$1))
+        .map((b) => b.$2)
+        .join(', ');
     setState(() {
       _jobs = (data['jobs'] as List? ?? const [])
           .whereType<Map>()
@@ -219,6 +233,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           .toList();
       _phase = _Phase.results;
       _error = null;
+      _searchWarning = data['search_status'] == 'partial'
+          ? 'Partial search results. Some boards could not complete the search.'
+                '${affected.isEmpty ? '' : ' Affected boards: $affected.'}'
+          : null;
       _applyRun ??= (data['auto_apply'] as Map?)?['run_id'] as String?;
     });
     ref.invalidate(jobsProvider);
@@ -573,6 +591,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           const Text(
             'Review the original posting and your match details before applying. Pull down to refresh application outcomes.',
           ),
+          if (_searchWarning != null) ...[
+            const SizedBox(height: 12),
+            InfoNotice(message: _searchWarning!, attention: true),
+          ],
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,

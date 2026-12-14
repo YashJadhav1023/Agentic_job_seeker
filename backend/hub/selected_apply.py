@@ -13,8 +13,11 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 import uuid
 
@@ -26,6 +29,47 @@ REVIEW_STATES = ("requires_input", "login_required", "needs_review", "form_uncon
 OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
             "no_form": "needs_review", "unconfirmed": "form_unconfirmed", "error": "failed",
             "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled"}
+
+
+class JobTimedOut(BaseException):
+    """One selected job ran past its time limit (BaseException: form code must not swallow it)."""
+
+
+def job_time_limit_sec(profile: dict) -> float:
+    return max(1.0, min(3600.0, float((profile.get("limits") or {}).get("apply_job_timeout_sec") or 360)))
+
+
+@contextmanager
+def job_deadline(seconds: float):
+    """Interrupt the current job after `seconds`. SIGALRM on POSIX (the server);
+    elsewhere a timer interrupts the main thread at its next Python step."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    if hasattr(signal, "setitimer"):
+        def expire(signum, frame):
+            raise JobTimedOut()
+        previous = signal.signal(signal.SIGALRM, expire)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+        return
+    import _thread
+    fired = threading.Event()
+    timer = threading.Timer(seconds, lambda: (fired.set(), _thread.interrupt_main()))
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except KeyboardInterrupt:
+        if fired.is_set():
+            raise JobTimedOut() from None
+        raise
+    finally:
+        timer.cancel()
 
 
 def _retry_key(method, target, dry):
@@ -456,6 +500,15 @@ class BrowserExecutor:
                 self.playwright.stop()
                 self.playwright = None
 
+    def abandon(self):
+        """After a timeout the browser state is unknown: drop it so the next job starts fresh."""
+        try:
+            with job_deadline(30):
+                self.close()
+        except (Exception, JobTimedOut):
+            pass  # leftover browser processes are stopped with the launcher's process tree
+        self.context = self.playwright = self.method = None
+
     def __call__(self, job: dict, method: str, dry: bool) -> dict:
         import attention
         import ats_preflight
@@ -516,6 +569,14 @@ class BrowserExecutor:
         return result
 
 
+def _within(ends: float, fn, *args):
+    remaining = ends - time.monotonic()
+    if remaining <= 0:
+        raise JobTimedOut()
+    with job_deadline(remaining):
+        return fn(*args)
+
+
 def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) -> dict:
     import autopilot
     import career_apply
@@ -534,6 +595,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
     career_started = sum(task["method"] == "career" for task in tasks)
     native_started = 0
     last_attempt = None
+    limit = job_time_limit_sec(profile)
     try:
         for task in tasks:
             dry = bool(task["dry_run"])
@@ -575,6 +637,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                 result = {"status": "cancelled", "reason": "Platform on cooldown", "submission_attempted": False}
             if result is None:
                 emit("PROGRESS " + json.dumps({"job_id": task["job_id"], "application_method": task["method"], "state": "running"}), flush=True)
+                ends = time.monotonic() + limit
                 try:
                     if task["method"] == "career":
                         with core.db() as db:
@@ -584,7 +647,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                         else:
                             native_started += 1
                     if result is None:
-                        result = execute(job, task["method"], dry)
+                        result = _within(ends, execute, job, task["method"], dry)
                     if not isinstance(result, dict) or not result.get("status"):
                         raise ValueError("The form runner returned an invalid result")
                     if task["method"] in ("linkedin", "naukri"):
@@ -635,12 +698,18 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                                     if autopilot.stopped() or not can_apply or (not dry and not core.real_actions_allowed(profile)[0]):
                                         result = {"status": "cancelled", "reason": "Application paused or cap reached.", "submission_attempted": False}
                                     else:
-                                        result = execute(job, "career", dry)
+                                        result = _within(ends, execute, job, "career", dry)
                                     if not isinstance(result, dict) or not result.get("status"):
                                         raise ValueError("The employer form runner returned an invalid result")
                                     result["fallback_from"] = original_method
                             if not target:
                                 result.setdefault("fallback_reason", "Employer link was not verified or route is not eligible.")
+                except JobTimedOut:
+                    # The page may have been mid-submit. End this job, never retry it automatically.
+                    result = {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
+                              "reason": f"The application did not finish within {limit:g} s; review the posting before retrying."}
+                    if executor is not None:
+                        executor.abandon()
                 except Exception as exc:
                     # A live browser error may happen after a click. Do not automatically retry.
                     result = {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}

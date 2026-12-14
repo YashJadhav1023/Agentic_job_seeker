@@ -141,12 +141,13 @@ final contactsProvider = FutureProvider<List<Map<String, dynamic>>>((
   ref,
 ) async {
   final r = await requireClient(ref).call('list_hr_contacts', {'limit': 200});
+  if (r.isError) throw ApiException(r.error ?? 'list_hr_contacts failed');
   final res = r.result;
-  if (res is Map && res['contacts'] is List) {
-    return (res['contacts'] as List).cast<Map<String, dynamic>>();
+  final rows = res is Map ? res['contacts'] : res;
+  if (rows is! List || rows.any((row) => row is! Map<String, dynamic>)) {
+    throw ApiException('Invalid recruiter directory response.');
   }
-  if (res is List) return res.cast<Map<String, dynamic>>();
-  return const [];
+  return rows.cast<Map<String, dynamic>>();
 });
 
 /// Run queue (running now / waiting / limit). Screens that show it refresh it on a timer.

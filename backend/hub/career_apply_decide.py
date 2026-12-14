@@ -6,12 +6,67 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
 
 
 MAX_LLM_QUESTIONS = 8
+
+# Localized names of the countries candidates most often answer with (folded: no accents, lower case).
+COUNTRY_ALIASES = [
+    {"india", "inde", "indien"},
+    {"united states", "united states of america", "usa", "us", "etats unis", "etats unis d amerique", "estados unidos",
+     "vereinigte staaten"},
+    {"united kingdom", "uk", "great britain", "royaume uni", "reino unido", "vereinigtes konigreich"},
+    {"germany", "allemagne", "deutschland", "alemania"},
+    {"france", "frankreich", "francia"},
+    {"canada", "kanada"},
+]
+
+
+def _unmojibake(s: str) -> str:
+    """UTF-8 text that was decoded as cp1252/Latin-1 ('AlgÃ©rie') -> 'Algérie'. Anything else is returned unchanged."""
+    if not re.search(r"[ÃÂ][\x80-\xbf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]", s):
+        return s
+    for enc in ("cp1252", "latin-1"):
+        try:
+            return s.encode(enc).decode("utf-8")
+        except UnicodeError:
+            continue
+    return s
+
+
+def fold(s) -> str:
+    """Accent-, case- and punctuation-insensitive form of an option or answer: 'États-Unis d’Amérique' -> 'etats unis d amerique'."""
+    s = unicodedata.normalize("NFKD", _unmojibake(str(s or "")))
+    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
+    return re.sub(r"[^a-z0-9+]+", " ", s).strip()
+
+
+def match_option(options: list, answer: str):
+    """pick_option, plus localized forms: '+91'/'91' -> 'Inde (+91)', 'India' -> 'Inde', accents and mojibake ignored.
+    Returns None unless exactly one option is a confident match (never a guess)."""
+    answer = str(answer or "").strip()
+    ok = [i for i, o in enumerate(options) if not o.get("placeholder") and fold(o.get("text", ""))]
+    code = re.fullmatch(r"\+?\s*(\d{1,4})", answer) or re.match(r"\+(\d{1,3})[\s-]", answer)
+    if code and any(re.search(r"\+\s*\d", o.get("text", "")) for o in options):
+        hits = [i for i in ok if re.search(r"\+\s*" + code.group(1) + r"(?!\d)", fold(options[i].get("text", "")))]
+        return hits[0] if len(hits) == 1 else None
+    if not answer:
+        return None
+    i = pick_option(options, [answer])
+    if i is not None:
+        return i
+    a = fold(answer)
+    names = next((g for g in COUNTRY_ALIASES if a in g), {a})
+    bare = {i: re.sub(r"\s*\+\s*\d+\s*", " ", fold(options[i].get("text", ""))).strip() for i in ok}
+    for test in (lambda t: t in names, lambda t: any(t.startswith(n + " ") for n in names if len(n) > 3)):
+        hits = [i for i in ok if test(bare[i])]
+        if len(hits) == 1:
+            return hits[0]
+    return None
 
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
@@ -35,7 +90,7 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return ("unresolved", None, "saved answer declined this required consent") if d.get("required") else ("skip", None, "consent declined")
     opts = d.get("options") or []
     if opts:
-        i = pick_option(opts, [ans])
+        i = match_option(opts, ans)
         return ("select" if d["kind"] == "select" else "choose", i, "saved answer") if i is not None else out
     return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, "saved answer")
 
@@ -61,7 +116,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
         budget["left"] -= 1
         reply = str(ask_user(label, opts) or "").strip()
-        if not reply or (d.get("options") and pick_option(d["options"], [reply]) is None):
+        if not reply or (d.get("options") and match_option(d["options"], reply) is None):
             continue
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
@@ -231,7 +286,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return ("fill", "Yes" if want_yes else "No", "yes/no")
     if value:
         if opts:
-            i = pick_option(opts, [value])
+            i = match_option(opts, value)
             if i is not None:
                 return ("select" if kind == "select" else "choose", i, it or "")
             return unresolved("no matching option")

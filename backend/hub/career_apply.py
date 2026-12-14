@@ -142,6 +142,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
     could not get past is retried once in visible Chromium with the user's help; OTPs and questions need no window."""
     from playwright.sync_api import sync_playwright
     import composer
+    import selected_apply
     rt = ""
     rp = (profile.get("applicant") or {}).get("resume_path", "")
     if rp and Path(rp).exists():
@@ -239,7 +240,14 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                         r = {"job_id": j["id"], "status": "cancelled", "reason": "Applications paused.",
                              "submission_attempted": False}
                     else:
-                        r = one(ctx, j, None)
+                        limit = selected_apply.job_time_limit_sec(profile)
+                        with selected_apply.job_deadline(limit):
+                            r = one(ctx, j, None)
+                except selected_apply.JobTimedOut:
+                    # The form may have been mid-submit. End this job, never retry it automatically.
+                    r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed", "reason_code": "job_timeout",
+                         "reason": f"The application did not finish within {limit:g} s; review the posting before retrying.",
+                         "submission_confirmed": False}
                 except Exception as exc:
                     r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
                          "reason": f"Application interrupted ({type(exc).__name__})",

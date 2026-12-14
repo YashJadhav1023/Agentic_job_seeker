@@ -256,7 +256,20 @@ def main(arguments=None):
             Path(exitfile).write_text(str(code), encoding="utf-8")
         except OSError as exc:
             print(f"launcher: failed to write exitfile {exitfile}: {exc}", file=sys.stderr)
+        _release_application_tasks()
     return code
+
+
+def _release_application_tasks():
+    """The owned tree is gone (normal end, cancel, timeout or crash): finish application
+    tasks still marked queued/running for runs that no longer have a live process."""
+    if not os.environ.get("JOBHUB_RUN_ID"):
+        return  # not a hub run; there is no application_tasks table to clean
+    try:
+        import selected_apply
+        selected_apply.reconcile()
+    except Exception as exc:
+        print(f"launcher: application task cleanup failed: {exc}", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

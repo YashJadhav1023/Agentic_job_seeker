@@ -360,8 +360,28 @@ def _blocked(page, res) -> bool:
     return False
 
 
+# Workday lays a transparent click_filter over its buttons; the overlay is what takes the click.
+CLICK_FILTER_JS = r"""e => {
+  document.querySelectorAll('[data-ajsf]').forEach(x => x.removeAttribute('data-ajsf'));
+  const a = e.getBoundingClientRect(), cx = a.left + a.width / 2, cy = a.top + a.height / 2;
+  let n = e.parentElement;
+  for (let k = 0; k < 3 && n; k++, n = n.parentElement) {
+    for (const f of n.querySelectorAll('[data-automation-id=click_filter]')) {
+      const r = f.getBoundingClientRect();
+      if (r.width && r.height && r.left <= cx && r.right >= cx && r.top <= cy && r.bottom >= cy) { f.setAttribute('data-ajsf', '1'); return true; }
+    }
+  }
+  return false;
+}"""
+
+
 def _click_button(scope, b):
-    scope.locator(f'[data-ajsb="{b["i"]}"]').first.click(timeout=8000)
+    loc = scope.locator(f'[data-ajsb="{b["i"]}"]').first
+    try:
+        overlay = loc.evaluate(CLICK_FILTER_JS)
+    except Exception:  # noqa: BLE001 - fall back to the plain click, which reports its own error
+        overlay = False
+    (scope.locator('[data-ajsf="1"]').first if overlay else loc).click(timeout=8000)
 
 
 def _dismiss_cookies(page):
@@ -547,9 +567,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return page, None, []
-        if not res.get("dry_run"):
+        if not res.get("dry_run") and not res.get("ats"):
             # An Apply handler may submit rather than open a form. If its outcome
             # is unclear, never retry it or hand off to a different route.
+            # (Workday / Greenhouse / Lever / Ashby Apply only opens their form; they submit with an explicit Submit.)
             res["submission_attempted"] = True
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
@@ -621,7 +642,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
 
 
 def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHOTS, step_pause_ms: int = 700, human=None,
-              account=None, ask_user=None, platform: str = "career") -> dict:
+              account=None, ask_user=None, platform: str = "career", wait_mail=None) -> dict:
     """Try to apply to one job. Never raises. Result: {status, reason, filled, steps, screenshot}.
 
     status: applied | already_applied | dry_filled | unconfirmed | unresolved | captcha | login | no_form | error | stopped
@@ -629,13 +650,22 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     finished it and the run continues on the same page. None = stop at such pages, as before.
     account(page) -> 'ok' | 'captcha' | 'failed' | 'skipped': sign up / sign in by itself first (account_step.py).
     ask_user(question, options) -> str | None: a required question nothing else can answer is asked in the app.
+    wait_mail(host, since) -> {"code", "link"}: a code an ATS emails after Submit (Greenhouse); defaults to the one
+    make_account() attaches to `account` (verify_mail.wait_for). On Workday / Greenhouse / Lever / Ashby (ats.detect)
+    the ats adapter fills that site's custom widgets each step; every other site keeps the generic behaviour.
     """
+    import ats
     if platform not in {"career", "linkedin", "naukri"}:
         raise ValueError("unsupported application platform")
     job = {**job, "application_method": platform}
     res = {"job_id": job.get("id"), "url": job.get("url"), "status": "error", "reason": "", "filled": 0, "steps": 0,
            "screenshot": "", "dry_run": bool(dry), "application_method": platform, "submission_confirmed": False, "submission_attempted": False,
            "evidence": "", "field_failures": []}
+    kind = ats.detect(job.get("url", "")) if platform == "career" else None
+    if kind:
+        res["ats"] = kind
+    code_source = wait_mail or getattr(account, "wait_mail", None)
+    ask_code = getattr(account, "ask_code", None)
     page = None
     asked = set()
     opened_pages = set()
@@ -671,7 +701,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     try:
         page = ctx.new_page()
         opened_pages.add(page)
-        if _navigate_initial(page, job["url"], res):
+        if _navigate_initial(page, ats.entry_url(kind, job["url"]), res):
             settle(page)
             if _route_changed(job, res, page):
                 return res
@@ -727,6 +757,18 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     continue
                 res.update(status="login", reason="the form asks to create an account / log in")
                 return res
+            if kind:
+                unanswered = ats.prepare(kind, scope, F, job, ask)
+                if unanswered:
+                    try:
+                        import form_qa
+                        for label in unanswered:
+                            form_qa.record_unanswered(label, [], job.get("company", ""))
+                    except Exception:  # noqa: BLE001 - bookkeeping must not change the result
+                        pass
+                    res.update(status="unresolved", reason_code="ats_unanswered",
+                               reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
+                    return res
             descs = _collect(scope)
             plan, bad, missing = [], [], []
             for d in descs:
@@ -838,19 +880,26 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 before = _body_text(page)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
+                submitted_at = time.time()
                 _click_button(scope, submit)
-                deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
                 after = before
-                while time.monotonic() < deadline:
-                    page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
-                    if _route_changed(job, res, page):
-                        return res
-                    after = _body_text(page)
-                    evidence = submission_evidence(before, after)
-                    if evidence:
-                        res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
-                                   evidence=evidence, confirmation_url=page.url)
-                        return res
+                for round_ in range(2):  # round 2 only after an ATS post-Submit step (Greenhouse security code)
+                    deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
+                    while time.monotonic() < deadline:
+                        page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
+                        if _route_changed(job, res, page):
+                            return res
+                        after = _body_text(page)
+                        evidence = submission_evidence(before, after)
+                        if evidence:
+                            res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
+                                       evidence=evidence, confirmation_url=page.url)
+                            return res
+                    if round_ or not kind or (ROOT / "data" / "STOP").exists():
+                        break
+                    if not ats.after_submit(kind, page, scope, code_source, ask_code, submitted_at):
+                        break
+                    res["security_code"] = "entered"
                 errs = _new_text(before, after)
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 res.update(status="unconfirmed", reason="no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else ""))
@@ -935,6 +984,11 @@ def make_account(profile: dict, F: dict, job: dict):
             page, F, (urlparse(page.url).hostname or ""), False,
             ask_value=lambda kind, site, url, reason: attention.ask_value(kind, site, url, reason, job=label, profile=profile),
             wait_mail=lambda host, since: verify_mail.wait_for(profile, host, since))
+    # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if
+    # the mail does not arrive. Read-only mail access, as for the account step.
+    account.wait_mail = lambda host, since: verify_mail.wait_for(profile, host, since)
+    account.ask_code = lambda host, url: attention.ask_value("otp", host, url, f"Enter the security code {host} emailed you "
+                                                             "for this application", job=label, profile=profile)
     return account
 
 

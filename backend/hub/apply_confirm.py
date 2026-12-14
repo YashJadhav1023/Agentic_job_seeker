@@ -1,0 +1,186 @@
+"""Confirm uncertain live applications from the employer's confirmation email (read-only Gmail).
+
+A live attempt that may have submitted but showed no confirmation ends as `form_unconfirmed` / `needs_review` and is
+never retried. When the employer (or its ATS / job board) later mails "thank you for applying", this marks that one
+attempt applied. Rules:
+  * only live tasks (dry_run=0) whose result says submission_attempted, updated within `days`;
+  * the mail is sent after the attempt was reserved, reads as an application confirmation and not a rejection;
+  * it comes from the employer's own domain, or from a known ATS / job-board sender and names the employer;
+  * when the mail names a job title it must match the task's title; a mail that fits two attempts confirms nothing.
+Nothing from the mail is stored except a short hash of its Message-ID. It never sends mail or starts an application.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+
+import core
+import verify_mail
+from career_apply_fields import title_matches
+from career_apply_select import BOARD_RX
+
+CONFIRM_RX = re.compile(
+    r"thank(?:s| you) for (?:applying|your application|submitting your application)"
+    r"|application (?:has been |was )?(?:received|submitted)"
+    r"|(?:we )?(?:have |'ve )?received your application"
+    r"|your application (?:was|has been) (?:sent|submitted|received)"
+    r"|(?:successfully|you) (?:applied|submitted your application)"
+    r"|application confirmation", re.I)
+REJECT_RX = re.compile(
+    r"unfortunately|regret|not (?:been )?(?:selected|shortlisted)|not (?:be )?(?:moving|move) forward"
+    r"|(?:move|moving|proceed|proceeding) (?:forward )?with other|other candidates|no longer (?:being )?considered", re.I)
+# Senders that confirm on behalf of many employers; their mail must name the employer.
+ATS_SENDERS = {"myworkday.com", "workday.com", "myworkdayjobs.com", "greenhouse.io", "greenhouse-mail.io", "lever.co",
+               "ashbyhq.com", "smartrecruiters.com", "smartrecruitersmail.com", "icims.com", "taleo.net",
+               "successfactors.com", "naukri.com", "linkedin.com", "indeed.com", "indeedemail.com"}
+ATS_HOSTS = {s for s in ATS_SENDERS} | {"jobs.lever.co", "ashbyhq.com", "jobvite.com", "workable.com"}
+COMPANY_SUFFIX_RX = re.compile(r"\b(pvt|private|ltd|limited|inc|llc|llp|plc|corp|corporation|co|company|gmbh)\b\.?", re.I)
+TITLE_RX = re.compile(
+    r"(?:application|applying|applied)\s+(?:for|to)\s+(?:the\s+)?(?:(?:position|role|job|post|opening)\s+(?:of\s+)?)?[:\-]?\s*"
+    r"(?P<t>[^\n.,;!|()]{3,80})"
+    r"|(?:position|role|job title)\s*[:\-]\s*(?P<u>[^\n.,;!|()]{3,80})", re.I)
+TITLE_CUT_RX = re.compile(r"\s+(?:position|role|job|opening|at|with|in|has|was|is|on)\b.*$", re.I)
+GENERIC_TITLES = {"us", "our team", "the company", "this job", "this position", "this role", "this opening"}
+SKEW = 60
+
+
+def _ts(iso: str) -> float:
+    try:
+        return datetime.fromisoformat(iso).astimezone(timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _company(name: str) -> str:
+    """'Globex Pvt. Ltd.' -> 'globex'."""
+    return " ".join(re.sub(r"[^a-z0-9& ]+", " ", COMPANY_SUFFIX_RX.sub(" ", (name or "").lower())).split())
+
+
+def _names_company(company: str, text: str) -> bool:
+    c = _company(company)
+    if len(c) < 3:
+        return False
+    return re.search(r"(?<![a-z0-9])" + r"[\s\-]*".join(map(re.escape, c.split())) + r"(?![a-z0-9])", text.lower()) is not None
+
+
+def _employer_sites(db, job: dict, target: str) -> set:
+    sites = set()
+    for url in (job.get("apply_url"), target, job.get("url")):
+        host = (urlparse(url or "").hostname or "").lower()
+        site = verify_mail._site(host) if host else ""
+        if site and not BOARD_RX.search(host) and site not in ATS_HOSTS:
+            sites.add(site)
+    row = db.execute("SELECT domain FROM domains WHERE company=?", (job.get("company") or "",)).fetchone()
+    if row and row["domain"]:
+        sites.add(verify_mail._site(row["domain"]))
+    return sites
+
+
+def _named_title(text: str, company: str) -> str:
+    for m in TITLE_RX.finditer(text):
+        t = TITLE_CUT_RX.sub("", (m.group("t") or m.group("u") or "").strip()).strip(" :-'\"")
+        # "applying to Acme" names the employer, not a job
+        if len(t) >= 3 and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+            return t
+    return ""
+
+
+def _from_employer(c: dict, sender: str, text: str) -> bool:
+    frm = verify_mail._sender_site(sender)
+    if not frm:
+        return False
+    if frm in c["sites"]:
+        return True
+    return frm in ATS_SENDERS and _names_company(c["company"], text)
+
+
+def _pick(cands: list, mail: dict) -> dict | None:
+    """The one attempt this mail confirms, or None when it fits none or more than one."""
+    text = f"{mail['subject']}\n{re.sub(r'<[^>]+>', ' ', mail['body'])}"
+    if not CONFIRM_RX.search(text) or REJECT_RX.search(text):
+        return None
+    fits = [c for c in cands if mail["sent_at"] >= c["attempt_at"] - SKEW and _from_employer(c, mail["sender"], text)]
+    if not fits:
+        return None
+    if len(fits) == 1:
+        c = fits[0]
+        named = _named_title(text, c["company"])
+        return c if not named or title_matches(c["title"], named, need=0.75) else None
+    titled = [c for c in fits if c["title"] and title_matches(c["title"], text, need=0.75)]
+    return titled[0] if len(titled) == 1 else None
+
+
+OPEN_STATES = ("form_unconfirmed", "needs_review")
+
+
+def candidates(days: int, now=time.time) -> list:
+    """Live attempts in the window. Open ones (uncertain, submission attempted) may be confirmed; already applied ones
+    only compete, so a vague mail that fits an applied attempt and an open one confirms neither."""
+    cutoff = now() - days * 86400
+    out = []
+    with core.db() as db:
+        rows = db.execute("SELECT t.*,j.title,j.company,j.url AS job_url,j.apply_url FROM application_tasks t "
+                          "JOIN jobs j ON j.id=t.job_id WHERE t.dry_run=0 "
+                          "AND t.state IN ('form_unconfirmed','needs_review','applied','already_applied') "
+                          "ORDER BY t.id").fetchall()
+        for r in rows:
+            try:
+                result = json.loads(r["result"] or "{}")
+            except ValueError:
+                continue
+            if _ts(r["updated_at"]) < cutoff:
+                continue
+            is_open = r["state"] in OPEN_STATES
+            if is_open and result.get("submission_attempted") is not True:
+                continue
+            job = {"url": r["job_url"], "apply_url": r["apply_url"], "company": r["company"]}
+            out.append({"task_id": r["id"], "job_id": r["job_id"], "state": r["state"], "method": r["method"],
+                        "target_url": r["target_url"], "title": r["title"] or "", "company": r["company"] or "",
+                        "attempt_at": _ts(r["created_at"]), "result": result, "open": is_open,
+                        "sites": _employer_sites(db, job, r["target_url"])})
+    return out
+
+
+def _confirm(c: dict, mail: dict) -> bool:
+    import career_apply
+    result = {**c["result"], "status": "applied", "state": "applied", "submission_confirmed": True,
+              "confirmed_by": "email",
+              "confirmation_at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds"),
+              "confirmation_ref": hashlib.sha256(mail["message_id"].encode()).hexdigest()[:12] if mail["message_id"] else "",
+              "reason": "Confirmed by the employer's application email."}
+    with core.db() as db:
+        changed = db.execute("UPDATE application_tasks SET state='applied',result=?,updated_at=? WHERE id=? AND state=?",
+                             (json.dumps(result), core.now_iso(), c["task_id"], c["state"])).rowcount
+        row = db.execute("SELECT * FROM jobs WHERE id=?", (c["job_id"],)).fetchone() if changed else None
+    if not changed:
+        return False
+    if row:
+        job = {**dict(row), "board_url": row["url"], "url": c["target_url"]}
+        career_apply.record(job, {"status": "applied", "submission_confirmed": True, "submission_attempted": True,
+                                  "reason": "Confirmed by the employer's application email."},
+                            False, platform=c["method"] if c["method"] in ("career", "linkedin", "naukri") else "career")
+    return True
+
+
+def reconcile(profile: dict, days: int = 14, imap_factory=None, now=time.time) -> dict:
+    """-> {"checked", "confirmed": [job_id, ...], "skipped"}. Read-only on mail; never sends or applies."""
+    everyone = candidates(days, now)
+    cands = [c for c in everyone if c["open"]]
+    out = {"checked": 0, "confirmed": [], "skipped": 0}
+    if not cands:
+        return out
+    mails = verify_mail.fetch_since(profile, min(c["attempt_at"] for c in cands), imap_factory=imap_factory)
+    if mails is None:
+        return {**out, "skipped": len(cands), "reason": "gmail not linked"}
+    out["checked"] = len(cands)
+    for mail in sorted(mails, key=lambda m: m["sent_at"]):
+        c = _pick(everyone, mail)
+        if c and c["open"] and _confirm(c, mail):
+            c["open"] = False  # now an applied attempt: still competes for later mails
+            out["confirmed"].append(c["job_id"])
+    out["skipped"] = len(cands) - len(out["confirmed"])
+    return out

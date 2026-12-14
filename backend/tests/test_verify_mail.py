@@ -144,3 +144,20 @@ def test_wait_for_skips_another_senders_otp(monkeypatch):
     got = verify_mail.wait_for(PROFILE, "acme.wd5.myworkdayjobs.com", since,
                                imap_factory=lambda: FakeImap([site, bank.as_bytes()]), sleep=lambda s: None)
     assert got == {"code": "482913", "link": None}
+
+
+GH_SENDER = "Greenhouse <no-reply@us.greenhouse-mail.io>"
+GH_BODY = ("<style>.x{color:#1a2b3c4d}</style><p>Copy and paste this code into the security code field on your "
+           "application:</p><h1># Xr4tPq9L</h1>")
+
+
+def test_greenhouse_security_code_is_letters_and_digits():
+    got = verify_mail.extract("Security code for your application to Acme", GH_BODY, "job-boards.greenhouse.io",
+                              sender=GH_SENDER)
+    assert got["code"] == "Xr4tPq9L"  # not the 8-character CSS colour in the <style> block
+
+
+def test_greenhouse_style_code_needs_its_subject_and_sender():
+    assert verify_mail.extract("Your application", GH_BODY, "job-boards.greenhouse.io", sender=GH_SENDER)["code"] is None
+    assert verify_mail.extract("Security code for your application to Acme", GH_BODY, "job-boards.greenhouse.io",
+                               sender="Greenhouse <no-reply@evil.example.net>")["code"] is None

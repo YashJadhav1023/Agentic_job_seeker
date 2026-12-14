@@ -577,7 +577,7 @@ def _within(ends: float, fn, *args):
         return fn(*args)
 
 
-def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) -> dict:
+def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, session_ok=None) -> dict:
     import autopilot
     import career_apply
     if not re.fullmatch(r"[0-9a-f]{32}", task_id or ""):
@@ -596,6 +596,17 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
     native_started = 0
     last_attempt = None
     limit = job_time_limit_sec(profile)
+    if session_ok is None and executor is not None:
+        import session_check
+        session_ok = session_check.gate
+    # Check each platform's saved sign-in once, before any browser of this run starts.
+    signed_in = {}
+    if session_ok is not None and not autopilot.stopped():
+        for method in sorted({t["method"] for t in tasks if t["state"] == "queued"} & {"linkedin", "naukri"}):
+            try:
+                signed_in[method] = bool(session_ok(method, profile))
+            except Exception:  # noqa: BLE001 - an unchecked session is handled by the per-job cookie check
+                signed_in[method] = True
     try:
         for task in tasks:
             dry = bool(task["dry_run"])
@@ -635,6 +646,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print) 
                             result = {"status": "cancelled", "reason": reason, "submission_attempted": False}
             if result is None and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
                 result = {"status": "cancelled", "reason": "Platform on cooldown", "submission_attempted": False}
+            if result is None and signed_in.get(task["method"]) is False:
+                result = {"status": "login", "reason_code": "login_expired", "filled": 0,
+                          "reason": f"Your {task['method'].title()} sign-in has expired. Sign in again from the app, then retry this posting.",
+                          "submission_attempted": False, "submission_confirmed": False}
             if result is None:
                 emit("PROGRESS " + json.dumps({"job_id": task["job_id"], "application_method": task["method"], "state": "running"}), flush=True)
                 ends = time.monotonic() + limit

@@ -99,10 +99,10 @@ def eligible(profile, ids=None, limit=None, dry=True):
     return ready, "" if ready else "no eligible company-page jobs (recent outcome or application guard)"
 
 
-def record(job, r, dry, platform="career"):
+def record(job, r, dry, platform="career", keep_attempt_time=False):
     import selected_apply
     r.update(selected_apply.normalize_outcome(r, dry))
-    _record(job, r, dry, platform=platform)
+    _record(job, r, dry, platform=platform, keep_attempt_time=keep_attempt_time)
     selected_apply.remember_route(platform, job["url"], dry, r)
 
 

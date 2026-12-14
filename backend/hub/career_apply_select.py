@@ -99,8 +99,10 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
     return out, ("" if out else "no eligible company-page jobs")
 
 
-def record(job: dict, r: dict, dry: bool, platform: str = "career") -> None:
-    """Persist attempt, outcome and exact target URL atomically. Dry runs never change application state."""
+def record(job: dict, r: dict, dry: bool, platform: str = "career", keep_attempt_time: bool = False) -> None:
+    """Persist attempt, outcome and exact target URL atomically. Dry runs never change application state.
+
+    keep_attempt_time: a later confirmation (e.g. the employer's email) keeps the application's original time."""
     import core
     if platform not in {"career", "linkedin", "naukri"}:
         raise ValueError("unsupported application platform")
@@ -119,9 +121,11 @@ def record(job: dict, r: dict, dry: bool, platform: str = "career") -> None:
         if st in ("applied", "already_applied", "unconfirmed"):
             previous = db.execute("SELECT status FROM applications WHERE url=?", (job["url"],)).fetchone()
             db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?) "
-                       "ON CONFLICT(url) DO UPDATE SET status=excluded.status,at=excluded.at,platform=excluded.platform "
+                       "ON CONFLICT(url) DO UPDATE SET status=excluded.status,"
+                       "at=CASE WHEN ? THEN applications.at ELSE excluded.at END,platform=excluded.platform "
                        "WHERE applications.status NOT IN ('applied','already_applied')",
-                       (platform, job.get("title", ""), job.get("company", ""), job.get("location", ""), job["url"], st, at))
+                       (platform, job.get("title", ""), job.get("company", ""), job.get("location", ""), job["url"], st, at,
+                        1 if keep_attempt_time else 0))
             historical = previous and previous["status"] in ("applied", "already_applied")
             job_status = "form_unconfirmed" if st == "unconfirmed" and not historical else "applied"
             db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=?", (job_status, note, at, job["id"]))

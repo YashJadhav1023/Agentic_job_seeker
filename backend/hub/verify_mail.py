@@ -13,12 +13,17 @@ import core
 from email_scanner import _decode_str
 
 CODE_RX = re.compile(r"(?:code|otp|passcode|pin|verification|one[- ]time)\D{0,40}?\b(\d{4,8})\b", re.I)
+# Greenhouse's "Security code for your application to <Company>" mail carries 8 letters/digits after '#'
+# (same rule as deepmroot/log-apply, MIT). Only used for that subject, from the site's own sender.
+SECURITY_SUBJECT_RX = re.compile(r"security code for your application", re.I)
+SECURITY_CODE_RX = re.compile(r"#\s*([A-Za-z0-9]{8})\b")
 LINK_RX = re.compile(r"https://[^\s\"'<>]+")
 ACTION_RX = re.compile(r"verif|confirm|activat|token", re.I)
 SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu"}
 BOXES = ("INBOX", "[Gmail]/Spam")
 # ATS sites whose mail comes from another domain of the same vendor (site -> sender domains)
 ATS_SENDERS = {"myworkdayjobs.com": {"myworkday.com", "workday.com"}, "icims.com": {"icims.com"},
+               "greenhouse.io": {"greenhouse.io", "greenhouse-mail.io"},
                "successfactors.com": {"successfactors.com", "sap.com"}, "taleo.net": {"taleo.net", "oracle.com"}}
 GENERIC_LABEL_RX = re.compile(r"^(www|careers?|jobs?|apply|boards?|login|my|hr|recruit\w*|talent|portal|app|en|wd\d+|\d+)$", re.I)
 
@@ -62,15 +67,20 @@ def extract(subject: str, body: str, host: str, sender: str = "") -> dict:
     verification action; a number counts only next to a word like code / OTP / verification, and only in a mail from
     the site (its domain or ATS vendor) or naming the company, so another site's or a bank's OTP is never typed in."""
     text = f"{subject}\n{body}"
-    plain = re.sub(r"<[^>]+>", " ", text)
-    m = CODE_RX.search(plain) if _from_site(sender, plain, host) else None
+    plain = re.sub(r"<[^>]+>", " ", re.sub(r"<(style|script)\b.*?</\1\s*>", " ", text, flags=re.I | re.S))
+    from_site = _from_site(sender, plain, host)
+    m = CODE_RX.search(plain) if from_site else None
+    code = m.group(1) if m else None
+    if from_site and SECURITY_SUBJECT_RX.search(subject or ""):
+        g = SECURITY_CODE_RX.search(plain)
+        code = g.group(1) if g else code
     site, link = _site(host), None
     for url in LINK_RX.findall(text):
         url = url.rstrip(".,;)")
         if _site(urlparse(url).hostname or "") == site and ACTION_RX.search(url):
             link = url
             break
-    return {"code": m.group(1) if m else None, "link": link}
+    return {"code": code, "link": link}
 
 
 def _body(msg) -> str:
@@ -113,6 +123,46 @@ def _scan(m, host: str, since: float) -> dict:
             if got["code"] or got["link"]:
                 return got
     return {}
+
+
+def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100) -> list | None:
+    """Read-only: mails sent at/after `since` (one minute of clock skew), inbox then spam, newest first.
+    -> [{"message_id", "sent_at", "sender", "subject", "body"}], [] when Gmail cannot be reached,
+    None when Gmail is not linked. Mailboxes are selected read-only, so nothing is marked as read."""
+    pw = core.read_secret("gmail_app_password")
+    user = (profile.get("hr_outreach") or {}).get("gmail_user", "")
+    if not pw or not user:
+        return None
+    factory = imap_factory or (lambda: imaplib.IMAP4_SSL("imap.gmail.com", timeout=25))
+    day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
+    out = []
+    try:
+        m = factory()
+        m.login(user, pw.replace(" ", ""))
+        try:
+            for box in BOXES:
+                typ, _ = m.select(box, readonly=True)
+                if typ != "OK":
+                    continue
+                typ, data = m.search(None, f'(SINCE "{day}")')
+                if typ != "OK" or not data or not data[0]:
+                    continue
+                for num in reversed(data[0].split()[-limit:]):
+                    typ, msg_data = m.fetch(num, "(RFC822)")
+                    if typ != "OK" or not msg_data or not msg_data[0]:
+                        continue
+                    msg = emaillib.message_from_bytes(msg_data[0][1])
+                    sent = _sent_at(msg)
+                    if sent < since - 60:
+                        continue
+                    out.append({"message_id": (msg.get("Message-ID") or "").strip(), "sent_at": sent,
+                                "sender": _decode_str(msg.get("From", "")),
+                                "subject": _decode_str(msg.get("Subject", "")), "body": _body(msg)})
+        finally:
+            m.logout()
+    except (imaplib.IMAP4.error, OSError):
+        return []
+    return out
 
 
 def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll: float = 10, imap_factory=None,

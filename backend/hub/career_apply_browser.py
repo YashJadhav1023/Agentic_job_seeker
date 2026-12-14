@@ -191,8 +191,14 @@ def _public_external_url(value, source):
         return ""
 
 
-def _external_route(page, job, buttons):
-    """Single explicit link on a matched job detail, never a guessed or clicked redirect."""
+def _external_route(page, job, buttons, ctx=None, platform=""):
+    """The employer URL a matched job detail advertises for applying, or "".
+
+    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; on LinkedIn also (2) LinkedIn's own
+    apply data embedded in the job page (companyApplyUrl / offsite apply URL), and (3) the URL of the tab the plain
+    (non-Easy) Apply button opens: that tab is only read, then closed, nothing is typed or clicked in it. Every
+    candidate must pass _public_external_url (no LinkedIn redirect, job board, IP or private host) and must be the only
+    one; the caller re-verifies the route before any form is filled."""
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
         return ""
@@ -201,7 +207,92 @@ def _external_route(page, job, buttons):
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
     urls = {_public_external_url(b.get("href", ""), page.url) if b["tag"] == "a" else "" for b in candidates}
-    return next(iter(urls)) if len(urls) == 1 and "" not in urls else ""
+    if len(urls) == 1 and "" not in urls:
+        return next(iter(urls))
+    if platform != "linkedin":
+        return ""
+    embedded = _embedded_apply_url(page)
+    if embedded is not None:
+        return embedded  # "" when the embedded data is unsafe or ambiguous: do not fall through to a click
+    return _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+
+
+# LinkedIn's offsite-apply data in the job page's JSON code blocks / data attributes.
+LINKEDIN_APPLY_KEY_RX = re.compile(r'"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)"\s*:\s*"((?:[^"\\]|\\.){1,2048})"')
+LINKEDIN_REDIRECT_HOST_RX = re.compile(r"(^|\.)(linkedin\.com|lnkd\.in|licdn\.com|linkedin\.cn)$", re.I)
+EMBEDDED_APPLY_JS = r"""() => {
+  const blocks = [...document.querySelectorAll('code, script[type="application/json"], script[type="application/ld+json"]')]
+    .slice(0, 300).map(e => (e.textContent || '').slice(0, 300000));
+  const attrs = [...document.querySelectorAll('[data-company-apply-url],[data-offsite-apply-url],[data-apply-url]')]
+    .map(e => e.getAttribute('data-company-apply-url') || e.getAttribute('data-offsite-apply-url') || e.getAttribute('data-apply-url') || '');
+  return {blocks, attrs};
+}"""
+POPUP_WAIT_MS = 4000
+POPUP_SETTLE_MS = 8000
+
+
+def _employer_url(value, source):
+    """_public_external_url, plus LinkedIn's own redirect/short-link hosts rejected."""
+    url = _public_external_url(value, source)
+    return "" if url and LINKEDIN_REDIRECT_HOST_RX.search((urlparse(url).hostname or "").rstrip(".")) else url
+
+
+def _embedded_apply_url(page):
+    """-> the one safe employer URL in LinkedIn's apply data, "" when the data is unsafe/ambiguous, None when absent."""
+    import json
+    try:
+        found = page.evaluate(EMBEDDED_APPLY_JS)
+    except Exception:  # noqa: BLE001
+        return None
+    raw = list(found.get("attrs") or [])
+    for block in found.get("blocks") or []:
+        for m in LINKEDIN_APPLY_KEY_RX.finditer(block):
+            try:
+                raw.append(json.loads('"' + m.group(1) + '"'))
+            except ValueError:
+                raw.append("")
+    raw = {r.strip() for r in raw if isinstance(r, str) and r.strip()}
+    if not raw:
+        return None
+    safe = {_employer_url(r, page.url) for r in raw}
+    return next(iter(safe)) if len(safe) == 1 and "" not in safe else ""
+
+
+def _popup_apply_url(ctx, page, candidates):
+    """Click the single plain Apply control once and read the URL of the tab it opens; close that tab untouched."""
+    plain = [b for b in candidates if b["tag"] != "a" and not any(re.match(r"^easy apply\b", t, re.I)
+                                                                 for t in (b.get("text", ""), b.get("aria", "")))]
+    plain = _unique_apply(plain) if plain else None
+    if not plain or (ROOT / "data" / "STOP").exists():
+        return ""
+    try:
+        with ctx.expect_page(timeout=POPUP_WAIT_MS) as info:
+            _click_button(page, plain[0])
+        popup = info.value
+    except Exception:  # noqa: BLE001 - no new tab: nothing to read
+        return ""
+    try:
+        deadline = time.monotonic() + POPUP_SETTLE_MS / 1000
+        url = ""
+        while True:
+            try:
+                popup.wait_for_load_state("domcontentloaded", timeout=max(1, int((deadline - time.monotonic()) * 1000)))
+            except Exception:  # noqa: BLE001 - an unreachable page still has its URL
+                pass
+            url = popup.url or ""
+            host = (urlparse(url).hostname or "").lower()
+            # LinkedIn opens its redirect first; wait (bounded) for it to land on the employer.
+            if url not in ("", "about:blank") and not LINKEDIN_REDIRECT_HOST_RX.search(host):
+                break
+            if time.monotonic() >= deadline:
+                break
+            popup.wait_for_timeout(250)
+        return _employer_url(url, page.url)
+    finally:
+        try:
+            popup.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _navigation_error(exc):
@@ -269,8 +360,28 @@ def _blocked(page, res) -> bool:
     return False
 
 
+# Workday lays a transparent click_filter over its buttons; the overlay is what takes the click.
+CLICK_FILTER_JS = r"""e => {
+  document.querySelectorAll('[data-ajsf]').forEach(x => x.removeAttribute('data-ajsf'));
+  const a = e.getBoundingClientRect(), cx = a.left + a.width / 2, cy = a.top + a.height / 2;
+  let n = e.parentElement;
+  for (let k = 0; k < 3 && n; k++, n = n.parentElement) {
+    for (const f of n.querySelectorAll('[data-automation-id=click_filter]')) {
+      const r = f.getBoundingClientRect();
+      if (r.width && r.height && r.left <= cx && r.right >= cx && r.top <= cy && r.bottom >= cy) { f.setAttribute('data-ajsf', '1'); return true; }
+    }
+  }
+  return false;
+}"""
+
+
 def _click_button(scope, b):
-    scope.locator(f'[data-ajsb="{b["i"]}"]').first.click(timeout=8000)
+    loc = scope.locator(f'[data-ajsb="{b["i"]}"]').first
+    try:
+        overlay = loc.evaluate(CLICK_FILTER_JS)
+    except Exception:  # noqa: BLE001 - fall back to the plain click, which reports its own error
+        overlay = False
+    (scope.locator('[data-ajsf="1"]').first if overlay else loc).click(timeout=8000)
 
 
 def _dismiss_cookies(page):
@@ -405,6 +516,9 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             return page, None, []
         scope, descs = _find_form(page)
     hops = 0
+    # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
+    # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
+    ats_clicked = False
     if scope is None and check_title:
         body = _blockers(page)["body"]
         if CLOSED_RX.search(body):
@@ -420,8 +534,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
         if not cands:
+            if ats_clicked:
+                res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             buttons = _buttons(page)
-            external = _external_route(page, job, buttons) if platform in ("linkedin", "naukri") and not res["submission_attempted"] else ""
+            external = (_external_route(page, job, buttons, ctx, platform)
+                        if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
                 res.update(status="no_form", reason_code="external_route", external_url=external,
                            external_evidence="explicit_apply_link", reason="Posting advertises a separate employer application link")
@@ -455,14 +572,17 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return page, None, []
-        if not res.get("dry_run"):
+        if not res.get("dry_run") and not res.get("ats"):
             # An Apply handler may submit rather than open a form. If its outcome
             # is unclear, never retry it or hand off to a different route.
+            # (Workday / Greenhouse / Lever / Ashby Apply only opens their form; they submit with an explicit Submit.)
             res["submission_attempted"] = True
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")
             return page, None, []
+        if res.get("ats") and not res.get("dry_run"):
+            ats_clicked = True
         hops += 1
         if nxt is not page:
             page = nxt
@@ -473,11 +593,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
         if _blocked(page, res):
             return page, None, []
         scope, descs = _find_form(page, in_progress=True)
-        if not one_click and res["submission_attempted"]:
+        if not one_click and (res["submission_attempted"] or ats_clicked):
             evidence = submission_evidence(before_apply, _body_text(page))
             if evidence:
                 res.update(status="applied", reason="new application confirmation after Apply", submission_confirmed=True,
-                           evidence=evidence, confirmation_url=page.url)
+                           submission_attempted=True, evidence=evidence, confirmation_url=page.url)
                 return page, None, []
         if one_click:
             deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
@@ -522,6 +642,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             res["submission_attempted"] = False
     if scope is None:
         if not _blocked(page, res):
+            if ats_clicked:
+                res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope):
         return page, None, []
@@ -529,7 +651,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
 
 
 def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHOTS, step_pause_ms: int = 700, human=None,
-              account=None, ask_user=None, platform: str = "career") -> dict:
+              account=None, ask_user=None, platform: str = "career", wait_mail=None) -> dict:
     """Try to apply to one job. Never raises. Result: {status, reason, filled, steps, screenshot}.
 
     status: applied | already_applied | dry_filled | unconfirmed | unresolved | captcha | login | no_form | error | stopped
@@ -537,13 +659,22 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     finished it and the run continues on the same page. None = stop at such pages, as before.
     account(page) -> 'ok' | 'captcha' | 'failed' | 'skipped': sign up / sign in by itself first (account_step.py).
     ask_user(question, options) -> str | None: a required question nothing else can answer is asked in the app.
+    wait_mail(host, since) -> {"code", "link"}: a code an ATS emails after Submit (Greenhouse); defaults to the one
+    make_account() attaches to `account` (verify_mail.wait_for). On Workday / Greenhouse / Lever / Ashby (ats.detect)
+    the ats adapter fills that site's custom widgets each step; every other site keeps the generic behaviour.
     """
+    import ats
     if platform not in {"career", "linkedin", "naukri"}:
         raise ValueError("unsupported application platform")
     job = {**job, "application_method": platform}
     res = {"job_id": job.get("id"), "url": job.get("url"), "status": "error", "reason": "", "filled": 0, "steps": 0,
            "screenshot": "", "dry_run": bool(dry), "application_method": platform, "submission_confirmed": False, "submission_attempted": False,
            "evidence": "", "field_failures": []}
+    kind = ats.detect(job.get("url", "")) if platform == "career" else None
+    if kind:
+        res["ats"] = kind
+    code_source = wait_mail or getattr(account, "wait_mail", None)
+    ask_code = getattr(account, "ask_code", None)
     page = None
     asked = set()
     opened_pages = set()
@@ -579,7 +710,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     try:
         page = ctx.new_page()
         opened_pages.add(page)
-        if _navigate_initial(page, job["url"], res):
+        if _navigate_initial(page, ats.entry_url(kind, job["url"]), res):
             settle(page)
             if _route_changed(job, res, page):
                 return res
@@ -635,6 +766,18 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     continue
                 res.update(status="login", reason="the form asks to create an account / log in")
                 return res
+            if kind:
+                unanswered = ats.prepare(kind, scope, F, job, ask)
+                if unanswered:
+                    try:
+                        import form_qa
+                        for label in unanswered:
+                            form_qa.record_unanswered(label, [], job.get("company", ""))
+                    except Exception:  # noqa: BLE001 - bookkeeping must not change the result
+                        pass
+                    res.update(status="unresolved", reason_code="ats_unanswered",
+                               reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
+                    return res
             descs = _collect(scope)
             plan, bad, missing = [], [], []
             for d in descs:
@@ -746,19 +889,26 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 before = _body_text(page)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
+                submitted_at = time.time()
                 _click_button(scope, submit)
-                deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
                 after = before
-                while time.monotonic() < deadline:
-                    page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
-                    if _route_changed(job, res, page):
-                        return res
-                    after = _body_text(page)
-                    evidence = submission_evidence(before, after)
-                    if evidence:
-                        res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
-                                   evidence=evidence, confirmation_url=page.url)
-                        return res
+                for round_ in range(2):  # round 2 only after an ATS post-Submit step (Greenhouse security code)
+                    deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
+                    while time.monotonic() < deadline:
+                        page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
+                        if _route_changed(job, res, page):
+                            return res
+                        after = _body_text(page)
+                        evidence = submission_evidence(before, after)
+                        if evidence:
+                            res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
+                                       evidence=evidence, confirmation_url=page.url)
+                            return res
+                    if round_ or not kind or (ROOT / "data" / "STOP").exists():
+                        break
+                    if not ats.after_submit(kind, page, scope, code_source, ask_code, submitted_at):
+                        break
+                    res["security_code"] = "entered"
                 errs = _new_text(before, after)
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 res.update(status="unconfirmed", reason="no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else ""))
@@ -843,6 +993,11 @@ def make_account(profile: dict, F: dict, job: dict):
             page, F, (urlparse(page.url).hostname or ""), False,
             ask_value=lambda kind, site, url, reason: attention.ask_value(kind, site, url, reason, job=label, profile=profile),
             wait_mail=lambda host, since: verify_mail.wait_for(profile, host, since))
+    # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if
+    # the mail does not arrive. Read-only mail access, as for the account step.
+    account.wait_mail = lambda host, since: verify_mail.wait_for(profile, host, since)
+    account.ask_code = lambda host, url: attention.ask_value("otp", host, url, f"Enter the security code {host} emailed you "
+                                                             "for this application", job=label, profile=profile)
     return account
 
 

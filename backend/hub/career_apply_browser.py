@@ -191,8 +191,14 @@ def _public_external_url(value, source):
         return ""
 
 
-def _external_route(page, job, buttons):
-    """Single explicit link on a matched job detail, never a guessed or clicked redirect."""
+def _external_route(page, job, buttons, ctx=None, platform=""):
+    """The employer URL a matched job detail advertises for applying, or "".
+
+    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; on LinkedIn also (2) LinkedIn's own
+    apply data embedded in the job page (companyApplyUrl / offsite apply URL), and (3) the URL of the tab the plain
+    (non-Easy) Apply button opens: that tab is only read, then closed, nothing is typed or clicked in it. Every
+    candidate must pass _public_external_url (no LinkedIn redirect, job board, IP or private host) and must be the only
+    one; the caller re-verifies the route before any form is filled."""
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
         return ""
@@ -201,7 +207,92 @@ def _external_route(page, job, buttons):
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
     urls = {_public_external_url(b.get("href", ""), page.url) if b["tag"] == "a" else "" for b in candidates}
-    return next(iter(urls)) if len(urls) == 1 and "" not in urls else ""
+    if len(urls) == 1 and "" not in urls:
+        return next(iter(urls))
+    if platform != "linkedin":
+        return ""
+    embedded = _embedded_apply_url(page)
+    if embedded is not None:
+        return embedded  # "" when the embedded data is unsafe or ambiguous: do not fall through to a click
+    return _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+
+
+# LinkedIn's offsite-apply data in the job page's JSON code blocks / data attributes.
+LINKEDIN_APPLY_KEY_RX = re.compile(r'"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)"\s*:\s*"((?:[^"\\]|\\.){1,2048})"')
+LINKEDIN_REDIRECT_HOST_RX = re.compile(r"(^|\.)(linkedin\.com|lnkd\.in|licdn\.com|linkedin\.cn)$", re.I)
+EMBEDDED_APPLY_JS = r"""() => {
+  const blocks = [...document.querySelectorAll('code, script[type="application/json"], script[type="application/ld+json"]')]
+    .slice(0, 300).map(e => (e.textContent || '').slice(0, 300000));
+  const attrs = [...document.querySelectorAll('[data-company-apply-url],[data-offsite-apply-url],[data-apply-url]')]
+    .map(e => e.getAttribute('data-company-apply-url') || e.getAttribute('data-offsite-apply-url') || e.getAttribute('data-apply-url') || '');
+  return {blocks, attrs};
+}"""
+POPUP_WAIT_MS = 4000
+POPUP_SETTLE_MS = 8000
+
+
+def _employer_url(value, source):
+    """_public_external_url, plus LinkedIn's own redirect/short-link hosts rejected."""
+    url = _public_external_url(value, source)
+    return "" if url and LINKEDIN_REDIRECT_HOST_RX.search((urlparse(url).hostname or "").rstrip(".")) else url
+
+
+def _embedded_apply_url(page):
+    """-> the one safe employer URL in LinkedIn's apply data, "" when the data is unsafe/ambiguous, None when absent."""
+    import json
+    try:
+        found = page.evaluate(EMBEDDED_APPLY_JS)
+    except Exception:  # noqa: BLE001
+        return None
+    raw = list(found.get("attrs") or [])
+    for block in found.get("blocks") or []:
+        for m in LINKEDIN_APPLY_KEY_RX.finditer(block):
+            try:
+                raw.append(json.loads('"' + m.group(1) + '"'))
+            except ValueError:
+                raw.append("")
+    raw = {r.strip() for r in raw if isinstance(r, str) and r.strip()}
+    if not raw:
+        return None
+    safe = {_employer_url(r, page.url) for r in raw}
+    return next(iter(safe)) if len(safe) == 1 and "" not in safe else ""
+
+
+def _popup_apply_url(ctx, page, candidates):
+    """Click the single plain Apply control once and read the URL of the tab it opens; close that tab untouched."""
+    plain = [b for b in candidates if b["tag"] != "a" and not any(re.match(r"^easy apply\b", t, re.I)
+                                                                 for t in (b.get("text", ""), b.get("aria", "")))]
+    plain = _unique_apply(plain) if plain else None
+    if not plain or (ROOT / "data" / "STOP").exists():
+        return ""
+    try:
+        with ctx.expect_page(timeout=POPUP_WAIT_MS) as info:
+            _click_button(page, plain[0])
+        popup = info.value
+    except Exception:  # noqa: BLE001 - no new tab: nothing to read
+        return ""
+    try:
+        deadline = time.monotonic() + POPUP_SETTLE_MS / 1000
+        url = ""
+        while True:
+            try:
+                popup.wait_for_load_state("domcontentloaded", timeout=max(1, int((deadline - time.monotonic()) * 1000)))
+            except Exception:  # noqa: BLE001 - an unreachable page still has its URL
+                pass
+            url = popup.url or ""
+            host = (urlparse(url).hostname or "").lower()
+            # LinkedIn opens its redirect first; wait (bounded) for it to land on the employer.
+            if url not in ("", "about:blank") and not LINKEDIN_REDIRECT_HOST_RX.search(host):
+                break
+            if time.monotonic() >= deadline:
+                break
+            popup.wait_for_timeout(250)
+        return _employer_url(url, page.url)
+    finally:
+        try:
+            popup.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _navigation_error(exc):
@@ -421,7 +512,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
             cands = [b for b in cands if _native_apply_target(b, page.url)]
         if not cands:
             buttons = _buttons(page)
-            external = _external_route(page, job, buttons) if platform in ("linkedin", "naukri") and not res["submission_attempted"] else ""
+            external = (_external_route(page, job, buttons, ctx, platform)
+                        if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
                 res.update(status="no_form", reason_code="external_route", external_url=external,
                            external_evidence="explicit_apply_link", reason="Posting advertises a separate employer application link")

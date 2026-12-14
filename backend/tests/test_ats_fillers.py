@@ -270,3 +270,172 @@ def test_workday_account_wall_reuses_saved_account(browser, F, tmp_path, monkeyp
     assert events.count("submitted") == 1
     assert not created and site_accounts.hosts() == [host]  # no second account for a host already saved
     assert calls == [host]  # the emailed code came through verify_mail.wait_for
+
+
+# ---------------------------------------------------------------- Greenhouse
+GH_JOB = "https://job-boards.greenhouse.io/acme/jobs/123"
+COMBO_JS = r"""
+const $ = id => document.getElementById(id);
+const hit = p => fetch('/__event/' + p);
+function closeLists() { document.querySelectorAll('.pop').forEach(e => e.remove()); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLists(); });
+function openCombo(inp, opts, onPick) {
+  closeLists();
+  const q = (inp.value || '').toLowerCase();
+  const box = document.createElement('div'); box.className = 'pop'; box.setAttribute('role', 'listbox');
+  for (const t of opts.filter(o => o.toLowerCase().includes(q))) {
+    const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = t;
+    o.onclick = () => { onPick(inp, t); closeLists(); }; box.appendChild(o); }
+  inp.parentElement.appendChild(box);
+}
+"""
+GH_PAGE = r"""<title>Job Application for DevOps Engineer at Acme</title><h1>DevOps Engineer</h1><div id=app>
+<form id=application onsubmit="event.preventDefault()">
+ <div><label for=first_name>First Name*</label><input id=first_name required></div>
+ <div><label for=last_name>Last Name*</label><input id=last_name required></div>
+ <div><label for=email>Email*</label><input id=email type=email required></div>
+ <div><label for=phone>Phone*</label><input id=phone type=tel required></div>
+ <div><label for=country>Country*</label><div class=select__control><div id=country-val></div>
+   <input id=country role=combobox aria-required=true onclick="gh(this)" oninput="gh(this)"></div></div>
+ <div><label for=candidate-location>Location (City)*</label><div class=select__control><div id=candidate-location-val></div>
+   <input id=candidate-location role=combobox aria-required=true onclick="gh(this)" oninput="gh(this)"></div></div>
+ <div><label for=resume>Resume/CV*</label><input id=resume type=file required></div>
+ <div><label for=question_1>Are you legally authorized to work in India?*</label><div class=select__control><div id=question_1-val></div>
+   <input id=question_1 role=combobox aria-required=true onclick="gh(this)" oninput="gh(this)"></div></div>
+ <button type=button onclick="submit1()">Submit application</button>
+</form></div>
+<script>""" + COMBO_JS + r"""
+const GH = {'country': ['Iceland', 'India', 'Indonesia'], 'candidate-location': ['Pune, Maharashtra, India', 'Punta Arenas, Chile'],
+            'question_1': ['Yes', 'No']};
+function gh(inp) { openCombo(inp, GH[inp.id], (i, t) => { $(i.id + '-val').innerHTML = '<div class=select__single-value>' + t + '</div>'; i.value = ''; }); }
+const sel = id => ($(id + '-val').innerText || '').trim();
+function submit1() {
+  if (!($('first_name').value === 'Asha' && $('last_name').value === 'Rao' && $('email').value && $('phone').value
+        && $('resume').files.length && sel('country') === 'India' && sel('candidate-location').startsWith('Pune,') && sel('question_1') === 'Yes')) {
+    hit('rejected'); return; }
+  hit('code-requested');
+  $('app').innerHTML = '<h2>Security code</h2><p>We sent a security code to your email. Enter the 8-character code to submit.</p>'
+    + [0,1,2,3,4,5,6,7].map(i => `<input id=security-input-${i} maxlength=1 aria-label="Security code character ${i + 1}">`).join('')
+    + '<button type=button onclick="submit2()">Submit application</button>';
+}
+function submit2() {
+  const code = [0,1,2,3,4,5,6,7].map(i => $('security-input-' + i).value).join('');
+  if (code !== 'AB12CD34') { hit('bad-code'); return; }
+  hit('submitted');
+  $('app').innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';
+}
+</script>"""
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_greenhouse_security_code_from_mail(browser, F, tmp_path, dry):
+    calls = []
+
+    def wait_mail(host, since):
+        calls.append(host)
+        return {"code": "AB12CD34"}
+    res, events = run(browser, F, tmp_path, GH_JOB, {GH_JOB: GH_PAGE}, dry=dry, wait_mail=wait_mail)
+    assert res["ats"] == "greenhouse" and "rejected" not in events, (res, events)
+    if dry:
+        assert res["status"] == "dry_filled" and not events and not calls, (res, events)
+        assert res["submission_attempted"] is False
+    else:
+        assert res["status"] == "applied" and res["submission_confirmed"], (res, events)
+        assert events == ["code-requested", "submitted"] and calls == ["job-boards.greenhouse.io"]
+        assert res.get("security_code") == "entered" and "AB12CD34" not in repr(res)  # the code itself is never stored
+
+
+def test_greenhouse_missing_code_stays_unconfirmed(browser, F, tmp_path):
+    res, events = run(browser, F, tmp_path, GH_JOB, {GH_JOB: GH_PAGE}, dry=False, wait_mail=lambda host, since: {})
+    assert res["status"] == "unconfirmed" and res["submission_attempted"] and not res["submission_confirmed"], (res, events)
+    assert "submitted" not in events
+
+
+# ---------------------------------------------------------------- Lever / Ashby
+LV_JOB = "https://jobs.lever.co/acme/1a2b"
+LV_PAGE = r"""<title>Acme - DevOps Engineer</title><h2>DevOps Engineer</h2><div id=app>
+<form onsubmit="event.preventDefault()"><ul>
+ <li class=application-question><label for=resume>Resume/CV ✱</label><input type=file id=resume name=resume required></li>
+ <li class=application-question><label for=name>Full name ✱</label><input id=name name=name required></li>
+ <li class=application-question><label for=email>Email ✱</label><input id=email name=email type=email required></li>
+ <li class=application-question><label for=phone>Phone</label><input id=phone name=phone></li>
+ <li class=application-question><label for=org>Current company</label><input id=org name=org></li>
+ <li class=application-question><label for=location-input>Current location ✱</label>
+   <input id=location-input name=location oninput="lv(this)"><input type=hidden id=selected-location name=selectedLocation>
+   <div class=dropdown-results id=dr></div></li>
+ <li class=application-question><div class=application-label>Are you willing to relocate? ✱</div>
+   <label><input type=radio name="cards[0][field0]" value=Yes required> Yes</label>
+   <label><input type=radio name="cards[0][field0]" value=No> No</label></li>
+</ul><button type=button id=btn-submit onclick="sub()">Submit application</button></form></div>
+<script>
+const $ = id => document.getElementById(id);
+const hit = p => fetch('/__event/' + p);
+function lv(inp) {
+  const q = inp.value.toLowerCase();
+  $('dr').innerHTML = ['Pune, Maharashtra, India', 'Punjab, India'].filter(c => q && c.toLowerCase().startsWith(q))
+    .map(c => `<div class=dropdown-location onclick="pickLoc(this)">${c}</div>`).join('');
+}
+function pickLoc(o) { $('selected-location').value = JSON.stringify({name: o.textContent}); $('location-input').value = o.textContent; $('dr').innerHTML = ''; }
+function sub() {
+  const reloc = document.querySelector('input[name="cards[0][field0]"]:checked');
+  if (!($('name').value === 'Asha Rao' && $('email').value && $('resume').files.length && $('org').value === 'Beta Corp'
+        && $('selected-location').value.includes('Pune') && reloc && reloc.value === 'Yes')) { hit('rejected'); return; }
+  hit('submitted'); $('app').innerHTML = '<h3>Application submitted!</h3><p>Thanks for applying to Acme.</p>';
+}
+</script>"""
+
+AB_JOB = "https://jobs.ashbyhq.com/acme/0f6c-uuid"
+AB_PAGE = r"""<title>DevOps Engineer @ Acme</title><h1>DevOps Engineer</h1><div id=app>
+ <div class=_fieldEntry><label for=_systemfield_name>Name*</label><input id=_systemfield_name required></div>
+ <div class=_fieldEntry><label for=_systemfield_email>Email*</label><input id=_systemfield_email type=email required></div>
+ <div class=_fieldEntry><label for=_systemfield_resume>Resume*</label><input id=_systemfield_resume type=file required></div>
+ <div class=_fieldEntry><label for=loc>Location*</label><div><input id=loc role=combobox aria-required=true oninput="ab(this)"></div></div>
+ <div class=_fieldEntry><label for=school>School*</label><div><input id=school role=combobox aria-required=true oninput="sc(this)"></div></div>
+ <div class=_fieldEntry><label>Are you legally authorized to work in India?*</label>
+   <div class=_yesno><input type=checkbox name=auth style="display:none">
+   <button type=button onclick="yn(this, true)">Yes</button><button type=button onclick="yn(this, false)">No</button></div></div>
+ <div class=_fieldEntry><label for=start>Earliest start date</label><input id=start placeholder="Pick date..."></div>
+ <button type=button onclick="sub()">Submit Application</button></div>
+<script>""" + COMBO_JS + r"""
+function ab(inp) { if (inp.value) openCombo(inp, ['Pune, Maharashtra, India', 'Pune, Ohio, United States'], (i, t) => { i.value = t; i.setAttribute('data-picked', t); }); }
+function sc(inp) { if (inp.value) openCombo(inp, ['Harvard University', 'PICT', 'Other'], (i, t) => { i.value = t; i.setAttribute('data-picked', t); }); }
+function yn(b, yes) { b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  b.setAttribute('aria-pressed', 'true'); b.parentElement.querySelector('input').checked = yes; }
+function sub() {
+  if (!($('_systemfield_name').value === 'Asha Rao' && $('_systemfield_email').value && $('_systemfield_resume').files.length
+        && $('loc').getAttribute('data-picked') === 'Pune, Maharashtra, India' && $('school').getAttribute('data-picked') === 'PICT'
+        && document.querySelector('input[name=auth]').checked && !$('start').value)) { hit('rejected'); return; }
+  hit('submitted'); $('app').innerHTML = '<h2>Thank you for applying!</h2><p>Your application was successfully submitted.</p>';
+}
+</script>"""
+
+
+def test_entry_urls():
+    assert ats.entry_url("lever", "https://jobs.lever.co/acme/1a2b?lever-source=x") == "https://jobs.lever.co/acme/1a2b/apply"
+    assert ats.entry_url("lever", "https://jobs.lever.co/acme/1a2b/apply") == "https://jobs.lever.co/acme/1a2b/apply"
+    assert ats.entry_url("ashby", "https://jobs.ashbyhq.com/acme/uuid") == "https://jobs.ashbyhq.com/acme/uuid/application"
+    assert ats.entry_url("ashby", "https://jobs.ashbyhq.com/acme/uuid/application") == "https://jobs.ashbyhq.com/acme/uuid/application"
+    assert ats.entry_url("workday", "https://acme.wd5.myworkdayjobs.com/x") == "https://acme.wd5.myworkdayjobs.com/x"
+    assert ats.entry_url(None, "https://careers.acme.com/j") == "https://careers.acme.com/j"
+
+
+@pytest.mark.parametrize("kind,job,pages", [
+    ("lever", LV_JOB, {LV_JOB + "/apply": LV_PAGE, LV_JOB: "<h2>DevOps Engineer</h2><p>No form on the posting page.</p>"}),
+    ("ashby", AB_JOB, {AB_JOB + "/application": AB_PAGE, AB_JOB: "<h1>DevOps Engineer</h1><p>Overview only.</p>"}),
+])
+@pytest.mark.parametrize("dry", [True, False])
+def test_lever_and_ashby_one_page_forms(browser, F, tmp_path, kind, job, pages, dry):
+    res, events = run(browser, F, tmp_path, job, pages, dry=dry)
+    assert res["ats"] == kind and "rejected" not in events, (res, events)
+    if dry:
+        assert res["status"] == "dry_filled" and "submitted" not in events and res["submission_attempted"] is False, (res, events)
+    else:
+        assert res["status"] == "applied" and res["submission_confirmed"] and events == ["submitted"], (res, events)
+
+
+def test_generic_site_is_unchanged(browser, F, tmp_path):
+    """A site without an adapter: no ats key, the generic filler alone (same page markup as an ATS would not matter)."""
+    url = "https://careers.acme.com/jobs/1"
+    page = LV_PAGE.replace("oninput=\"lv(this)\"", "")
+    res, _ = run(browser, F, tmp_path, url, {url: page}, dry=True)
+    assert "ats" not in res and res["status"] in ("dry_filled", "unresolved"), res

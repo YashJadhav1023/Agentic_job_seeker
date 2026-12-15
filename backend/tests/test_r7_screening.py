@@ -17,12 +17,12 @@ def test_previous_employer():
                               "history": [{"company": "Example Beta"}]},
                "screening": {"previously_employed_here": True}})
     q = "Have you previously worked for us?"
-    assert decide_question(q, [], f, {"company": "Example Gamma"}) == "No"
+    assert decide_question(q, [], f, {"company": "Gamma Corp"}) == "No"
     assert decide_question(q, [], f, {"company": "Example Alpha"}) == "Yes"
     assert decide_question(q, [], f, {"company": "Example Beta"}) == "Yes"
     assert decide_question("Have you ever worked for an Example Beta company previously as a full-time employee?",
-                           [], f, {"company": "Example Gamma"}) == "Yes"
-    assert decide_question(q, [], {"previously_employed_here": True}, {"company": "Example Gamma"}) != "Yes"
+                           [], f, {"company": "Gamma Corp"}) == "Yes"
+    assert decide_question(q, [], {"previously_employed_here": True}, {"company": "Gamma Corp"}) != "Yes"
 
 
 def test_any_work_mode():

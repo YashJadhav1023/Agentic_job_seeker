@@ -96,18 +96,25 @@ _COMPANY_NOISE_RX = re.compile(r"\b(?:private|pvt|limited|ltd|llp|llc|inc|incorp
                                r"gmbh|ag|sa|bv|nv|pte|pty|india|technologies|technology|solutions|services|group|holdings)\b")
 
 
-def _authorization_countries(value):
+def _authorization_countries(value, profile=False):
+    """Countries named in a question (profile=False: a bare 'us' is a pronoun) or in a profile value such as the
+    home country or the work-authorization text (profile=True: a bare 'US' is the country)."""
     text = fold(value)
     found = {_AUTH_ALIASES.get(m.group(), m.group()) for m in _AUTH_COUNTRY_RX.finditer(text)}
-    if _US_RX.search(text):
+    if _US_RX.search(text) or (profile and re.search(r"\bus\b", text)):
         found.add("united states")
     return found
 
 
-def _same_company(a, b) -> bool:
-    """'Google India Pvt Ltd' and 'Google' are one employer: compare the names without legal and generic words."""
+def _company_match(a, b):
+    """'same' when two names are one employer once legal and generic words are dropped ('Google India Pvt Ltd' and
+    'Google'), 'related' when they only share words ('Tech Mahindra' and 'Mahindra & Mahindra'), else None."""
     wa, wb = (set(_COMPANY_NOISE_RX.sub(" ", fold(x)).split()) for x in (a, b))
-    return bool(wa and wb) and (wa <= wb or wb <= wa)
+    if not wa or not wb:
+        return None
+    if wa == wb:
+        return "same"
+    return "related" if wa & wb else None
 
 
 def _employment_target(label, job):
@@ -422,17 +429,17 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if it == "work_auth":
             countries = _authorization_countries(label)
             authorization = F.get("work_auth")
-            allowed = _authorization_countries(F.get("country"))
+            allowed = _authorization_countries(F.get("country"), profile=True)
             if isinstance(authorization, dict):
                 allowed.update(c for name, answer in authorization.items() if explicit_bool(answer) is True
-                               for c in _authorization_countries(name))
+                               for c in _authorization_countries(name, profile=True))
                 want_yes = bool(countries & allowed) if countries else None
                 denied = {c for name, answer in authorization.items() if explicit_bool(answer) is False
-                          for c in _authorization_countries(name)}
+                          for c in _authorization_countries(name, profile=True)}
                 if countries & denied:
                     want_yes = False
             elif explicit_bool(authorization) is None:
-                explicit_countries = _authorization_countries(authorization)
+                explicit_countries = _authorization_countries(authorization, profile=True)
                 allowed.update(explicit_countries)
                 if countries and explicit_countries:
                     want_yes = countries <= allowed
@@ -462,12 +469,15 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         current = fold(F.get("company"))
         supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
         confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
-        if company and (any(_same_company(company, p) for p in past) or (current and _same_company(company, current))):
+        matches = {_company_match(company, p) for p in past} | ({_company_match(company, current)} if current else set())
+        if company and "same" in matches:
             want_yes = True
-        elif company and past:
-            want_yes = False
         elif company and confirmed is not None:
             want_yes = confirmed
+        elif company and "related" in matches:
+            want_yes = None  # a related name is a different employer or a group company: ask, never guess
+        elif company and past:
+            want_yes = False
         elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:
             want_yes = False
         elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:

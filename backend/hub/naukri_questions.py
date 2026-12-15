@@ -191,14 +191,17 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
         return None
     skill = _skill_years(label)
     store = _skill_label(skill) if skill else label  # the wording _decide() asks decide() with
-    opts = [o["text"] for o in d["options"]]
+    # A years-with-a-skill question is asked as a plain number, like the career forms ask it;
+    # decide() then picks the range option that contains it.
+    numeric = bool(skill_question(store))
+    opts = [] if numeric else [o["text"] for o in d["options"]]
     try:
         reply = str(ask_user(label, opts) or "").strip()
     except Exception:  # noqa: BLE001 - a broken question channel is the same as no answer
         return None
     if not reply or (opts and match_option(d["options"], reply) is None):
         return None
-    if not opts and skill_question(store) and number(reply, 50) is None:
+    if numeric and number(reply, 50) is None:
         return None  # a years-with-a-skill question needs a number from 0 to 50
     try:
         form_qa.remember(store, reply, job.get("company", ""))

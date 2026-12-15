@@ -815,9 +815,11 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
         return scope.locator(f'[data-ajs-li-resume="{tag}"]')
 
     def identity(card):
-        return card["value"] or card["id"]
+        if card["value"].strip():
+            return ("document", card["value"])
+        return ("dom", card["id"]) if card["id"] else None
 
-    def match(info, name, key=""):
+    def match(info, name, key=None):
         return [c for c in info["cards"] if c["name"] == name and (not key or identity(c) == key)]
 
     def select(card):
@@ -847,15 +849,16 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             return True
         stored = core.kv_get("linkedin_resume_sha256")
         meta = core.kv_get("linkedin_resume_card", {})
-        # An unconfirmed upload may still appear later. Only cards absent before it was sent
-        # can confirm it. Older pending records lack the evidence needed to identify one.
+        # A pending upload can be confirmed across page loads only by a new document ID.
+        # Older pending records without a snapshot cannot confirm an upload.
         pending = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
         if pending:
             previous = meta.get("before_upload")
-            candidates = [c for c in candidates if previous is not None and identity(c) not in previous]
+            candidates = [c for c in candidates
+                          if previous is not None and c["value"].strip() and c["value"] not in previous]
             if not candidates:
-                return fail("An earlier upload of this resume was not confirmed on LinkedIn, so it is not uploaded again; "
-                            "check the saved resumes in LinkedIn's job application settings")
+                return fail("Could not confirm the pending resume upload with a new LinkedIn document ID. "
+                            "Check the saved resumes in LinkedIn's job application settings.")
         # Generated DOM IDs can change between jobs. Only a unique document
         # value can disambiguate identical filenames across page loads.
         key = meta.get("value", "") if meta.get("sha256") == digest and meta.get("name") == name else ""
@@ -879,7 +882,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             alerts = set(_linkedin_alerts(scope))
             # Recorded just before the file is sent, so a copy LinkedIn lists late is reused, never uploaded twice.
             pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True,
-                            "before_upload": sorted(before)}
+                            "before_upload": sorted({c["value"] for c in candidates if c["value"].strip()})}
             with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
                 path = Path(directory) / name
                 path.write_bytes(data)

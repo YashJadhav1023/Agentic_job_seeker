@@ -41,10 +41,11 @@ PAGE2 = """
 <script>
 let attempts = 0, uploads = 0;
 window.mode = 'ok';  // ok | fail (LinkedIn refuses) | slow (card after 4 s) | lost (no card, no toast)
-function card(name) {
+function card(name, documentId) {
   uploads++;
   const r = document.createElement('input');
   r.type = 'radio'; r.name = 'radio-group-_r_1o_'; r.id = 'new' + uploads; r.setAttribute('aria-label', name);
+  if (documentId) r.value = documentId;
   const l = document.createElement('label'); l.htmlFor = r.id;
   const w = document.createElement('div'); w.append(r, l);
   document.getElementById('easyApplyUploadedResumeRef').append(w);
@@ -147,7 +148,7 @@ def test_unconfirmed_upload_is_never_repeated(page, resume, monkeypatch):
     assert cb._linkedin_resume_step(page, resume, False, result) is False  # still not there: stop, do not upload again
     assert result["reason_code"] == "resume_not_selected"
     assert page.evaluate("attempts") == 1
-    page.evaluate("card('Alex_Example_Resume.pdf'); document.getElementById('_r_1s_').checked = true")  # it shows up later
+    page.evaluate("card('Alex_Example_Resume.pdf', 'new-document'); document.getElementById('_r_1s_').checked = true")
     result = {}
     assert cb._linkedin_resume_step(page, resume, False, result) is True
     assert result["resume_action"] == "selected_existing"
@@ -175,12 +176,41 @@ def test_pending_upload_skips_preexisting_same_name_card(page, resume, monkeypat
     assert not old_card.is_checked()
     assert page.evaluate("attempts") == 1
 
-    page.evaluate("name => { card(name); document.getElementById('_r_1s_').checked = true; }", name)
+    page.evaluate("name => { card(name, 'new-document'); document.getElementById('_r_1s_').checked = true; }", name)
     result = {}
     assert cb._linkedin_resume_step(page, resume, False, result) is True
     assert result["resume_action"] == "selected_existing"
     assert page.locator("#new1").is_checked()
     assert page.evaluate("attempts") == 1
+
+
+def test_pending_upload_rejects_same_name_card_with_regenerated_dom_id(page, resume, monkeypatch):
+    monkeypatch.setattr(cb, "RESUME_UPLOAD_WAIT_MS", 300)
+    name = f"{resume['first']}_{resume['last']}_Resume.pdf"
+    html = PAGE2.replace('id="_r_20_" aria-label="resume.pdf"', f'id="_r_20_" aria-label="{name}"')
+    url = "https://example.test/resume"
+    page.route(url, lambda route: route.fulfill(content_type="text/html", body=html))
+    page.goto(url)
+    assert page.locator("#_r_20_").get_attribute("value") is None
+    page.evaluate("mode = 'lost'")
+    assert cb._linkedin_resume_step(page, resume, False, {}) is False
+    assert page.evaluate("attempts") == 1 and page.evaluate("uploads") == 0
+    pending = core.kv_get("linkedin_resume_card")
+    assert pending["pending"] is True
+
+    html = html.replace("_r_20_", "regenerated-id")
+    page.reload()
+    old_card = page.locator("#regenerated-id")
+    assert old_card.get_attribute("value") is None
+    result = {}
+    assert cb._linkedin_resume_step(page, resume, False, result) is False
+    assert result["status"] == "unresolved"
+    assert result["reason_code"] == "resume_not_selected"
+    assert "document ID" in result["reason"]
+    assert not old_card.is_checked()
+    assert page.evaluate("attempts") == 0
+    assert core.kv_get("linkedin_resume_card") == pending
+    assert core.kv_get("linkedin_resume_sha256") is None
 
 
 def test_preview_never_uploads(page, resume):

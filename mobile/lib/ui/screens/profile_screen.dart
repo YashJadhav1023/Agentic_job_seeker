@@ -61,7 +61,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     'night_shift_ok': 'Willing to work night shifts',
     'is_18_or_older': '18 years or older',
     'previously_employed_here':
-        'Previously employed by hiring company (default)',
+        'Previously employed by hiring company (fallback)',
     'has_valid_passport': 'Have a valid passport',
   };
   final _screeningChoices = <String, String>{};
@@ -1654,6 +1654,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       ],
       _buildDropdown(
         label: 'Preferred work mode',
+        helperText: "Any lets the bot pick the job's own work mode.",
         value: _screeningChoices['work_mode'] ?? '',
         items: const ['remote', 'hybrid', 'onsite', 'any'],
         onChanged: (v) =>
@@ -1663,6 +1664,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       for (final entry in _screeningBooleans.entries) ...[
         _buildDropdown(
           label: entry.value,
+          helperText: entry.key == 'previously_employed_here'
+              ? 'The bot checks past employers for each company using your work history. This answer is used only when your work history is empty.'
+              : null,
           value: _screeningChoices[entry.key] ?? '',
           items: const ['Yes', 'No'],
           onChanged: (v) =>
@@ -1725,6 +1729,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
   Widget _buildDropdown({
     required String label,
+    String? helperText,
     required String value,
     required List<String> items,
     required ValueChanged<String?> onChanged,
@@ -1735,7 +1740,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       key: ValueKey('$label:$validValue'),
       initialValue: validValue,
       isExpanded: true,
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: helperText,
+        helperMaxLines: 4,
+      ),
       dropdownColor: AppTheme.surface,
       items: options
           .map(

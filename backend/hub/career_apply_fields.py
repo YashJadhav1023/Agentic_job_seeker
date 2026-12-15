@@ -169,6 +169,9 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         if f.get(fact_name) in (None, ""):
             f[fact_name] = s.get(alias)
     f["preferred_locations"] = (profile.get("search") or {}).get("locations") or s.get("preferred_locations") or []
+    history = exp.get("history") or []
+    f["past_employers"] = [entry.get("company") or entry.get("employer") or "" if isinstance(entry, dict) else entry
+                           for entry in history if isinstance(entry, (dict, str))] if isinstance(history, list) else []
     f["skill_years"] = {skill_key(k): number(v, 50) for k, v in _as_dict(s.get("skill_years")).items()
                         if number(v, 50) is not None}
     for k in (*BOOL_FIELDS, "earliest_start_date", "work_mode", "willing_to_travel_percent",

@@ -90,6 +90,16 @@ def _authorization_countries(value):
     return {_AUTH_ALIASES.get(m.group(), m.group()) for m in _AUTH_COUNTRY_RX.finditer(fold(value))}
 
 
+def _employment_target(label, job):
+    named = re.search(r"\b(?:worked|employed) (?:for|at|with|by) (?:an? |the )?(.+?)"
+                      r"(?=\s+(?:previously|before|in the past|as an?|as a full-time)\b|[?*]|$)", norm(label))
+    if named:
+        company = re.sub(r"\s+company$", "", named.group(1)).strip()
+        if company not in {"us", "our company", "this company", "the company", "your company", "company"}:
+            return fold(company)
+    return fold(job.get("company"))
+
+
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
@@ -387,13 +397,21 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     elif it == "relocate":
         want_yes = explicit_bool(F.get("relocate"))
     elif it == "prev_employee":
-        company = norm(job.get("company"))
-        supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if norm(k) == company), {})
-        want_yes = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
-        if want_yes is None and company and company == norm(F.get("company")):
+        company = _employment_target(label, job)
+        past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}
+        current = fold(F.get("company"))
+        supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
+        confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
+        if company and (company in past or company == current):
             want_yes = True
-        if want_yes is None:
-            want_yes = explicit_bool(F.get("previously_employed_here"))
+        elif company and past:
+            want_yes = False
+        elif company and confirmed is not None:
+            want_yes = confirmed
+        elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:
+            want_yes = False
+        elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:
+            want_yes = False
     if want_yes is not None:
         if opts:
             i = yesno(opts, want_yes)

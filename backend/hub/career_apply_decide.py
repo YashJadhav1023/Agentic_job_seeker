@@ -487,17 +487,21 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             question = fold(label)
             if _UNSUPPORTED_AUTH_COUNTRY_RX.search(question):
                 return unresolved("country-specific work authorization unknown")
+            asks_about_residence = _RESIDENCE_AUTH_RX.search(question)
+            if asks_about_residence and re.search(r"\b(?:outside|other than|except|besides|apart from|beyond)\b", question):
+                return unresolved("work authorization outside the country of residence unknown")
             residence = _authorization_countries(F.get("country"), profile=True)
             countries = _authorization_countries(label)
             if not countries:
-                if _RESIDENCE_AUTH_RX.search(question):
+                if asks_about_residence:
                     if not F.get("country"):
                         return unresolved("country of residence unknown")
                     countries = residence
                 else:
                     # Match the entire final component so a state such as New Mexico cannot supply a country.
-                    location = str(job.get("location") or "").rsplit(",", 1)[-1]
-                    country = fold(location).removeprefix("the ")
+                    location = _BRACKETS_RX.sub(" ", str(job.get("location") or "")).rsplit(",", 1)[-1]
+                    country = re.sub(r"\b(?:remote|hybrid|on ?site|wfh|work from home)\b", " ", fold(location))
+                    country = " ".join(country.split()).removeprefix("the ")
                     if country in _UNSUPPORTED_AUTH_NAMES and country not in _AMBIGUOUS_COUNTRY_NAMES:
                         return unresolved("country-specific work authorization unknown")
                     if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):

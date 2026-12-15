@@ -325,3 +325,42 @@ def test_r7_named_unsupported_country_requires_an_answer(country):
     assert decide_question(question, ["Yes", "No"], f) is None
     assert decide({"kind": "text", "label": question, "required": True}, f, {})[0] == "unresolved"
     assert decide_question("Are you authorized to work in India?", ["Yes", "No"], f) == "Yes"
+
+
+@pytest.mark.parametrize("location, expected", [
+    ("Toronto, Canada (Hybrid)", "No"),
+    ("Bengaluru, India (Remote)", "Yes"),
+    ("Remote - Japan", "No"),
+    ("Pune", "Yes"),
+])
+def test_r7_work_mode_in_job_location(location, expected):
+    question = "Are you authorized to work?"
+    assert decide_question(question, ["Yes", "No"], india_facts(), {"location": location}) == expected
+
+
+@pytest.mark.parametrize("wording, expected", [
+    ("outside", None),
+    ("other than", None),
+    ("except", None),
+    ("besides", None),
+    ("apart from", None),
+    ("beyond", None),
+    ("in", "Yes"),
+])
+def test_r7_residence_authorization_exclusion(wording, expected):
+    question = f"Are you authorized to work {wording} your country of residence?"
+    f = india_facts()
+    job = {"location": "Toronto, Canada"}
+    assert decide_question(question, ["Yes", "No"], f, job) == expected
+    if expected is None:
+        assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("asking_clause", [
+    "will you require visa sponsorship?",
+    "do you have a work permit for Japan?",
+])
+def test_r7_full_time_lead_in_to_work_eligibility(asking_clause):
+    question = f"If you are interested in a full-time position, {asking_clause}"
+    f = dict(india_facts(requires_sponsorship="No"), job_types=["Full Time"])
+    assert decide_question(question, ["Yes", "No"], f) == "No"

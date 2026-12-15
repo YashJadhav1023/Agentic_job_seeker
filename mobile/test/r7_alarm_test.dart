@@ -56,7 +56,6 @@ void main() {
     'save uses the returned row, identifies it, and confirms success',
     (tester) async {
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
       tester.view.physicalSize = const Size(360, 740);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -112,6 +111,7 @@ void main() {
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox());
+      semantics.dispose();
     },
   );
 

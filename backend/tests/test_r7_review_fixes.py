@@ -1,7 +1,7 @@
 """Findings from the OpenQodex review of the round 7 branch (15 Dec 2026)."""
 import pytest
 
-from career_apply_decide import decide_question
+from career_apply_decide import decide, decide_question
 from career_apply_fields import facts
 
 
@@ -148,3 +148,57 @@ def test_bare_us_in_the_profile_still_means_the_united_states():
                                    "location": {"country": "US"}}})
     assert decide_question(q, ["Yes", "No"], us_home) == "Yes"
     assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], us_home) == "No"
+
+
+@pytest.mark.parametrize("label, attrs, expected", [
+    pytest.param("Phone Number Country Code", {}, "+91", id="phone-number-code"),
+    pytest.param("Mobile number country code", {}, "+91", id="mobile-number-code"),
+    pytest.param("Country code", {"autocomplete": "tel-country-code"}, "+91", id="autocomplete"),
+    pytest.param("Phone number", {"autocomplete": " TEL-COUNTRY-CODE "}, "+91", id="autocomplete-overrides-label"),
+    pytest.param("Phone number", {}, "+91 98765 43210", id="plain-phone"),
+    pytest.param("Phone number country code included with the number", {}, "+91 98765 43210",
+                 id="inclusion-outside-brackets"),
+    pytest.param("Mobile number (phone number country code)", {}, "+91 98765 43210", id="code-inside-brackets"),
+])
+def test_review_phone_calling_code(label, attrs, expected):
+    field = {"kind": "text", "label": label, "required": True, **attrs}
+    assert decide(field, {"phone": "+91 98765 43210"}, {})[:2] == ("fill", expected)
+
+
+@pytest.mark.parametrize("question, current_company, job_company, expected", [
+    pytest.param("Are you currently an employee of Acme?", "Beta Corp", "Acme", "No", id="different-current"),
+    pytest.param("Are you currently an employee of Acme?", "Acme India Pvt Ltd", "Acme", "Yes", id="same-current"),
+    pytest.param("Are you currently an employee of Acme?", "Acme Studios", "Acme", None, id="related-current"),
+    pytest.param("Are you currently an employee of Acme?", None, "Acme", None, id="missing-current"),
+    pytest.param("Are you currently employed by Acme?", "Beta Corp", "Acme", "No", id="currently-employed"),
+    pytest.param("Are you currently working at Acme?", "Beta Corp", "Acme", "No", id="currently-working"),
+    # Only a question about the hiring company is answered; any other name, or none at all, is asked.
+    pytest.param("Are you currently an employee of Acme?", "Acme", "Beta Corp", None, id="named-other-company"),
+    pytest.param("Are you currently employed?", "Beta Corp", "Acme", None, id="employed-at-all"),
+    pytest.param("Are you currently working?", "Beta Corp", "Acme", None, id="working-at-all"),
+    pytest.param("Are you currently employed at this time?", "Beta Corp", "Acme", None, id="not-a-company"),
+    pytest.param("Are you a current employee?", "Beta Corp", "Acme", "No", id="current-employee-here"),
+    pytest.param("Have you previously worked for Acme?", "Beta Corp", "Acme", "Yes", id="previous-employer"),
+])
+def test_review_employment_timeframe(question, current_company, job_company, expected):
+    experience = {"history": [{"company": "Acme"}]}
+    if current_company is not None:
+        experience["current_company"] = current_company
+    profile_facts = facts({"experience": experience})
+    job = {"company": job_company}
+    assert decide_question(question, ["Yes", "No"], profile_facts, job) == expected
+    if expected is None:
+        field = {"kind": "text", "label": question, "required": True}
+        assert decide(field, profile_facts, job)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("label, action", [
+    pytest.param("I agree that you may process my personal data and sell it to third parties",
+                 "unresolved", id="sale-to-third-parties"),
+    pytest.param("I consent to the processing of my personal data and its transfer to partners",
+                 "unresolved", id="transfer-to-partners"),
+    pytest.param("I agree to the processing of my personal data for this application", "check", id="application-only"),
+])
+def test_review_data_consent_scope(label, action):
+    field = {"kind": "checkbox", "label": label, "required": True}
+    assert decide(field, {}, {})[0] == action

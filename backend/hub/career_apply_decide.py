@@ -10,12 +10,22 @@ import unicodedata
 
 from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
-from career_apply_fields import SCREENING_BOOLEAN_INTENTS, DATA_CONSENT_RX, PHONE_CODE_RX
+from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
+                                 has_calling_code_autocomplete)
 from locale_options import calling_code
 from screening_answers import skill_question, number
 
 
 MAX_LLM_QUESTIONS = 8
+
+_DATA_CONSENT_EXCLUSIONS_RX = re.compile(
+    r"certif|declare|accura|background|authori[sz]e|"
+    r"\b(?:sell(?:s|ing)?|sold|sales?|third[\s-]+part(?:y|ies)|shar(?:e[ds]?|ing)|"
+    r"transfer(?:s|red|ring)?|disclos(?:e[ds]?|ing|ures?)|partners?|affiliates?|"
+    r"advertis(?:e[ds]?|ing|ements?)|profiling|research|surveys?|other[\s-]+purposes?|"
+    r"future[\s-]+(?:opportunit(?:y|ies)|roles?|vacanc(?:y|ies))|"
+    r"talent[\s-]+(?:pools?|communit(?:y|ies)))\b"
+)
 
 # Words that join a calling code to the number it belongs to ("Mobile number including dialling code").
 _FULL_PHONE_RX = re.compile(r"\b(?:n[uú]m\w*|incl\w*|with|avec|mit|con|com)\b|nummer|#|番号|号码|號碼|含")
@@ -149,9 +159,10 @@ def _company_match(a, b):
     return "related" if wa & wb else None
 
 
-def _employment_target(label, job):
-    named = re.search(r"\b(?:worked|employed) (?:for|at|with|by) (?:an? |the )?(.+?)"
-                      r"(?=\s+(?:previously|before|in the past|as an?|as a full-time)\b|[?*]|$)", norm(label))
+def _employment_target(label, job, current=False):
+    wording = r"\bcurrent(?:ly)?\s+(?:an?\s+)?(?:employee|employed|working)" if current else r"\b(?:worked|employed)"
+    named = re.search(wording + r" (?:for|at|with|by|of) (?:an? |the )?(.+?)"
+                      r"(?=\s+(?:previously|before|in the past|as an?|as a full-time)\b|[?*]|$)", label)
     if named:
         # "our company or any of its subsidiaries" names the hiring company: keep only the first part.
         company = re.split(r"\s+(?:or|and|including)\s+(?:any\s+)?(?:of\s+)?(?:its|our|their)\b", named.group(1))[0]
@@ -288,7 +299,9 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             if answer is not None:
                 return ("check" if answer else "uncheck", None, note)
             return unresolved("screening answer unknown")
-        if it == "consent" and req and DATA_CONSENT_RX.search(norm(label)) and not re.search(r"certif|declare|accura|background|authori[sz]e", norm(label)):
+        consent_label = norm(label)
+        if (it == "consent" and req and DATA_CONSENT_RX.search(consent_label)
+                and not _DATA_CONSENT_EXCLUSIONS_RX.search(consent_label)):
             return ("check", None, "consent")
         return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
 
@@ -333,15 +346,18 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         value = F.get("portfolio") or F.get("github") or F.get("linkedin") or None
     elif it == "phone":
         p = F.get("phone", "")
-        if not opts and kind in ("text", "textarea") and _code_only_label(norm(label)):
+        if has_calling_code_autocomplete(d) or (not opts and kind in ("text", "textarea") and _code_only_label(norm(label))):
             code = calling_code(p, F.get("country"))
             if code is None:
                 return unresolved("calling code unknown")
             maxlength = d.get("maxlength")
-            return ("fill", code if maxlength and maxlength < len(code) + 1 else "+" + code, it)
-        if p and d.get("maxlength") and len(p) > d["maxlength"]:
-            p = digits(p)[-10:]
-        value = p or None
+            if not opts:
+                return ("fill", code if maxlength and maxlength < len(code) + 1 else "+" + code, it)
+            value = "+" + code
+        else:
+            if p and d.get("maxlength") and len(p) > d["maxlength"]:
+                p = digits(p)[-10:]
+            value = p or None
     elif it == "expected_ctc":
         value = money(F.get("expected_ctc"), label)
     elif it == "current_ctc":
@@ -501,24 +517,34 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if types:
             want_yes = any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
     elif it == "prev_employee":
-        company = _employment_target(label, job)
-        past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}
+        employment_label = norm(label)
+        asks_current = bool(CURRENT_EMPLOYMENT_RX.search(employment_label))
+        company = _employment_target(employment_label, job, current=asks_current)
         current = fold(F.get("company"))
-        supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
-        confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
-        matches = {_company_match(company, p) for p in past} | ({_company_match(company, current)} if current else set())
-        if company and "same" in matches:
-            want_yes = True
-        elif company and confirmed is not None:
-            want_yes = confirmed
-        elif company and ("related" in matches or _AFFILIATE_RX.search(norm(label))):
-            want_yes = None  # a related name, or a question that also covers affiliates: ask, never guess
-        elif company and past:
-            want_yes = False
-        elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:
-            want_yes = False
-        elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:
-            want_yes = False
+        if asks_current:
+            # Only a question about the hiring company itself is answered; another name (or "at this time") is asked.
+            hiring = fold(job.get("company"))
+            if company and current and hiring and _company_match(company, hiring) == "same":
+                match = _company_match(company, current)
+                if match != "related":
+                    want_yes = match == "same"
+        else:
+            past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}
+            supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
+            confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
+            matches = {_company_match(company, p) for p in past} | ({_company_match(company, current)} if current else set())
+            if company and "same" in matches:
+                want_yes = True
+            elif company and confirmed is not None:
+                want_yes = confirmed
+            elif company and ("related" in matches or _AFFILIATE_RX.search(employment_label)):
+                want_yes = None  # a related name, or a question that also covers affiliates: ask, never guess
+            elif company and past:
+                want_yes = False
+            elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:
+                want_yes = False
+            elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:
+                want_yes = False
     if want_yes is not None:
         if opts:
             i = yesno(opts, want_yes)

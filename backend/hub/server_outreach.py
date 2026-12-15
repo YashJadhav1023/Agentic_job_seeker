@@ -141,10 +141,13 @@ def send_hr_emails(a):
                 "email_failures": sum(str(x.get("result", "")).startswith("error:") for x in out),
                 "skipped": skipped, **extra}
 
+    eligibility["smtp_port_25"] = contacts.smtp_port_status()
     if not recipients:
+        smtp = ("Outbound port 25 is blocked on this host, so only Microsoft 365 mailboxes can be verified; "
+                if eligibility["smtp_port_25"] == "blocked" else "SMTP verification may be unavailable; ")
         return outcome(result="no eligible contacts",
                        note="No eligible contacts. Review the eligibility counts for mailbox verification, "
-                            "confidence, suppression and company duplicate rules. SMTP verification may be unavailable; "
+                            "confidence, suppression and company duplicate rules. " + smtp +
                             "unverified mailboxes are not sent to.")
     for i, ct in enumerate(recipients):
         role_title = ct.get("role") or (p["search"].get("keywords") or ["open position"])[0]

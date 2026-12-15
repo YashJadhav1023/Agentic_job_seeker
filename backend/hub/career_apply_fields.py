@@ -169,6 +169,8 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         if f.get(fact_name) in (None, ""):
             f[fact_name] = s.get(alias)
     f["preferred_locations"] = (profile.get("search") or {}).get("locations") or s.get("preferred_locations") or []
+    search = _as_dict(profile.get("search"))
+    f["job_types"] = search.get("job_types") or search.get("job_type") or []
     history = exp.get("history") or []
     f["past_employers"] = [entry.get("company") or entry.get("employer") or "" if isinstance(entry, dict) else entry
                            for entry in history if isinstance(entry, (dict, str))] if isinstance(history, list) else []
@@ -203,7 +205,7 @@ NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expe
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest"}
 
 SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
               r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
@@ -211,8 +213,10 @@ SHIFT_WORK_RX = re.compile(SHIFT_WORK)
 RELOCATE_RX = re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location)\b")
 
 SCREENING_BOOLEAN_INTENTS = {"can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
-                             "has_valid_passport", "adult", "prev_employee", "relocate"}
+                             "has_valid_passport", "adult", "prev_employee", "relocate", "full_time_interest"}
 SCREENING_RULES = [
+    ("full_time_interest", re.compile(r"\binterested in (?:a )?full[- ]time (?:employment|contract|position|role|job)|"
+                                     r"\bfull[- ]time (?:employment )?contract\s*\(not b2b\)")),
     ("nationality", re.compile(r"\bnationality\b")),
     ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),

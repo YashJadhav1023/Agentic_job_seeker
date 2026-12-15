@@ -405,6 +405,11 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = not want_yes if want_yes is not None else None
     elif it == "relocate":
         want_yes = explicit_bool(F.get("relocate"))
+    elif it == "full_time_interest":
+        types = F.get("job_types") or []
+        if isinstance(types, str):
+            types = [types]
+        want_yes = not types or any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
     elif it == "prev_employee":
         company = _employment_target(label, job)
         past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}

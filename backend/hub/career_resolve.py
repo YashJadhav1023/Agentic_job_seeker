@@ -183,15 +183,22 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
         if workday:
             company_words = [word for word in re.findall(r"[a-z0-9]+", job["company"].lower())
                              if not legal_suffix.fullmatch(word)]
-            significant_words = {
+            significant_words = [
                 word for word in company_words
                 if len(word) >= 3 and word.isalpha() and word not in WORKDAY_GENERIC_COMPANY_WORDS
-            }
+            ]
+            if not significant_words:
+                return ""
             # The endpoint identifies the site in /wday/cxs/<tenant>/<site>/job/...
             site = urlsplit(endpoint).path.split("/")[4].lower()
             tenant = workday[1]
             tokens = set(re.split(r"[_.0-9-]+", tenant)) | set(re.split(r"[_.0-9-]+", site))
-            if tenant != "".join(company_words) and significant_words.isdisjoint(tokens):
+            joined_slug = "".join(significant_words)
+            tokens_without_suffix = {re.sub(r"(?:careers?|jobs?|external|software)$", "", token) for token in tokens}
+            known = tokens | tokens_without_suffix
+            # The whole company name as one token ('techmahindra') is the full identity too, generic words included.
+            if ("".join(company_words) not in known and not set(significant_words).issubset(tokens)
+                    and joined_slug not in known):
                 return ""
         try:
             response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,

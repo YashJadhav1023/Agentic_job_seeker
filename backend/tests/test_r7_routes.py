@@ -122,6 +122,37 @@ def test_workday_rejects_company_word_fragments(tenant, site):
     ) == ""
 
 
+@pytest.mark.parametrize("tenant,site,owned", [
+    pytest.param("other", "Northstar_Careers", False, id="partial-site"),
+    pytest.param("northstarhealth", "External", True, id="joined-tenant"),
+    pytest.param("other", "Northstar_Health_Careers", True, id="full-site"),
+])
+def test_workday_requires_full_company_identity(tenant, site, owned):
+    url = f"https://{tenant}.wd5.myworkdayjobs.com/{site}/job/Pune/Platform-Engineer_R1"
+    job = {"company": "Northstar Health", "title": "Platform Engineer"}
+    info = workday_info(url, site, job["title"], "R1")
+
+    assert career_resolve.verify_explicit_route(
+        job, url, http=lambda *args, **kwargs: Response({"jobPostingInfo": info})
+    ) == (url if owned else "")
+
+
+@pytest.mark.parametrize("company,tenant,site,owned", [
+    # A tenant named after the whole company still counts when part of the name is a generic word.
+    pytest.param("Tech Mahindra", "techmahindra", "External", True, id="full-name-tenant"),
+    pytest.param("Global Logic", "other", "GlobalLogic_Careers", True, id="full-name-site"),
+    pytest.param("Tech Mahindra", "other", "Tech_Careers", False, id="generic-word-only"),
+])
+def test_workday_accepts_the_full_company_name(company, tenant, site, owned):
+    url = f"https://{tenant}.wd5.myworkdayjobs.com/{site}/job/Pune/Platform-Engineer_R1"
+    job = {"company": company, "title": "Platform Engineer"}
+    info = workday_info(url, site, job["title"], "R1")
+
+    assert career_resolve.verify_explicit_route(
+        job, url, http=lambda *args, **kwargs: Response({"jobPostingInfo": info})
+    ) == (url if owned else "")
+
+
 def test_workday_closed_posting_is_not_a_route():
     info = workday_info(QUALYS, "Careers", "Site Reliability Engineer, Incident Management", "R0005217", canApply=False)
     assert career_resolve.verify_explicit_route({"company": "Qualys", "title": info["title"]}, QUALYS,

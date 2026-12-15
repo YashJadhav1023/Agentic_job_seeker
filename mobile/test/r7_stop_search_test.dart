@@ -1,0 +1,257 @@
+import 'dart:convert';
+
+import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
+import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
+import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+
+import 'application_flow_test.dart' show confirmPreview;
+import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'ui_regression_test.dart' show testApp, testClient;
+
+http.Response response(
+  String tool,
+  Map<String, dynamic> result, {
+  bool error = false,
+}) => http.Response(
+  jsonEncode({'tool': tool, 'is_error': error, 'result': result}),
+  200,
+);
+
+void main() {
+  testWidgets('STOP refusal is explicit and visible on applications', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    var calls = 0;
+    await tester.pumpWidget(
+      testApp(
+        const JobsScreen(),
+        client: testClient(
+          handler: (request) async {
+            calls++;
+            return response('apply_to_jobs', {
+              'error': 'Applications are paused. Resume them before starting another run.',
+            }, error: true);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final review = find.text('Review application');
+    await reveal(tester, review);
+    await tester.tap(review);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final confirm = find.byKey(const ValueKey('confirm-application'));
+    if (confirm.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        confirm,
+        180,
+        scrollable: find.byType(Scrollable).last,
+      );
+    }
+    await confirmPreview(tester);
+    expect(calls, 1);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Autopilot displays STOP refusal at the Run button', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    await tester.pumpWidget(
+      testApp(
+        const ToolRunScreen(name: 'autopilot_run', initial: {'dry_run': true}),
+        client: testClient(
+          handler: (request) async {
+            if (request.method == 'GET') {
+              return http.Response(
+                jsonEncode({
+                  'tools': [
+                    {
+                      'name': 'autopilot_run',
+                      'description': 'Full autopilot',
+                      'inputSchema': {
+                        'properties': {
+                          'dry_run': {'type': 'boolean'},
+                        },
+                      },
+                      'annotations': {'destructiveHint': true},
+                    },
+                  ],
+                }),
+                200,
+              );
+            }
+            return response('autopilot_run', {
+              'error': 'kill-switch active (data/STOP); autopilot_stop(on=false) to clear',
+            }, error: true);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await reveal(tester, find.text('Run'));
+    await tester.tap(find.text('Run'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('search and apply displays saved STOP refusal', (tester) async {
+    phoneSize(tester);
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'search-fixture') {
+              return http.Response(
+                '{"state":"ok","running":false,"queued":false}',
+                200,
+              );
+            }
+            if (tool == 'global_search') {
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            return response('search_results', {
+              'search_status': 'ok',
+              'jobs': [],
+              'auto_apply': {'error': 'STOP is on. Applications are paused.'},
+            });
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final prefs = find.text('Application preferences');
+    await reveal(tester, prefs);
+    await tester.tap(prefs);
+    await tester.pumpAndSettle();
+    final auto = find.text('Prepare matching applications automatically');
+    await reveal(tester, auto);
+    await tester.tap(auto);
+    await tester.pumpAndSettle();
+    final start = find.text('Search and prepare previews');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('empty boards show the required message and never post', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    var posts = 0;
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            if (request.method == 'POST') posts++;
+            return http.Response('{"profile":{}}', 200);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Google Jobs']) {
+      final chip = find.widgetWithText(FilterChip, name);
+      await reveal(tester, chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+    }
+    final start = find.text('Find matching jobs');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(posts, 0);
+    expect(
+      find.text('Pick at least one job board').hitTestable(),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'failed search retrieves saved provider reasons and retry guidance',
+    (tester) async {
+      phoneSize(tester);
+      var resultCalls = 0;
+      var searchCalls = 0;
+      await tester.pumpWidget(
+        testApp(
+          const GlobalSearchScreen(),
+          client: testClient(
+            handler: (request) async {
+              final tool = request.url.path.split('/').last;
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
+              if (tool == 'search-fixture') {
+                return http.Response(
+                  '{"state":"failed","running":false,"queued":false}',
+                  200,
+                );
+              }
+              if (tool == 'global_search') {
+                searchCalls++;
+                return response(tool, {'run_id': 'search-fixture'});
+              }
+              resultCalls++;
+              return response('search_results', {
+                'error': 'All selected search providers failed or no searches were executed.',
+                'search_status': 'failed',
+                'jobs': [],
+                'provider_outcomes': [
+                  {
+                    'site': 'linkedin',
+                    'status': 'failed',
+                    'error': 'HTTP 429 rate limit',
+                    'retry_after_seconds': 180,
+                  },
+                  {
+                    'site': 'indeed',
+                    'status': 'failed',
+                    'error': 'network_timeout',
+                  },
+                ],
+              }, error: true);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final start = find.text('Find matching jobs');
+      await reveal(tester, start);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(resultCalls, 1);
+      expect(searchCalls, 1);
+      expect(find.textContaining('LinkedIn').evaluate(), isNotEmpty);
+      expect(
+        find.textContaining('Try again in 3 min').hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('network timeout').hitTestable(),
+        findsOneWidget,
+      );
+      await reveal(tester, start);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(searchCalls, 1);
+      expect(resultCalls, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+}

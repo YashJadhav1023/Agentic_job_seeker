@@ -999,14 +999,21 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             descs = _collect(scope)
             plan, bad, missing = [], [], []
+            preview_upload = False
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
                     continue
                 act, val, note = decide(d, F, job, ask)
                 if platform == "linkedin" and act == "upload":
-                    res.update(status="unresolved", reason_code="resume_not_selected",
-                               reason="LinkedIn upload control was not verified; manual review required")
-                    return res
+                    if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
+                        res.update(status="unresolved", reason_code="resume_not_selected",
+                                   reason="LinkedIn upload control was not verified; manual review required")
+                        return res
+                    if dry:  # a preview never uploads: LinkedIn keeps every uploaded file as a saved resume
+                        res.update(resume_action="would_upload", resume_filename=Path(val).name)
+                        preview_upload = preview_upload or bool(d.get("required"))
+                        continue
+                    # A live run on a page the resume step does not know keeps the plain upload below.
                 if act == "unresolved":
                     bad.append(f"{(d.get('label') or d.get('name') or d['kind'])[:60]} ({note})")
                     missing.append(d)
@@ -1044,6 +1051,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="error", reason="", reason_code="")
                 else:
                     return res
+            if preview_upload:  # the form cannot go on without the file the preview must not upload
+                res.update(status="dry_filled", reason="DRY-RUN: stopped at the required resume upload; "
+                           "a live run uploads the current resume here. Not submitted")
+                return res
             # Conditional questions and replacement upload controls may appear
             # after filling. Re-plan a bounded number of times before advancing.
             refreshed = _collect(scope)

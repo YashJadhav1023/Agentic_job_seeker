@@ -833,8 +833,7 @@ def test_stalled_apply_is_clicked_once(browser, site, F, tmp_path, monkeypatch):
     assert r["status"] == "no_form" and not r["submission_attempted"], r
 
 
-def test_curriculum_hidden_file_and_dialog_footer_controls(browser, site, F, tmp_path):
-    html = """<h1>DevOps Engineer</h1>
+CURRICULUM_EASY_APPLY = """<h1>DevOps Engineer</h1>
       <button class=jobs-apply-button aria-label="Easy Apply to DevOps Engineer at Acme"
         onclick="wizard.hidden=false">Apply</button>
       <div class=jobs-easy-apply-modal role=dialog id=wizard hidden>
@@ -848,19 +847,42 @@ def test_curriculum_hidden_file_and_dialog_footer_controls(browser, site, F, tmp
         <footer><button type=button aria-label="Review your application"
           onclick="if(documentFile.files.length){wizard.innerHTML='<h2>Review application</h2><button type=button onclick=localStorage.submitted=1>Submit application</button>'}">Review</button></footer>
       </div>"""
-    url = fixture_url(tmp_path, site, "curriculum.html", html)
+
+
+def test_curriculum_hidden_file_and_dialog_footer_controls(browser, site, F, tmp_path):
+    # A LinkedIn preview never uploads: LinkedIn keeps every uploaded file as a saved resume.
+    url = fixture_url(tmp_path, site, "curriculum.html", CURRICULUM_EASY_APPLY)
     ctx = browser.new_context()
     try:
         r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
                          platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
         probe = ctx.new_page()
         probe.goto(url)
-        assert probe.evaluate("localStorage.resumeSelected") == "1"
+        assert probe.evaluate("localStorage.resumeSelected") is None
         assert probe.evaluate("localStorage.unrelatedFile") is None
         assert probe.evaluate("localStorage.submitted") is None
     finally:
         ctx.close()
-    assert r["status"] == "dry_filled" and r["steps"] == 2, r
+    assert r["status"] == "dry_filled" and r["steps"] == 1 and r["resume_action"] == "would_upload", r
+    assert not r["submission_attempted"]
+
+
+def test_linkedin_live_run_uploads_resume_to_plain_file_field(browser, site, F, tmp_path):
+    # A live run still sends the current resume through a plain LinkedIn file field the resume step does not know.
+    url = fixture_url(tmp_path, site, "curriculum-live.html", CURRICULUM_EASY_APPLY)
+    ctx = browser.new_context()
+    try:
+        r = ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, False,
+                         platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(url)
+        assert probe.evaluate("localStorage.resumeSelected") == "1"
+        assert probe.evaluate("localStorage.unrelatedFile") is None
+        assert probe.evaluate("localStorage.submitted") == "1"
+    finally:
+        ctx.close()
+    assert r["steps"] == 2 and r["submission_attempted"], r
+    assert r.get("resume_action") != "would_upload", r
 
 
 def test_unidentified_required_attachment_is_not_filled(F):
@@ -947,9 +969,14 @@ def test_upload_with_generic_title_and_delayed_review(browser, site, F, tmp_path
       <button id=next disabled type=button onclick="this.parentElement.innerHTML='<h2>Review application</h2><button>Submit application</button>'">Review</button>
       </div>"""
     url = fixture_url(tmp_path, site, "upload-delay.html", html)
+    # The preview stops at the required upload instead of uploading to LinkedIn.
     result = platform_run(browser, F, tmp_path, url, "linkedin", dry=True)
-    assert result["status"] == "dry_filled" and result["steps"] == 2, result
+    assert result["status"] == "dry_filled" and result["steps"] == 1 and result["resume_action"] == "would_upload", result
     assert not result["submission_attempted"]
+    # A live run uploads, waits for Review to enable, and reaches the final step.
+    live = platform_run(browser, F, tmp_path, url, "linkedin", dry=False)
+    assert live["steps"] == 2 and live["submission_attempted"], live
+    assert live.get("resume_action") != "would_upload", live
 
 
 def test_conditional_required_field_is_replanned(browser, site, F, tmp_path):

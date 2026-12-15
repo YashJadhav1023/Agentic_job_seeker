@@ -70,6 +70,26 @@ def match_option(options: list, answer: str):
             return hits[0]
     return None
 
+# English country names for authorization questions, independent of option localization.
+_AUTH_COUNTRIES = (
+    "india|japan|united states|united states of america|usa|us|united kingdom|uk|great britain|"
+    "germany|canada|australia|singapore|united arab emirates|uae|france|ireland|netherlands|"
+    "new zealand|china|hong kong|south korea|south africa|switzerland|sweden|norway|denmark|"
+    "finland|spain|italy|portugal|poland|belgium|austria|czech republic|czechia|mexico|"
+    "brazil|argentina|israel|saudi arabia|qatar|kuwait|bahrain|oman|malaysia|indonesia|"
+    "thailand|vietnam|philippines|taiwan|pakistan|bangladesh|sri lanka|nepal|egypt|kenya|"
+    "nigeria|turkey|russia|ukraine|romania|greece|hungary|colombia|chile|peru"
+).split("|")
+_AUTH_ALIASES = {"usa": "united states", "us": "united states", "united states of america": "united states",
+                 "uk": "united kingdom", "great britain": "united kingdom", "uae": "united arab emirates",
+                 "czech republic": "czechia"}
+_AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
+
+
+def _authorization_countries(value):
+    return {_AUTH_ALIASES.get(m.group(), m.group()) for m in _AUTH_COUNTRY_RX.finditer(fold(value))}
+
+
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
@@ -335,6 +355,25 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = number(F["notice_days"], 180) == 0
     elif it in ("work_auth", "sponsorship", "adult"):
         want_yes = explicit_bool(F.get(it))
+        if it == "work_auth":
+            countries = _authorization_countries(label)
+            authorization = F.get("work_auth")
+            allowed = _authorization_countries(F.get("country"))
+            if isinstance(authorization, dict):
+                allowed.update(c for name, answer in authorization.items() if explicit_bool(answer) is True
+                               for c in _authorization_countries(name))
+                want_yes = bool(countries & allowed) if countries else None
+                denied = {c for name, answer in authorization.items() if explicit_bool(answer) is False
+                          for c in _authorization_countries(name)}
+                if countries & denied:
+                    want_yes = False
+            elif explicit_bool(authorization) is None:
+                explicit_countries = _authorization_countries(authorization)
+                allowed.update(explicit_countries)
+                if countries and explicit_countries:
+                    want_yes = countries <= allowed
+            if countries - allowed:
+                want_yes = False
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
             want_yes = not want_yes if want_yes is not None else None
         if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):

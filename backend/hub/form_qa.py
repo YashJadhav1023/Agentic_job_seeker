@@ -9,6 +9,7 @@ import json
 import re
 
 import core
+from screening_answers import skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
@@ -33,6 +34,8 @@ def key(question: str) -> str:
 
 
 def scope_for(question: str, company: str = "") -> str:
+    if skill_question(question):
+        return ""
     q = key(question)
     if re.fullmatch(r"(?:do you have|have you got) a valid passport", q):
         return ""  # possession of a passport is a candidate fact, not permission to work for an employer
@@ -41,9 +44,15 @@ def scope_for(question: str, company: str = "") -> str:
     return key(company) or "__unknown_company__"
 
 
+def answer_key(question: str) -> str:
+    """All equivalent skill-amount questions share one key, including aliases."""
+    skill = skill_question(question)
+    return "skill experience years:" + skill if skill else key(question)
+
+
 def _storage_key(question: str, company: str = "") -> tuple[str, str]:
     scope = scope_for(question, company)
-    return (key(question) + ("\x1f" + scope if scope else ""), scope)
+    return (answer_key(question) + ("\x1f" + scope if scope else ""), scope)
 
 
 def _db():
@@ -66,10 +75,26 @@ def answers(company: str = "") -> dict:
     with _db() as c:
         rows = c.execute("SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                          "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope", (company_scope, company_scope))
-        return {key(r["question"]): r["answer"] for r in rows}
+        return {answer_key(r["question"]): r["answer"] for r in rows
+                if not skill_question(r["question"]) or number(r["answer"], 50) is not None}
+
+
+def claim_skill_question(question: str, company: str = "") -> bool:
+    """Atomically register a missing skill question before asking the user once."""
+    skill = skill_question(question)
+    if not skill:
+        return False
+    canonical = f"Skill experience years: {skill}"
+    k, scope = _storage_key(canonical, company)
+    with _db() as c:
+        return bool(c.execute("INSERT OR IGNORE INTO form_qa(qkey,question,options,company,asked_at,scope) VALUES(?,?,?,?,?,?)",
+                              (k, canonical, "[]", "", core.now_iso(), scope)).rowcount)
 
 
 def record_unanswered(question: str, options: list, company: str = "") -> None:
+    skill = skill_question(question)
+    if skill:
+        question, options, company = f"Skill experience years: {skill}", [], ""
     k, scope = _storage_key(question, company)
     if len(key(question)) < 3:
         return
@@ -110,11 +135,19 @@ def save_answer(qid: int, answer: str) -> bool:
     if not answer:
         raise ValueError("answer is empty")
     with _db() as c:
+        row = c.execute("SELECT question FROM form_qa WHERE id=?", (qid,)).fetchone()
+        if row and skill_question(row["question"]) and number(answer, 50) is None:
+            raise ValueError("Skill experience must be a number between 0 and 50 years")
         return bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
 
 
 def remember(question: str, answer: str, company: str = "") -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
+    skill = skill_question(question)
+    if skill:
+        if number(answer, 50) is None:
+            raise ValueError("Skill experience must be a number between 0 and 50 years")
+        question, company = f"Skill experience years: {skill}", ""
     k, scope = _storage_key(question, company)
     answer = str(answer or "").strip()[:1000]
     if len(key(question)) < 3 or not answer:

@@ -386,7 +386,10 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "id must not exceed 9223372036854775807")
         if not isinstance(ans, str) or not ans.strip():
             raise HTTPException(422, "answer must be a nonempty string")
-        return {"saved": form_qa.save_answer(qid, ans)}
+        try:
+            return {"saved": form_qa.save_answer(qid, ans)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/v1/form-questions/custom", dependencies=auth)
     def add_custom_form_question(body: dict = Body(...)):
@@ -399,7 +402,10 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "question is too short")
         if form_qa.scope_for(q):
             raise HTTPException(422, "Employer-specific answers must be saved from that employer's pending question")
-        form_qa.remember(q.strip(), ans.strip())
+        try:
+            form_qa.remember(q.strip(), ans.strip())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         return {"ok": True}
 
     @app.get("/api/v1/resume", dependencies=auth)

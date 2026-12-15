@@ -10,6 +10,8 @@ import unicodedata
 
 from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
+from career_apply_fields import SCREENING_BOOLEAN_INTENTS
+from screening_answers import skill_question, number
 
 
 MAX_LLM_QUESTIONS = 8
@@ -76,8 +78,12 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     it = intent(d)
     if d["kind"] == "file" or it == "marketing" or out[2] == "prefilled":
         return out
+    if it == "skill_years":
+        # Profile and saved numeric facts are resolved in _decide. Only when
+        # neither exists may the existing resume-grounded model answer.
+        return _decide(d, F, job, ask) if out[0] == "unresolved" and ask is not None else out
     import form_qa
-    ans = (F.get("qa") or {}).get(form_qa.key(d.get("label", "")))
+    ans = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", "")))
     scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover"}
     if out[0] != "unresolved" and not (ans and scoped_override):
         return out
@@ -114,14 +120,25 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             continue
         opts = (["Yes", "No"] if d["kind"] == "checkbox" else
                 [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
+        skill = skill_question(label)
+        if skill:
+            if not form_qa.claim_skill_question(label):
+                # Already asked (possibly by another concurrent application).
+                F.setdefault("qa", {}).update(form_qa.answers(job.get("company", "")))
+                continue
+            label_for_user = f"How many years of experience with {skill}? (0-50)"
+            opts = []
+        else:
+            label_for_user = label
         budget["left"] -= 1
-        reply = str(ask_user(label, opts) or "").strip()
-        if not reply or (d.get("options") and match_option(d["options"], reply) is None):
+        raw_reply = ask_user(label_for_user, opts)
+        reply = str(raw_reply if raw_reply is not None else "").strip()
+        if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and match_option(d["options"], reply) is None):
             continue
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
         form_qa.remember(label, reply, job.get("company", ""))
-        F.setdefault("qa", {})[form_qa.key(label)] = reply
+        F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
         n += 1
     return n
 
@@ -169,18 +186,27 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("upload", F["resume_path"], "resume") if F.get("resume_path") else unresolved("no resume file")
         return unresolved("cover letter file" if it == "cover_file" else "unidentified attachment (manual review required)")
     if kind == "checkbox":
+        if it in SCREENING_BOOLEAN_INTENTS:
+            # Reuse the normal boolean decision path for a single checkbox.
+            act, val, note = _decide(dict(d, kind="text"), F, job)
+            answer = explicit_bool(val) if act == "fill" else None
+            if answer is not None:
+                return ("check" if answer else "uncheck", None, note)
+            return unresolved("screening answer unknown")
         if it == "consent" and req and re.search(r"privacy|terms|data (processing|protection)", norm(label)) and not re.search(r"certif|declare|accurate|background|authori[sz]e", norm(label)):
             return ("check", None, "consent")
         return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
 
-    if it == "demographic" and GENDER_RX.search(label) and F.get("gender"):
-        g = F["gender"]
+    demographic = ("gender" if GENDER_RX.search(label) else "disability" if re.search(r"disabilit", label, re.I)
+                   else "veteran" if re.search(r"veteran", label, re.I) else None)
+    if it == "demographic" and demographic and F.get(demographic):
+        g = F[demographic]
         if opts:
-            i = pick_option(opts, [g, g[:1]])
+            i = match_option(opts, g)
             if i is not None:
-                return ("select" if kind == "select" else "choose", i, "gender")
+                return ("select" if kind == "select" else "choose", i, demographic)
         elif kind in ("text", "textarea"):
-            return ("fill", g, "gender")
+            return ("fill", g, demographic)
     if it == "demographic":
         if opts:
             i = pick_option(opts, ["prefer not to say", "decline", "i don't wish to answer", "prefer not"])
@@ -229,8 +255,28 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             i = nearest_numeric(opts, float(days), parse_days)
             return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
         value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
-    elif it == "years" and SKILL_EXP_RX.search(norm(label)):
-        value = None  # "years of experience with <specific tool>": only the resume can answer that
+    elif it == "skill_years":
+        import form_qa
+        skill = skill_question(label)
+        if not skill:
+            return unresolved("specific experience question needs an explicit answer")
+        y = (F.get("skill_years") or {}).get(skill)
+        if y is None:
+            y = (F.get("qa") or {}).get(form_qa.answer_key(label))
+        yf = number(y, 50)
+        if yf is None:
+            if ask is None:
+                return unresolved("skill experience unknown")
+            ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)
+            if opts:
+                i = match_option(opts, ans) if ans else None
+                return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("skill experience unknown")
+            yf = number(ans, 50)
+            return ("fill", format(yf, "g"), "llm") if yf is not None else unresolved("skill experience unknown")
+        if opts:
+            i = containing_range(opts, yf)
+            return ("select" if kind == "select" else "choose", i, "skill_years") if i is not None else unresolved("no containing experience range")
+        value = format(yf, "g")
     elif it == "years":
         y = F.get("years")
         try:
@@ -251,12 +297,32 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     elif it == "gpa":
         value = str(F.get("gpa") or "") or None
     elif it == "hear":
-        source = norm(job.get("source") or job.get("application_method") or "career")
+        source = norm(F.get("how_did_you_hear") or job.get("source") or job.get("application_method") or "linkedin")
         wants = {"linkedin": ["linkedin"], "naukri": ["naukri"], "career": ["company website", "career", "website"]}.get(source, [source])
         if opts:
             i = pick_option(opts, wants)
             return ("select" if kind == "select" else "choose", i, "source") if i is not None else unresolved("source options")
-        value = "Company career page" if source == "career" else source
+        value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else source)
+    elif it in ("nationality", "earliest_start_date", "work_mode", "reason_for_change"):
+        value = F.get(it)
+    elif it in ("languages", "preferred_locations"):
+        values = F.get(it) or []
+        if opts:
+            # Single-choice fields may only select an actual listed preference.
+            i = next((i for v in values if (i := match_option(opts, v)) is not None), None)
+            return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching preference")
+        value = ", ".join(values)
+    elif it == "willing_to_travel_percent":
+        pct = number(F.get(it), 100)
+        if pct is not None:
+            if opts:
+                i = containing_range(opts, pct)
+                return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching travel percentage")
+            value = format(pct, "g")
+    elif it in ("can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok", "has_valid_passport"):
+        want_yes = explicit_bool(F.get(it))
+        if it == "can_join_immediately" and want_yes is None and F.get("notice_days") not in (None, ""):
+            want_yes = number(F["notice_days"], 180) == 0
     elif it in ("work_auth", "sponsorship", "adult"):
         want_yes = explicit_bool(F.get(it))
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
@@ -277,6 +343,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         want_yes = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
         if want_yes is None and company and company == norm(F.get("company")):
             want_yes = True
+        if want_yes is None:
+            want_yes = explicit_bool(F.get("previously_employed_here"))
     if want_yes is not None:
         if opts:
             i = yesno(opts, want_yes)
@@ -307,6 +375,38 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("llm answer not an option")
             return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, "llm")
     return unresolved("cannot answer from the profile")
+
+
+def containing_range(options: list, value: float):
+    """Choose a range only when it contains the real number; never round up."""
+    for i, option in enumerate(options):
+        if option.get("placeholder"):
+            continue
+        text = norm(option.get("text")).replace("%", "")
+        bounds = parse_years_range(text)
+        if bounds is None:
+            continue
+        lo, hi = bounds
+        if re.search(r"more than|over|above|>", text) and value == lo:
+            continue
+        if re.search(r"less than|under|below|<", text) and value == hi:
+            continue
+        if lo <= value <= hi:
+            return i
+    return None
+
+
+def decide_question(question: str, options: list, F: dict, job=None):
+    """Chat-handler API: return the exact option text or factual text, or None.
+
+    Options are strings or existing form option dicts. No model fallback.
+    """
+    opts = [o if isinstance(o, dict) else {"text": str(o), "value": str(o)} for o in (options or [])]
+    act, value, _ = decide({"kind": "radio" if opts else "text", "label": question,
+                            "required": True, "options": opts}, F, job or {})
+    if act == "choose":
+        return opts[value]["text"]
+    return value if act == "fill" else None
 
 
 # ---------------------------------------------------------------- LLM helper

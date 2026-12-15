@@ -5,6 +5,7 @@ Pure functions (unit tested). career_apply re-exports every name.
 from __future__ import annotations
 
 import re
+from screening_answers import BOOL_FIELDS, skill_key, skill_question, number
 
 
 ALREADY_APPLIED_RX = re.compile(r"\b(?:you(?:'ve| have)? already applied|already applied to this (?:job|position|role)|"
@@ -158,6 +159,21 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "resume_path": a.get("resume_path", ""), "cover_note": (a.get("cover_note") or "").strip(),
         "skills": ", ".join((profile.get("search") or {}).get("skills") or []), "resume_text": resume_text,
     }
+    s = _as_dict(profile.get("screening"))
+    # Prefer existing single-source profile facts, but accept screening aliases
+    # for profiles imported from other clients.
+    for name, alias in (("years", "total_experience_years"), ("notice_days", "notice_period_days"),
+                        ("company", "current_company"), ("title", "current_title"),
+                        ("city", "current_location"), ("relocate", "willing_to_relocate"),
+                        ("adult", "is_18_or_older")):
+        if f.get(name) in (None, ""):
+            f[name] = s.get(alias)
+    f["preferred_locations"] = (profile.get("search") or {}).get("locations") or s.get("preferred_locations") or []
+    f["skill_years"] = {skill_key(k): number(v, 50) for k, v in _as_dict(s.get("skill_years")).items()
+                        if number(v, 50) is not None}
+    for k in (*BOOL_FIELDS, "earliest_start_date", "work_mode", "willing_to_travel_percent",
+              "nationality", "how_did_you_hear", "languages", "reason_for_change"):
+        f[k] = s.get(k)
     if not f["cover_note"] and name:
         bits = [f"Hello, I am {name}" + (f", a {f['headline']}" if f["headline"] else "") +
                 (f" with {f['years']} years of experience" if f["years"] else "") + "."]
@@ -181,7 +197,27 @@ SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working wit
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
 NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expected_ctc", "current_ctc", "notice", "grad_year",
           "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch",
-          "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear"}
+          "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
+          "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
+          "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
+          "languages", "reason_for_change", "has_valid_passport"}
+
+SCREENING_BOOLEAN_INTENTS = {"can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
+                             "has_valid_passport", "adult", "prev_employee", "relocate"}
+SCREENING_RULES = [
+    ("nationality", re.compile(r"\bnationality\b")),
+    ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
+    ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
+    ("can_join_immediately", re.compile(r"(?:can|could|able to|available to|ready to|willing to|i can) .{0,15}(?:join|start)(?: work)? (?:immediately|right away)|immediate joiner")),
+    ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),
+    ("work_mode", re.compile(r"(?:prefer(?:red)?|desired|what).{0,20}(?:work mode|work arrangement|working model|work setup|work location type)|\bwork mode\b")),
+    ("willing_to_travel_percent", re.compile(r"(?:percent(?:age)?|%|how much).{0,45}travel|travel.{0,45}(?:percent(?:age)?|%)")),
+    ("night_shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}night shifts?")),
+    ("shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}(?:rotational |rotating |flexible )?shifts?")),
+    ("has_valid_passport", re.compile(r"^(?:do you have|have you got|do you hold|i have|i hold|valid passport(?: available)?)\s*(?:a )?(?:valid passport)?[? *]*$")),
+    ("languages", re.compile(r"languages? (?:spoken|known|you speak|proficienc(?:y|ies))|(?:what|which) languages|^languages?$")),
+    ("reason_for_change", re.compile(r"reason (?:for|of) (?:a )?(?:job |career )?change|why (?:are you|do you want to) (?:leav|chang|switch)")),
+]
 
 
 DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|race|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
@@ -250,7 +286,20 @@ def intent(d: dict) -> str | None:
     if d.get("kind") == "checkbox":
         if MARKETING_RX.search(b):
             return "marketing"
-        return "consent" if CONSENT_RX.search(b) else None
+        if CONSENT_RX.search(b):
+            return "consent"
+        for name, rx in SCREENING_RULES:
+            if name in SCREENING_BOOLEAN_INTENTS and rx.search(norm(d.get("label"))):
+                return name
+        return None
+    label = norm(d.get("label") or d.get("name"))
+    if skill_question(label) or SKILL_EXP_RX.search(label):
+        return "skill_years"
+    # These specific questions must beat generic demographic, date and location
+    # rules, but not reinterpret unrelated compound legal/consent questions.
+    for name, rx in SCREENING_RULES:
+        if rx.search(label):
+            return name
     for name, rx in RULES:
         if name == "email" and d.get("type") == "email":
             return name

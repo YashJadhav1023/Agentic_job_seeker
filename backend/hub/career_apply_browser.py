@@ -19,6 +19,10 @@ from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS
 CONFIRMATION_WAIT_MS = 12000
 STEP_WAIT_MS = 3000
 RESUME_UPLOAD_WAIT_MS = 20000  # LinkedIn can take several seconds to list a new upload; a refusal toast ends it early
+# Wording of an upload-refusal toast in the UI languages the step navigation supports.
+UPLOAD_FAILED_RX = re.compile(r"fail|error|try again|could ?n.?t|unable|not supported|too large|limit|"
+                              r"[ée]chec|erreur|r[ée]essa|impossible|fehl|erneut|fall[oó]|int[ée]nt|falh|erro|tente|"
+                              r"errore|riprova|impossibil|mislukt|opnieuw|विफल|त्रुटि", re.I)
 # LinkedIn Easy Apply footer labels by UI language (en, fr, de, es, pt, it, nl, hi). Only a fallback: LinkedIn's own
 # data-*-easy-apply-*-button attributes (BUTTONS_JS "li") decide first. Review counts as Next; it never submits.
 LI_NEXT_RX = re.compile(r"^(next|continue|suivant|continuer|weiter|siguiente|continuar|próximo|avançar|seguinte|avanti|"
@@ -893,9 +897,10 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
                     select(fresh[0])
                     target_key = identity(fresh[0])
                     break
-                # A new toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please try
-                # again."). Its success toast comes with the card, so allow a short grace before reading it as refusal.
-                refused = [a for a in _linkedin_alerts(scope) if a not in alerts]
+                # A new error toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please
+                # try again."). A success toast can show before its card, so only an error-like toast counts, after a
+                # short grace; any other toast just waits for the card until the upload deadline.
+                refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
                 refused_at = (refused_at or time.monotonic()) if refused else None
                 if refused and time.monotonic() - refused_at >= 3:
                     core.kv_set("linkedin_resume_card", meta)  # LinkedIn kept no copy: a later try may upload again

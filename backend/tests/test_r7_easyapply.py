@@ -61,6 +61,12 @@ function upload(file) {
     s.innerHTML = '<h2 data-testid="toasts-title">1 notification</h2><div><div role="alert"><p>Failed to upload resume. Please try again.</p></div></div>';
     document.querySelector('dialog').append(s);
   } else if (mode === 'slow') setTimeout(() => card(file.name), 4000);
+  else if (mode === 'toast_first') {  // the success toast shows before the new card is listed
+    const s = document.createElement('section');
+    s.innerHTML = '<h2 data-testid="toasts-title">1 notification</h2><div><div role="alert"><p>Your resume was uploaded</p></div></div>';
+    document.querySelector('dialog').append(s);
+    setTimeout(() => card(file.name), 4500);
+  }
   else if (mode === 'ok') card(file.name);
 }
 function chooseResume() {
@@ -122,6 +128,15 @@ def test_slow_upload_is_still_verified(page, resume):
     assert page.locator("#new1").is_checked() and not page.locator("#_r_1s_").is_checked()
     assert core.kv_get("linkedin_resume_sha256") == sha(resume)
     assert page.locator("#okToast").count() == 0  # the success toast would intercept the Next click
+
+
+def test_success_toast_before_the_card_is_not_a_refusal(page, resume):
+    # OpenQodex review note: a toast that says the upload worked must not end the step as a refusal.
+    page.evaluate("mode = 'toast_first'")
+    result = {}
+    assert cb._linkedin_resume_step(page, resume, False, result) is True
+    assert result["resume_action"] == "uploaded"
+    assert page.evaluate("attempts") == 1
 
 
 def test_unconfirmed_upload_is_never_repeated(page, resume, monkeypatch):

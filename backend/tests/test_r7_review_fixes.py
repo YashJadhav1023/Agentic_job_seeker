@@ -1,0 +1,36 @@
+"""Findings from the OpenQodex review of the round 7 branch (15 Dec 2026)."""
+from career_apply_decide import decide_question
+from career_apply_fields import facts
+
+
+def india_facts(**applicant):
+    return facts({"applicant": {"work_authorization": "Yes", "requires_sponsorship": "No",
+                                "location": {"country": "India"}, **applicant}})
+
+
+def test_pronoun_us_is_not_the_united_states():
+    # Finding 1: "us" as a pronoun must not turn an India question into a United States one.
+    f = india_facts()
+    assert decide_question("Please let us know: are you legally authorized to work in India?", ["Yes", "No"], f) == "Yes"
+    assert decide_question("Tell us: are you authorized to work in India?", [], f) == "Yes"
+    # The country, written the usual ways, still counts.
+    for wording in ("in the US", "in the U.S.", "in the USA", "in the United States", "in US"):
+        assert decide_question(f"Are you authorized to work {wording}?", ["Yes", "No"], f) == "No", wording
+
+
+def test_unknown_home_country_asks_instead_of_saying_no():
+    # Possible issue 2: with no country in the profile the bot cannot know; it must not claim "No".
+    f = facts({"applicant": {"work_authorization": "Yes", "requires_sponsorship": "No"}})
+    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], f) is None
+    assert decide_question("Are you authorized to work?", [], f) == "Yes"
+
+
+def test_past_employer_matches_without_legal_suffixes():
+    # Possible issue 3: "Google India Pvt Ltd" in the work history is the same employer as "Google".
+    f = facts({"experience": {"current_company": "Example Alpha",
+                              "history": [{"company": "Google India Pvt Ltd"}, {"company": "Sony Music"}]}})
+    q = "Have you previously worked for us?"
+    assert decide_question(q, [], f, {"company": "Google"}) == "Yes"
+    assert decide_question(q, [], f, {"company": "Google LLC"}) == "Yes"
+    assert decide_question(q, [], f, {"company": "Sony Interactive Entertainment"}) == "No"
+    assert decide_question(q, [], f, {"company": "Example Gamma"}) == "No"

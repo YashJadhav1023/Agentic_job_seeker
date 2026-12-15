@@ -76,7 +76,7 @@ def match_option(options: list, answer: str):
 
 # English country names for authorization questions, independent of option localization.
 _AUTH_COUNTRIES = (
-    "india|japan|united states|united states of america|usa|us|united kingdom|uk|great britain|"
+    "india|japan|united states|united states of america|usa|united kingdom|uk|great britain|"
     "germany|canada|australia|singapore|united arab emirates|uae|france|ireland|netherlands|"
     "new zealand|china|hong kong|south korea|south africa|switzerland|sweden|norway|denmark|"
     "finland|spain|italy|portugal|poland|belgium|austria|czech republic|czechia|mexico|"
@@ -84,14 +84,30 @@ _AUTH_COUNTRIES = (
     "thailand|vietnam|philippines|taiwan|pakistan|bangladesh|sri lanka|nepal|egypt|kenya|"
     "nigeria|turkey|russia|ukraine|romania|greece|hungary|colombia|chile|peru"
 ).split("|")
-_AUTH_ALIASES = {"usa": "united states", "us": "united states", "united states of america": "united states",
+_AUTH_ALIASES = {"usa": "united states", "united states of america": "united states",
                  "uk": "united kingdom", "great britain": "united kingdom", "uae": "united arab emirates",
                  "czech republic": "czechia"}
 _AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
 
 
+# "US" only where it names the country ("the US", "in US", "U.S."): "let us know" is a pronoun.
+_US_RX = re.compile(r"\bu s(?: a)?\b|\b(?:the|in|within)\s+us\b")
+_COMPANY_NOISE_RX = re.compile(r"\b(?:private|pvt|limited|ltd|llp|llc|inc|incorporated|corp|corporation|co|company|plc|"
+                               r"gmbh|ag|sa|bv|nv|pte|pty|india|technologies|technology|solutions|services|group|holdings)\b")
+
+
 def _authorization_countries(value):
-    return {_AUTH_ALIASES.get(m.group(), m.group()) for m in _AUTH_COUNTRY_RX.finditer(fold(value))}
+    text = fold(value)
+    found = {_AUTH_ALIASES.get(m.group(), m.group()) for m in _AUTH_COUNTRY_RX.finditer(text)}
+    if _US_RX.search(text):
+        found.add("united states")
+    return found
+
+
+def _same_company(a, b) -> bool:
+    """'Google India Pvt Ltd' and 'Google' are one employer: compare the names without legal and generic words."""
+    wa, wb = (set(_COMPANY_NOISE_RX.sub(" ", fold(x)).split()) for x in (a, b))
+    return bool(wa and wb) and (wa <= wb or wb <= wa)
 
 
 def _employment_target(label, job):
@@ -421,7 +437,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 if countries and explicit_countries:
                     want_yes = countries <= allowed
             if countries - allowed:
-                want_yes = False
+                # A named country the profile does not cover is "No"; with no known country at all, ask instead.
+                want_yes = False if (allowed or want_yes is False) else None
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
             want_yes = not want_yes if want_yes is not None else None
         if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):
@@ -445,7 +462,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         current = fold(F.get("company"))
         supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
         confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
-        if company and (company in past or company == current):
+        if company and (any(_same_company(company, p) for p in past) or (current and _same_company(company, current))):
             want_yes = True
         elif company and past:
             want_yes = False

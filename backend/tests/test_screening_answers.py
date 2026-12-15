@@ -105,3 +105,23 @@ def test_question_helper():
 def test_screening_validation(patch):
     with pytest.raises(HTTPException):
         _validate_profile(dict(PROFILE, screening=patch))
+
+
+@pytest.mark.parametrize("question", [
+    "Are you willing to shift to Hyderabad?",
+    "Are you comfortable to shift your base to Bengaluru?",
+    "Are you willing to relocate or shift to Pune?",
+])
+def test_shift_to_a_city_is_a_relocation_question(question):
+    # PROFILE says willing_to_relocate False and shift_ok True: answering from shift_ok would send a false Yes.
+    assert decide(field(question, ("Yes", "No")), facts(PROFILE), {"company": "Other"})[:2] == ("choose", 1)
+
+
+@pytest.mark.parametrize("question", ["Are you okay with rotational shifts?", "Can you work in UK shift timings?"])
+def test_shift_work_questions_still_use_shift_ok(question):
+    assert decide(field(question, ("Yes", "No")), facts(PROFILE), {"company": "Other"})[:2] == ("choose", 0)
+
+
+def test_empty_screening_section_is_allowed():
+    import screening_answers
+    assert screening_answers.validate(dict(PROFILE, screening=None)) is None

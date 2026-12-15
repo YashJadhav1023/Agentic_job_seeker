@@ -59,7 +59,7 @@ def number(value, maximum):
 
 def validate(profile):
     """Return a validation error string or None; no implicit defaults for unknown facts."""
-    s = profile.get("screening", {})
+    s = profile.get("screening") or {}  # a bare "screening:" key in profile.yaml is None
     if not isinstance(s, dict):
         return "screening must be an object"
     for name in (*BOOL_FIELDS, "willing_to_relocate"):

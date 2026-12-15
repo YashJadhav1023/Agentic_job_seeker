@@ -213,7 +213,10 @@ SCREENING_RULES = [
     ("work_mode", re.compile(r"(?:prefer(?:red)?|desired|what).{0,20}(?:work mode|work arrangement|working model|work setup|work location type)|\bwork mode\b")),
     ("willing_to_travel_percent", re.compile(r"(?:percent(?:age)?|%|how much).{0,45}travel|travel.{0,45}(?:percent(?:age)?|%)")),
     ("night_shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}night shifts?")),
-    ("shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}(?:rotational |rotating |flexible )?shifts?")),
+    # Shift WORK only: "willing to shift to Hyderabad" is a relocation question (the relocate rule below).
+    ("shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}"
+                            r"(?:shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
+                            r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b)")),
     ("has_valid_passport", re.compile(r"^(?:do you have|have you got|do you hold|i have|i hold|valid passport(?: available)?)\s*(?:a )?(?:valid passport)?[? *]*$")),
     ("languages", re.compile(r"languages? (?:spoken|known|you speak|proficienc(?:y|ies))|(?:what|which) languages|^languages?$")),
     ("reason_for_change", re.compile(r"reason (?:for|of) (?:a )?(?:job |career )?change|why (?:are you|do you want to) (?:leav|chang|switch)")),
@@ -250,7 +253,7 @@ RULES = [
     ("years", re.compile(r"(total|overall|relevant|years of|how many years).*(experience|exp)|experience.*(years|yrs)|\byears of exp")),
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),
-    ("relocate", re.compile(r"relocat")),
+    ("relocate", re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location)\b")),
     ("adult", re.compile(r"(at least|over|above) 18|18 years|legal age")),
     ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|current(ly)? (an )?employee|former employee")),
     ("hear", re.compile(r"how did you (hear|find|learn)|where did you (hear|find)|source of|referr?ed by|referral")),

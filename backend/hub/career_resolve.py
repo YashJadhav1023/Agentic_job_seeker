@@ -166,11 +166,16 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
     company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
     if ATS_HOST_RX.search(host):
-        if not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
+        import ats_preflight
+        workday = ats_preflight.WORKDAY_HOST_RX.fullmatch(host)
+        if workday:
+            site = parts[1] if len(parts) > 1 and re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", parts[0]) else parts[0] if parts else ""
+            if not any(w in workday[1] or w in site for w in _company_words(job["company"])):
+                return ""
+        elif not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
             return ""
         # Only documented public endpoints whose exact result can be verified
         # without opening the application form.
-        import ats_preflight
         endpoint = ats_preflight.endpoint(target)
         if not endpoint:
             return ""
@@ -181,7 +186,11 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
         except (requests.RequestException, ValueError):
             return ""
         expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
-        if not isinstance(body, dict) or str(body.get("id")) != expected:
+        if workday:
+            body = ats_preflight.workday_posting(target, body)
+            if not body or body.get("canApply") is False:
+                return ""
+        elif not isinstance(body, dict) or str(body.get("id")) != expected:
             return ""
         title = body.get("title") or body.get("text") or ""
         if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):

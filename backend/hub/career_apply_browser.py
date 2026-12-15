@@ -194,11 +194,15 @@ def _public_external_url(value, source):
 def _external_route(page, job, buttons, ctx=None, platform=""):
     """The employer URL a matched job detail advertises for applying, or "".
 
-    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; on LinkedIn also (2) LinkedIn's own
-    apply data embedded in the job page (companyApplyUrl / offsite apply URL), and (3) the URL of the tab the plain
-    (non-Easy) Apply button opens: that tab is only read, then closed, nothing is typed or clicked in it. Every
-    candidate must pass _public_external_url (no LinkedIn redirect, job board, IP or private host) and must be the only
-    one; the caller re-verifies the route before any form is filled."""
+    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; a LinkedIn safety/redirect href
+    (linkedin.com/safety/go, /redir/redirect) is unwrapped locally to its `url` parameter, never requested; on LinkedIn
+    also (2) LinkedIn's own apply data embedded in the job page's <script>/<code> blocks (companyApplyUrl /
+    offsiteApplyUrl / externalApplyUrl), and (3) the URL of the tab the plain (non-Easy) Apply button opens: that tab
+    is only read, then closed, nothing is typed or clicked in it. Every candidate must pass _employer_url (public
+    http(s); no LinkedIn host, job board, IP or private host). LinkedIn tracking parameters (source=LinkedIn, trk,
+    urlhash, refId, ...) are removed, so one destination repeated with and without them counts once and is handed off
+    without them; any second distinct destination makes the result "". The caller re-verifies the route before any
+    form is filled."""
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
         return ""
@@ -206,7 +210,8 @@ def _external_route(page, job, buttons, ctx=None, platform=""):
         return ""
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
-    urls = {_public_external_url(b.get("href", ""), page.url) if b["tag"] == "a" else "" for b in candidates}
+    urls = {_employer_url(_unwrap_linkedin_redirect(b.get("href", "")), page.url) if b["tag"] == "a" else ""
+            for b in candidates}
     if len(urls) == 1 and "" not in urls:
         return next(iter(urls))
     if platform != "linkedin":
@@ -217,38 +222,95 @@ def _external_route(page, job, buttons, ctx=None, platform=""):
     return _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
 
 
-# LinkedIn's offsite-apply data in the job page's JSON code blocks / data attributes.
-LINKEDIN_APPLY_KEY_RX = re.compile(r'"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)"\s*:\s*"((?:[^"\\]|\\.){1,2048})"')
+# LinkedIn's offsite-apply data in the job page's <script>/<code> blocks / data attributes. Group 1: plain JSON
+# ("key":"value"); group 2: JSON inside a JS/JSON string (\"key\":\"value\"), as in server-driven UI payloads.
+LINKEDIN_APPLY_KEY_RX = re.compile(r'"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)"\s*:\s*"((?:[^"\\]|\\.){1,2048}?)"'
+                                   r'|\\"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)\\"\s*:\s*\\"((?:[^"\\]|\\[^"]){1,2048}?)\\"')
 LINKEDIN_REDIRECT_HOST_RX = re.compile(r"(^|\.)(linkedin\.com|lnkd\.in|licdn\.com|linkedin\.cn)$", re.I)
+# LinkedIn redirect pages that carry the destination in their `url` query parameter (unwrapped, never requested).
+LINKEDIN_UNWRAP_HOST_RX = re.compile(r"(^|\.)linkedin\.(com|cn)$", re.I)
+LINKEDIN_UNWRAP_PATH_RX = re.compile(r"^/(?:safety/go|redir/redirect|redir/general-malware-page|redir/phishing-page)/?$", re.I)
+# Tracking parameters that do not change the destination: removed before the uniqueness check and the hand-off.
+TRACKING_PARAM_RX = re.compile(r"^(?:urlhash|trk|trkinfo|trackingid|refid|lipi|utm_[a-z]+)$", re.I)
+EMBEDDED_HTML_LIMIT = 3_000_000
 EMBEDDED_APPLY_JS = r"""() => {
-  const blocks = [...document.querySelectorAll('code, script[type="application/json"], script[type="application/ld+json"]')]
-    .slice(0, 300).map(e => (e.textContent || '').slice(0, 300000));
+  const keys = /(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)/;
+  const blocks = [...document.querySelectorAll('script, code')]
+    .slice(0, 1000).map(e => (e.textContent || '').slice(0, 2000000)).filter(t => keys.test(t));
   const attrs = [...document.querySelectorAll('[data-company-apply-url],[data-offsite-apply-url],[data-apply-url]')]
     .map(e => e.getAttribute('data-company-apply-url') || e.getAttribute('data-offsite-apply-url') || e.getAttribute('data-apply-url') || '');
-  return {blocks, attrs};
-}"""
+  // Last resort (bounded): the apply data sits in markup outside any script/code block, e.g. an attribute.
+  const html = (blocks.length || attrs.length) ? '' : (document.documentElement.outerHTML || '').slice(0, %d);
+  return {blocks, attrs, html: keys.test(html) ? html : ''};
+}""" % EMBEDDED_HTML_LIMIT
 POPUP_WAIT_MS = 4000
 POPUP_SETTLE_MS = 8000
 
 
+def _unwrap_linkedin_redirect(value):
+    """A linkedin.com safety/redirect link -> the destination in its `url` parameter (percent-decoded), else `value`.
+
+    Pure string parsing: the redirect is never requested. The result still has to pass _employer_url."""
+    from urllib.parse import parse_qs
+    try:
+        if not isinstance(value, str):
+            return value
+        u = urlparse(value.strip())
+        host = (u.hostname or "").lower().rstrip(".")
+        if u.scheme not in ("http", "https") or not LINKEDIN_UNWRAP_HOST_RX.search(host) or not LINKEDIN_UNWRAP_PATH_RX.match(u.path):
+            return value
+        inner = parse_qs(u.query).get("url") or []
+        return inner[0] if len(inner) == 1 else ""  # missing or repeated `url`: no single destination
+    except (TypeError, ValueError):
+        return ""
+
+
+def _strip_tracking(url):
+    """Drop LinkedIn/marketing tracking parameters (source=LinkedIn, trk, urlhash, refId, utm_*); the rest is kept as is."""
+    from urllib.parse import parse_qsl, urlencode
+    u = urlparse(url)
+    if not u.query:
+        return url
+    pairs = parse_qsl(u.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if not (TRACKING_PARAM_RX.match(k) or (k.lower() == "source" and v.lower() == "linkedin"))]
+    if len(kept) == len(pairs):
+        return url  # nothing to drop: keep the original query byte for byte
+    return u._replace(query=urlencode(kept)).geturl()
+
+
 def _employer_url(value, source):
-    """_public_external_url, plus LinkedIn's own redirect/short-link hosts rejected."""
+    """_public_external_url, plus LinkedIn's own redirect/short-link hosts rejected; tracking parameters removed."""
     url = _public_external_url(value, source)
-    return "" if url and LINKEDIN_REDIRECT_HOST_RX.search((urlparse(url).hostname or "").rstrip(".")) else url
+    if not url or LINKEDIN_REDIRECT_HOST_RX.search((urlparse(url).hostname or "").rstrip(".")):
+        return ""
+    return _strip_tracking(url)
+
+
+def _json_unescape(value):
+    """Undo JSON string escapes (\\u002F, \\/ ...), twice at most for JSON nested inside a JS/JSON string."""
+    import json
+    for _ in range(3):
+        if "\\" not in value:
+            return value
+        value = json.loads('"' + value + '"')
+    return value if "\\" not in value else ""
 
 
 def _embedded_apply_url(page):
     """-> the one safe employer URL in LinkedIn's apply data, "" when the data is unsafe/ambiguous, None when absent."""
-    import json
+    import html as html_mod
     try:
         found = page.evaluate(EMBEDDED_APPLY_JS)
     except Exception:  # noqa: BLE001
         return None
     raw = list(found.get("attrs") or [])
-    for block in found.get("blocks") or []:
+    blocks = list(found.get("blocks") or [])
+    if found.get("html"):
+        blocks.append(html_mod.unescape(found["html"][:EMBEDDED_HTML_LIMIT]))
+    for block in blocks:
         for m in LINKEDIN_APPLY_KEY_RX.finditer(block):
             try:
-                raw.append(json.loads('"' + m.group(1) + '"'))
+                raw.append(_json_unescape(m.group(1) if m.group(1) is not None else m.group(2)))
             except ValueError:
                 raw.append("")
     raw = {r.strip() for r in raw if isinstance(r, str) and r.strip()}
@@ -496,8 +558,9 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
         page.wait_for_timeout(800)
 
 
-def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
-    """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why."""
+def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None):
+    """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why.
+    drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
     platform = res.get("application_method", "career")
     if _route_changed(job, res, page):
         return page, None, []
@@ -601,12 +664,45 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
                 return page, None, []
         if one_click:
             deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
+            drawer_done = False
             while True:
                 evidence = submission_evidence(before_apply, _body_text(page))
                 if evidence:
                     res.update(status="applied", reason="new confirmation after Naukri Apply", submission_confirmed=True,
                                evidence=evidence, confirmation_url=page.url)
                     return page, None, []
+                if drawer is not None and not drawer_done:
+                    import naukri_questions
+                    if naukri_questions.drawer_open(page):
+                        drawer_done = True  # answered once; its outcome is never retried
+                        q = drawer(page, before_apply)
+                        res["filled"] += q["answered"]
+                        res["naukri_questions"] = [a for a, _ in q["planned"]]
+                        if q["status"] == "applied":
+                            res.update(status="applied", reason="Naukri confirmed the application after its questions",
+                                       submission_confirmed=True, evidence=q["evidence"], confirmation_url=page.url)
+                            return page, None, []
+                        if q["status"] == "requires_input":
+                            res.update(status="unresolved", reason_code="naukri_question",
+                                       reason="Naukri asked a question nothing could answer: " + "; ".join(q["questions"])[:300]
+                                       + " (answer it in the app under form_questions)")
+                            return page, None, []
+                        if q["status"] == "stopped":
+                            res.update(status="stopped", reason=q["reason"])
+                            return page, None, []
+                        if q["status"] == "preview_ready":
+                            res.update(status="preview_ready", reason=q["reason"])
+                            return page, None, []
+                        if q["status"] == "blocked":
+                            if not _blocked(page, res):
+                                res.update(status="unconfirmed", reason="Naukri question drawer asked for a password or CAPTCHA")
+                            return page, None, []
+                        if q["status"] != "closed":  # stalled / timeout: left as is, never retried
+                            res.update(status="unconfirmed", reason="Naukri questions not finished: " + q["reason"])
+                            return page, None, []
+                        deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000  # drawer closed: wait for the confirmation
+                        scope, descs = _find_form(page, in_progress=True)
+                        continue
                 if scope is not None:
                     break
                 current = _blockers(page)
@@ -614,7 +710,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
                     _blocked(page, res)
                     return page, None, []
                 if time.monotonic() >= deadline:
-                    res.update(status="unconfirmed", reason="Naukri Apply was clicked but no confirmation or application form appeared")
+                    res.update(status="unconfirmed", reason="Naukri questions were answered but no confirmation appeared" if drawer_done
+                               else "Naukri Apply was clicked but no confirmation or application form appeared")
                     return page, None, []
                 page.wait_for_timeout(250)
                 scope, descs = _find_form(page, in_progress=True)
@@ -650,6 +747,117 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
     return page, scope, descs
 
 
+def _linkedin_resume_step(scope, F, dry, res, state=None):
+    """None: ordinary step; True: resume step handled; False: stop safely."""
+    import hashlib
+    import tempfile
+    import core
+    from career_apply_js import LINKEDIN_RESUME_JS
+
+    def fail():
+        res.update(status="unresolved", reason_code="resume_not_selected",
+                   reason="Could not verify the current Job Seeker resume on LinkedIn")
+        return False
+
+    def read():
+        return scope.evaluate(LINKEDIN_RESUME_JS)
+
+    def loc(tag):
+        return scope.locator(f'[data-ajs-li-resume="{tag}"]')
+
+    def identity(card):
+        return card["value"] or card["id"]
+
+    def match(info, name, key=""):
+        return [c for c in info["cards"] if c["name"] == name and (not key or identity(c) == key)]
+
+    def select(card):
+        if not card["selected"]:
+            loc(card["label"] or card["tag"]).click(timeout=3000)
+
+    try:
+        info = read()
+        if info is None:
+            return fail() if state else None
+        parts = [re.sub(r"[^\w-]+", "_", str(F.get(k, ""))).strip("_") for k in ("first", "last")]
+        if not all(parts):
+            return fail()
+        name = "_".join(parts) + "_Resume.pdf"
+        data = Path(F.get("resume_path") or "").read_bytes()
+        if not data.startswith(b"%PDF-"):
+            return fail()
+        digest = hashlib.sha256(data).hexdigest()
+        res["resume_filename"] = name
+        candidates = match(info, name)
+        if state:
+            # A replan or pre-navigation check must never upload again.
+            verified = match(info, name, state["identity"])
+            if (state["sha256"] != digest or state["name"] != name or len(verified) != 1
+                    or not verified[0]["selected"] or sum(c["selected"] for c in info["cards"]) != 1):
+                return fail()
+            return True
+        stored = core.kv_get("linkedin_resume_sha256")
+        meta = core.kv_get("linkedin_resume_card", {})
+        # Generated DOM IDs can change between jobs. Only a unique document
+        # value can disambiguate identical filenames across page loads.
+        key = meta.get("value", "") if meta.get("sha256") == digest and meta.get("name") == name else ""
+        known = candidates if len(candidates) == 1 else [c for c in candidates if key and c["value"] == key]
+        if stored == digest and candidates:
+            if len(known) != 1:
+                return fail()
+            if dry:
+                res["resume_action"] = "would_select"
+                return True
+            select(known[0])
+            action = "selected_existing"
+            target_key = identity(known[0])
+        elif dry:
+            res["resume_action"] = "would_upload"
+            return True
+        else:
+            before = {identity(c) for c in candidates}
+            if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):
+                return fail()
+            with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
+                path = Path(directory) / name
+                path.write_bytes(data)
+                if info["uploads"]:
+                    page = getattr(scope, "page", scope)
+                    with page.expect_file_chooser(timeout=5000) as chooser:
+                        loc(info["uploads"][0]).click(timeout=3000)
+                    chooser.value.set_files(str(path), timeout=5000)
+                else:
+                    loc(info["files"][0]).set_input_files(str(path), timeout=5000)
+            deadline = time.monotonic() + STEP_WAIT_MS / 1000
+            while True:
+                current = read()
+                fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
+                if len(fresh) == 1:
+                    select(fresh[0])
+                    target_key = identity(fresh[0])
+                    break
+                if time.monotonic() >= deadline:
+                    return fail()
+                scope.wait_for_timeout(100)
+            action = "uploaded"
+        current = read()
+        verified = match(current, name, target_key) if current else []
+        if len(verified) != 1 or not verified[0]["selected"]:
+            return fail()
+        if sum(c["selected"] for c in current["cards"]) != 1:
+            return fail()
+        core.kv_set("linkedin_resume_card", {"sha256": digest, "name": name,
+                                              "value": verified[0]["value"]})
+        core.kv_set("linkedin_resume_sha256", digest)
+        if state is not None:
+            state.update(sha256=digest, name=name, identity=identity(verified[0]))
+        if res.get("resume_action") != "uploaded":
+            res["resume_action"] = action
+        return True
+    except Exception:
+        return fail()
+
+
 def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHOTS, step_pause_ms: int = 700, human=None,
               account=None, ask_user=None, platform: str = "career", wait_mail=None) -> dict:
     """Try to apply to one job. Never raises. Result: {status, reason, filled, steps, screenshot}.
@@ -680,6 +888,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     opened_pages = set()
     budget = {"left": MAX_USER_QUESTIONS}
     advanced = set()
+
+    def drawer(p, before):  # Naukri's question drawer after its one-click Apply (naukri_questions.py)
+        import naukri_questions
+        return naukri_questions.answer_drawer(p, F, job, ask=ask, ask_user=ask_user, dry=dry, before=before,
+                                              stop=lambda: (ROOT / "data" / "STOP").exists())
+    drawer = drawer if platform == "naukri" else None
 
     def hand_over(kind: str, reason: str) -> bool:
         if human is None or kind in asked:
@@ -715,7 +929,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if _route_changed(job, res, page):
                 return res
             _dismiss_cookies(page)
-            page, scope, descs = _reach_form(ctx, page, job, res)
+            page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer)
         else:
             scope, descs = None, []
         if page not in opened_pages:
@@ -726,7 +940,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 settle(page)
                 _dismiss_cookies(page)
                 res.update(status="error", reason="")
-                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False)
+                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
                 if page not in opened_pages:
                     opened_pages.add(page)
         if scope is None:
@@ -734,6 +948,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
 
         step = 0
         replans = 0
+        resume_states = {}
         while step < MAX_STEPS:
             res["steps"] = step + 1
             if (ROOT / "data" / "STOP").exists():
@@ -754,7 +969,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 how = past_login("the form asks to create an account / log in")
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
                     res.update(status="error", reason="")
-                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False)
+                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
                     if page not in opened_pages:
                         opened_pages.add(page)
                     if scope is None:
@@ -778,10 +993,27 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="unresolved", reason_code="ats_unanswered",
                                reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
                     return res
+            resume_state = resume_states.setdefault(step, {})
+            resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state) if platform == "linkedin" else None
+            if resume_step is False:
+                return res
             descs = _collect(scope)
             plan, bad, missing = [], [], []
+            preview_upload = False
             for d in descs:
+                if resume_step and d.get("linkedin_resume"):
+                    continue
                 act, val, note = decide(d, F, job, ask)
+                if platform == "linkedin" and act == "upload":
+                    if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
+                        res.update(status="unresolved", reason_code="resume_not_selected",
+                                   reason="LinkedIn upload control was not verified; manual review required")
+                        return res
+                    if dry:  # a preview never uploads: LinkedIn keeps every uploaded file as a saved resume
+                        res.update(resume_action="would_upload", resume_filename=Path(val).name)
+                        preview_upload = preview_upload or bool(d.get("required"))
+                        continue
+                    # A live run on a page the resume step does not know keeps the plain upload below.
                 if act == "unresolved":
                     bad.append(f"{(d.get('label') or d.get('name') or d['kind'])[:60]} ({note})")
                     missing.append(d)
@@ -819,6 +1051,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="error", reason="", reason_code="")
                 else:
                     return res
+            if preview_upload:  # the form cannot go on without the file the preview must not upload
+                res.update(status="dry_filled", reason="DRY-RUN: stopped at the required resume upload; "
+                           "a live run uploads the current resume here. Not submitted")
+                return res
             # Conditional questions and replacement upload controls may appear
             # after filling. Re-plan a bounded number of times before advancing.
             refreshed = _collect(scope)
@@ -867,6 +1103,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Submit is disabled after filling the form")
                 return res
             if _route_changed(job, res, page, scope):
+                return res
+            if resume_step and not dry and not _linkedin_resume_step(scope, F, dry, res, resume_state):
+                res.update(status="unresolved", reason_code="resume_not_selected",
+                           reason="Current resume selection could not be verified before advancing")
                 return res
             if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and sum(not x["disabled"] for x in submit_controls) > 1):
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")

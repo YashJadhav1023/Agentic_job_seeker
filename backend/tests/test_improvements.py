@@ -43,6 +43,21 @@ def test_unknown_question_is_remembered_once_and_answer_reused():
     assert ca.decide(_field("years of experience with  ArgoCD"), F, {})[:2] == ("fill", "1")  # normalised key
 
 
+def test_compound_skill_question_uses_the_answer_saved_for_it():
+    # A compound requirement has no shared skill key, so the answer saved for this exact question is used.
+    q = "Years of experience with Spring Boot and Microservices *"
+    form_qa.remember(q, "3", "Acme")
+    F = {"qa": form_qa.answers("Acme")}
+    assert ca.decide(_field(q), F, {"company": "Acme"})[:2] == ("fill", "3")
+
+
+def test_compound_skill_question_without_a_saved_answer_can_still_ask_the_model():
+    asked = []
+    act, val, note = ca.decide(_field("Years of experience with Spring Boot and Microservices *"), {"qa": {}}, {},
+                               ask=lambda q, o, k: asked.append(q) or "2")
+    assert (act, val, note) == ("fill", "2", "llm") and asked
+
+
 def test_saved_answer_must_match_an_option():
     form_qa.record_unanswered("Do you have a valid passport? *", ["Yes", "No"], "Acme")
     form_qa.save_answer(form_qa.pending()[0]["id"], "Yes")

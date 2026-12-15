@@ -101,6 +101,7 @@ COLLECT_JS = r"""() => {
       d.required = radios.some(r => r.required || r.getAttribute('aria-required') === 'true')
           || group?.getAttribute('aria-required') === 'true' || /\*|required/i.test(d.label);
       d.checked = radios.some(r => r.checked);
+      d.linkedin_resume = radios.some(r => r.hasAttribute('data-ajs-li-resume'));
       d.i = d.options.length ? d.options[0].i : null;
       d.kind = 'radio';
     } else {
@@ -109,7 +110,7 @@ COLLECT_JS = r"""() => {
       d.required = el.required || el.getAttribute('aria-required') === 'true' || (/\*/.test(d.label) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
-      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; }
+      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume'); }
     }
     out.push(d);
   }
@@ -123,7 +124,8 @@ COLLECT_JS = r"""() => {
       text: txt(r) || r.getAttribute('aria-label') || '', value: r.getAttribute('data-value') || txt(r),
       checked: r.getAttribute('aria-checked') === 'true'}; });
     out.push({kind:'radio', type:'radio', label, options, i:options[0].i, checked:options.some(o => o.checked),
-      required:group.getAttribute('aria-required') === 'true' || /\*|required/i.test(label), value:'', name:group.id || ''});
+      required:group.getAttribute('aria-required') === 'true' || /\*|required/i.test(label), value:'', name:group.id || '',
+      linkedin_resume:radios.some(r => r.hasAttribute('data-ajs-li-resume'))});
   }
   for (const el of root.querySelectorAll('[role=checkbox]')) {
     if (!vis(el) || el.tagName === 'INPUT' || el.querySelector('input') || el.getAttribute('aria-disabled') === 'true'
@@ -197,5 +199,35 @@ FIELD_ERRORS_JS = r"""() => {
       && (e.getAttribute('aria-invalid') === 'true' || e.validity?.valid === false))
     .map(e => ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
       + (e.validationMessage || 'invalid value')).slice(0,180)).slice(0,5);
+}
+"""
+
+# LinkedIn's current resume page uses native radios with filename aria-labels
+# and an upload button which may create its file input only when clicked.
+LINKEDIN_RESUME_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  document.querySelectorAll('[data-ajs-li-resume]').forEach(e => e.removeAttribute('data-ajs-li-resume'));
+  if (!application(root)) return null;
+  const uploads = [...root.querySelectorAll('button,label,[role=button]')].filter(e =>
+    vis(e) && /^upload (?:a |your )?resume$/i.test(e.getAttribute('aria-label') || txt(e)));
+  const radios = [...root.querySelectorAll('input[type=radio],[role=radio]')].filter(e =>
+    !e.disabled && !e.closest('[hidden],[aria-hidden=true],[inert]') &&
+    (vis(e) || vis(e.parentElement) || [...(e.labels || [])].some(vis)));
+  const filename = e => e.getAttribute('aria-label') || txt(e.closest('label') || e.labels?.[0]) || txt(e);
+  const groups = new Set(radios.filter(e => /\.(pdf|docx?)$/i.test(filename(e))).map(e => e.name || e.closest('[role=radiogroup]') || e));
+  const files = [...root.querySelectorAll('input[type=file]')].filter(e =>
+    !e.disabled && !e.parentElement?.closest('[hidden],[aria-hidden=true],[inert]') &&
+    /resume|résumé|\bcv\b|curriculum/i.test([e.id,e.name,e.getAttribute('aria-label'),...([...e.labels || []].map(txt))].join(' ')));
+  if (!uploads.length && !groups.size && !files.length) return null;
+  const cards = radios.filter(e => groups.has(e.name || e.closest('[role=radiogroup]') || e));
+  const mark = (e, i) => {e.setAttribute('data-ajs-li-resume', i); return i;};
+  return {
+    cards: cards.map((e,i) => ({tag:mark(e,'r'+i), name:filename(e), id:e.id || '',
+      value:e.getAttribute('value') || e.getAttribute('data-value') || '',
+      label:!vis(e) && [...(e.labels || [])].some(vis) ? mark([...e.labels].find(vis),'l'+i) : '',
+      selected:!!e.checked || e.getAttribute('aria-checked')==='true'})),
+    uploads:uploads.map((e,i)=>mark(e,'b'+i)),
+    files:files.map((e,i)=>mark(e,'f'+i))
+  };
 }
 """

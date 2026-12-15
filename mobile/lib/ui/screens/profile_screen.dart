@@ -43,6 +43,30 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   Map<String, dynamic> _initialFormProfile = {};
   final _fieldErrors = <TextEditingController, String>{};
   String _rawYaml = '';
+  final _screeningText = <String, TextEditingController>{
+    for (final key in [
+      'nationality',
+      'earliest_start_date',
+      'willing_to_travel_percent',
+      'how_did_you_hear',
+      'languages',
+      'reason_for_change',
+    ])
+      key: TextEditingController(),
+  };
+  static const _screeningBooleans = <String, String>{
+    'can_join_immediately': 'Can join immediately',
+    'notice_negotiable': 'Notice period negotiable',
+    'shift_ok': 'Willing to work shifts',
+    'night_shift_ok': 'Willing to work night shifts',
+    'is_18_or_older': '18 years or older',
+    'previously_employed_here':
+        'Previously employed by hiring company (default)',
+    'has_valid_passport': 'Have a valid passport',
+  };
+  final _screeningChoices = <String, String>{};
+  final _skillRows = <(TextEditingController, TextEditingController)>[];
+  final _retiredSkillRows = <(TextEditingController, TextEditingController)>[];
 
   // Controllers: Compensation & Notice
   final _currentCtcCtrl = TextEditingController();
@@ -104,6 +128,13 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
   @override
   void dispose() {
+    for (final controller in _screeningText.values) {
+      controller.dispose();
+    }
+    for (final row in [..._skillRows, ..._retiredSkillRows]) {
+      row.$1.dispose();
+      row.$2.dispose();
+    }
     _currentCtcCtrl.dispose();
     _expectedCtcCtrl.dispose();
     _minCtcCtrl.dispose();
@@ -230,6 +261,32 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _portfolioCtrl.text = '${applicant['portfolio'] ?? ''}';
       _coverNoteCtrl.text = '${applicant['cover_note'] ?? ''}';
 
+      final screening = _safeMap(_profile['screening']);
+      for (final entry in _screeningText.entries) {
+        final value = screening[entry.key];
+        entry.value.text = value is List
+            ? value.join(', ')
+            : (value?.toString() ?? '');
+      }
+      for (final key in _screeningBooleans.keys) {
+        final value =
+            screening[key] ??
+            (key == 'is_18_or_older' ? applicant['at_least_18'] : null);
+        _screeningChoices[key] = value == true
+            ? 'Yes'
+            : value == false
+            ? 'No'
+            : '';
+      }
+      _screeningChoices['work_mode'] = screening['work_mode']?.toString() ?? '';
+      _retiredSkillRows.addAll(_skillRows);
+      _skillRows.clear();
+      for (final entry in _safeMap(screening['skill_years']).entries) {
+        _skillRows.add((
+          TextEditingController(text: entry.key),
+          TextEditingController(text: entry.value.toString()),
+        ));
+      }
       _initialFormProfile = _buildProfileJson();
       _fieldErrors.clear();
       // Load QA items
@@ -348,6 +405,46 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       optionalProfileNumber(_experienceYearsCtrl.text, 'Experience');
     } on FormatException catch (error) {
       errors[_experienceYearsCtrl] = error.message;
+    }
+    void bounded(
+      TextEditingController controller,
+      String label,
+      num max, {
+      bool required = false,
+    }) {
+      final text = controller.text.trim();
+      if (text.isEmpty && !required) return;
+      final n = num.tryParse(text);
+      if (n == null || !n.isFinite || n < 0 || n > max) {
+        errors[controller] = '$label must be between 0 and $max.';
+      }
+    }
+
+    bounded(_experienceYearsCtrl, 'Experience', 50);
+    bounded(_noticeDaysCtrl, 'Notice period', 180);
+    bounded(
+      _screeningText['willing_to_travel_percent']!,
+      'Travel percentage',
+      100,
+    );
+    final date = _screeningText['earliest_start_date']!;
+    final dateText = date.text.trim();
+    final parsed = DateTime.tryParse(dateText);
+    if (dateText.isNotEmpty &&
+        (parsed == null ||
+            !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(dateText) ||
+            parsed.toIso8601String().substring(0, 10) != dateText)) {
+      errors[date] = 'Use a valid YYYY-MM-DD date.';
+    }
+    final seenSkills = <String>{};
+    for (final row in _skillRows) {
+      final skill = row.$1.text.trim();
+      if (skill.isEmpty ||
+          skill.length > 60 ||
+          !seenSkills.add(_canonicalSkill(skill))) {
+        errors[row.$1] = 'Enter a unique skill name (1-60 characters).';
+      }
+      bounded(row.$2, 'Skill years', 50, required: true);
     }
     if (_gradYearCtrl.text.trim().isNotEmpty &&
         !RegExp(r'^\d{4}$').hasMatch(_gradYearCtrl.text.trim())) {
@@ -480,6 +577,30 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     final safety = _safeMap(updated['safety']);
     safety['confirmed_by_user'] = _liveConfirmed;
     updated['safety'] = safety;
+    final screening = _safeMap(updated['screening']);
+    for (final entry in _screeningText.entries) {
+      final value = entry.value.text.trim();
+      screening[entry.key] = switch (entry.key) {
+        'languages' => parseList(value),
+        'willing_to_travel_percent' => num.tryParse(value),
+        _ => value.isEmpty ? null : value,
+      };
+    }
+    for (final key in _screeningBooleans.keys) {
+      final choice = _screeningChoices[key];
+      screening[key] = choice == 'Yes'
+          ? true
+          : choice == 'No'
+          ? false
+          : null;
+    }
+    final mode = _screeningChoices['work_mode'] ?? '';
+    screening['work_mode'] = mode.isEmpty ? null : mode;
+    screening['skill_years'] = <String, dynamic>{
+      for (final row in _skillRows)
+        row.$1.text.trim(): num.tryParse(row.$2.text.trim()),
+    };
+    updated['screening'] = screening;
 
     return updated;
   }
@@ -1294,6 +1415,16 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
                   // 6. Accordion: Pre-Answered ATS Screening Questions (form_qa)
                   _buildAccordion(
+                    key: const ValueKey('screening-answers'),
+                    icon: Icons.fact_check_outlined,
+                    iconColor: AppTheme.primaryLight,
+                    title: 'Screening answers',
+                    subtitle:
+                        'Reusable answers for common application questions',
+                    children: _screeningFields(),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildAccordion(
                     icon: Icons.quiz_outlined,
                     iconColor: AppTheme.warningLight,
                     title: 'Pre-Answered ATS Questions',
@@ -1397,6 +1528,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   }
 
   Widget _buildAccordion({
+    Key? key,
     required IconData icon,
     required Color iconColor,
     required String title,
@@ -1405,6 +1537,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     bool initiallyExpanded = false,
   }) {
     return Card(
+      key: key,
       color: AppTheme.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
@@ -1479,6 +1612,115 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             : null,
       ),
     );
+  }
+
+  String _canonicalSkill(String skill) {
+    final value = skill.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return const {
+          'k8s': 'kubernetes',
+          'js': 'javascript',
+          'ts': 'typescript',
+          'nodejs': 'node.js',
+          'node js': 'node.js',
+          'postgres': 'postgresql',
+          'py': 'python',
+        }[value] ??
+        value;
+  }
+
+  List<Widget> _screeningFields() {
+    final labels = <String, String>{
+      'nationality': 'Nationality',
+      'earliest_start_date': 'Earliest start date (YYYY-MM-DD)',
+      'willing_to_travel_percent': 'Willing to travel (%)',
+      'how_did_you_hear': 'How did you hear about the job?',
+      'languages': 'Languages (comma separated)',
+      'reason_for_change': 'Reason for change',
+    };
+    return [
+      const Text(
+        'Leave unknown answers blank. Total experience, notice days, current company, title, location and relocation are edited in the existing profile sections.',
+      ),
+      const SizedBox(height: 12),
+      for (final entry in labels.entries) ...[
+        _buildTextField(
+          controller: _screeningText[entry.key]!,
+          label: entry.value,
+          keyboardType: entry.key == 'willing_to_travel_percent'
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.text,
+        ),
+        const SizedBox(height: 12),
+      ],
+      _buildDropdown(
+        label: 'Preferred work mode',
+        value: _screeningChoices['work_mode'] ?? '',
+        items: const ['remote', 'hybrid', 'onsite', 'any'],
+        onChanged: (v) =>
+            setState(() => _screeningChoices['work_mode'] = v ?? ''),
+      ),
+      const SizedBox(height: 12),
+      for (final entry in _screeningBooleans.entries) ...[
+        _buildDropdown(
+          label: entry.value,
+          value: _screeningChoices[entry.key] ?? '',
+          items: const ['Yes', 'No'],
+          onChanged: (v) =>
+              setState(() => _screeningChoices[entry.key] = v ?? ''),
+        ),
+        const SizedBox(height: 12),
+      ],
+      const Text(
+        'Skill experience (years)',
+        style: TextStyle(fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 8),
+      for (final row in _skillRows) ...[
+        Row(
+          key: ObjectKey(row.$1),
+          children: [
+            Expanded(
+              flex: 2,
+              child: _buildTextField(controller: row.$1, label: 'Skill'),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _buildTextField(
+                controller: row.$2,
+                label: 'Years',
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Remove skill',
+              onPressed: _saving
+                  ? null
+                  : () => setState(() {
+                      _skillRows.remove(row);
+                      _retiredSkillRows.add(row);
+                    }),
+              icon: const Icon(Icons.remove_circle_outline),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+      TextButton.icon(
+        key: const ValueKey('add-screening-skill'),
+        onPressed: _saving
+            ? null
+            : () => setState(
+                () => _skillRows.add((
+                  TextEditingController(),
+                  TextEditingController(),
+                )),
+              ),
+        icon: const Icon(Icons.add),
+        label: const Text('Add skill'),
+      ),
+    ];
   }
 
   Widget _buildDropdown({

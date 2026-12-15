@@ -84,6 +84,10 @@ def _validate_profile(data: dict) -> None:
         if not valid:
             suffix = "whole number" if integer else "number"
             raise HTTPException(422, f"{section}.{name} must be a finite non-negative {suffix}, or null if unknown")
+    import screening_answers
+    error = screening_answers.validate(data)
+    if error:
+        raise HTTPException(422, error)
 
 
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
@@ -356,6 +360,11 @@ def create_app() -> FastAPI:
                     orig[k] = v
         with PROFILE_EDIT_LOCK:
             p = core.load_profile()
+            # The skill editor sends the entire map, including deletions. Other
+            # profile objects retain the usual recursive PATCH semantics.
+            if isinstance(patch_data.get("screening"), dict) and "skill_years" in patch_data["screening"]:
+                if isinstance(p.get("screening"), dict):
+                    p["screening"].pop("skill_years", None)
             _merge(p, patch_data)
             _validate_profile(p)
             target = _save_profile(p)
@@ -377,7 +386,10 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "id must not exceed 9223372036854775807")
         if not isinstance(ans, str) or not ans.strip():
             raise HTTPException(422, "answer must be a nonempty string")
-        return {"saved": form_qa.save_answer(qid, ans)}
+        try:
+            return {"saved": form_qa.save_answer(qid, ans)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/v1/form-questions/custom", dependencies=auth)
     def add_custom_form_question(body: dict = Body(...)):
@@ -390,7 +402,10 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "question is too short")
         if form_qa.scope_for(q):
             raise HTTPException(422, "Employer-specific answers must be saved from that employer's pending question")
-        form_qa.remember(q.strip(), ans.strip())
+        try:
+            form_qa.remember(q.strip(), ans.strip())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         return {"ok": True}
 
     @app.get("/api/v1/resume", dependencies=auth)

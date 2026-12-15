@@ -237,6 +237,10 @@ CONSENT_RX = re.compile(r"agree|consent|privacy|terms|acknowledg|certif|accurate
                         r"gdpr|data (processing|protection)|policy|i confirm|i declare|authori[sz]e", re.I)
 
 # Ordered rules: first match wins. Intent names are consumed by value_for().
+PHONE_CODE_RX = re.compile(r"phone[\s_-]*country[\s_-]*code|country[\s_-]*calling[\s_-]*code|"
+                           r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|ländervorwahl|"
+                           r"c[oó]digo (?:de pa[ií]s|telef[oó]nico)|prefisso internazionale|"
+                           r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),
     ("resume", re.compile(r"resume|\bcv\b|curriculum")),
@@ -247,7 +251,7 @@ RULES = [
     ("linkedin", re.compile(r"linked ?in")),
     ("github", re.compile(r"git ?hub")),
     ("website", re.compile(r"portfolio|personal (site|website)|website|\burl\b|\blink\b")),
-    ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell")),
+    ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell|" + PHONE_CODE_RX.pattern)),
     ("current_company", re.compile(r"current (company|employer|organi[sz]ation)|present (company|employer)|employer name|company name")),
     ("current_title", re.compile(r"current (job )?(title|role|position|designation)|present (title|role|designation)|job title|designation")),
     ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
@@ -267,7 +271,8 @@ RULES = [
     ("grad_year", re.compile(r"graduat|passing year|year of (passing|completion)")),
     ("gpa", re.compile(r"gpa|cgpa|percentage|grade")),
     ("state", re.compile(r"\bstate\b|province")),
-    ("country", re.compile(r"country")),
+    ("country", re.compile(r"country|\b(?:pays|land|pa[ií]s|paese|nation)\b|"
+                           r"(?:^|\s)(?:国|國|国名|國名|国家|國家|国家/地区|國家/地區)(?=$|[\s*：:|])")),
     ("city", re.compile(r"\bcity\b|current location|location|where are you (based|located)|residence|town")),
     ("name", re.compile(r"full[\s_-]*name|your name|candidate name|applicant name|^name\b|\bname\b(?!.*(company|employer|school|college|universit|reference|referr))")),
     ("skills", re.compile(r"skills|technolog|tools|tech stack")),

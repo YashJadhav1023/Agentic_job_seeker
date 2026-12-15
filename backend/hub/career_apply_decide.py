@@ -51,6 +51,10 @@ def match_option(options: list, answer: str):
     """pick_option, plus localized forms: '+91'/'91' -> 'Inde (+91)', 'India' -> 'Inde', accents and mojibake ignored.
     Returns None unless exactly one option is a confident match (never a guess)."""
     answer = str(answer or "").strip()
+    from locale_options import match_locale_option
+    handled, index = match_locale_option(options, answer, _unmojibake)
+    if handled:
+        return index
     ok = [i for i, o in enumerate(options) if not o.get("placeholder") and fold(o.get("text", ""))]
     code = re.fullmatch(r"\+?\s*(\d{1,4})", answer) or re.match(r"\+(\d{1,3})[\s-]", answer)
     if code and any(re.search(r"\+\s*\d", o.get("text", "")) for o in options):

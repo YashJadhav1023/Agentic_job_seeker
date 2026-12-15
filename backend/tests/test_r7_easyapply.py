@@ -156,6 +156,33 @@ def test_unconfirmed_upload_is_never_repeated(page, resume, monkeypatch):
     assert core.kv_get("linkedin_resume_sha256") == sha(resume)
 
 
+def test_pending_upload_skips_preexisting_same_name_card(page, resume, monkeypatch):
+    monkeypatch.setattr(cb, "RESUME_UPLOAD_WAIT_MS", 300)
+    name = f"{resume['first']}_{resume['last']}_Resume.pdf"
+    old_card = page.locator("#_r_20_")
+    old_card.evaluate("""(radio, name) => {
+        radio.setAttribute('aria-label', name);
+        radio.value = 'old-document';
+    }""", name)
+    page.evaluate("mode = 'lost'")
+    assert cb._linkedin_resume_step(page, resume, False, {}) is False
+    assert page.evaluate("attempts") == 1 and page.evaluate("uploads") == 0
+
+    result = {}
+    assert cb._linkedin_resume_step(page, resume, False, result) is False
+    assert result["status"] == "unresolved"
+    assert result["reason_code"] == "resume_not_selected"
+    assert not old_card.is_checked()
+    assert page.evaluate("attempts") == 1
+
+    page.evaluate("name => { card(name); document.getElementById('_r_1s_').checked = true; }", name)
+    result = {}
+    assert cb._linkedin_resume_step(page, resume, False, result) is True
+    assert result["resume_action"] == "selected_existing"
+    assert page.locator("#new1").is_checked()
+    assert page.evaluate("attempts") == 1
+
+
 def test_preview_never_uploads(page, resume):
     result = {}
     assert cb._linkedin_resume_step(page, resume, True, result) is True

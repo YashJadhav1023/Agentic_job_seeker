@@ -847,16 +847,19 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             return True
         stored = core.kv_get("linkedin_resume_sha256")
         meta = core.kv_get("linkedin_resume_card", {})
+        # An unconfirmed upload may still appear later. Only cards absent before it was sent
+        # can confirm it. Older pending records lack the evidence needed to identify one.
+        pending = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
+        if pending:
+            previous = meta.get("before_upload")
+            candidates = [c for c in candidates if previous is not None and identity(c) not in previous]
+            if not candidates:
+                return fail("An earlier upload of this resume was not confirmed on LinkedIn, so it is not uploaded again; "
+                            "check the saved resumes in LinkedIn's job application settings")
         # Generated DOM IDs can change between jobs. Only a unique document
         # value can disambiguate identical filenames across page loads.
         key = meta.get("value", "") if meta.get("sha256") == digest and meta.get("name") == name else ""
         known = candidates if len(candidates) == 1 else [c for c in candidates if key and c["value"] == key]
-        # An upload of this resume that was sent but never listed (pending) may still exist on LinkedIn:
-        # never send it again, only pick it up once it is listed.
-        pending = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
-        if pending and not candidates:
-            return fail("An earlier upload of this resume was not confirmed on LinkedIn, so it is not uploaded again; "
-                        "check the saved resumes in LinkedIn's job application settings")
         if (stored == digest or pending) and candidates:
             if len(known) != 1:
                 return fail()
@@ -875,7 +878,8 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
                 return fail()
             alerts = set(_linkedin_alerts(scope))
             # Recorded just before the file is sent, so a copy LinkedIn lists late is reused, never uploaded twice.
-            pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True}
+            pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True,
+                            "before_upload": sorted(before)}
             with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
                 path = Path(directory) / name
                 path.write_bytes(data)

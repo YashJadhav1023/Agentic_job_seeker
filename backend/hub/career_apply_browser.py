@@ -194,11 +194,15 @@ def _public_external_url(value, source):
 def _external_route(page, job, buttons, ctx=None, platform=""):
     """The employer URL a matched job detail advertises for applying, or "".
 
-    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; on LinkedIn also (2) LinkedIn's own
-    apply data embedded in the job page (companyApplyUrl / offsite apply URL), and (3) the URL of the tab the plain
-    (non-Easy) Apply button opens: that tab is only read, then closed, nothing is typed or clicked in it. Every
-    candidate must pass _public_external_url (no LinkedIn redirect, job board, IP or private host) and must be the only
-    one; the caller re-verifies the route before any form is filled."""
+    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; a LinkedIn safety/redirect href
+    (linkedin.com/safety/go, /redir/redirect) is unwrapped locally to its `url` parameter, never requested; on LinkedIn
+    also (2) LinkedIn's own apply data embedded in the job page's <script>/<code> blocks (companyApplyUrl /
+    offsiteApplyUrl / externalApplyUrl), and (3) the URL of the tab the plain (non-Easy) Apply button opens: that tab
+    is only read, then closed, nothing is typed or clicked in it. Every candidate must pass _employer_url (public
+    http(s); no LinkedIn host, job board, IP or private host). LinkedIn tracking parameters (source=LinkedIn, trk,
+    urlhash, refId, ...) are removed, so one destination repeated with and without them counts once and is handed off
+    without them; any second distinct destination makes the result "". The caller re-verifies the route before any
+    form is filled."""
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
         return ""
@@ -206,7 +210,8 @@ def _external_route(page, job, buttons, ctx=None, platform=""):
         return ""
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
-    urls = {_public_external_url(b.get("href", ""), page.url) if b["tag"] == "a" else "" for b in candidates}
+    urls = {_employer_url(_unwrap_linkedin_redirect(b.get("href", "")), page.url) if b["tag"] == "a" else ""
+            for b in candidates}
     if len(urls) == 1 and "" not in urls:
         return next(iter(urls))
     if platform != "linkedin":
@@ -217,38 +222,95 @@ def _external_route(page, job, buttons, ctx=None, platform=""):
     return _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
 
 
-# LinkedIn's offsite-apply data in the job page's JSON code blocks / data attributes.
-LINKEDIN_APPLY_KEY_RX = re.compile(r'"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)"\s*:\s*"((?:[^"\\]|\\.){1,2048})"')
+# LinkedIn's offsite-apply data in the job page's <script>/<code> blocks / data attributes. Group 1: plain JSON
+# ("key":"value"); group 2: JSON inside a JS/JSON string (\"key\":\"value\"), as in server-driven UI payloads.
+LINKEDIN_APPLY_KEY_RX = re.compile(r'"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)"\s*:\s*"((?:[^"\\]|\\.){1,2048}?)"'
+                                   r'|\\"(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)\\"\s*:\s*\\"((?:[^"\\]|\\[^"]){1,2048}?)\\"')
 LINKEDIN_REDIRECT_HOST_RX = re.compile(r"(^|\.)(linkedin\.com|lnkd\.in|licdn\.com|linkedin\.cn)$", re.I)
+# LinkedIn redirect pages that carry the destination in their `url` query parameter (unwrapped, never requested).
+LINKEDIN_UNWRAP_HOST_RX = re.compile(r"(^|\.)linkedin\.(com|cn)$", re.I)
+LINKEDIN_UNWRAP_PATH_RX = re.compile(r"^/(?:safety/go|redir/redirect|redir/general-malware-page|redir/phishing-page)/?$", re.I)
+# Tracking parameters that do not change the destination: removed before the uniqueness check and the hand-off.
+TRACKING_PARAM_RX = re.compile(r"^(?:urlhash|trk|trkinfo|trackingid|refid|lipi|utm_[a-z]+)$", re.I)
+EMBEDDED_HTML_LIMIT = 3_000_000
 EMBEDDED_APPLY_JS = r"""() => {
-  const blocks = [...document.querySelectorAll('code, script[type="application/json"], script[type="application/ld+json"]')]
-    .slice(0, 300).map(e => (e.textContent || '').slice(0, 300000));
+  const keys = /(?:companyApplyUrl|offsiteApplyUrl|externalApplyUrl)/;
+  const blocks = [...document.querySelectorAll('script, code')]
+    .slice(0, 1000).map(e => (e.textContent || '').slice(0, 2000000)).filter(t => keys.test(t));
   const attrs = [...document.querySelectorAll('[data-company-apply-url],[data-offsite-apply-url],[data-apply-url]')]
     .map(e => e.getAttribute('data-company-apply-url') || e.getAttribute('data-offsite-apply-url') || e.getAttribute('data-apply-url') || '');
-  return {blocks, attrs};
-}"""
+  // Last resort (bounded): the apply data sits in markup outside any script/code block, e.g. an attribute.
+  const html = (blocks.length || attrs.length) ? '' : (document.documentElement.outerHTML || '').slice(0, %d);
+  return {blocks, attrs, html: keys.test(html) ? html : ''};
+}""" % EMBEDDED_HTML_LIMIT
 POPUP_WAIT_MS = 4000
 POPUP_SETTLE_MS = 8000
 
 
+def _unwrap_linkedin_redirect(value):
+    """A linkedin.com safety/redirect link -> the destination in its `url` parameter (percent-decoded), else `value`.
+
+    Pure string parsing: the redirect is never requested. The result still has to pass _employer_url."""
+    from urllib.parse import parse_qs
+    try:
+        if not isinstance(value, str):
+            return value
+        u = urlparse(value.strip())
+        host = (u.hostname or "").lower().rstrip(".")
+        if u.scheme not in ("http", "https") or not LINKEDIN_UNWRAP_HOST_RX.search(host) or not LINKEDIN_UNWRAP_PATH_RX.match(u.path):
+            return value
+        inner = parse_qs(u.query).get("url") or []
+        return inner[0] if len(inner) == 1 else ""  # missing or repeated `url`: no single destination
+    except (TypeError, ValueError):
+        return ""
+
+
+def _strip_tracking(url):
+    """Drop LinkedIn/marketing tracking parameters (source=LinkedIn, trk, urlhash, refId, utm_*); the rest is kept as is."""
+    from urllib.parse import parse_qsl, urlencode
+    u = urlparse(url)
+    if not u.query:
+        return url
+    pairs = parse_qsl(u.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if not (TRACKING_PARAM_RX.match(k) or (k.lower() == "source" and v.lower() == "linkedin"))]
+    if len(kept) == len(pairs):
+        return url  # nothing to drop: keep the original query byte for byte
+    return u._replace(query=urlencode(kept)).geturl()
+
+
 def _employer_url(value, source):
-    """_public_external_url, plus LinkedIn's own redirect/short-link hosts rejected."""
+    """_public_external_url, plus LinkedIn's own redirect/short-link hosts rejected; tracking parameters removed."""
     url = _public_external_url(value, source)
-    return "" if url and LINKEDIN_REDIRECT_HOST_RX.search((urlparse(url).hostname or "").rstrip(".")) else url
+    if not url or LINKEDIN_REDIRECT_HOST_RX.search((urlparse(url).hostname or "").rstrip(".")):
+        return ""
+    return _strip_tracking(url)
+
+
+def _json_unescape(value):
+    """Undo JSON string escapes (\\u002F, \\/ ...), twice at most for JSON nested inside a JS/JSON string."""
+    import json
+    for _ in range(3):
+        if "\\" not in value:
+            return value
+        value = json.loads('"' + value + '"')
+    return value if "\\" not in value else ""
 
 
 def _embedded_apply_url(page):
     """-> the one safe employer URL in LinkedIn's apply data, "" when the data is unsafe/ambiguous, None when absent."""
-    import json
+    import html as html_mod
     try:
         found = page.evaluate(EMBEDDED_APPLY_JS)
     except Exception:  # noqa: BLE001
         return None
     raw = list(found.get("attrs") or [])
-    for block in found.get("blocks") or []:
+    blocks = list(found.get("blocks") or [])
+    if found.get("html"):
+        blocks.append(html_mod.unescape(found["html"][:EMBEDDED_HTML_LIMIT]))
+    for block in blocks:
         for m in LINKEDIN_APPLY_KEY_RX.finditer(block):
             try:
-                raw.append(json.loads('"' + m.group(1) + '"'))
+                raw.append(_json_unescape(m.group(1) if m.group(1) is not None else m.group(2)))
             except ValueError:
                 raw.append("")
     raw = {r.strip() for r in raw if isinstance(r, str) and r.strip()}

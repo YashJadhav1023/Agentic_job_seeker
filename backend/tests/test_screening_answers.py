@@ -125,3 +125,17 @@ def test_shift_work_questions_still_use_shift_ok(question):
 def test_empty_screening_section_is_allowed():
     import screening_answers
     assert screening_answers.validate(dict(PROFILE, screening=None)) is None
+
+
+def test_empty_skill_years_is_allowed():
+    import screening_answers
+    assert screening_answers.validate(dict(PROFILE, screening={"skill_years": None})) is None
+
+
+def test_relocate_and_shifts_in_one_question_is_never_answered_from_one_fact():
+    # PROFILE: shift_ok True, willing_to_relocate False. Neither fact alone answers both asks.
+    q = "Are you willing to relocate to Pune and work in rotational shifts?"
+    assert decide(field(q, ("Yes", "No")), facts(PROFILE), {"company": "Acme"}, ask=lambda *a: "Yes")[0] == "unresolved"
+    form_qa.remember(q, "No", "Acme")
+    f = dict(facts(PROFILE), qa=form_qa.answers("Acme"))
+    assert decide(field(q, ("Yes", "No")), f, {"company": "Acme"})[:2] == ("choose", 1)  # the user's own answer

@@ -92,7 +92,7 @@ def validate(profile):
             n = number(v, maximum)
             if n is None or (whole and not n.is_integer()):
                 return f"{key} must be between 0 and {maximum}" + (" (whole days)" if whole else "")
-    skills = s.get("skill_years", {})
+    skills = s.get("skill_years") or {}  # a bare "skill_years:" key is None
     if not isinstance(skills, dict):
         return "screening.skill_years must be an object"
     seen = set()

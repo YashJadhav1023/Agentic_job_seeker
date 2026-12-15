@@ -200,7 +200,12 @@ NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expe
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts"}
+
+SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
+              r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
+SHIFT_WORK_RX = re.compile(SHIFT_WORK)
+RELOCATE_RX = re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location)\b")
 
 SCREENING_BOOLEAN_INTENTS = {"can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
                              "has_valid_passport", "adult", "prev_employee", "relocate"}
@@ -214,9 +219,7 @@ SCREENING_RULES = [
     ("willing_to_travel_percent", re.compile(r"(?:percent(?:age)?|%|how much).{0,45}travel|travel.{0,45}(?:percent(?:age)?|%)")),
     ("night_shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}night shifts?")),
     # Shift WORK only: "willing to shift to Hyderabad" is a relocation question (the relocate rule below).
-    ("shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}"
-                            r"(?:shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
-                            r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b)")),
+    ("shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}(?:" + SHIFT_WORK + ")")),
     ("has_valid_passport", re.compile(r"^(?:do you have|have you got|do you hold|i have|i hold|valid passport(?: available)?)\s*(?:a )?(?:valid passport)?[? *]*$")),
     ("languages", re.compile(r"languages? (?:spoken|known|you speak|proficienc(?:y|ies))|(?:what|which) languages|^languages?$")),
     ("reason_for_change", re.compile(r"reason (?:for|of) (?:a )?(?:job |career )?change|why (?:are you|do you want to) (?:leav|chang|switch)")),
@@ -253,7 +256,7 @@ RULES = [
     ("years", re.compile(r"(total|overall|relevant|years of|how many years).*(experience|exp)|experience.*(years|yrs)|\byears of exp")),
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),
-    ("relocate", re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location)\b")),
+    ("relocate", RELOCATE_RX),
     ("adult", re.compile(r"(at least|over|above) 18|18 years|legal age")),
     ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|current(ly)? (an )?employee|former employee")),
     ("hear", re.compile(r"how did you (hear|find|learn)|where did you (hear|find)|source of|referr?ed by|referral")),
@@ -270,6 +273,11 @@ RULES = [
     ("skills", re.compile(r"skills|technolog|tools|tech stack")),
     ("cover", re.compile(r"cover ?letter|why .*(join|interested|want|apply|this role|us)|motivat|tell us about yourself|about yourself|additional information|anything else|message to|note to")),
 ]
+
+
+def _relocate_and_shifts(label: str) -> bool:
+    """One yes/no that asks about moving AND shift work: neither profile fact answers it alone (a saved answer can)."""
+    return bool(RELOCATE_RX.search(label) and SHIFT_WORK_RX.search(label))
 
 
 def intent(d: dict) -> str | None:
@@ -291,6 +299,8 @@ def intent(d: dict) -> str | None:
             return "marketing"
         if CONSENT_RX.search(b):
             return "consent"
+        if _relocate_and_shifts(norm(d.get("label"))):
+            return "relocate_and_shifts"
         for name, rx in SCREENING_RULES:
             if name in SCREENING_BOOLEAN_INTENTS and rx.search(norm(d.get("label"))):
                 return name
@@ -298,6 +308,8 @@ def intent(d: dict) -> str | None:
     label = norm(d.get("label") or d.get("name"))
     if skill_question(label) or SKILL_EXP_RX.search(label):
         return "skill_years"
+    if _relocate_and_shifts(label):
+        return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
     for name, rx in SCREENING_RULES:

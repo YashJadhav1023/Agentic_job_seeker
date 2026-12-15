@@ -23,7 +23,7 @@ SUCCESS_RX = re.compile(r"thanks for applying|thank you for (applying|your appli
                         r"(?:you(?:'ve| have) (?:successfully )?applied|application (?:is )?under review)|your response has been recorded", re.I)
 LOGIN_WALL_RX = re.compile(r"(sign|log)[ -]?in to (apply|continue)|create (an )?account to apply|register to apply|"
                            r"you (must|need to) (be )?(?:logged|signed) ?in|sign in or register to apply", re.I)
-CLOSED_RX = re.compile(r"no longer (accepting|available|open|active)|position (has been |is )?(filled|closed)|job (is |has been )?(closed|expired|removed)|"
+CLOSED_RX = re.compile(r"no longer (accepting|available|open|active)|not currently accepting applications|position (has been |is )?(filled|closed)|job (is |has been )?(closed|expired|removed)|"
                        r"this (job|position|role|posting) (is|has) (closed|expired|been (filled|removed))|(page|job) not found|404", re.I)
 SUCCESS_URL_RX = re.compile(r"thank|confirm|success|submitted|applied|complete|formresponse", re.I)
 # Hosted form builders: the form is the whole page and rarely repeats the job title (posts link straight to them).

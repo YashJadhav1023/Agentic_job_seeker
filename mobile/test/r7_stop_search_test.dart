@@ -147,6 +147,68 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('failed search and apply shows provider failure and STOP refusal', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'search-fixture') {
+              return http.Response(
+                '{"state":"failed","running":false,"queued":false}',
+                200,
+              );
+            }
+            if (tool == 'global_search') {
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            return response('search_results', {
+              'search_status': 'failed',
+              'jobs': [],
+              'provider_outcomes': [
+                {
+                  'site': 'indeed',
+                  'status': 'failed',
+                  'error': 'network_timeout',
+                },
+              ],
+              'auto_apply': {'error': 'STOP is on. Applications are paused.'},
+            }, error: true);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final prefs = find.text('Application preferences');
+    await reveal(tester, prefs);
+    await tester.tap(prefs);
+    await tester.pumpAndSettle();
+    final auto = find.text('Prepare matching applications automatically');
+    await reveal(tester, auto);
+    await tester.tap(auto);
+    await tester.pumpAndSettle();
+    final start = find.text('Search and prepare previews');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Indeed: network timeout.').hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'STOP is on. Applications are paused. Resume automated runs in Autopilot controls before retrying.',
+      ).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('empty boards show the required message and never post', (
     tester,
   ) async {

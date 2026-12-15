@@ -230,28 +230,33 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final data = (result.result as Map).cast<String, dynamic>();
     final status = data['search_status'];
     final details = _providerFailureMessage(data);
-    if (status == 'failed') {
-      setState(() {
-        _error =
-            'Search failed. ${details.isEmpty ? (result.error ?? 'No provider completed the search.') : details}';
-        _phase = _Phase.form;
-      });
-      return;
-    }
-    if (result.isError) {
+    if (status != 'failed' && result.isError) {
       throw ApiException(result.error ?? 'Search results could not be loaded.');
     }
     final automatic = data['auto_apply'] as Map?;
     final refusal = automatic?['error'];
+    final refusalMessage = refusal == null
+        ? null
+        : stopRefusalMessage(refusal) ?? '$refusal';
+    if (status == 'failed') {
+      final failure = details.isEmpty
+          ? (result.error ?? 'No provider completed the search.')
+          : details;
+      setState(() {
+        _error =
+            'Search failed. $failure'
+            '${refusalMessage == null ? '' : '\n$refusalMessage'}';
+        _phase = _Phase.form;
+      });
+      return;
+    }
     setState(() {
       _jobs = (data['jobs'] as List? ?? const [])
           .whereType<Map>()
           .map((j) => j.cast<String, dynamic>())
           .toList();
       _phase = _Phase.results;
-      _error = refusal == null
-          ? null
-          : stopRefusalMessage(refusal) ?? '$refusal';
+      _error = refusalMessage;
       _searchWarning = status == 'partial'
           ? 'Partial search results. Some boards could not complete the search.'
                 '${details.isEmpty ? '' : ' $details'}'

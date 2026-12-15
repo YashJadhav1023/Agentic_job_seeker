@@ -1,4 +1,6 @@
 """R7: HR outreach must say why nothing was sent. Offline: every lookup, probe and transport is synthetic."""
+from types import SimpleNamespace
+
 import pytest
 
 import autopilot
@@ -134,8 +136,8 @@ def test_autopilot_summary_names_smtp_status(p, monkeypatch):
 
 
 # ---- Owner's choice (15 Dec 2026): port 25 is blocked on the server, so most mailbox checks end "unknown". An address
-# the employer published itself (job description, company site, hiring post) on a company domain with a mail server
-# may still be emailed. Guessed addresses (role inboxes, name patterns) still need a proven mailbox.
+# the employer published itself (job description or company site) on a company domain with a mail server
+# may still be emailed. Hiring posts and guessed addresses still need a proven mailbox.
 from datetime import datetime, timedelta  # noqa: E402
 
 MX = ["mx.acme.example.com"]
@@ -156,7 +158,7 @@ def check(email, result, days_old=0):
                    (email, result, (datetime.now() - timedelta(days=days_old)).isoformat()))
 
 
-@pytest.mark.parametrize("kind, note", [("hr_inbox", ""), ("site", ""), ("jd", ""), ("post", "public hiring post: x"),
+@pytest.mark.parametrize("kind, note", [("hr_inbox", ""), ("site", ""), ("jd", ""),
                                         ("job", "job listing: linkedin - Engineer")])
 @pytest.mark.parametrize("result", ["unknown", "catch_all"])
 def test_published_company_address_may_be_emailed_when_the_check_cannot_decide(p, monkeypatch, kind, note, result):
@@ -166,12 +168,13 @@ def test_published_company_address_may_be_emailed_when_the_check_cannot_decide(p
 
 
 @pytest.mark.parametrize("kind, note", [("role_inbox", ""), ("hr_person", ""), ("job", "job contact: linkedin - x"),
-                                        ("", "")])
-def test_guessed_address_still_needs_a_proven_mailbox(p, monkeypatch, kind, note):
+                                        ("post", "public hiring post: x"), ("", "")])
+def test_address_without_employer_publication_still_needs_a_proven_mailbox(p, monkeypatch, kind, note):
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
     store("hr@acme.example.com", kind, "unknown", note)
     assert not autopilot.fresh_valid_contact("hr@acme.example.com")
     check("hr@acme.example.com", "valid")
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: pytest.fail("proven mailboxes need no MX lookup"))
     assert autopilot.fresh_valid_contact("hr@acme.example.com")  # a proven mailbox is enough, as before
 
 
@@ -240,3 +243,111 @@ def test_bulk_send_includes_published_addresses_and_sends_through_the_same_gate(
     with pytest.raises(core.EmailRejected):
         core.dispatch_outreach(p, "hr@beta.example.com", "Fixture", "Body")
     assert sent == ["careers@acme.example.com"]
+
+
+@pytest.mark.parametrize("email, allowed", [
+    ("support@thirdparty.example", False),
+    ("hr@notacme.example", False),
+    ("careers@acme.example.com", True),
+    ("hr@jobs.acme.co.in", True),
+])
+def test_job_listing_address_must_match_the_stored_company(p, monkeypatch, email, allowed):
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
+    store(email, "job", "unknown", "job listing: linkedin - Engineer")
+    assert autopilot.fresh_valid_contact(email) is allowed
+
+
+@pytest.mark.parametrize("domain, allowed", [
+    ("employer.example", True),
+    ("jobs.employer.example", True),
+    ("notemployer.example", False),
+])
+def test_job_listing_address_can_match_the_cached_company_domain(p, monkeypatch, domain, allowed):
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
+    monkeypatch.setattr(contacts, "resolve_domain", lambda *a: pytest.fail("the gate must only read the cache"))
+    with core.db() as db:
+        db.execute("INSERT INTO domains(company,domain,source,at) VALUES(?,?,?,?)",
+                   ("acme", "employer.example", "search", core.now_iso()))
+    email = f"hr@{domain}"
+    store(email, "job", "unknown", "job listing: linkedin - Engineer")
+    assert autopilot.fresh_valid_contact(email) is allowed
+
+
+@pytest.mark.parametrize("domain, allowed", [("thirdparty.example", False), ("jobs.acme.co.in", True)])
+def test_lookup_checks_the_job_company_for_a_jd_candidate(p, monkeypatch, domain, allowed):
+    email = f"hr@{domain}"
+    check(email, "unknown")
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
+    candidate = {"email": email, "confidence": "high", "source": "jd", "verify": "unknown"}
+    monkeypatch.setattr(contacts, "find_contacts", lambda *a, **k: [candidate])
+    job = {"company": "Acme", "apply_type": "external"}
+    why = {}
+    assert autopilot.pick_contact(p, autopilot.cfg(p), job, False, why) == (candidate if allowed else {})
+    if not allowed:
+        assert why["reason"] in {"verification_unknown", "verification_stale_or_suppressed"}
+
+
+@pytest.mark.parametrize("change", ["suppression", "check", "provenance"])
+def test_gate_rechecks_contact_after_mx_lookup(p, monkeypatch, change):
+    email = "hr@acme.example.com"
+    store(email, "site", "unknown")
+
+    def mx_hosts(domain):
+        if change == "suppression":
+            contacts.suppress(email, "bounced")
+        elif change == "check":
+            check(email, "invalid")
+        else:
+            store(email, "post", "unknown")
+        return MX
+
+    monkeypatch.setattr(contacts, "mx_hosts", mx_hosts)
+    assert not autopilot.fresh_valid_contact(email)
+
+
+def test_dispatch_rechecks_send_window_after_mailbox_gate(p, monkeypatch):
+    window_open = True
+
+    def gate(email):
+        nonlocal window_open
+        window_open = False
+        return True
+
+    monkeypatch.setattr(autopilot, "fresh_valid_contact", gate)
+    monkeypatch.setattr(autopilot, "in_send_window", lambda *a: window_open)
+    monkeypatch.setattr(core, "real_actions_allowed", lambda prof: (True, ""))
+    sent = []
+    monkeypatch.setattr(core, "send_via_gmail", lambda *a, **k: sent.append(True))
+    with pytest.raises(core.EmailRejected, match="send window closed"):
+        core.dispatch_outreach(p, "hr@acme.example.com", "Fixture", "Body")
+    assert sent == []
+
+
+@pytest.mark.parametrize("records, expected", [
+    ([(0, ".")], []),
+    ([(20, "backup.acme.example."), (0, "."), (10, "mx.acme.example.")],
+     ["mx.acme.example", "backup.acme.example"]),
+])
+def test_mx_hosts_drops_null_exchanges(monkeypatch, records, expected):
+    import dns.resolver
+
+    answer = [SimpleNamespace(preference=preference, exchange=exchange) for preference, exchange in records]
+    monkeypatch.setattr(dns.resolver, "resolve", lambda *a, **k: answer)
+    assert contacts.mx_hosts("acme.example") == expected
+
+
+@pytest.mark.parametrize("company, email, allowed", [
+    ("Acme Corp", "support@corp.vendor.example", False),     # a generic word of the name is not the employer
+    ("Tech Mahindra", "hr@tech.vendor.example", False),
+    ("Data Corp", "hr@data.vendor.example", False),           # nothing distinctive in the name at all
+    ("Tech Mahindra", "careers@techmahindra.com", True),      # the whole name as one label
+    ("Tech Mahindra Limited", "careers@techmahindra.com", True),
+    ("Global Logic", "jobs@globallogic.com", True),
+    ("Acme Corp", "careers@acme.example.com", True),
+])
+def test_job_listing_domain_needs_a_distinctive_part_of_the_company_name(p, monkeypatch, company, email, allowed):
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
+    store(email, "job", "unknown", "job listing: linkedin - Engineer")
+    with core.db() as db:
+        db.execute("UPDATE hr_contacts SET company=? WHERE email=?", (company, email))
+    assert autopilot.fresh_valid_contact(email) is allowed

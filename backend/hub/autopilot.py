@@ -532,33 +532,54 @@ def domain_recently_emailed(domain: str, days: int) -> bool:
         return c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (domain, cutoff)).fetchone() is not None
 
 
-def fresh_valid_contact(email: str, source: str = "") -> bool:
-    """May outreach go to this address? Yes when a mailbox check within VERIFY_CACHE_DAYS proved it. Also yes when that
-    check could not decide but the employer published the address on a company domain with a mail server in DNS:
-    the owner's choice (15 Dec 2026), because the server cannot reach port 25 and most checks end 'unknown'.
-    `source` is where this run found the address; the provenance stored in hr_contacts wins when there is one."""
+def fresh_valid_contact(email: str, source: str = "", company: str = "") -> bool:
+    """Allow a fresh, proven mailbox or an undecided employer-published address with MX.
+    Stored provenance and company take precedence over the current lookup."""
     email = (email or "").strip().lower()
-    with core.db() as db:
-        if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, contacts.domain_of(email))).fetchone():
+    domain = contacts.domain_of(email)
+
+    def cached_decision() -> bool | None:
+        """Return None when the cached evidence qualifies for an MX lookup."""
+        with core.db() as db:
+            if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, domain)).fetchone():
+                return False
+            contacts._invalidate_legacy_verification_cache(db)
+            row = db.execute("SELECT result,checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
+            if not row or not row["checked_at"]:
+                return False
+            try:
+                at = datetime.fromisoformat(row["checked_at"])
+                now = datetime.now(at.tzinfo)
+                if not now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now:
+                    return False
+            except (ValueError, TypeError):
+                return False
+            if row["result"] == "valid":
+                return True
+            if row["result"] not in contacts.UNDECIDED_CHECKS or contacts.is_personal(email):
+                return False
+            stored = db.execute("SELECT kind, note, company FROM hr_contacts WHERE lower(email)=?", (email,)).fetchone()
+            kind, note, employer = tuple(stored) if stored else (source, "", company)
+            if not contacts.is_published_contact(kind, note):
+                return False
+            if kind in {"site", "hr_inbox"}:
+                return None
+            employer = (employer or "").strip().lower()
+            if contacts.company_owns_domain(employer, domain):
+                return None
+            cached = db.execute("SELECT domain FROM domains WHERE company=?", (employer,)).fetchone()
+            cached_domain = (cached["domain"] or "").lower().rstrip(".") if cached else ""
+            if cached_domain and (domain == cached_domain or domain.endswith("." + cached_domain)):
+                return None
             return False
-        contacts._invalidate_legacy_verification_cache(db)
-        row = db.execute("SELECT result,checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
-        stored = db.execute("SELECT kind, note FROM hr_contacts WHERE lower(email)=?", (email,)).fetchone()
-    if not row or not row["checked_at"]:
-        return False
-    try:
-        at = datetime.fromisoformat(row["checked_at"])
-        now = datetime.now(at.tzinfo)
-        if not now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now:
-            return False
-    except (ValueError, TypeError):
-        return False
-    if row["result"] == "valid":
-        return True
-    published = (contacts.is_published_contact(stored["kind"] or "", stored["note"] or "") if stored
-                 else contacts.is_published_contact(source))
-    return (row["result"] in contacts.UNDECIDED_CHECKS and published and not contacts.is_personal(email)
-            and bool(contacts.mx_hosts(contacts.domain_of(email))))
+
+    decision = cached_decision()
+    if decision is not None:
+        return decision
+    has_mx = bool(contacts.mx_hosts(domain))
+    # Suppression, verification and provenance may have changed while DNS was running.
+    decision = cached_decision()
+    return has_mx if decision is None else decision
 
 
 def needs_contact_lookup(job: dict, restricted: bool) -> bool:
@@ -590,7 +611,7 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict 
         if bad:
             rejected |= bad
             continue
-        if not fresh_valid_contact(ct["email"], ct.get("source", "")):
+        if not fresh_valid_contact(ct["email"], ct.get("source", ""), job["company"]):
             rejected.add("verification_stale_or_suppressed")
             continue
         return ct

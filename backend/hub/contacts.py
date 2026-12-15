@@ -6,8 +6,9 @@ Sources, best first:
   3. a role inbox (careers@, hr@, ...) on the company domain that passes MX + SMTP probing  -> medium
   4. anything else we could not confirm (catch-all domain, probe blocked)                   -> low (never auto-sent)
 Every address is checked against the suppression list. Verification results are cached in the hub DB.
-An address the company published (1, 2, a hiring post, a lead-finder HR inbox) may also be sent when its mailbox check
-cannot decide, for example because port 25 is blocked: see autopilot.fresh_valid_contact. Guesses still need a proof.
+An address the company published (1, 2, or a lead-finder HR inbox) may also be sent when its mailbox check cannot
+decide because port 25 is blocked, for example. See autopilot.fresh_valid_contact. Guesses and hiring posts still
+need a proven mailbox.
 Optional: set REACHER_URL (a self-hosted https://github.com/reacherhq/check-if-email-exists backend) in
 .secrets/reacher.env or the environment to use it instead of the built-in SMTP probe.
 """
@@ -76,10 +77,23 @@ def is_personal(email: str) -> bool:
     return domain_of(email) in PERSONAL_PROVIDERS
 
 
-# hr_contacts.kind / find_contacts source of an address the employer or its recruiter wrote down: the job
-# description, the company's own website, a public hiring post. Role inboxes and name patterns are guesses.
-PUBLISHED_KINDS = {"jd", "site", "hr_inbox", "post"}
+# Employer publication sources in hr_contacts.kind and find_contacts results.
+PUBLISHED_KINDS = {"jd", "site", "hr_inbox"}
 UNDECIDED_CHECKS = {"unknown", "catch_all"}  # the mailbox check could not prove or disprove the address
+
+
+_LEGAL_WORDS = {"pvt", "private", "ltd", "limited", "llp", "inc", "llc", "corp", "corporation", "co", "plc", "gmbh", "ag",
+                "sa"}
+
+
+def company_owns_domain(company: str, domain: str) -> bool:
+    """True when one label of the domain carries the company's identity: the whole name as one label
+    ('techmahindra.com') or a distinctive word of it ('jobs.acme.co.in'). Generic words ('tech', 'data') never count."""
+    from career_resolve import WORKDAY_GENERIC_COMPANY_WORDS as generic
+    labels = set((domain or "").lower().split("."))
+    words = [w for w in re.findall(r"[a-z0-9]+", (company or "").lower()) if w not in _LEGAL_WORDS]
+    distinctive = [w for w in words if len(w) > 2 and w not in generic]
+    return bool(distinctive) and ("".join(words) in labels or any(w in labels for w in distinctive))
 
 
 def is_published_contact(kind: str, note: str = "") -> bool:
@@ -114,7 +128,8 @@ def mx_hosts(domain: str) -> list:
     import dns.resolver
     try:
         ans = dns.resolver.resolve(domain, "MX", lifetime=6)
-        return [str(r.exchange).rstrip(".") for r in sorted(ans, key=lambda r: r.preference)]
+        hosts = [str(r.exchange).rstrip(".") for r in sorted(ans, key=lambda r: r.preference)]
+        return [host for host in hosts if host]
     except Exception:  # noqa: BLE001 - NXDOMAIN, NoAnswer, timeout all mean "cannot use"
         return []
 

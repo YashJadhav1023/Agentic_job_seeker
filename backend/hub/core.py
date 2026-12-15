@@ -903,6 +903,7 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
         allowed, why = real_actions_allowed(p)
         if not allowed:
             raise EmailRejected("sending blocked: " + why)
+        mailbox_allowed = autopilot.fresh_valid_contact(to)
         if not autopilot.in_send_window(autopilot.cfg(p)):
             raise EmailRejected("send window closed: " + autopilot.send_window_text(autopilot.cfg(p)))
         if sent_today() >= h["max_emails_per_day"]:
@@ -911,7 +912,7 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
             raise EmailRejected("recipient is suppressed (opt-out / bounce)")
         if autopilot.domain_recently_emailed(domain, h["one_email_per_company_days"]):
             raise EmailRejected("domain already emailed within the configured duplicate window")
-        if not autopilot.fresh_valid_contact(to):
+        if not mailbox_allowed:
             raise EmailRejected("Mailbox verification is no longer valid or recipient is suppressed.")
         check_email_not_paused()
         send_via_gmail(p, to, subject, body, attach_resume=attach_resume)

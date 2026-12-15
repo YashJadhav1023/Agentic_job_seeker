@@ -205,7 +205,7 @@ NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expe
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill"}
 
 SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
               r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
@@ -215,6 +215,8 @@ RELOCATE_RX = re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location
 SCREENING_BOOLEAN_INTENTS = {"can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
                              "has_valid_passport", "adult", "prev_employee", "relocate", "full_time_interest"}
 SCREENING_RULES = [
+    ("language_skill", re.compile(r"\blanguage (?:skills?|proficiency|level)\s*[(（]\s*[\w -]+|"
+                                  r"\b(?:proficiency|fluency|skill level) (?:in|of) [\w -]+")),
     ("full_time_interest", re.compile(r"\binterested in (?:a )?full[- ]time (?:employment|contract|position|role|job)|"
                                      r"\bfull[- ]time (?:employment )?contract\s*\(not b2b\)")),
     ("nationality", re.compile(r"\bnationality\b")),

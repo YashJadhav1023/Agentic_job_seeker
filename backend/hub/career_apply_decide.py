@@ -354,6 +354,31 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             preferred = mode(job.get("work_mode"))
             i = next((i for i, m in available if m == preferred), available[0][0] if available else None)
             return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching work mode")
+    elif it == "language_skill":
+        question = norm(label)
+        named = re.search(r"language (?:skills?|proficiency|level)\s*[(（]\s*([\w -]+)|"
+                          r"(?:proficiency|fluency|skill level) (?:in|of) ([\w -]+)", question)
+        language = norm(named.group(1) or named.group(2)) if named else ""
+        if not language:
+            return unresolved("language not identified")
+        entries = F.get("languages") or []
+        found = False
+        for entry in entries:
+            parts = re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)
+            if norm(parts[0]) == language:
+                found = True
+                value = parts[1].rstrip(") ").strip() if len(parts) > 1 else None
+                break
+        if not found:
+            value = "None"
+            if opts:
+                levels = ("none", "no proficiency", "no experience", "not applicable", "no", "a0",
+                          "beginner", "basic", "elementary", "a1", "a2")
+                i = next((i for level in levels for i, o in enumerate(opts)
+                          if not o.get("placeholder") and norm(o.get("text")) == level), None)
+                return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no honest language option")
+        elif not value:
+            return unresolved("language proficiency not recorded")
     elif it in ("languages", "preferred_locations"):
         values = F.get(it) or []
         if opts:

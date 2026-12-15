@@ -152,6 +152,11 @@ def _skill_years(label: str) -> str:
     return ""
 
 
+def _skill_label(skill: str) -> str:
+    """The career-form wording of a skill-years question, which the shared skill answer key understands."""
+    return f"Years of experience with {skill}"
+
+
 def _decide(d: dict, F: dict, job: dict, ask):
     """-> ('fill', text) | ('choose', index) | None. Same rules as the career forms (NO_LLM facts never guessed)."""
     from career_apply_decide import decide
@@ -161,9 +166,12 @@ def _decide(d: dict, F: dict, job: dict, ask):
         # Naukri words it so the career-form rule misses it, and decide() would answer with the TOTAL years.
         # Ask it in the wording that rule knows (resume / saved answer / model only); a saved answer keeps its key.
         import form_qa
-        canon = f"Years of experience with {skill}"
-        saved = (F.get("qa") or {}).get(form_qa.key(d["label"]))
-        F = dict(F, qa={**(F.get("qa") or {}), **({form_qa.key(canon): saved} if saved else {})})
+        canon = _skill_label(skill)
+        qa = dict(F.get("qa") or {})
+        saved = qa.get(form_qa.answer_key(d["label"])) or qa.get(form_qa.key(d["label"]))
+        if saved and form_qa.answer_key(canon) not in qa:
+            qa[form_qa.answer_key(canon)] = saved  # decide() looks skill answers up by the shared skill key
+        F = dict(F, qa=qa)
         d = dict(d, label=canon)
     act, val, _ = decide(d, F, job, ask)
     if act == "fill" and str(val or "").strip():
@@ -177,9 +185,12 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
     """Ask the user in the app; a valid reply is saved to form_qa (and F['qa']) for next time. -> reply or None."""
     import form_qa
     from career_apply_decide import match_option
+    from screening_answers import number, skill_question
     label = d["label"]
     if len(form_qa.key(label)) < 3:
         return None
+    skill = _skill_years(label)
+    store = _skill_label(skill) if skill else label  # the wording _decide() asks decide() with
     opts = [o["text"] for o in d["options"]]
     try:
         reply = str(ask_user(label, opts) or "").strip()
@@ -187,8 +198,13 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
         return None
     if not reply or (opts and match_option(d["options"], reply) is None):
         return None
-    form_qa.remember(label, reply, job.get("company", ""))
-    F.setdefault("qa", {})[form_qa.key(label)] = reply
+    if not opts and skill_question(store) and number(reply, 50) is None:
+        return None  # a years-with-a-skill question needs a number from 0 to 50
+    try:
+        form_qa.remember(store, reply, job.get("company", ""))
+    except ValueError:  # form_qa refuses an answer it cannot store; the question stays unanswered
+        return None
+    F.setdefault("qa", {})[form_qa.answer_key(store)] = reply
     return reply
 
 

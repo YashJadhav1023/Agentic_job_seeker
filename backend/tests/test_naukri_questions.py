@@ -278,3 +278,29 @@ def test_apply_one_unknown_question_is_reported_and_recorded(browser, site, F, t
 def test_apply_one_dry_run_still_stops_before_apply(browser, site, F, tmp_path):
     r = naukri_run(browser, F, tmp_path, site + "/drawer.html", dry=True)
     assert r["status"] == "preview_ready" and not r["submission_attempted"], r
+
+
+TERRAFORM_Q = "How many years of experience do you have in Terraform?"
+
+
+def _text_field(question):
+    return {"kind": "text", "type": "text", "label": question, "name": "", "id": "", "autocomplete": "",
+            "required": True, "value": "", "checked": False, "maxlength": 0, "role": "", "options": [], "i": "q"}
+
+
+def test_user_reply_to_a_skill_question_is_saved_under_the_shared_skill_key(F):
+    import form_qa
+    d = _text_field(TERRAFORM_Q)
+    assert nq._decide(d, F, JOB, ask=None) is None  # Terraform is not in the resume facts or saved answers
+    assert nq._ask_user(d, F, JOB, AskUser("4")) == "4"
+    assert nq._decide(d, F, JOB, ask=None) == ("fill", "4")  # the answer just given is used at once
+    other = {**JOB, "company": "Other Co"}
+    assert nq._decide(d, dict(F, qa=form_qa.answers("Other Co")), other, ask=None) == ("fill", "4")  # and for the next job
+
+
+def test_non_numeric_reply_to_a_skill_question_is_not_saved_and_does_not_raise(F):
+    import form_qa
+    d = _text_field(TERRAFORM_Q)
+    assert nq._ask_user(d, F, JOB, AskUser("a lot")) is None
+    assert form_qa.answer_key("Years of experience with Terraform") not in form_qa.answers("Acme")
+    assert nq._decide(d, F, JOB, ask=None) is None

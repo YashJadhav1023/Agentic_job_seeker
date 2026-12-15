@@ -747,6 +747,117 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     return page, scope, descs
 
 
+def _linkedin_resume_step(scope, F, dry, res, state=None):
+    """None: ordinary step; True: resume step handled; False: stop safely."""
+    import hashlib
+    import tempfile
+    import core
+    from career_apply_js import LINKEDIN_RESUME_JS
+
+    def fail():
+        res.update(status="unresolved", reason_code="resume_not_selected",
+                   reason="Could not verify the current Job Seeker resume on LinkedIn")
+        return False
+
+    def read():
+        return scope.evaluate(LINKEDIN_RESUME_JS)
+
+    def loc(tag):
+        return scope.locator(f'[data-ajs-li-resume="{tag}"]')
+
+    def identity(card):
+        return card["value"] or card["id"]
+
+    def match(info, name, key=""):
+        return [c for c in info["cards"] if c["name"] == name and (not key or identity(c) == key)]
+
+    def select(card):
+        if not card["selected"]:
+            loc(card["label"] or card["tag"]).click(timeout=3000)
+
+    try:
+        info = read()
+        if info is None:
+            return fail() if state else None
+        parts = [re.sub(r"[^\w-]+", "_", str(F.get(k, ""))).strip("_") for k in ("first", "last")]
+        if not all(parts):
+            return fail()
+        name = "_".join(parts) + "_Resume.pdf"
+        data = Path(F.get("resume_path") or "").read_bytes()
+        if not data.startswith(b"%PDF-"):
+            return fail()
+        digest = hashlib.sha256(data).hexdigest()
+        res["resume_filename"] = name
+        candidates = match(info, name)
+        if state:
+            # A replan or pre-navigation check must never upload again.
+            verified = match(info, name, state["identity"])
+            if (state["sha256"] != digest or state["name"] != name or len(verified) != 1
+                    or not verified[0]["selected"] or sum(c["selected"] for c in info["cards"]) != 1):
+                return fail()
+            return True
+        stored = core.kv_get("linkedin_resume_sha256")
+        meta = core.kv_get("linkedin_resume_card", {})
+        # Generated DOM IDs can change between jobs. Only a unique document
+        # value can disambiguate identical filenames across page loads.
+        key = meta.get("value", "") if meta.get("sha256") == digest and meta.get("name") == name else ""
+        known = candidates if len(candidates) == 1 else [c for c in candidates if key and c["value"] == key]
+        if stored == digest and candidates:
+            if len(known) != 1:
+                return fail()
+            if dry:
+                res["resume_action"] = "would_select"
+                return True
+            select(known[0])
+            action = "selected_existing"
+            target_key = identity(known[0])
+        elif dry:
+            res["resume_action"] = "would_upload"
+            return True
+        else:
+            before = {identity(c) for c in candidates}
+            if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):
+                return fail()
+            with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
+                path = Path(directory) / name
+                path.write_bytes(data)
+                if info["uploads"]:
+                    page = getattr(scope, "page", scope)
+                    with page.expect_file_chooser(timeout=5000) as chooser:
+                        loc(info["uploads"][0]).click(timeout=3000)
+                    chooser.value.set_files(str(path), timeout=5000)
+                else:
+                    loc(info["files"][0]).set_input_files(str(path), timeout=5000)
+            deadline = time.monotonic() + STEP_WAIT_MS / 1000
+            while True:
+                current = read()
+                fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
+                if len(fresh) == 1:
+                    select(fresh[0])
+                    target_key = identity(fresh[0])
+                    break
+                if time.monotonic() >= deadline:
+                    return fail()
+                scope.wait_for_timeout(100)
+            action = "uploaded"
+        current = read()
+        verified = match(current, name, target_key) if current else []
+        if len(verified) != 1 or not verified[0]["selected"]:
+            return fail()
+        if sum(c["selected"] for c in current["cards"]) != 1:
+            return fail()
+        core.kv_set("linkedin_resume_card", {"sha256": digest, "name": name,
+                                              "value": verified[0]["value"]})
+        core.kv_set("linkedin_resume_sha256", digest)
+        if state is not None:
+            state.update(sha256=digest, name=name, identity=identity(verified[0]))
+        if res.get("resume_action") != "uploaded":
+            res["resume_action"] = action
+        return True
+    except Exception:
+        return fail()
+
+
 def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHOTS, step_pause_ms: int = 700, human=None,
               account=None, ask_user=None, platform: str = "career", wait_mail=None) -> dict:
     """Try to apply to one job. Never raises. Result: {status, reason, filled, steps, screenshot}.
@@ -837,6 +948,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
 
         step = 0
         replans = 0
+        resume_states = {}
         while step < MAX_STEPS:
             res["steps"] = step + 1
             if (ROOT / "data" / "STOP").exists():
@@ -881,10 +993,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="unresolved", reason_code="ats_unanswered",
                                reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
                     return res
+            resume_state = resume_states.setdefault(step, {})
+            resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state) if platform == "linkedin" else None
+            if resume_step is False:
+                return res
             descs = _collect(scope)
             plan, bad, missing = [], [], []
             for d in descs:
+                if resume_step and d.get("linkedin_resume"):
+                    continue
                 act, val, note = decide(d, F, job, ask)
+                if platform == "linkedin" and act == "upload":
+                    res.update(status="unresolved", reason_code="resume_not_selected",
+                               reason="LinkedIn upload control was not verified; manual review required")
+                    return res
                 if act == "unresolved":
                     bad.append(f"{(d.get('label') or d.get('name') or d['kind'])[:60]} ({note})")
                     missing.append(d)
@@ -970,6 +1092,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Submit is disabled after filling the form")
                 return res
             if _route_changed(job, res, page, scope):
+                return res
+            if resume_step and not dry and not _linkedin_resume_step(scope, F, dry, res, resume_state):
+                res.update(status="unresolved", reason_code="resume_not_selected",
+                           reason="Current resume selection could not be verified before advancing")
                 return res
             if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and sum(not x["disabled"] for x in submit_controls) > 1):
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")

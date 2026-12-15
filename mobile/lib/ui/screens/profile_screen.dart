@@ -1320,7 +1320,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         children: [
                           Expanded(
                             child: _buildDropdown(
-                              label: 'Legally Authorized to Work?',
+                              label:
+                                  'Authorized to work in the country you live in?',
                               value: _workAuth,
                               items: const ['Yes', 'No'],
                               onChanged: (v) =>

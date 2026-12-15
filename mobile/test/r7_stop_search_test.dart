@@ -419,6 +419,56 @@ void main() {
     );
   }
 
+  testWidgets('failed search without saved results returns to the form', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    var searchCalls = 0;
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'global_search') {
+              searchCalls++;
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            if (tool == 'search-fixture') {
+              return http.Response(
+                '{"state":"failed","running":false,"queued":false}',
+                200,
+              );
+            }
+            return response('search_results', {
+              'error': 'no results yet',
+              'state': 'failed',
+              'queued': false,
+            }, error: true);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final start = find.text('Find matching jobs');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('search-form')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-progress')), findsNothing);
+    expect(
+      find.textContaining('Search failed before saving results.'),
+      findsOneWidget,
+    );
+
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pump();
+    expect(searchCalls, 2);
+  });
+
   testWidgets(
     'failed search retrieves saved provider reasons and retry guidance',
     (tester) async {

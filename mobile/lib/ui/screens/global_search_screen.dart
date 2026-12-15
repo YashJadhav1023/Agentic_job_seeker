@@ -236,6 +236,16 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final result = await requireClientFrom(ref)
         .call('search_results', {'run_id': id});
     if (!mounted || generation != _generation) return;
+    if (_run?['state'] == 'failed' &&
+        result.isError &&
+        result.error == 'no results yet') {
+      setState(() {
+        _error =
+            'Search failed before saving results. Open Progress for details, then try again.';
+        _phase = _Phase.form;
+      });
+      return;
+    }
     if (result.result is! Map) {
       throw ApiException(result.error ?? 'Search results could not be loaded.');
     }

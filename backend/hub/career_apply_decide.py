@@ -345,6 +345,15 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else source)
     elif it in ("nationality", "earliest_start_date", "work_mode", "reason_for_change"):
         value = F.get(it)
+        if it == "work_mode" and norm(value) == "any" and opts:
+            modes = {"remote", "hybrid", "onsite"}
+            def mode(text):
+                return re.sub(r"[\s-]+", "", norm(text))
+            available = [(i, mode(o.get("text"))) for i, o in enumerate(opts)
+                         if not o.get("placeholder") and mode(o.get("text")) in modes]
+            preferred = mode(job.get("work_mode"))
+            i = next((i for i, m in available if m == preferred), available[0][0] if available else None)
+            return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching work mode")
     elif it in ("languages", "preferred_locations"):
         values = F.get(it) or []
         if opts:

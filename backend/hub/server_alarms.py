@@ -55,7 +55,12 @@ def alarm_list(_):
 
 
 def alarm_set(a):
-    return scheduler.alarm_set(a)
+    result = scheduler.alarm_set(a)
+    if "alarm" in result:
+        al = result["alarm"]
+        result["alarm"] = dict(al, next=result["next"],
+                               last=core.kv_get(f"alarm:{al['id']}:result"))
+    return result
 
 
 def alarm_delete(a):

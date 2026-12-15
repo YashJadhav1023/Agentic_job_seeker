@@ -496,8 +496,9 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
         page.wait_for_timeout(800)
 
 
-def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
-    """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why."""
+def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None):
+    """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why.
+    drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
     platform = res.get("application_method", "career")
     if _route_changed(job, res, page):
         return page, None, []
@@ -601,12 +602,45 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
                 return page, None, []
         if one_click:
             deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
+            drawer_done = False
             while True:
                 evidence = submission_evidence(before_apply, _body_text(page))
                 if evidence:
                     res.update(status="applied", reason="new confirmation after Naukri Apply", submission_confirmed=True,
                                evidence=evidence, confirmation_url=page.url)
                     return page, None, []
+                if drawer is not None and not drawer_done:
+                    import naukri_questions
+                    if naukri_questions.drawer_open(page):
+                        drawer_done = True  # answered once; its outcome is never retried
+                        q = drawer(page, before_apply)
+                        res["filled"] += q["answered"]
+                        res["naukri_questions"] = [a for a, _ in q["planned"]]
+                        if q["status"] == "applied":
+                            res.update(status="applied", reason="Naukri confirmed the application after its questions",
+                                       submission_confirmed=True, evidence=q["evidence"], confirmation_url=page.url)
+                            return page, None, []
+                        if q["status"] == "requires_input":
+                            res.update(status="unresolved", reason_code="naukri_question",
+                                       reason="Naukri asked a question nothing could answer: " + "; ".join(q["questions"])[:300]
+                                       + " (answer it in the app under form_questions)")
+                            return page, None, []
+                        if q["status"] == "stopped":
+                            res.update(status="stopped", reason=q["reason"])
+                            return page, None, []
+                        if q["status"] == "preview_ready":
+                            res.update(status="preview_ready", reason=q["reason"])
+                            return page, None, []
+                        if q["status"] == "blocked":
+                            if not _blocked(page, res):
+                                res.update(status="unconfirmed", reason="Naukri question drawer asked for a password or CAPTCHA")
+                            return page, None, []
+                        if q["status"] != "closed":  # stalled / timeout: left as is, never retried
+                            res.update(status="unconfirmed", reason="Naukri questions not finished: " + q["reason"])
+                            return page, None, []
+                        deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000  # drawer closed: wait for the confirmation
+                        scope, descs = _find_form(page, in_progress=True)
+                        continue
                 if scope is not None:
                     break
                 current = _blockers(page)
@@ -614,7 +648,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True):
                     _blocked(page, res)
                     return page, None, []
                 if time.monotonic() >= deadline:
-                    res.update(status="unconfirmed", reason="Naukri Apply was clicked but no confirmation or application form appeared")
+                    res.update(status="unconfirmed", reason="Naukri questions were answered but no confirmation appeared" if drawer_done
+                               else "Naukri Apply was clicked but no confirmation or application form appeared")
                     return page, None, []
                 page.wait_for_timeout(250)
                 scope, descs = _find_form(page, in_progress=True)
@@ -681,6 +716,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     budget = {"left": MAX_USER_QUESTIONS}
     advanced = set()
 
+    def drawer(p, before):  # Naukri's question drawer after its one-click Apply (naukri_questions.py)
+        import naukri_questions
+        return naukri_questions.answer_drawer(p, F, job, ask=ask, ask_user=ask_user, dry=dry, before=before,
+                                              stop=lambda: (ROOT / "data" / "STOP").exists())
+    drawer = drawer if platform == "naukri" else None
+
     def hand_over(kind: str, reason: str) -> bool:
         if human is None or kind in asked:
             return False
@@ -715,7 +756,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if _route_changed(job, res, page):
                 return res
             _dismiss_cookies(page)
-            page, scope, descs = _reach_form(ctx, page, job, res)
+            page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer)
         else:
             scope, descs = None, []
         if page not in opened_pages:
@@ -726,7 +767,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 settle(page)
                 _dismiss_cookies(page)
                 res.update(status="error", reason="")
-                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False)
+                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
                 if page not in opened_pages:
                     opened_pages.add(page)
         if scope is None:
@@ -754,7 +795,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 how = past_login("the form asks to create an account / log in")
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
                     res.update(status="error", reason="")
-                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False)
+                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
                     if page not in opened_pages:
                         opened_pages.add(page)
                     if scope is None:

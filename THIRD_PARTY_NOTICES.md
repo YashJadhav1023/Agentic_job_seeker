@@ -32,3 +32,20 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Morrow
+
+- Source: https://github.com/GuptaSoujanya/Morrow (`naukri_bot/chatbot.py`)
+- License: MIT, Copyright (c) 2026 Morrow contributors (full text as in the MIT License above)
+- Used in: `backend/hub/naukri_questions.py`. The CSS selectors and page facts for Naukri's screening-question chat
+  drawer (drawer container, bot / user messages, contenteditable text area, radio and checkbox containers and labels,
+  the Save control and its disabled wrapper, the 180 s drawer budget) were taken from it. The Playwright code is new;
+  answers come from this project's own decision code.
+
+## naukri-job-apply-ai
+
+- Source: https://github.com/Hemanth-kumar-N-arya/naukri-job-apply-ai (`naukri_apply.py`)
+- License: MIT, Copyright (c) 2026 (full text as in the MIT License above)
+- Used in: `backend/hub/naukri_questions.py`. Page facts reused: the Save control is a `div.sendMsg` inside a
+  `[id^="sendMsg__"]` wrapper that carries `disabled`, a `chatbot_Overlay` covers it (so it is clicked from JS), the
+  `.chatbot_Chip` / `.chipItem` chips, and Naukri's `Applied to "<job title>"` success text.

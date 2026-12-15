@@ -1,0 +1,332 @@
+"""Naukri's screening-question chat drawer: answer it question by question from the profile, saved answers and the model.
+
+After Apply on a Naukri-hosted job, Naukri often opens a chatbot drawer that asks one question at a time (notice period,
+CTC, years with a skill, location, yes/no, radio / checkbox options) and only finishes the application once every
+question is answered. answer_drawer() reads the newest question, decides the answer with the career-form decision code
+(career_apply_decide.decide / match_option, so the same never-guess rules apply), types or picks it, presses Save and
+waits for the next question, until the drawer closes or a success message shows.
+
+Drawer selectors (container, bot messages, contenteditable text area, radio / checkbox labels, the div.sendMsg Save
+control inside a `#sendMsg__… .send disabled` wrapper, chips, the 'Applied to "<title>"' success text) were taken from
+two MIT-licensed projects, see THIRD_PARTY_NOTICES.md:
+  - GuptaSoujanya/Morrow, naukri_bot/chatbot.py (MIT, Copyright (c) 2026 Morrow contributors)
+  - Hemanth-kumar-N-arya/naukri-job-apply-ai, naukri_apply.py (MIT, Copyright (c) 2026)
+The code here is a new Playwright implementation; only the selectors and page facts were reused.
+"""
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+
+DRAWER = "[id*='ChatbotContainer'], .chatbot_Drawer, [class*='chatbot_Drawer']"
+BOT_MESSAGES = ".chatbot_ListItem.botItem .msg, .chatbot_ListItem .botMsg .msg"
+USER_MESSAGES = ".chatbot_ListItem.userItem .msg, .userMsg .msg"
+RADIO_CONTAINER = ".singleselect-radiobutton-container"
+RADIO_LABELS = ".ssrc__label"
+CHECKBOX_CONTAINER = ".multiselectcheckboxes, .multicheckboxes-container"
+CHECKBOX_LABELS = ".mcc__label"
+CHIPS = ".chatbot_Chip, .chipItem"
+TEXT_AREAS = (".chatbot_SendMessageContainer .textArea[contenteditable='true'], .chatbot_InputContainer .textArea[contenteditable='true'], "
+              "div.textArea[contenteditable='true'], [contenteditable='true']")
+PLAIN_INPUTS = "input:not([type]), input[type='text'], input[type='number'], input[type='tel'], input[type='email'], textarea"
+SEND = ".sendMsg, .sendMsgbtn_container .sendMsg, [class*='sendMsg']"
+SEND_WRAPPER = "[id^='sendMsg__']"
+CAPTCHA = "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='turnstile'], .g-recaptcha, .h-captcha, .cf-turnstile"
+
+APPLIED_TO_RX = re.compile(r"\bapplied to\s+[\"“']", re.I)  # Naukri's own toast: Applied to "<job title>"
+SKILL_YEARS_RX = (
+    re.compile(r"experience\s+(?:do|did|have)\s+you\s+(?:have|got|had)\s+(?:in|with|on|using|working\s+(?:with|on))\s+(?P<skill>[^?]+)", re.I),
+    re.compile(r"\byears?\s+of\s+(?P<skill>[\w.+#/ -]+?)\s+experience\b", re.I),
+)
+NOT_A_SKILL_RX = re.compile(r"(?:total|overall|relevant|work|working|professional|industry|it|the|your|experience)\b", re.I)
+NEGATION_RX = re.compile(r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t|unable|failed|could not|cannot)\b", re.I)
+
+OVERALL_SEC = 180.0     # the whole drawer (Morrow uses the same budget)
+QUESTION_WAIT_SEC = 8.0  # the drawer paints before its question; the next question arrives after Save
+SEND_WAIT_SEC = 6.0      # Save stays disabled until the chat box has processed the answer
+TOAST_WAIT_SEC = 3.0     # 'Applied to "<title>"' shows a moment after the drawer closes
+MAX_QUESTIONS = 25
+MAX_USER_QUESTIONS = 3
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# One JS snapshot of the drawer: open?, newest question, what kind of answer it takes, its options, blockers.
+STATE_JS = """([DRAWER, BOT, USER, RADIO_C, RADIO_L, CHECK_C, CHECK_L, CHIPS, TEXT, PLAIN, CAPTCHA]) => {
+  const vis = e => !!e && !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)
+                   && getComputedStyle(e).visibility !== 'hidden';
+  const drawer = [...document.querySelectorAll(DRAWER)].find(vis);
+  if (!drawer) return {open: false};
+  const bots = [...drawer.querySelectorAll(BOT)].filter(vis);
+  const last = bots.length ? bots[bots.length - 1] : null;
+  const question = last ? (last.innerText || last.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+  const users = drawer.querySelectorAll(USER).length;
+  drawer.querySelectorAll('[data-nq]').forEach(e => e.removeAttribute('data-nq'));
+  const out = {open: true, question, bots: bots.length, users, kind: 'none', options: [],
+               password: !!drawer.querySelector('input[type=password]'),
+               captcha: [...drawer.querySelectorAll(CAPTCHA)].some(vis)};
+  const mark = (els, kind) => {
+    els.forEach((e, i) => e.setAttribute('data-nq', kind + i));
+    out.kind = kind; out.options = els.map(e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim());
+  };
+  const lastVisible = sel => [...drawer.querySelectorAll(sel)].filter(vis).pop();
+  const radio = lastVisible(RADIO_C), check = lastVisible(CHECK_C);
+  if (radio) { mark([...radio.querySelectorAll(RADIO_L)], 'radio'); return out; }
+  if (check) { mark([...check.querySelectorAll(CHECK_L)], 'checkbox'); return out; }
+  const text = [...drawer.querySelectorAll(TEXT)].find(e => vis(e) && e.getAttribute('contenteditable') === 'true')
+            || [...drawer.querySelectorAll(PLAIN)].find(e => vis(e) && !e.disabled && !e.readOnly);
+  if (text) { text.setAttribute('data-nq', 'text'); out.kind = 'text'; return out; }
+  const chips = [...drawer.querySelectorAll(CHIPS)].filter(vis);
+  if (chips.length) mark(chips, 'chip');
+  return out;
+}"""
+
+CLICK_JS = """(sel) => { const e = document.querySelector(sel); if (!e) return false; e.click(); return true; }"""
+
+# The Save control is a div, not a button, and a chatbot_Overlay sits over it: click it from JS once it is enabled.
+SEND_STATE_JS = """([SEND, WRAP]) => {
+  const vis = e => !!e && !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  // In priority order: '[class*=sendMsg]' also matches the 'sendMsgbtn_container' wrapper, which is not clickable.
+  let s = null;
+  for (const sel of SEND.split(',')) { s = [...document.querySelectorAll(sel)].find(vis); if (s) break; }
+  if (!s) return 'missing';
+  const w = s.closest(WRAP) || document.querySelector(WRAP);
+  const cls = [s.className, w ? w.className : ''].join(' ').toLowerCase();
+  if (/\\bdisabled\\b/.test(cls) || s.getAttribute('aria-disabled') === 'true' || s.disabled) return 'disabled';
+  s.click();
+  return 'sent';
+}"""
+
+
+def _stop_default() -> bool:
+    return (ROOT / "data" / "STOP").exists()
+
+
+def _state(page) -> dict:
+    return page.evaluate(STATE_JS, [DRAWER, BOT_MESSAGES, USER_MESSAGES, RADIO_CONTAINER, RADIO_LABELS, CHECKBOX_CONTAINER,
+                                    CHECKBOX_LABELS, CHIPS, TEXT_AREAS, PLAIN_INPUTS, CAPTCHA])
+
+
+def drawer_open(page) -> bool:
+    try:
+        return bool(_state(page).get("open"))
+    except Exception:  # noqa: BLE001 - a navigating page has no drawer to answer
+        return False
+
+
+def _body(page) -> str:
+    try:
+        return page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _evidence(before: str, after: str) -> str:
+    from career_apply_browser import submission_evidence
+    found = submission_evidence(before, after)
+    if found:
+        return found
+    seen = set(before.splitlines())
+    for line in after.splitlines():
+        if line not in seen and APPLIED_TO_RX.search(line) and not NEGATION_RX.search(line):
+            return line.strip()[:300]
+    return ""
+
+
+def _descriptor(st: dict) -> dict:
+    """The newest question as a career-form field descriptor, so decide() treats it like any required form field."""
+    choice = st["kind"] in ("radio", "checkbox", "chip")
+    return {"kind": "radio" if choice else "text", "type": "text", "label": st["question"], "name": "", "id": "",
+            "autocomplete": "", "required": True, "value": "", "checked": False, "maxlength": 0, "role": "",
+            "options": [{"i": f"o{i}", "text": t} for i, t in enumerate(st["options"])] if choice else [], "i": "q"}
+
+
+def _skill_years(label: str) -> str:
+    """'How many years of experience do you have in Kubernetes?' -> 'Kubernetes' ('' when not a skill-specific ask)."""
+    for rx in SKILL_YEARS_RX:
+        m = rx.search(label or "")
+        if m:
+            skill = m.group("skill").strip(" ?.:-")
+            if skill and not NOT_A_SKILL_RX.match(skill):
+                return skill
+    return ""
+
+
+def _decide(d: dict, F: dict, job: dict, ask):
+    """-> ('fill', text) | ('choose', index) | None. Same rules as the career forms (NO_LLM facts never guessed)."""
+    from career_apply_decide import decide
+    from career_apply_fields import SKILL_EXP_RX, norm
+    skill = _skill_years(d["label"])
+    if skill and not SKILL_EXP_RX.search(norm(d["label"])):
+        # Naukri words it so the career-form rule misses it, and decide() would answer with the TOTAL years.
+        # Ask it in the wording that rule knows (resume / saved answer / model only); a saved answer keeps its key.
+        import form_qa
+        canon = f"Years of experience with {skill}"
+        saved = (F.get("qa") or {}).get(form_qa.key(d["label"]))
+        F = dict(F, qa={**(F.get("qa") or {}), **({form_qa.key(canon): saved} if saved else {})})
+        d = dict(d, label=canon)
+    act, val, _ = decide(d, F, job, ask)
+    if act == "fill" and str(val or "").strip():
+        return ("fill", " ".join(str(val).split()))  # a newline is Enter in a chat box: it would send half an answer
+    if act in ("choose", "select") and val is not None:
+        return ("choose", int(val))
+    return None
+
+
+def _ask_user(d: dict, F: dict, job: dict, ask_user):
+    """Ask the user in the app; a valid reply is saved to form_qa (and F['qa']) for next time. -> reply or None."""
+    import form_qa
+    from career_apply_decide import match_option
+    label = d["label"]
+    if len(form_qa.key(label)) < 3:
+        return None
+    opts = [o["text"] for o in d["options"]]
+    try:
+        reply = str(ask_user(label, opts) or "").strip()
+    except Exception:  # noqa: BLE001 - a broken question channel is the same as no answer
+        return None
+    if not reply or (opts and match_option(d["options"], reply) is None):
+        return None
+    form_qa.remember(label, reply, job.get("company", ""))
+    F.setdefault("qa", {})[form_qa.key(label)] = reply
+    return reply
+
+
+def _record_unanswered(d: dict, job: dict) -> None:
+    try:
+        import form_qa
+        form_qa.record_unanswered(d["label"], [o["text"] for o in d["options"]], job.get("company", ""))
+    except Exception:  # noqa: BLE001 - bookkeeping must not change the result
+        pass
+
+
+def _put(page, st: dict, decision) -> bool:
+    """Type the text or click the chosen option. Never touches a password field (the state refuses those first)."""
+    act, val = decision
+    if act == "fill":
+        if st["kind"] != "text":
+            return False
+        target = page.locator("[data-nq='text']").first
+        target.fill(val)
+        got = target.evaluate("e => (e.value !== undefined && e.tagName !== 'DIV') ? e.value : (e.innerText || e.textContent || '')")
+        return " ".join(str(got).split()) == val
+    if st["kind"] not in ("radio", "checkbox", "chip") or not 0 <= val < len(st["options"]):
+        return False
+    return bool(page.evaluate(CLICK_JS, f"[data-nq='{st['kind']}{val}']"))
+
+
+def _press_send(page, deadline: float) -> str:
+    """-> 'sent' | 'missing' | 'disabled'. Waits (bounded) for Save to enable after the answer is in."""
+    end = min(deadline, time.monotonic() + SEND_WAIT_SEC)
+    while True:
+        r = page.evaluate(SEND_STATE_JS, [SEND, SEND_WRAPPER])
+        if r == "sent" or time.monotonic() >= end:
+            return r
+        page.wait_for_timeout(250)
+
+
+def _signature(st: dict) -> tuple:
+    return (st.get("open"), st.get("bots"), st.get("users"), st.get("question"), st.get("kind"))
+
+
+def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=None, dry: bool = False,
+                  deadline: float | None = None, stop=None, before: str | None = None) -> dict:
+    """Answer Naukri's screening-question drawer on `page`.
+
+    -> {"status", "reason", "answered", "questions", "planned", "evidence"}; status is one of
+       applied        a new success message appeared (evidence holds it)
+       closed         the drawer closed after the answers, no success text (the caller decides: unconfirmed)
+       requires_input a required question nothing can answer (questions lists it); recorded in form_qa
+       preview_ready  dry run: the first answer is decided but nothing is typed or sent
+       stopped        the STOP file appeared
+       blocked        a password field or CAPTCHA showed in the drawer (the caller's hand-over handles it)
+       stalled        a question or the Save control did not behave; left as is
+       timeout        the drawer budget or the per-job deadline ran out
+       absent         no drawer on the page
+    ask: the LLM asker (career_apply_decide.make_asker); ask_user(question, options) -> str | None asks in the app.
+    Only Exception is caught: selected_apply.JobTimedOut (a BaseException) always propagates."""
+    job = job or {}
+    stop = stop or _stop_default
+    end = time.monotonic() + OVERALL_SEC
+    if deadline is not None:
+        end = min(end, deadline)
+    before = _body(page) if before is None else before
+    out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "evidence": ""}
+    asked_user = 0
+
+    def done(status, reason=""):
+        out.update(status=status, reason=reason)
+        return out
+
+    st = _state(page)
+    if not st.get("open"):
+        return done("absent", "no Naukri question drawer")
+    for _ in range(MAX_QUESTIONS):
+        # The drawer paints before its question; wait (bounded) for a question with something to answer it with.
+        while st.get("open") and (not st["question"] or st["kind"] == "none") and not (st["password"] or st["captcha"]):
+            if time.monotonic() >= end:
+                break
+            page.wait_for_timeout(250)
+            st = _state(page)
+        evidence = _evidence(before, _body(page))
+        if evidence:
+            out["evidence"] = evidence
+            return done("applied", "Naukri confirmed the application after the questions")
+        if not st.get("open"):
+            return done("closed", "the question drawer closed")
+        if st["password"] or st["captcha"]:
+            return done("blocked", "the question drawer asks for a password or a CAPTCHA")
+        if stop():
+            return done("stopped", "kill switch requested before answering a Naukri question")
+        if time.monotonic() >= end:
+            return done("timeout", "ran out of time while answering Naukri questions")
+        if not st["question"] or st["kind"] == "none":
+            return done("stalled", "the question drawer shows nothing to answer")
+        d = _descriptor(st)
+        if out["planned"] and out["planned"][-1][0] == d["label"]:
+            return done("stalled", "Naukri asked the same question again (answer rejected?): " + d["label"][:120])
+        decision = _decide(d, F, job, ask)
+        if decision is None and ask_user is not None and not dry and asked_user < MAX_USER_QUESTIONS:
+            asked_user += 1
+            if _ask_user(d, F, job, ask_user):
+                decision = _decide(d, F, job, ask)
+            st = _state(page)  # the user took a while: re-read the drawer before acting
+            if not st.get("open") or _descriptor(st)["label"] != d["label"]:
+                continue
+        if decision is None:
+            _record_unanswered(d, job)
+            out["questions"].append(d["label"])
+            return done("requires_input", "Naukri question not answerable: " + d["label"][:120])
+        shown = decision[1] if decision[0] == "fill" else st["options"][decision[1]]
+        out["planned"].append((d["label"], shown))
+        if dry:
+            # Naukri may submit the application with any answer (the last one); a preview never sends one.
+            return done("preview_ready", "Naukri questions found; preview stopped before answering")
+        sig = _signature(st)
+        if not _put(page, st, decision):
+            return done("stalled", "could not enter the answer to: " + d["label"][:120])
+        sent = "sent"
+        if st["kind"] == "chip":
+            page.wait_for_timeout(1500)  # a chip usually sends itself
+            if _signature(_state(page)) == sig:
+                sent = _press_send(page, end)
+        else:
+            sent = _press_send(page, end)
+        if sent != "sent" and _signature(_state(page)) == sig:
+            return done("stalled", f"Save stayed {sent} for: " + d["label"][:120])
+        out["answered"] += 1
+        # Wait for the next question (a new bot message), the drawer to close, or a success message.
+        wait_end = min(end, time.monotonic() + QUESTION_WAIT_SEC)
+        while True:
+            page.wait_for_timeout(250)
+            st = _state(page)
+            if not st.get("open"):
+                close_end = min(end, time.monotonic() + TOAST_WAIT_SEC)  # the success toast follows the close
+                while not _evidence(before, _body(page)) and time.monotonic() < close_end:
+                    page.wait_for_timeout(250)
+                break
+            if st["bots"] > sig[1] or st["question"] != d["label"] or _evidence(before, _body(page)):
+                break
+            if time.monotonic() >= wait_end:
+                return done("stalled", "no next Naukri question after answering: " + d["label"][:120])
+    return done("stalled", "too many Naukri questions")

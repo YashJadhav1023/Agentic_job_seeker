@@ -78,9 +78,10 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     it = intent(d)
     if d["kind"] == "file" or it == "marketing" or out[2] == "prefilled":
         return out
-    if it == "skill_years":
+    if it == "skill_years" and skill_question(d.get("label", "")):
         # Profile and saved numeric facts are resolved in _decide. Only when
         # neither exists may the existing resume-grounded model answer.
+        # A compound requirement has no shared skill key and uses the saved answer below, as before.
         return _decide(d, F, job, ask) if out[0] == "unresolved" and ask is not None else out
     import form_qa
     ans = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", "")))
@@ -255,11 +256,20 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             i = nearest_numeric(opts, float(days), parse_days)
             return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
         value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
+    elif it == "skill_years" and not skill_question(label):
+        # A compound requirement ('Spring Boot and Microservices') has no shared skill key: decide() uses the
+        # answer saved for this exact question, and otherwise only the resume-grounded model may answer.
+        if ask is None:
+            return unresolved("compound experience question needs a saved answer")
+        ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)
+        if opts:
+            i = match_option(opts, ans) if ans else None
+            return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("experience unknown")
+        yf = number(ans, 50)
+        return ("fill", format(yf, "g"), "llm") if yf is not None else unresolved("experience unknown")
     elif it == "skill_years":
         import form_qa
         skill = skill_question(label)
-        if not skill:
-            return unresolved("specific experience question needs an explicit answer")
         y = (F.get("skill_years") or {}).get(skill)
         if y is None:
             y = (F.get("qa") or {}).get(form_qa.answer_key(label))

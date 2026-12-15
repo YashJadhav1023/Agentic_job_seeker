@@ -304,3 +304,10 @@ def test_non_numeric_reply_to_a_skill_question_is_not_saved_and_does_not_raise(F
     assert nq._ask_user(d, F, JOB, AskUser("a lot")) is None
     assert form_qa.answer_key("Years of experience with Terraform") not in form_qa.answers("Acme")
     assert nq._decide(d, F, JOB, ask=None) is None
+
+
+def test_reply_to_a_compound_skill_question_is_used_at_once(F):
+    d = _text_field("How many years of experience do you have in Spring Boot and Microservices?")
+    assert nq._decide(d, F, JOB, ask=None) is None
+    assert nq._ask_user(d, F, JOB, AskUser("3")) == "3"
+    assert nq._decide(d, F, JOB, ask=None) == ("fill", "3")

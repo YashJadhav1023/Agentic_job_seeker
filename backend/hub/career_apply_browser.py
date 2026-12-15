@@ -18,6 +18,17 @@ from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS
 
 CONFIRMATION_WAIT_MS = 12000
 STEP_WAIT_MS = 3000
+RESUME_UPLOAD_WAIT_MS = 20000  # LinkedIn can take several seconds to list a new upload; a refusal toast ends it early
+# LinkedIn Easy Apply footer labels by UI language (en, fr, de, es, pt, it, nl, hi). Only a fallback: LinkedIn's own
+# data-*-easy-apply-*-button attributes (BUTTONS_JS "li") decide first. Review counts as Next; it never submits.
+LI_NEXT_RX = re.compile(r"^(next|continue|suivant|continuer|weiter|siguiente|continuar|próximo|avançar|seguinte|avanti|"
+                        r"continua|successivo|volgende|doorgaan|verder|आगे|अगला|जारी रखें|"
+                        r"review|vérifier|revoir|überprüfen|prüfen|revisar|rivedi|controlla|verifica|controleren|"
+                        r"beoordelen|bekijken|समीक्षा करें|समीक्षा)\W*$", re.I)
+LI_SUBMIT_RX = re.compile(r"^(submit application|envoyer la candidature|envoyer|soumettre la candidature|soumettre|"
+                          r"bewerbung (?:absenden|senden|einreichen)|absenden|einreichen|enviar solicitud|"
+                          r"enviar(?: (?:la|a|sua))? candidatura|enviar|invia(?: la)? candidatura|invia|"
+                          r"sollicitatie (?:versturen|indienen)|versturen|indienen|आवेदन सबमिट करें|सबमिट करें|सबमिट)\W*$", re.I)
 NAVIGATION_TIMEOUT_MS = 20000
 NAVIGATION_RETRIES = 1
 TRANSIENT_NETWORK_CODES = {"ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_ABORTED",
@@ -77,7 +88,8 @@ def _find_form(page, in_progress: bool = False):
         if surface.get("application") or (in_progress and surface.get("form") and descs):
             buttons = _buttons(sc)
             # A disabled Next (waiting for required input) is still a real form.
-            if any(_button_match(b, NEXT_RX) or _button_match(b, SUBMIT_RX) for b in buttons):
+            # Only recognises the form here; which button is pressed is decided per platform in apply_one.
+            if any(_button_match(b, NEXT_RX) or _button_match(b, SUBMIT_RX) or _nav_kind(b, "linkedin") for b in buttons):
                 return sc, descs  # one screening question or a review page can have no identity controls
             if surface.get("application") and descs:
                 return sc, descs
@@ -107,6 +119,17 @@ def _buttons(scope) -> list:
 
 def _button_match(b, rx) -> bool:
     return not b.get("cookie") and any(rx.match(t) for t in (b.get("text", ""), b.get("aria", "")) if t)
+
+
+def _nav_kind(b, platform="career"):
+    """'next' (Next/Review), 'submit' or None. On LinkedIn: its data attributes first, then the label in any UI language."""
+    if platform == "linkedin" and b.get("li"):
+        return "submit" if b["li"] == "submit" else "next"
+    if _button_match(b, NEXT_RX) or (platform == "linkedin" and _button_match(b, LI_NEXT_RX)):
+        return "next"
+    if b["tag"] != "a" and (_button_match(b, SUBMIT_RX) or (platform == "linkedin" and _button_match(b, LI_SUBMIT_RX))):
+        return "submit"
+    return None
 
 
 def _apply_candidates(page, platform="career"):
@@ -777,9 +800,8 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
     import core
     from career_apply_js import LINKEDIN_RESUME_JS
 
-    def fail():
-        res.update(status="unresolved", reason_code="resume_not_selected",
-                   reason="Could not verify the current Job Seeker resume on LinkedIn")
+    def fail(reason="Could not verify the current Job Seeker resume on LinkedIn"):
+        res.update(status="unresolved", reason_code="resume_not_selected", reason=reason)
         return False
 
     def read():
@@ -825,7 +847,13 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
         # value can disambiguate identical filenames across page loads.
         key = meta.get("value", "") if meta.get("sha256") == digest and meta.get("name") == name else ""
         known = candidates if len(candidates) == 1 else [c for c in candidates if key and c["value"] == key]
-        if stored == digest and candidates:
+        # An upload of this resume that was sent but never listed (pending) may still exist on LinkedIn:
+        # never send it again, only pick it up once it is listed.
+        pending = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
+        if pending and not candidates:
+            return fail("An earlier upload of this resume was not confirmed on LinkedIn, so it is not uploaded again; "
+                        "check the saved resumes in LinkedIn's job application settings")
+        if (stored == digest or pending) and candidates:
             if len(known) != 1:
                 return fail()
             if dry:
@@ -841,6 +869,9 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             before = {identity(c) for c in candidates}
             if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):
                 return fail()
+            alerts = set(_linkedin_alerts(scope))
+            # Recorded just before the file is sent, so a copy LinkedIn lists late is reused, never uploaded twice.
+            pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True}
             with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
                 path = Path(directory) / name
                 path.write_bytes(data)
@@ -848,10 +879,13 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
                     page = getattr(scope, "page", scope)
                     with page.expect_file_chooser(timeout=5000) as chooser:
                         loc(info["uploads"][0]).click(timeout=3000)
+                    core.kv_set("linkedin_resume_card", pending_meta)
                     chooser.value.set_files(str(path), timeout=5000)
                 else:
+                    core.kv_set("linkedin_resume_card", pending_meta)
                     loc(info["files"][0]).set_input_files(str(path), timeout=5000)
-            deadline = time.monotonic() + STEP_WAIT_MS / 1000
+            deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
+            refused_at = None
             while True:
                 current = read()
                 fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
@@ -859,9 +893,16 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
                     select(fresh[0])
                     target_key = identity(fresh[0])
                     break
+                # A new toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please try
+                # again."). Its success toast comes with the card, so allow a short grace before reading it as refusal.
+                refused = [a for a in _linkedin_alerts(scope) if a not in alerts]
+                refused_at = (refused_at or time.monotonic()) if refused else None
+                if refused and time.monotonic() - refused_at >= 3:
+                    core.kv_set("linkedin_resume_card", meta)  # LinkedIn kept no copy: a later try may upload again
+                    return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
                 if time.monotonic() >= deadline:
                     return fail()
-                scope.wait_for_timeout(100)
+                scope.wait_for_timeout(250)
             action = "uploaded"
         current = read()
         verified = match(current, name, target_key) if current else []
@@ -874,6 +915,12 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
         core.kv_set("linkedin_resume_sha256", digest)
         if state is not None:
             state.update(sha256=digest, name=name, identity=identity(verified[0]))
+        if action == "uploaded":  # LinkedIn's upload toast covers the footer and would intercept the Next click
+            try:
+                scope.evaluate("() => document.querySelectorAll('section:has([data-testid=toasts-title]) [role=alert] button')"
+                               ".forEach(b => b.click())")
+            except Exception:  # noqa: BLE001 - a toast left in place only delays Next
+                pass
         if res.get("resume_action") != "uploaded":
             res["resume_action"] = action
         return True
@@ -1093,8 +1140,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
 
             btns = _buttons(scope)
-            next_controls = [x for x in btns if _button_match(x, NEXT_RX)]
-            submit_controls = [x for x in btns if _button_match(x, SUBMIT_RX) and x["tag"] != "a"]
+            next_controls = [x for x in btns if _nav_kind(x, platform) == "next"]
+            submit_controls = [x for x in btns if _nav_kind(x, platform) == "submit"]
             nxt = next((x for x in next_controls if not x["disabled"]), None)
             submit = next((x for x in submit_controls if not x["disabled"]), None)
             # Asynchronous upload/validation may keep navigation disabled briefly.
@@ -1104,8 +1151,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 page.wait_for_timeout(250)
                 btns = _buttons(scope)
-                next_controls = [x for x in btns if _button_match(x, NEXT_RX)]
-                submit_controls = [x for x in btns if _button_match(x, SUBMIT_RX) and x["tag"] != "a"]
+                next_controls = [x for x in btns if _nav_kind(x, platform) == "next"]
+                submit_controls = [x for x in btns if _nav_kind(x, platform) == "submit"]
                 nxt = next((x for x in next_controls if not x["disabled"]), None)
                 submit = next((x for x in submit_controls if not x["disabled"]), None)
             refreshed = _collect(scope)
@@ -1218,6 +1265,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         step += 1
                         replans = 0
                         break
+                if time.monotonic() >= deadline and platform == "linkedin" and sc2 is not None:
+                    # The same step is still shown after one press (Next is never pressed again): stop with what the
+                    # step says instead of waiting for the task timeout. A press that left the step in place sent nothing.
+                    errors = _linkedin_alerts(sc2) + _field_errors(sc2)
+                    res["submission_attempted"] = prior_attempt
+                    res.update(status="unresolved", reason_code="step_stuck",
+                               reason="Next/Review did not advance the application"
+                               + (": " + "; ".join(dict.fromkeys(errors))[:250] if errors else ""))
+                    return res
                 if time.monotonic() >= deadline:
                     errors = _field_errors(sc2) if sc2 is not None else []
                     res.update(status="unresolved", reason="Next/Review did not advance the application"
@@ -1320,6 +1376,14 @@ def _field_errors(scope) -> list[str]:
     try:
         return scope.evaluate(FIELD_ERRORS_JS)
     except Exception:
+        return []
+
+
+def _linkedin_alerts(scope) -> list[str]:
+    from career_apply_js import LINKEDIN_ALERTS_JS
+    try:
+        return scope.evaluate(LINKEDIN_ALERTS_JS) or []
+    except Exception:  # noqa: BLE001 - only used to explain a stop
         return []
 
 

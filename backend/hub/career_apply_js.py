@@ -21,7 +21,8 @@ _SURFACE_HELPERS = r"""
     if (!e || e === document) return false;
     const headings = [e.getAttribute('aria-label') || '', ...[...e.querySelectorAll('h1,h2,h3,legend,[role=heading]')].filter(vis).map(txt)].join(' ');
     const ab = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => txt(document.getElementById(id))).join(' ');
-    return e.matches(known) || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
+    // LinkedIn's Easy Apply screen marker holds in every UI language (live markup, 15 Dec 2026)
+    return e.matches(known) || !!e.querySelector('[data-sdui-screen*=".easyapply." i]') || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
   };
   const appSurfaces = surfaces.filter(application);
   // Outermost application wrapper contains both content and its navigation footer.
@@ -173,6 +174,10 @@ BUTTONS_JS = r"""() => {
     out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
       type: el.type || '', form: !!el.form, id:el.id || '',
       portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message'),
+      // LinkedIn Easy Apply's own navigation attributes, independent of the UI language
+      li: el.matches('[data-easy-apply-next-button],[data-live-test-easy-apply-next-button]') ? 'next'
+        : el.matches('[data-easy-apply-review-button],[data-live-test-easy-apply-review-button]') ? 'review'
+        : el.matches('[data-easy-apply-submit-button],[data-live-test-easy-apply-submit-button]') ? 'submit' : '',
       cookie:!!el.closest('[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk'),
       disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true'});
   }
@@ -229,5 +234,14 @@ LINKEDIN_RESUME_JS = r"""() => {
     uploads:uploads.map((e,i)=>mark(e,'b'+i)),
     files:files.map((e,i)=>mark(e,'f'+i))
   };
+}
+"""
+
+# Visible LinkedIn alerts: the upload toast ("Failed to upload resume. Please try again.", a [role=alert] inside the
+# Easy Apply <dialog>) and inline step errors. Any language: callers compare against the alerts seen before.
+LINKEDIN_ALERTS_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  return [...document.querySelectorAll('[role=alert],.artdeco-inline-feedback--error,[data-test-form-element-error-messages]')]
+    .filter(vis).map(txt).filter(Boolean).map(t => t.slice(0, 200)).slice(0, 5);
 }
 """

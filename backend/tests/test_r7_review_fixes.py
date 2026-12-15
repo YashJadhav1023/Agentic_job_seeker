@@ -80,6 +80,29 @@ def test_free_text_authorization_still_answers_what_it_can():
                            india_facts(work_authorization="US citizen")) == "Yes"
 
 
+def test_dated_authorization_is_not_current():
+    # Review 7 finding 1: a statement with an end date does not prove a current right to work.
+    for prose in ("Authorized to work in the UK through December 2024", "Authorized to work in the UK until 2027",
+                  "UK citizen, valid to 2030"):
+        assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"],
+                               india_facts(work_authorization=prose)) is None, prose
+
+
+def test_no_language_list_asks_instead_of_none():
+    # Review 7 finding 2: with no languages recorded at all, an unknown language is asked, not "None".
+    assert decide_question("Language skill (Japanese)", ["None", "Basic", "Fluent"], facts({})) is None
+    assert decide_question("Language skill (Japanese)", [], facts({})) is None
+
+
+def test_company_or_subsidiaries_question():
+    # Review 7 finding 4: "our company or any of its subsidiaries" means the hiring company (and affiliates).
+    q = "Have you ever been employed by our company or any of its subsidiaries?"
+    worked = facts({"experience": {"history": [{"company": "Google India Pvt Ltd"}]}})
+    assert decide_question(q, ["Yes", "No"], worked, {"company": "Google"}) == "Yes"
+    other = facts({"experience": {"history": [{"company": "Gamma Corp"}]}})
+    assert decide_question(q, ["Yes", "No"], other, {"company": "Google"}) is None  # affiliates unknown: ask
+
+
 def test_unrecorded_language_never_claims_a_level():
     # Review 6: with no "none" option, a language missing from the profile is asked, never answered "Basic".
     f = facts({"screening": {"languages": ["English - Fluent"]}})

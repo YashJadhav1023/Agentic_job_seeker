@@ -111,7 +111,8 @@ def _authorization_countries(value, profile=False):
 # "India: yes, UK: no") cannot be read safely, so a question about a country it names is asked, never guessed.
 _PROSE_DOUBT_RX = re.compile(r"\b(?:not|no|never|without|cannot|can t|unable|except|only|need|needs|require|requires|"
                              r"requiring|sponsor\w*|visa|permit|pending|expired?|previously|formerly|former|past|"
-                             r"used to|was|were|had|until|till|will|after|upon|soon|future)\b")
+                             r"used to|was|were|had|until|till|will|after|upon|soon|future|through|thru|valid|"
+                             r"validity|expir\w*|(?:19|20)\d\d)\b")
 # ...and it must state a current right to work, not just name a country.
 _PROSE_AFFIRM_RX = re.compile(r"\b(?:authori[sz]ed|eligible|permitted|allowed|citizen|citizenship|national|"
                               r"permanent resident|green card|right to work)\b")
@@ -137,10 +138,15 @@ def _employment_target(label, job):
     named = re.search(r"\b(?:worked|employed) (?:for|at|with|by) (?:an? |the )?(.+?)"
                       r"(?=\s+(?:previously|before|in the past|as an?|as a full-time)\b|[?*]|$)", norm(label))
     if named:
-        company = re.sub(r"\s+company$", "", named.group(1)).strip()
-        if company not in {"us", "our company", "this company", "the company", "your company", "company"}:
+        # "our company or any of its subsidiaries" names the hiring company: keep only the first part.
+        company = re.split(r"\s+(?:or|and|including)\s+(?:any\s+)?(?:of\s+)?(?:its|our|their)\b", named.group(1))[0]
+        company = re.sub(r"\s+company$", "", company).strip()
+        if company not in {"us", "our company", "our", "this company", "the company", "your company", "company"}:
             return fold(company)
     return fold(job.get("company"))
+
+
+_AFFILIATE_RX = re.compile(r"\b(?:subsidiar\w*|affiliat\w*|group compan\w*|sister compan\w*|parent compan\w*)\b")
 
 
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
@@ -405,6 +411,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if not language:
             return unresolved("language not identified")
         entries = F.get("languages") or []
+        if not entries:
+            return unresolved("no languages recorded")  # nothing says the user lacks this language: ask
         found = False
         for entry in entries:
             parts = re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)
@@ -499,8 +507,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = True
         elif company and confirmed is not None:
             want_yes = confirmed
-        elif company and "related" in matches:
-            want_yes = None  # a related name is a different employer or a group company: ask, never guess
+        elif company and ("related" in matches or _AFFILIATE_RX.search(norm(label))):
+            want_yes = None  # a related name, or a question that also covers affiliates: ask, never guess
         elif company and past:
             want_yes = False
         elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:

@@ -439,7 +439,11 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 if countries & denied:
                     want_yes = False
             elif explicit_bool(authorization) is None:
-                explicit_countries = _authorization_countries(authorization, profile=True)
+                # Free text names countries the user may work in, unless it is negated or about needing a visa
+                # ("Not authorized to work in the UK", "need visa sponsorship for UK"): then it grants none.
+                negated = re.search(r"\b(?:not|no|never|without|cannot|can t|unable|need|needs|require|requires|"
+                                    r"sponsor\w*|visa|permit)\b", fold(authorization))
+                explicit_countries = set() if negated else _authorization_countries(authorization, profile=True)
                 allowed.update(explicit_countries)
                 if countries and explicit_countries:
                     want_yes = countries <= allowed

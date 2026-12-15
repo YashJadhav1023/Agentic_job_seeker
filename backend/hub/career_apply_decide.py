@@ -106,23 +106,15 @@ def _authorization_countries(value, profile=False):
     return found
 
 
-# Negation that applies to authorization itself: "not (legally) authorized", "cannot work", "need visa sponsorship"
-# (but not "do not need" / "no need"), or a clause like "... but not in the UK". "no sponsorship needed",
-# "not requiring sponsorship" and "work permit holder" are positive.
-_NEG_AUTH_RX = re.compile(r"\b(?:not|cannot|can t|unable to|never)\s+(?:\w+\s+){0,2}(?:authori[sz]ed|eligible|permitted|"
-                          r"allowed|work)\b|(?<!not )(?<!no )(?<!t )(?<!never )\b(?:need|needs|require|requires|requiring)\s+"
-                          r"(?:an?\s+|for\s+an?\s+)?(?:\w+\s+){0,2}(?:visa|sponsorship|sponsor|work permit)\b|"
-                          r"^\s*not\s+(?:in|for|to|within)\b")
+# Free-text work authorization is trusted only as a plain positive statement ("Authorized to work in India and the
+# UK", "US citizen"). Wording with any negation, condition or visa term ("not in the UK", "need no sponsorship",
+# "India: yes, UK: no") cannot be read safely, so a question about a country it names is asked, never guessed.
+_PROSE_DOUBT_RX = re.compile(r"\b(?:not|no|never|without|cannot|can t|unable|except|only|need|needs|require|requires|"
+                             r"requiring|sponsor\w*|visa|permit|pending|expired?)\b")
 
 
-def _prose_authorization(text):
-    """Free-text work authorization -> (countries granted, countries refused), clause by clause."""
-    granted, refused = set(), set()
-    for clause in re.split(r"[;,.\n]|\bbut\b", str(text or ""), flags=re.I):
-        names = _authorization_countries(clause, profile=True)
-        if names:
-            (refused if _NEG_AUTH_RX.search(fold(clause)) else granted).update(names)
-    return granted - refused, refused
+def _prose_is_plain(text) -> bool:
+    return ":" not in str(text or "") and not _PROSE_DOUBT_RX.search(fold(text))
 
 
 def _company_match(a, b):
@@ -448,6 +440,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if it == "work_auth":
             countries = _authorization_countries(label)
             authorization = F.get("work_auth")
+            doubtful = False
             allowed = _authorization_countries(F.get("country"), profile=True)
             if isinstance(authorization, dict):
                 allowed.update(c for name, answer in authorization.items() if explicit_bool(answer) is True
@@ -458,17 +451,20 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 if countries & denied:
                     want_yes = False
             elif explicit_bool(authorization) is None:
-                # Free text grants the countries it names, clause by clause, except where the clause negates the
-                # authorization itself ("Not authorized to work in the UK", "need visa sponsorship for UK").
-                explicit_countries, refused = _prose_authorization(authorization)
-                allowed.update(explicit_countries)
-                if countries & refused:
-                    want_yes = False
-                elif countries and explicit_countries:
-                    want_yes = countries <= allowed
+                mentioned = _authorization_countries(authorization, profile=True)
+                if _prose_is_plain(authorization):
+                    allowed.update(mentioned)  # a plain positive statement grants the countries it names
+                    if countries and mentioned:
+                        want_yes = countries <= allowed
+                elif countries & (mentioned - allowed):
+                    doubtful = True  # mixed wording about the asked country: ask the user
+                elif countries and countries <= allowed:
+                    want_yes = True  # the home country is covered whatever the text says about other countries
             if countries - allowed:
                 # A named country the profile does not cover is "No"; with no known country at all, ask instead.
                 want_yes = False if (allowed or want_yes is False) else None
+            if doubtful:
+                want_yes = None
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
             want_yes = not want_yes if want_yes is not None else None
         if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):

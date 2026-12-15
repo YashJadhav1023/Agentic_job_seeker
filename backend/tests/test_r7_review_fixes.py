@@ -39,32 +39,39 @@ def test_past_employer_matches_without_legal_suffixes():
         assert decide_question(q, [], f, {"company": company}) is None, company
 
 
-def test_negated_free_text_authorization_is_not_a_yes():
-    # Review 3: a country named in negated prose ("not authorized", "need visa sponsorship") is not authorized.
-    q = "Are you legally authorized to work in the UK?"
-    for prose in ("Not authorized to work in the UK", "Indian citizen; need visa sponsorship for UK",
-                  "Authorized to work in India but not in the UK"):
-        assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) == "No", prose
-        no_home = facts({"applicant": {"work_authorization": prose, "requires_sponsorship": "No"}})
-        assert decide_question(q, ["Yes", "No"], no_home) == "No", prose
-    assert decide_question("Are you authorized to work in India?", ["Yes", "No"],
-                           india_facts(work_authorization="Authorized to work in India but not in the UK")) == "Yes"
+MIXED_PROSE = (  # reviews 3-5: wordings a regex cannot read safely; the bot must never guess Yes or No from them
+    ("Not authorized to work in the UK", "UK"),
+    ("Indian citizen; need visa sponsorship for UK", "UK"),
+    ("Authorized to work in India but not in the UK", "UK"),
+    ("Not authorized to work in the US, UK or Canada", "UK"),
+    ("Authorized to work in India but not in the US, UK", "UK"),
+    ("Authorized in India and not in the US", "US"),
+    ("US citizen and not authorized to work in the UK", "US"),
+    ("Need no sponsorship for UK", "UK"),
+    ("India: yes, UK: no", "UK"),
+    ("Authorized to work in the US and UK, no sponsorship needed", "UK"),
+    ("UK work permit holder", "UK"),
+    ("I do not need sponsorship to work in the UK", "UK"),
+)
 
 
-def test_positive_free_text_authorization_keeps_its_countries():
-    # Review 4: "no", "visa" or "permit" in a positive statement must not drop the countries it grants.
-    for prose, asked in (("Authorized to work in the US and UK, no sponsorship needed", ("UK", "US")),
-                         ("UK work permit holder", ("UK",)),
-                         ("Authorized to work in India and the UK", ("UK",))):
-        for country in asked:
-            q = f"Are you legally authorized to work in the {country}?"
-            assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) == "Yes", (prose, country)
-    # "do not need" / "not requiring" sponsorship is a positive statement too.
-    for prose, country in (("I do not need sponsorship to work in the UK", "UK"),
-                           ("Not requiring sponsorship for US", "US"),
-                           ("No need for a visa to work in the UK", "UK")):
+def test_mixed_free_text_authorization_asks_instead_of_guessing():
+    for prose, country in MIXED_PROSE:
         q = f"Are you legally authorized to work in the {country}?"
-        assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) == "Yes", prose
+        assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) is None, prose
+        no_home = facts({"applicant": {"work_authorization": prose, "requires_sponsorship": "No"}})
+        assert decide_question(q, ["Yes", "No"], no_home) is None, prose
+
+
+def test_free_text_authorization_still_answers_what_it_can():
+    # The home country stays covered, a plain positive statement grants its countries, and a country the text
+    # does not name is still "No" when the home country is known.
+    f = india_facts(work_authorization="Authorized to work in India but not in the UK")
+    assert decide_question("Are you authorized to work in India?", ["Yes", "No"], f) == "Yes"
+    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], f) == "No"
+    plain = india_facts(work_authorization="Authorized to work in India and the UK")
+    assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"], plain) == "Yes"
+    assert decide_question("Are you legally authorized to work in Japan?", ["Yes", "No"], plain) == "No"
 
 
 def test_bare_us_in_the_profile_still_means_the_united_states():

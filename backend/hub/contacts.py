@@ -6,6 +6,9 @@ Sources, best first:
   3. a role inbox (careers@, hr@, ...) on the company domain that passes MX + SMTP probing  -> medium
   4. anything else we could not confirm (catch-all domain, probe blocked)                   -> low (never auto-sent)
 Every address is checked against the suppression list. Verification results are cached in the hub DB.
+An address the company published (1, 2, or a lead-finder HR inbox) may also be sent when its mailbox check cannot
+decide because port 25 is blocked, for example. See autopilot.fresh_valid_contact. Guesses and hiring posts still
+need a proven mailbox.
 Optional: set REACHER_URL (a self-hosted https://github.com/reacherhq/check-if-email-exists backend) in
 .secrets/reacher.env or the environment to use it instead of the built-in SMTP probe.
 """
@@ -70,8 +73,39 @@ def domain_of(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower()
 
 
+def is_same_or_subdomain(domain: str, parent_domain: str) -> bool:
+    domain = domain.lower().rstrip(".")
+    parent = (parent_domain or "").lower().rstrip(".")
+    return bool(parent) and (domain == parent or domain.endswith("." + parent))
+
+
 def is_personal(email: str) -> bool:
     return domain_of(email) in PERSONAL_PROVIDERS
+
+
+# Employer publication sources in hr_contacts.kind and find_contacts results.
+PUBLISHED_KINDS = {"jd", "site", "hr_inbox"}
+UNDECIDED_CHECKS = {"unknown", "catch_all"}  # the mailbox check could not prove or disprove the address
+
+
+_LEGAL_WORDS = {"pvt", "private", "ltd", "limited", "llp", "inc", "llc", "corp", "corporation", "co", "plc", "gmbh", "ag",
+                "sa"}
+
+
+def company_owns_domain(company: str, domain: str) -> bool:
+    """Match all distinctive words as labels, their concatenation, or the name without legal words."""
+    from career_resolve import WORKDAY_GENERIC_COMPANY_WORDS as generic
+    labels = set((domain or "").lower().split("."))
+    words = [w for w in re.findall(r"[a-z0-9]+", (company or "").lower()) if w not in _LEGAL_WORDS]
+    distinctive = [w for w in words if len(w) > 2 and w not in generic]
+    return bool(distinctive) and (
+        all(w in labels for w in distinctive) or "".join(distinctive) in labels or "".join(words) in labels
+    )
+
+
+def is_published_contact(kind: str, note: str = "") -> bool:
+    """True for an address the company published itself, never for one the hub guessed."""
+    return kind in PUBLISHED_KINDS or (kind == "job" and (note or "").startswith("job listing:"))
 
 
 # ---------------------------------------------------------------- suppression
@@ -91,11 +125,18 @@ VERIFY_CACHE_DAYS = 14
 _VERIFY_CACHE_VERSION_KEY = "mailbox_verification_v2"
 
 
+def smtp_port_status() -> str:
+    """open | blocked | untested: whether this process could reach an MX on port 25. Blocked (AWS EC2 blocks outbound
+    25 by default) means mailboxes outside Microsoft 365 can only be 'unknown', never 'valid'."""
+    return {True: "open", False: "blocked"}.get(_PORT_25_AVAILABLE, "untested")
+
+
 def mx_hosts(domain: str) -> list:
     import dns.resolver
     try:
         ans = dns.resolver.resolve(domain, "MX", lifetime=6)
-        return [str(r.exchange).rstrip(".") for r in sorted(ans, key=lambda r: r.preference)]
+        hosts = [str(r.exchange).rstrip(".") for r in sorted(ans, key=lambda r: r.preference)]
+        return [host for host in hosts if host]
     except Exception:  # noqa: BLE001 - NXDOMAIN, NoAnswer, timeout all mean "cannot use"
         return []
 
@@ -298,7 +339,7 @@ def crawl_site_emails(domain: str, max_pages: int = 4) -> list:
             r = requests.get(f"https://{domain}{path}", headers={"User-Agent": UA}, timeout=8)
             if r.status_code == 200:
                 for e in extract_emails(r.text):
-                    if domain_of(e).endswith(domain) and e not in found:
+                    if is_same_or_subdomain(domain_of(e), domain) and e not in found:
                         found.append(e)
         except Exception:  # noqa: BLE001
             continue

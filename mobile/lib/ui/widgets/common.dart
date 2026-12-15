@@ -7,6 +7,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/client.dart';
 import '../theme.dart';
 
+/// Convert the hub's pause refusal into the name of the switch in the app.
+String? stopRefusalMessage(Object? reason) {
+  final message = '$reason'.toLowerCase();
+  if (!message.contains('applications are paused') &&
+      !message.contains('kill-switch') &&
+      !message.contains('kill switch') &&
+      !message.contains('stop is on')) {
+    return null;
+  }
+  return 'STOP is on. Applications are paused. Resume automated runs in Autopilot controls before retrying.';
+}
+
+void showLaunchError(BuildContext context, Object error) {
+  final stop = stopRefusalMessage(error);
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(stop ?? '$error'),
+      duration: Duration(seconds: stop == null ? 4 : 30),
+      showCloseIcon: true,
+    ),
+  );
+}
+
 /// Pretty, copyable JSON viewer for raw tool output.
 class JsonView extends StatelessWidget {
   const JsonView(this.data, {super.key});

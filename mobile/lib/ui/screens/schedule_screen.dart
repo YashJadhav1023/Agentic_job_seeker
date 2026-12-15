@@ -22,8 +22,22 @@ const _dayLabel = {
 
 /// Alarm-style schedule: at a clock time the server runs a list of tasks by itself (find HR emails, send emails, bulk
 /// email, LinkedIn apply, Naukri apply ...). Tasks that start together wait in the run queue, six at a time.
-class ScheduleScreen extends ConsumerWidget {
+class ScheduleScreen extends ConsumerStatefulWidget {
   const ScheduleScreen({super.key});
+
+  @override
+  ConsumerState<ScheduleScreen> createState() => _ScheduleScreenState();
+}
+
+class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
+  final _confirmedAlarms = <String, Map<String, dynamic>>{};
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   Future<void> _runNow(
     BuildContext context,
@@ -94,31 +108,50 @@ class ScheduleScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final alarms = ref.watch(alarmsProvider);
+    // A subsequent successful refresh replaces our locally displayed save
+    // receipts with the server's current list (including edits/deletions).
+    ref.listen(alarmsProvider, (_, next) {
+      if (!next.isLoading &&
+          !next.hasError &&
+          next.hasValue &&
+          _confirmedAlarms.isNotEmpty) {
+        setState(_confirmedAlarms.clear);
+      }
+    });
     return Scaffold(
       appBar: AppBar(title: const Text('Schedule')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _edit(
-          context,
-          ref,
-          null,
-          (alarms.value?['tasks'] as Map?)?.cast<String, dynamic>() ?? const {},
-        ),
-        icon: const Icon(Icons.alarm_add_rounded),
-        label: const Text('New alarm'),
-      ),
+      floatingActionButton: !alarms.hasValue || alarms.hasError
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _edit(
+                context,
+                ref,
+                null,
+                (alarms.value?['tasks'] as Map?)?.cast<String, dynamic>() ??
+                    const {},
+              ),
+              icon: const Icon(Icons.alarm_add_rounded),
+              label: const Text('New alarm'),
+            ),
       body: AsyncBody<Map<String, dynamic>>(
         value: alarms,
         onRetry: () => ref.invalidate(alarmsProvider),
         data: (d) {
-          final list = ((d['alarms'] as List?) ?? const [])
-              .cast<Map<String, dynamic>>();
+          final list = [
+            ..._confirmedAlarms.values.toList().reversed,
+            for (final al
+                in ((d['alarms'] as List?) ?? const [])
+                    .cast<Map<String, dynamic>>())
+              if (!_confirmedAlarms.containsKey(al['id'])) al,
+          ];
           final tasks = ((d['tasks'] as Map?) ?? const {})
               .cast<String, dynamic>();
           return RefreshIndicator(
             onRefresh: () => ref.refresh(alarmsProvider.future),
             child: ListView(
+              controller: _scrollController,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               children: [
                 const QueueBanner(),
@@ -242,11 +275,20 @@ class ScheduleScreen extends ConsumerWidget {
                     ),
                   ),
                 for (final al in list)
-                  _AlarmCard(
-                    al: al,
-                    tasks: tasks,
-                    onEdit: () => _edit(context, ref, al, tasks),
-                    onRun: _runNow,
+                  Semantics(
+                    key: ValueKey(
+                      'alarm:${al['label']}:${al['time']}:${al['id']}',
+                    ),
+                    container: true,
+                    explicitChildNodes: true,
+                    label:
+                        'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
+                    child: _AlarmCard(
+                      al: al,
+                      tasks: tasks,
+                      onEdit: () => _edit(context, ref, al, tasks),
+                      onRun: _runNow,
+                    ),
                   ),
               ],
             ),
@@ -262,13 +304,22 @@ class ScheduleScreen extends ConsumerWidget {
     Map<String, dynamic>? al,
     Map<String, dynamic> tasks,
   ) async {
-    final saved = await showModalBottomSheet<bool>(
+    final saved = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _AlarmEditor(al: al, tasks: tasks),
     );
-    if (saved == true) ref.invalidate(alarmsProvider);
+    if (saved == null || !context.mounted) return;
+    setState(() {
+      final id = saved['id'] as String;
+      _confirmedAlarms.remove(id);
+      _confirmedAlarms[id] = saved;
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Saved: ${saved['label']} at ${saved['time']}')),
+    );
   }
 }
 
@@ -317,12 +368,14 @@ class _AlarmCard extends ConsumerWidget {
         children: [
           Icon(icon, size: 14, color: color),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -356,6 +409,11 @@ class _AlarmCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            '${al['label'] ?? 'Alarm'}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
           Row(
             children: [
               Text(
@@ -433,7 +491,10 @@ class _AlarmCard extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           const Divider(height: 16),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
@@ -450,7 +511,6 @@ class _AlarmCard extends ConsumerWidget {
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: const Text('Run now'),
               ),
-              const SizedBox(width: 8),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   visualDensity: VisualDensity.compact,
@@ -463,7 +523,6 @@ class _AlarmCard extends ConsumerWidget {
                 icon: const Icon(Icons.edit_outlined, size: 16),
                 label: const Text('Edit'),
               ),
-              const Spacer(),
               IconButton(
                 tooltip: 'Delete alarm',
                 icon: const Icon(Icons.delete_outline_rounded, size: 20),
@@ -540,6 +599,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       '${_time.hour.toString().padLeft(2, '0')}:${_time.minute.toString().padLeft(2, '0')}';
 
   Future<void> _save() async {
+    if (_saving) return;
     if (_taskSet.isEmpty) {
       setState(() => _error = 'Pick at least one task.');
       return;
@@ -565,7 +625,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
           ],
         ),
       );
-      if (ok != true) return;
+      if (ok != true || !mounted || _saving) return;
     }
     setState(() {
       _saving = true;
@@ -580,8 +640,25 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
         'auto_apply': _autoApply,
         'dry_run': _preview ? true : null,
       });
-      if (r.isError) throw ApiException(r.error ?? 'could not save');
-      if (mounted) Navigator.pop(context, true);
+      if (r.isError || r.error != null) {
+        throw ApiException(r.error ?? 'could not save');
+      }
+      final result = r.result;
+      final alarm = result is Map ? result['alarm'] : null;
+      if (alarm is! Map<String, dynamic> ||
+          alarm['id'] is! String ||
+          (alarm['id'] as String).trim().isEmpty ||
+          (widget.al != null && alarm['id'] != widget.al!['id']) ||
+          alarm['label'] is! String ||
+          alarm['time'] is! String ||
+          alarm['days'] is! List ||
+          alarm['tasks'] is! List ||
+          alarm['enabled'] is! bool) {
+        throw ApiException('Alarm save was not confirmed by the server.');
+      }
+      // Older hub versions return next beside the saved row.
+      final saved = {...alarm, 'next': alarm['next'] ?? result['next']};
+      if (mounted) Navigator.pop(context, saved);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -609,6 +686,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
             ),
             const SizedBox(height: 12),
             InkWell(
+              key: const ValueKey('alarm-editor-time'),
               borderRadius: BorderRadius.circular(14),
               onTap: () async {
                 final t = await showTimePicker(
@@ -637,10 +715,15 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const Spacer(),
-                    const Text(
-                      'Tap to change',
-                      style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Text(
+                        'Tap to change',
+                        style: TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
                   ],
                 ),

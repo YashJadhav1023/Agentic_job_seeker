@@ -39,6 +39,27 @@ def job_time_limit_sec(profile: dict) -> float:
     return max(1.0, min(3600.0, float((profile.get("limits") or {}).get("apply_job_timeout_sec") or 360)))
 
 
+def clear_job_marks(job: dict | None) -> None:
+    for key in ("_awaiting_answer", "_apply_progress"):
+        (job or {}).pop(key, None)
+
+
+def timeout_outcome(job: dict | None, limit: float, dry: bool) -> dict:
+    """Result for a job its time limit interrupted. If the form was waiting for the user's answer in the app and
+    nothing had been submitted, the job was never sent: it asks for that answer and stays retryable."""
+    waiting = str((job or {}).get("_awaiting_answer") or "")
+    progress = (job or {}).get("_apply_progress") or {}
+    clear_job_marks(job)
+    if waiting and not dry and not progress.get("submission_attempted"):
+        return {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
+                "submission_confirmed": False,
+                "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '
+                          "Answer it in the app, then retry this posting."}
+    # The page may have been mid-submit. End this job, never retry it automatically.
+    return {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
+            "reason": f"The application did not finish within {limit:g} s; review the posting before retrying."}
+
+
 @contextmanager
 def job_deadline(seconds: float):
     """Interrupt the current job after `seconds`. SIGALRM on POSIX (the server);
@@ -126,6 +147,24 @@ def result_state(result):
     if result.get("status") == "restricted":
         return "requires_input"
     return OUTCOMES.get(result["status"], result["status"])
+
+
+REVIEW_CODES = {"no_form": "manual_review", "unresolved": "input_required", "captcha": "human_verification",
+                "login": "login_required", "unconfirmed": "submission_unconfirmed", "error": "failed", "restricted": "restricted"}
+
+
+def review_reason(result, method, url):
+    """Every outcome that waits for a person says why, in words and as a code."""
+    if (method == "career" and result.get("status") == "login" and result.get("ats") == "workday"
+            and result.get("submission_attempted") is not True):
+        # A Workday candidate account belongs to the owner; it is never created or signed in to here.
+        result = {**result, "status": "no_form", "reason_code": "account_required",
+                  "reason": "The employer's Workday site needs a candidate account or sign-in. Apply there yourself: " + url}
+    if result_state(result) in REVIEW_STATES:
+        code = "account_required" if method == "career" and result["status"] == "login" else REVIEW_CODES.get(result["status"], "manual_review")
+        result = {**result, "reason_code": result.get("reason_code") or code,
+                  "reason": result.get("reason") or "The application needs manual review: " + url}
+    return result
 
 
 def job_ids(values) -> list[int]:
@@ -520,7 +559,7 @@ class BrowserExecutor:
         if method == "career":
             preflight = ats_preflight.check(job.get("url", ""))
             if preflight["state"] == "unavailable":
-                return {"status": "no_form", "reason": "The public ATS no longer returns this posting. Review the employer link before retrying.",
+                return {"status": "no_form", "reason_code": "posting_unavailable", "reason": "The public ATS no longer returns this posting. Review the employer link before retrying.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
         if method in ("linkedin", "naukri"):
             if self.context is not None and self.method == method:
@@ -719,10 +758,16 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     result["fallback_from"] = original_method
                             if not target:
                                 result.setdefault("fallback_reason", "Employer link was not verified or route is not eligible.")
+                                if result.get("reason_code") == "external_route":
+                                    # A company's own careers site (not a public ATS) stays manual by the owner's decision.
+                                    link = result.get("external_url", "")
+                                    manual = (not career_resolve.ATS_HOST_RX.search(urlsplit(link).hostname or "")
+                                              and career_resolve.owned_by(link, job.get("company", "")))
+                                    result["reason_code"] = "company_site_manual" if manual else "route_unverified"
+                                    result["reason"] = ("Apply on the company website yourself: " if manual
+                                                        else result["fallback_reason"] + " Review it: ") + link
                 except JobTimedOut:
-                    # The page may have been mid-submit. End this job, never retry it automatically.
-                    result = {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
-                              "reason": f"The application did not finish within {limit:g} s; review the posting before retrying."}
+                    result = timeout_outcome(job, limit, dry)
                     if executor is not None:
                         executor.abandon()
                 except Exception as exc:
@@ -730,7 +775,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}
                 finally:
                     last_attempt = time.monotonic()
-            result = normalize_outcome(result, dry)
+            clear_job_marks(job)
+            result = review_reason(normalize_outcome(result, dry), task["method"], task["target_url"])
             result.update(job_id=task["job_id"], application_method=task["method"], dry_run=dry)
             state = result_state(result)
             result["state"] = state

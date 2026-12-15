@@ -118,6 +118,12 @@ ATS_HOST_RX = re.compile(r"(^|\.)(myworkdayjobs\.com|greenhouse\.io|lever\.co|sm
                          r"bamboohr\.com|breezy\.hr|recruitee\.com|keka\.com|zohorecruit\.(com|in)|freshteam\.com|"
                          r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com))$", re.I)
 JOBPAGE_RX = re.compile(r"(job|career|position|opening|requisition|vacanc|apply)", re.I)
+WORKDAY_GENERIC_COMPANY_WORDS = {
+    "software", "careers", "career", "jobs", "job", "global", "solutions", "technologies",
+    "technology", "tech", "services", "systems", "group", "international", "india", "digital",
+    "labs", "consulting", "data", "cloud", "info", "infotech", "enterprises", "industries",
+    "company", "corp", "the",
+}
 
 
 def _company_words(company: str) -> set:
@@ -159,21 +165,41 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
     parsed = urlsplit(target)
     if parsed.scheme != "https" or parsed.port not in (None, 443) or not job.get("company") or not job.get("title"):
         return ""
-    if not owned_by(target, job["company"]):
-        return ""
     host = parsed.hostname or ""
     parts = [unquote(s).lower() for s in parsed.path.split("/") if s]
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
-    company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
     if ATS_HOST_RX.search(host):
-        if not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
-            return ""
+        import ats_preflight
+        workday = ats_preflight.WORKDAY_HOST_RX.fullmatch(host)
+        if not workday:
+            company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
+            if not owned_by(target, job["company"]) or not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
+                return ""
         # Only documented public endpoints whose exact result can be verified
         # without opening the application form.
-        import ats_preflight
         endpoint = ats_preflight.endpoint(target)
         if not endpoint:
             return ""
+        if workday:
+            company_words = [word for word in re.findall(r"[a-z0-9]+", job["company"].lower())
+                             if not legal_suffix.fullmatch(word)]
+            significant_words = [
+                word for word in company_words
+                if len(word) >= 3 and word.isalpha() and word not in WORKDAY_GENERIC_COMPANY_WORDS
+            ]
+            if not significant_words:
+                return ""
+            # The endpoint identifies the site in /wday/cxs/<tenant>/<site>/job/...
+            site = urlsplit(endpoint).path.split("/")[4].lower()
+            tenant = workday[1]
+            tokens = set(re.split(r"[_.0-9-]+", tenant)) | set(re.split(r"[_.0-9-]+", site))
+            joined_slug = "".join(significant_words)
+            tokens_without_suffix = {re.sub(r"(?:careers?|jobs?|external|software)$", "", token) for token in tokens}
+            known = tokens | tokens_without_suffix
+            # The whole company name as one token ('techmahindra') is the full identity too, generic words included.
+            if ("".join(company_words) not in known and not set(significant_words).issubset(tokens)
+                    and joined_slug not in known):
+                return ""
         try:
             response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,
                                               headers={"Accept": "application/json"})
@@ -181,7 +207,11 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
         except (requests.RequestException, ValueError):
             return ""
         expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
-        if not isinstance(body, dict) or str(body.get("id")) != expected:
+        if workday:
+            body = ats_preflight.workday_posting(target, body)
+            if not body or body.get("canApply") is False:
+                return ""
+        elif not isinstance(body, dict) or str(body.get("id")) != expected:
             return ""
         title = body.get("title") or body.get("text") or ""
         if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):

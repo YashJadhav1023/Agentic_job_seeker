@@ -809,6 +809,7 @@ CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> list:
+    import autopilot
     import contacts
     if diagnostics is not None:
         diagnostics.update(examined=0, eligible=0, excluded={})
@@ -850,7 +851,9 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> l
             # Always go through the verifier's freshness and evidence checks.
             # Catch-all is not proof that this mailbox exists.
             verification = contacts.verify_email(r["email"], hr.get("gmail_user", ""))
-            if verification != "valid":
+            # An undecided check is enough only for an address the company published (autopilot.fresh_valid_contact).
+            if verification != "valid" and not (verification in contacts.UNDECIDED_CHECKS
+                                                 and autopilot.fresh_valid_contact(r["email"])):
                 exclude("verification_" + (verification if verification in
                         ("unknown", "catch_all", "invalid", "no_mx", "bad_syntax") else "unknown"))
                 continue
@@ -900,6 +903,7 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
         allowed, why = real_actions_allowed(p)
         if not allowed:
             raise EmailRejected("sending blocked: " + why)
+        mailbox_allowed = autopilot.fresh_valid_contact(to)
         if not autopilot.in_send_window(autopilot.cfg(p)):
             raise EmailRejected("send window closed: " + autopilot.send_window_text(autopilot.cfg(p)))
         if sent_today() >= h["max_emails_per_day"]:
@@ -908,7 +912,7 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
             raise EmailRejected("recipient is suppressed (opt-out / bounce)")
         if autopilot.domain_recently_emailed(domain, h["one_email_per_company_days"]):
             raise EmailRejected("domain already emailed within the configured duplicate window")
-        if not autopilot.fresh_valid_contact(to):
+        if not mailbox_allowed:
             raise EmailRejected("Mailbox verification is no longer valid or recipient is suppressed.")
         check_email_not_paused()
         send_via_gmail(p, to, subject, body, attach_resume=attach_resume)

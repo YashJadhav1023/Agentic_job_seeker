@@ -88,8 +88,19 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       _result = null;
     });
     try {
+      // Preview Autopilot otherwise accepts a run which immediately stops.
+      if (t.name == 'autopilot_run' && args['dry_run'] != false) {
+        final status = await ref.refresh(statusProvider.future);
+        if (!mounted) return;
+        if ((status['autopilot'] as Map?)?['stopped'] == true) {
+          throw ApiException('Applications are paused.');
+        }
+      }
       final r = await requireClientFrom(ref).call(t.name, args);
       if (!mounted) return;
+      if (r.isError && stopRefusalMessage(r.error) != null) {
+        throw ApiException(r.error!);
+      }
       setState(() => _result = r);
       if (r.runId != null) {
         ref.invalidate(runsProvider);
@@ -104,7 +115,18 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         ref.invalidate(statusProvider);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted) {
+        final stop = stopRefusalMessage(e);
+        setState(() => _error = stop ?? e);
+        if (stop != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final errorContext = _errorCard.currentContext;
+            if (mounted && errorContext != null) {
+              Scrollable.ensureVisible(errorContext);
+            }
+          });
+        }
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -201,9 +223,19 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
 
   List<Widget> _resultWidgets(ToolResult r) {
     final res = r.result;
-    final badSyntax =
-        r.tool == 'verify_email' && res is Map && res['result'] == 'bad_syntax';
-    final rejected = r.isError || badSyntax;
+    final emailCheck = r.tool == 'verify_email' && !r.isError;
+    final emailResult = emailCheck && res is Map ? res['result'] : null;
+    final emailVerdict = switch (emailResult) {
+      'valid' => 'Deliverable',
+      'no_mx' => 'Not deliverable: no mail server',
+      'invalid' => 'Not deliverable: mailbox rejected',
+      'bad_syntax' => 'Invalid email address syntax.',
+      'catch_all' => 'Risky: catch-all domain',
+      _ => 'Unknown: mailbox could not be verified',
+    };
+    final rejected = r.isError ||
+        const {'bad_syntax', 'no_mx', 'invalid'}.contains(emailResult);
+    final uncertain = emailCheck && !rejected && emailResult != 'valid';
     final remote = res is Map ? res['remote_browser_url'] as String? : null;
     final needsProfile =
         (r.error ?? '').contains('confirmed_by_user') ||
@@ -212,9 +244,15 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       Row(
         children: [
           Icon(
-            rejected ? Icons.error_outline : Icons.check_circle_outline,
+            rejected
+                ? Icons.error_outline
+                : uncertain
+                ? Icons.info_outline
+                : Icons.check_circle_outline,
             color: rejected
                 ? Theme.of(context).colorScheme.error
+                : uncertain
+                ? AppTheme.warningLight
                 : AppTheme.primaryLight,
           ),
           const SizedBox(width: 8),
@@ -224,8 +262,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                   ? 'Live request blocked. No preview was started instead. Review and confirm your profile before retrying.'
                   : r.isError
                   ? (r.error ?? 'Tool reported an error')
-                  : badSyntax
-                  ? 'Invalid email address syntax.'
+                  : emailCheck
+                  ? emailVerdict
                   : r.runId != null
                   ? (r.tool == 'find_hr_emails'
                         ? 'Contact discovery accepted'
@@ -239,6 +277,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           ),
         ],
       ),
+      if (emailCheck && res is Map && res['suppressed'] == true)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('This address is on your do-not-email list.'),
+        ),
       if (needsProfile)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),

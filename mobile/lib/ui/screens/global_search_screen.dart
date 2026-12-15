@@ -22,7 +22,10 @@ const _boards = [
 enum _Phase { form, searching, results }
 
 class GlobalSearchScreen extends ConsumerStatefulWidget {
-  const GlobalSearchScreen({super.key});
+  const GlobalSearchScreen({super.key, this.now = DateTime.now});
+
+  final DateTime Function() now;
+
   @override
   ConsumerState<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
 }
@@ -45,6 +48,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   String? _applyRun;
   String? _error;
   String? _searchWarning;
+  final _retryUntilBySite = <String, DateTime>{};
+  bool _retryDeadlinesRecorded = false;
   Map<String, dynamic>? _run;
   List<Map<String, dynamic>> _jobs = [];
   final _picked = <int>{};
@@ -129,6 +134,26 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     if (_phase == _Phase.searching) return;
     if (_sites.isEmpty) {
       setState(() => _error = 'Choose at least one job board.');
+      showLaunchError(context, 'Pick at least one job board');
+      return;
+    }
+    final now = widget.now();
+    var remaining = Duration.zero;
+    for (final site in _sites) {
+      final until = _retryUntilBySite[site];
+      if (until == null) continue;
+      final siteRemaining = until.difference(now);
+      if (siteRemaining > remaining) remaining = siteRemaining;
+    }
+    if (remaining > Duration.zero) {
+      final minutes = (remaining.inMilliseconds / 60000).ceil().clamp(
+        1,
+        1 << 31,
+      );
+      showLaunchError(
+        context,
+        'Try again in $minutes min. A search provider requested a wait.',
+      );
       return;
     }
     if (_location.text.trim().isNotEmpty) _addCities();
@@ -142,6 +167,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       _searchWarning = null;
       _run = null;
       _runId = null;
+      _retryDeadlinesRecorded = false;
       _applyRun = null;
       _picked.clear();
       _jobs = [];
@@ -166,7 +192,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     } catch (error) {
       if (mounted && generation == _generation) {
         setState(() {
-          _error = '$error';
+          _error = stopRefusalMessage(error) ?? '$error';
           _phase = _Phase.form;
         });
       }
@@ -187,7 +213,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       });
       if (run['queued'] != true && run['running'] != true) {
         _timer?.cancel();
-        if (run['state'] == 'ok') {
+        if (run['state'] == 'ok' || run['state'] == 'failed') {
           await _loadResults(id, generation);
         } else {
           setState(() {
@@ -210,36 +236,115 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final result = await requireClientFrom(ref)
         .call('search_results', {'run_id': id});
     if (!mounted || generation != _generation) return;
-    if (result.isError || result.result is! Map) {
+    if (_run?['state'] == 'failed' &&
+        result.isError &&
+        result.error == 'no results yet') {
+      setState(() {
+        _error =
+            'Search failed before saving results. Open Progress for details, then try again.';
+        _phase = _Phase.form;
+      });
+      return;
+    }
+    if (result.result is! Map) {
       throw ApiException(result.error ?? 'Search results could not be loaded.');
     }
     final data = (result.result as Map).cast<String, dynamic>();
-    final failedSites =
-        (data['provider_outcomes'] is List
-                ? data['provider_outcomes'] as List
-                : const [])
-            .whereType<Map>()
-            .where((o) => o['status'] == 'failed' || o['status'] == 'partial')
-            .map((o) => '${o['site'] ?? ''}'.toLowerCase())
-            .toSet();
-    final affected = _boards
-        .where((b) => failedSites.contains(b.$1))
-        .map((b) => b.$2)
-        .join(', ');
+    final status = data['search_status'];
+    final details = _providerFailureMessage(data);
+    if (status != 'failed' && result.isError) {
+      throw ApiException(result.error ?? 'Search results could not be loaded.');
+    }
+    final automatic = data['auto_apply'] as Map?;
+    final refusal = automatic?['error'];
+    final refusalMessage = refusal == null
+        ? null
+        : stopRefusalMessage(refusal) ?? '$refusal';
+    if (status == 'failed') {
+      final failure = details.isEmpty
+          ? (result.error ?? 'No provider completed the search.')
+          : details;
+      setState(() {
+        _error =
+            'Search failed. $failure'
+            '${refusalMessage == null ? '' : '\n$refusalMessage'}';
+        _phase = _Phase.form;
+      });
+      return;
+    }
     setState(() {
       _jobs = (data['jobs'] as List? ?? const [])
           .whereType<Map>()
           .map((j) => j.cast<String, dynamic>())
           .toList();
       _phase = _Phase.results;
-      _error = null;
-      _searchWarning = data['search_status'] == 'partial'
+      _error = refusalMessage;
+      _searchWarning = status == 'partial'
           ? 'Partial search results. Some boards could not complete the search.'
-                '${affected.isEmpty ? '' : ' Affected boards: $affected.'}'
+                '${details.isEmpty ? '' : ' $details'}'
           : null;
-      _applyRun ??= (data['auto_apply'] as Map?)?['run_id'] as String?;
+      _applyRun ??= automatic?['run_id'] as String?;
     });
     ref.invalidate(jobsProvider);
+  }
+
+  String _providerFailureMessage(Map<String, dynamic> data) {
+    final outcomes = data['provider_outcomes'];
+    if (outcomes is! List) return '';
+    final messages = <String>{};
+    // Refreshes re-read the same provider outcomes for this run.
+    final responseTime = _retryDeadlinesRecorded
+        ? null
+        : DateTime.tryParse('${data['finished'] ?? ''}') ?? widget.now();
+    for (final outcome in outcomes.whereType<Map>()) {
+      if (outcome['status'] != 'failed' && outcome['status'] != 'partial') {
+        continue;
+      }
+      final site = '${outcome['site'] ?? ''}'.toLowerCase();
+      final board = _boards.where((b) => b.$1 == site).firstOrNull?.$2 ?? site;
+      final reason =
+          '${outcome['error'] ?? 'Provider did not complete the search'}';
+      final normalized = reason.toLowerCase().replaceAll(RegExp(r'[_-]'), ' ');
+      final retry =
+          int.tryParse('${outcome['retry_after_seconds'] ?? ''}') ??
+          int.tryParse(
+            RegExp(
+                  r'retry[- ]after\s*[:=]?\s*(\d+)',
+                  caseSensitive: false,
+                ).firstMatch(reason)?.group(1) ??
+                '',
+          ) ??
+          0;
+      if (retry > 0 && responseTime != null) {
+        final until = responseTime.add(Duration(seconds: retry));
+        final previous = _retryUntilBySite[site];
+        if (previous == null || until.isAfter(previous)) {
+          _retryUntilBySite[site] = until;
+        }
+      }
+      final limited =
+          normalized.contains('rate limit') ||
+          normalized.contains('throttl') ||
+          RegExp(r'\b(429|406)\b').hasMatch(normalized);
+      final timeout =
+          normalized.contains('timeout') || normalized.contains('timed out');
+      final wait = retry > 0
+          ? 'Try again in ${(retry / 60).ceil()} min.'
+          : limited
+          ? 'Wait until the provider lifts its rate limit before retrying.'
+          : timeout
+          ? 'Try again in 1 min.'
+          : 'Check the provider before retrying.';
+      messages.add(
+        '$board: ${limited
+            ? 'rate limit'
+            : timeout
+            ? 'network timeout'
+            : reason}. $wait',
+      );
+    }
+    _retryDeadlinesRecorded = true;
+    return messages.join('\n');
   }
 
   Future<void> _apply(List<Map<String, dynamic>> selected) async {
@@ -298,8 +403,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+        showLaunchError(context, error);
       }
     } finally {
       if (mounted) setState(() => _applying = false);
@@ -320,7 +424,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                   : () {
                       _timer?.cancel();
                       ++_generation;
-                      setState(() => _phase = _Phase.form);
+                      setState(() {
+                        _phase = _Phase.form;
+                        _error = null;
+                      });
                     },
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('New search'),
@@ -330,7 +437,16 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       body: ContentFrame(
         maxWidth: 960,
         child: switch (_phase) {
-          _Phase.form => _form(),
+          _Phase.form => Column(
+            children: [
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                  child: InfoNotice(message: _error!, attention: true),
+                ),
+              Expanded(child: _form()),
+            ],
+          ),
           _Phase.searching => _searching(),
           _Phase.results => _results(),
         },
@@ -339,6 +455,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   }
 
   Widget _form() => ListView(
+    key: const ValueKey('search-form'),
     padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
     children: [
       Text(
@@ -461,10 +578,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             ),
         ],
       ),
-      if (_error != null) ...[
-        const SizedBox(height: 12),
-        InfoNotice(message: _error!, attention: true),
-      ],
       if (_error != null && _runId != null)
         TextButton(
           onPressed: () =>
@@ -489,6 +602,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   Widget _searching() {
     final queued = _run?['queued'] == true || _run?['state'] == 'queued';
     return ListView(
+      key: const ValueKey('search-progress'),
       padding: const EdgeInsets.all(24),
       children: [
         const SizedBox(height: 32),
@@ -591,6 +705,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           const Text(
             'Review the original posting and your match details before applying. Pull down to refresh application outcomes.',
           ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            InfoNotice(message: _error!, attention: true),
+          ],
           if (_searchWarning != null) ...[
             const SizedBox(height: 12),
             InfoNotice(message: _searchWarning!, attention: true),
@@ -644,10 +762,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 child: const Text('Follow application progress'),
               ),
             ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            InfoNotice(message: _error!, attention: true),
           ],
           const SizedBox(height: 20),
           if (_jobs.isEmpty)

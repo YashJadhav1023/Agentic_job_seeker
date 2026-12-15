@@ -532,40 +532,90 @@ def domain_recently_emailed(domain: str, days: int) -> bool:
         return c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (domain, cutoff)).fetchone() is not None
 
 
-def fresh_valid_contact(email: str) -> bool:
+def fresh_valid_contact(email: str, source: str = "", company: str = "") -> bool:
+    """Allow a fresh, proven mailbox or an undecided employer-published address with MX.
+    Stored provenance and company take precedence over the current lookup."""
     email = (email or "").strip().lower()
-    with core.db() as db:
-        if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, contacts.domain_of(email))).fetchone():
+    domain = contacts.domain_of(email)
+
+    def cached_decision() -> bool | None:
+        """Return None when the cached evidence qualifies for an MX lookup."""
+        with core.db() as db:
+            if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, domain)).fetchone():
+                return False
+            contacts._invalidate_legacy_verification_cache(db)
+            row = db.execute("SELECT result,checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
+            if not row or not row["checked_at"]:
+                return False
+            try:
+                at = datetime.fromisoformat(row["checked_at"])
+                now = datetime.now(at.tzinfo)
+                if not now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now:
+                    return False
+            except (ValueError, TypeError):
+                return False
+            if row["result"] == "valid":
+                return True
+            if row["result"] not in contacts.UNDECIDED_CHECKS or contacts.is_personal(email):
+                return False
+            stored = db.execute("SELECT kind, note, company, domain FROM hr_contacts WHERE lower(email)=?",
+                                (email,)).fetchone()
+            kind, note, employer, stored_domain = tuple(stored) if stored else (source, "", company, "")
+            if not contacts.is_published_contact(kind, note):
+                return False
+            employer = (employer or "").strip().lower()
+            if contacts.company_owns_domain(employer, domain):
+                return None
+            if kind == "hr_inbox" and contacts.is_same_or_subdomain(domain, stored_domain):
+                return None
+            cached = db.execute("SELECT domain FROM domains WHERE company=? AND source='search'", (employer,)).fetchone()
+            if cached and contacts.is_same_or_subdomain(domain, cached["domain"]):
+                return None
             return False
-        contacts._invalidate_legacy_verification_cache(db)
-        row = db.execute("SELECT result,checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
-    if not row or row["result"] != "valid" or not row["checked_at"]:
-        return False
-    try:
-        at = datetime.fromisoformat(row["checked_at"])
-        now = datetime.now(at.tzinfo)
-        return now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now
-    except (ValueError, TypeError):
-        return False
+
+    decision = cached_decision()
+    if decision is not None:
+        return decision
+    has_mx = bool(contacts.mx_hosts(domain))
+    # Suppression, verification and provenance may have changed while DNS was running.
+    decision = cached_decision()
+    return has_mx if decision is None else decision
 
 
-def pick_contact(profile: dict, c: dict, job: dict, restricted: bool) -> dict:
-    """Best recipient for a job or {} - provenance is limited to JD text, the company site, or a verified role inbox."""
+def needs_contact_lookup(job: dict, restricted: bool) -> bool:
+    return (restricted or job["apply_type"] in ("external", "login", "unknown")
+            or bool(json.loads(job.get("jd_emails") or "[]")))
+
+
+def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict | None = None) -> dict:
+    """Best recipient for a job or {} - provenance is limited to JD text, the company site, or a verified role inbox.
+    When nothing qualifies, `why` gets {"reason": <comma-joined rejection reasons>, "candidates": n} (no addresses)."""
+    why = {} if why is None else why
     minrank = core.CONF_RANK[profile["hr_outreach"]["min_confidence"]]
     needs_lookup = restricted or job["apply_type"] in ("external", "login", "unknown")
-    jd_has_email = bool(json.loads(job.get("jd_emails") or "[]"))
-    if not jd_has_email and not needs_lookup:
+    if not needs_contact_lookup(job, restricted):
+        why.update(reason="no_lookup_for_route", candidates=0)
         return {}
     found = contacts.find_contacts(job["company"], job.get("description", ""), job.get("company_site", ""),
                                    profile["hr_outreach"]["gmail_user"], probe=needs_lookup)
+    rejected = set()
     for ct in found:
+        bad = set()  # every rule a candidate fails, so a low-confidence 'unknown' inbox also names the verification
         if core.CONF_RANK[ct["confidence"]] < minrank:
-            continue
+            bad.add("below_confidence")
         if contacts.is_personal(ct["email"]) and ct["source"] != "jd":
+            bad.add("personal_mailbox")
+        if ct.get("verify") != "valid" and not (ct.get("verify") in contacts.UNDECIDED_CHECKS
+                                                and contacts.is_published_contact(ct.get("source", ""))):
+            bad.add("verification_" + (ct.get("verify") or "unchecked"))
+        if bad:
+            rejected |= bad
             continue
-        if ct.get("verify") != "valid" or not fresh_valid_contact(ct["email"]):
+        if not fresh_valid_contact(ct["email"], ct.get("source", ""), job["company"]):
+            rejected.add("verification_stale_or_suppressed")
             continue
         return ct
+    why.update(reason=",".join(sorted(rejected)) or "no_candidates", candidates=len(found))
     return {}
 
 
@@ -586,7 +636,15 @@ def known_contact(job: dict) -> dict:
 
 def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -> dict:
     h = profile["hr_outreach"]
-    out = {"emailed": 0, "dry_drafts": [], "no_contact": 0, "deferred": 0, "skipped_dupe": 0, "lookups": 0}
+    out = {"emailed": 0, "dry_drafts": [], "no_contact": 0, "deferred": 0, "skipped_dupe": 0, "lookups": 0,
+           "reasons": {}, "jobs": []}
+
+    def note(j, result, reason, **extra):
+        """Every no_contact / skipped / deferred job carries a reason in the summary (never an address)."""
+        key = f"{result}:{reason}"
+        out["reasons"][key] = out["reasons"].get(key, 0) + 1
+        out["jobs"].append({"job_id": j["id"], "company": j.get("company", ""), "result": result, "reason": reason, **extra})
+
     live_ok, why = core.real_actions_allowed(profile)
     if not dry and not live_ok:
         return {"error": "live sending not allowed: " + why}
@@ -617,21 +675,28 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         if ct and (core.CONF_RANK.get(ct["confidence"], -1) < core.CONF_RANK[h["min_confidence"]]
                    or (contacts.is_personal(ct["email"]) and ct["source"] != "jd")):
             ct = {}
+        why = {}
         if not ct:
-            if out["lookups"] >= lookup_cap and not json.loads(j.get("jd_emails") or "[]"):
+            if not needs_contact_lookup(j, restricted):
+                why = {"reason": "no_lookup_for_route", "candidates": 0}  # nothing to look up: keep the lookup budget
+            elif out["lookups"] >= lookup_cap and not json.loads(j.get("jd_emails") or "[]"):
                 out["deferred"] += 1  # contact lookup (web search + SMTP probes) is slow; continue next run
+                note(j, "deferred", "lookup_cap")
                 continue
-            out["lookups"] += 1
-            ct = pick_contact(profile, c, j, restricted)
+            else:
+                out["lookups"] += 1
+                ct = pick_contact(profile, c, j, restricted, why)
         if not ct:
             # No verified recipient is an outreach outcome, not proof of a
             # usable portal route. Retain the existing application type.
             if json.loads(j.get("jd_emails") or "[]") or restricted or j["apply_type"] != "easy":
                 out["no_contact"] += 1
+                reason = why.get("reason") or "no_candidates"
+                note(j, "no_contact", reason, candidates=why.get("candidates", 0))
                 if j.get("url") or j.get("apply_url"):
-                    set_job(j["id"], reason="no verified contact; application route unchanged")
+                    set_job(j["id"], reason=f"no verified contact ({reason}); application route unchanged")
                 else:
-                    set_job(j["id"], status="no_contact", reason="no verified contact")
+                    set_job(j["id"], status="no_contact", reason=f"no verified contact ({reason})")
             continue
         dom = contacts.domain_of(ct["email"])
         with core.db() as cdb:
@@ -644,10 +709,12 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
 
             set_job(j["id"], status="skip", reason=f"already emailed {dom} within {h['one_email_per_company_days']}d")
             out["skipped_dupe"] += 1
+            note(j, "skipped", "recently_emailed")
             continue
         if not dry and not in_send_window(c):
             set_job(j["id"], status="queued", reason="outside send window", contact=ct["email"])
             out["deferred"] += 1
+            note(j, "deferred", "outside_send_window")
             continue
         mail = composer.compose(profile, j, source={"linkedin": "LinkedIn", "naukri": "Naukri"}.get(j["source"], j["source"]), recruiter=j.get("recruiter", ""), cold=ct["source"] != "jd")
         body = composer.polish(mail["body"], model=c["polish_model"]) if c["polish_model"] else mail["body"]
@@ -661,6 +728,7 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             break
         if not fresh_valid_contact(ct["email"]):
             out["deferred"] += 1
+            note(j, "deferred", "verification_stale_or_suppressed")
             continue
         if core.sent_today() >= h["max_emails_per_day"]:
             break
@@ -676,10 +744,12 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             if "already emailed" in str(exc):
                 set_job(j["id"], status="skip", reason=str(exc))
                 out["skipped_dupe"] += 1
+                note(j, "skipped", "recently_emailed")
             else:
                 if str(exc).startswith("send window closed:"):
                     set_job(j["id"], status="queued", reason="outside send window", contact=ct["email"])
                 out["deferred"] += 1
+                note(j, "deferred", "rejected: " + str(exc)[:80])  # preflight texts carry no address
             continue
         except Exception as e:  # noqa: BLE001
             res = f"error: {type(e).__name__}: {str(e)[:100]}"
@@ -695,6 +765,7 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         elif "Authentication" in res or "password" in res.lower():
             out["error"] = res
             break
+    out["smtp_port_25"] = contacts.smtp_port_status()
     return out
 
 

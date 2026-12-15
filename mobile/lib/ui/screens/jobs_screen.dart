@@ -89,8 +89,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+        showLaunchError(context, error);
       }
     } finally {
       if (mounted) setState(() => _busy = false);

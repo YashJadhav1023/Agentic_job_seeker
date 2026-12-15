@@ -169,6 +169,11 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         if f.get(fact_name) in (None, ""):
             f[fact_name] = s.get(alias)
     f["preferred_locations"] = (profile.get("search") or {}).get("locations") or s.get("preferred_locations") or []
+    search = _as_dict(profile.get("search"))
+    f["job_types"] = search.get("job_types") or search.get("job_type") or []
+    history = exp.get("history") or []
+    f["past_employers"] = [entry.get("company") or entry.get("employer") or "" if isinstance(entry, dict) else entry
+                           for entry in history if isinstance(entry, (dict, str))] if isinstance(history, list) else []
     f["skill_years"] = {skill_key(k): number(v, 50) for k, v in _as_dict(s.get("skill_years")).items()
                         if number(v, 50) is not None}
     for k in (*BOOL_FIELDS, "earliest_start_date", "work_mode", "willing_to_travel_percent",
@@ -190,7 +195,12 @@ def norm(s) -> str:
 
 
 def blob(d: dict) -> str:
-    return norm(" ".join([d.get("label", ""), d.get("name", ""), d.get("id", ""), d.get("autocomplete", "")]))
+    return norm(" ".join([d.get("label", ""), d.get("name", ""), d.get("id", ""),
+                          str(d.get("autocomplete") or "")]))
+
+
+def has_calling_code_autocomplete(d: dict) -> bool:
+    return str(d.get("autocomplete") or "").lower().split()[-1:] == ["tel-country-code"]
 
 
 SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working with)\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
@@ -200,7 +210,7 @@ NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expe
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill"}
 
 SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
               r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
@@ -208,8 +218,18 @@ SHIFT_WORK_RX = re.compile(SHIFT_WORK)
 RELOCATE_RX = re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location)\b")
 
 SCREENING_BOOLEAN_INTENTS = {"can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
-                             "has_valid_passport", "adult", "prev_employee", "relocate"}
+                             "has_valid_passport", "adult", "prev_employee", "relocate", "full_time_interest"}
+# "a current employee" means of the hiring company; "currently employed" only counts with a named employer, since
+# "Are you currently employed?" asks about employment anywhere.
+CURRENT_EMPLOYMENT_RX = re.compile(r"\bcurrent(?:ly)?\s+(?:an?\s+)?employee\b|"
+                                   r"\bcurrent(?:ly)?\s+(?:employed|working)\s+(?:for|at|by|with)\b")
 SCREENING_RULES = [
+    ("prev_employee", CURRENT_EMPLOYMENT_RX),
+    ("language_skill", re.compile(r"\blanguage (?:skills?|proficiency|level)\s*[(（]\s*[\w -]+|"
+                                  r"\b(?:proficiency|fluency|skill level) (?:in|of) [\w -]+")),
+    ("full_time_interest", re.compile(
+        r"\b(?:interested in (?:a )?full[- ]time (?:employment|contract|position|role|job)\b|"
+        r"full[- ]time (?:employment )?contract\s*\(not b2b\))")),
     ("nationality", re.compile(r"\bnationality\b")),
     ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
@@ -233,10 +253,18 @@ DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|w
 MARKETING_RX = re.compile(r"newsletter|marketing|promotion|subscribe|sms|text messages|talent (community|network|pool)|"
                           r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates|"
                           r"follow (?:this |the )?company|follow[-_ ]company", re.I)
-CONSENT_RX = re.compile(r"agree|consent|privacy|terms|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
-                        r"gdpr|data (processing|protection)|policy|i confirm|i declare|authori[sz]e", re.I)
+DATA_CONSENT_RX = re.compile(r"privacy|terms|\bgdpr\b|data (processing|protection)|"
+                             r"(?:store and )?process my (?:personal )?data|"
+                             r"(?:processing|storage) of my (?:personal )?data", re.I)
+CONSENT_RX = re.compile(r"agree|consent|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
+                        r"gdpr|policy|i confirm|i declare|authori[sz]e|" + DATA_CONSENT_RX.pattern, re.I)
 
 # Ordered rules: first match wins. Intent names are consumed by value_for().
+PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|no))?[\s_-]*country[\s_-]*code|"
+                           r"country[\s_-]*calling[\s_-]*code|"
+                           r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|ländervorwahl|"
+                           r"c[oó]digo (?:de pa[ií]s|telef[oó]nico)|prefisso internazionale|"
+                           r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),
     ("resume", re.compile(r"resume|\bcv\b|curriculum")),
@@ -247,7 +275,7 @@ RULES = [
     ("linkedin", re.compile(r"linked ?in")),
     ("github", re.compile(r"git ?hub")),
     ("website", re.compile(r"portfolio|personal (site|website)|website|\burl\b|\blink\b")),
-    ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell")),
+    ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell|" + PHONE_CODE_RX.pattern)),
     ("current_company", re.compile(r"current (company|employer|organi[sz]ation)|present (company|employer)|employer name|company name")),
     ("current_title", re.compile(r"current (job )?(title|role|position|designation)|present (title|role|designation)|job title|designation")),
     ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
@@ -258,7 +286,7 @@ RULES = [
     ("sponsorship", re.compile(r"sponsor|visa")),
     ("relocate", RELOCATE_RX),
     ("adult", re.compile(r"(at least|over|above) 18|18 years|legal age")),
-    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|current(ly)? (an )?employee|former employee")),
+    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee")),
     ("hear", re.compile(r"how did you (hear|find|learn)|where did you (hear|find)|source of|referr?ed by|referral")),
     ("degree_level", re.compile(r"highest (level of )?(education|qualification|degree)|education level|qualification")),
     ("branch", re.compile(r"\bbranch\b|speciali[sz]ation|\bstream\b|\bmajor\b|field of study|discipline")),
@@ -267,7 +295,8 @@ RULES = [
     ("grad_year", re.compile(r"graduat|passing year|year of (passing|completion)")),
     ("gpa", re.compile(r"gpa|cgpa|percentage|grade")),
     ("state", re.compile(r"\bstate\b|province")),
-    ("country", re.compile(r"country")),
+    ("country", re.compile(r"country|\b(?:pays|land|pa[ií]s|paese|nation)\b|"
+                           r"(?:^|\s)(?:国|國|国名|國名|国家|國家|国家/地区|國家/地區)(?=$|[\s*：:|])")),
     ("city", re.compile(r"\bcity\b|current location|location|where are you (based|located)|residence|town")),
     ("name", re.compile(r"full[\s_-]*name|your name|candidate name|applicant name|^name\b|\bname\b(?!.*(company|employer|school|college|universit|reference|referr))")),
     ("skills", re.compile(r"skills|technolog|tools|tech stack")),
@@ -280,7 +309,24 @@ def _relocate_and_shifts(label: str) -> bool:
     return bool(RELOCATE_RX.search(label) and SHIFT_WORK_RX.search(label))
 
 
+def _screening_intent(label: str, boolean_only: bool = False) -> str | None:
+    sentences = re.split(r"(?<=[.!?])\s+", label.rstrip(" *"))
+    asking_clause = next((part for part in reversed(sentences) if part.endswith("?")), sentences[-1])
+    for name, rx in SCREENING_RULES:
+        if boolean_only and name not in SCREENING_BOOLEAN_INTENTS:
+            continue
+        if name == "full_time_interest" and re.search(
+            r"\b(?:sponsor\w*|visas?|authori[sz](?:ed|ation)|permits?|eligible to work)\b", asking_clause
+        ):
+            continue
+        if rx.search(asking_clause if name == "full_time_interest" else label):
+            return name
+    return None
+
+
 def intent(d: dict) -> str | None:
+    if d.get("kind") not in ("file", "checkbox") and has_calling_code_autocomplete(d):
+        return "phone"
     b = blob(d)
     if d.get("kind") == "file":
         # A file field is not a general text question. In particular, a resume must not
@@ -299,12 +345,10 @@ def intent(d: dict) -> str | None:
             return "marketing"
         if CONSENT_RX.search(b):
             return "consent"
-        if _relocate_and_shifts(norm(d.get("label"))):
+        label = norm(d.get("label"))
+        if _relocate_and_shifts(label):
             return "relocate_and_shifts"
-        for name, rx in SCREENING_RULES:
-            if name in SCREENING_BOOLEAN_INTENTS and rx.search(norm(d.get("label"))):
-                return name
-        return None
+        return _screening_intent(label, boolean_only=True)
     label = norm(d.get("label") or d.get("name"))
     if skill_question(label) or SKILL_EXP_RX.search(label):
         return "skill_years"
@@ -312,9 +356,9 @@ def intent(d: dict) -> str | None:
         return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
-    for name, rx in SCREENING_RULES:
-        if rx.search(label):
-            return name
+    screening = _screening_intent(label)
+    if screening is not None:
+        return screening
     for name, rx in RULES:
         if name == "email" and d.get("type") == "email":
             return name

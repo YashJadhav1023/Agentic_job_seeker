@@ -139,13 +139,19 @@ def run(opts: dict, search=None, log=print) -> dict:
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{rid}.json").write_text(json.dumps(out, default=str))
     log(f"[done] {status}: {len(jobs)} jobs, {len(good)} good matches (results saved)")
-    if opts.get("auto_apply") and good and not autopilot.stopped():
-        import server  # lazy: server imports this package's siblings at import time
-        ids = [j["id"] for j in good[: int(opts.get("apply_limit", 10))]]
-        res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")})
-        out["auto_apply"] = res
-        log(f"[apply] {res.get('note') or res.get('error')} run={res.get('run_id')}")
-        (RESULTS / f"{rid}.json").write_text(json.dumps(out, default=str))
+    if opts.get("auto_apply"):
+        if autopilot.stopped():
+            res = {"error": "STOP is on. Applications are paused. Resume them before starting another run."}
+        elif good:
+            import server  # lazy: server imports this package's siblings at import time
+            ids = [j["id"] for j in good[: int(opts.get("apply_limit", 10))]]
+            res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")})
+        else:
+            res = None
+        if res is not None:
+            out["auto_apply"] = res
+            log(f"[apply] {res.get('note') or res.get('error')} run={res.get('run_id')}")
+            (RESULTS / f"{rid}.json").write_text(json.dumps(out, default=str))
     return {k: v for k, v in out.items() if k != "jobs"}
 
 

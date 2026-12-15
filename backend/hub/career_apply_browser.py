@@ -494,6 +494,29 @@ def _apply_action(scope, d, act, val) -> bool:
     loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
     try:
         if act == "fill":
+            if d.get("role") == "combobox":
+                from career_apply_fields import PHONE_CODE_RX
+                from locale_options import match_locale_option, search_terms
+                phone_code = bool(PHONE_CODE_RX.search(norm(d.get("label"))))
+                if intent(d) == "country" or phone_code:
+                    # Searchable lists may render only the results of the current query.
+                    # Try known translations and pick exactly one factual match.
+                    import json
+                    control = loc.get_attribute("aria-controls")
+                    selector = f'[id={json.dumps(control)}] [role=option]' if control else '[role=option]'
+                    for query in search_terms(val, phone=phone_code):
+                        loc.fill(query, timeout=6000)
+                        loc.page.wait_for_timeout(600)
+                        visible = [o for o in scope.locator(selector).all() if o.is_visible()]
+                        choices = [{"text": o.inner_text()} for o in visible]
+                        handled, index = match_locale_option(choices, val)
+                        if not handled or index is None:
+                            continue
+                        visible[index].click(timeout=3000)
+                        actual = loc.input_value()
+                        return bool(actual.strip()) and match_locale_option([{"text": actual}], choices[index]["text"]) == (True, 0)
+                    loc.fill("", timeout=3000)
+                    return False
             loc.fill(str(val), timeout=6000)
             if d.get("role") == "combobox":
                 # A typed city is not necessarily the first suggestion. Select only a matching visible value.

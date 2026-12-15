@@ -12,19 +12,18 @@ from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, be
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
 from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
                                  has_calling_code_autocomplete)
-from locale_options import calling_code
+from locale_options import _NAMES, calling_code
 from screening_answers import skill_question, number
 
 
 MAX_LLM_QUESTIONS = 8
 
-_DATA_CONSENT_EXCLUSIONS_RX = re.compile(
-    r"certif|declare|accura|background|authori[sz]e|"
-    r"\b(?:sell(?:s|ing)?|sold|sales?|third[\s-]+part(?:y|ies)|shar(?:e[ds]?|ing)|"
-    r"transfer(?:s|red|ring)?|disclos(?:e[ds]?|ing|ures?)|partners?|affiliates?|"
-    r"advertis(?:e[ds]?|ing|ements?)|profiling|research|surveys?|other[\s-]+purposes?|"
-    r"future[\s-]+(?:opportunit(?:y|ies)|roles?|vacanc(?:y|ies))|"
-    r"talent[\s-]+(?:pools?|communit(?:y|ies)))\b"
+_DATA_CONSENT_WORDING_RX = re.compile(
+    r"\b(?:privacy (?:policy|notice)|data protection notice|terms (?:and conditions|of use)|gdpr|"
+    r"(?:processing(?: or storage)?|storage) of my (?:personal )?data|(?:store and )?process my (?:personal )?data|"
+    r"for this application|for (?:the )?(?:recruitment|hiring) (?:process|purposes?)|"
+    r"agree|consent|accept|acknowledge|in accordance with|according to|as (?:described|outlined|set out|stated) in|"
+    r"hereby|to|the|and|of|my|me|you|your|this|that|its|by|in|with|a|an|i|have|read|understood)\b"
 )
 
 # Words that join a calling code to the number it belongs to ("Mobile number including dialling code").
@@ -113,6 +112,11 @@ _AUTH_ALIASES = {"usa": "united states", "united states of america": "united sta
                  "uk": "united kingdom", "great britain": "united kingdom", "uae": "united arab emirates",
                  "czech republic": "czechia"}
 _AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
+_AMBIGUOUS_COUNTRY_NAMES = {"georgia", "jersey", "chad", "jordan", "guinea", "niger", "mali", "togo", "man"}
+_UNSUPPORTED_AUTH_NAMES = {fold(names[0]) for names in _NAMES.values()} - set(_AUTH_COUNTRIES) - _AMBIGUOUS_COUNTRY_NAMES
+_UNSUPPORTED_AUTH_COUNTRY_RX = re.compile(
+    r"\b(?:" + "|".join(re.escape(name) for name in sorted(_UNSUPPORTED_AUTH_NAMES)) + r")\b"
+)
 
 
 # "US" only where it names the country ("the US", "in US", "U.S."): "let us know" is a pronoun.
@@ -159,10 +163,14 @@ def _company_match(a, b):
     return "related" if wa & wb else None
 
 
+_EMPLOYMENT_TYPES = r"full[- ]time|part[- ]time|intern(?:ship)?|contract(?:or)?|permanent|temporary|freelance"
+_EMPLOYMENT_TYPE_RX = re.compile(r"\b(?:" + _EMPLOYMENT_TYPES + r")\b")
+
+
 def _employment_target(label, job, current=False):
     wording = r"\bcurrent(?:ly)?\s+(?:an?\s+)?(?:employee|employed|working)" if current else r"\b(?:worked|employed)"
     named = re.search(wording + r" (?:for|at|with|by|of) (?:an? |the )?(.+?)"
-                      r"(?=\s+(?:previously|before|in the past|as an?|as a full-time)\b|[?*]|$)", label)
+                      rf"(?=\s+(?:previously|before|in the past|as (?:an?|{_EMPLOYMENT_TYPES}))\b|[?*]|$)", label)
     if named:
         # "our company or any of its subsidiaries" names the hiring company: keep only the first part.
         company = re.split(r"\s+(?:or|and|including)\s+(?:any\s+)?(?:of\s+)?(?:its|our|their)\b", named.group(1))[0]
@@ -301,7 +309,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return unresolved("screening answer unknown")
         consent_label = norm(label)
         if (it == "consent" and req and DATA_CONSENT_RX.search(consent_label)
-                and not _DATA_CONSENT_EXCLUSIONS_RX.search(consent_label)):
+                and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(" ", consent_label))):
             return ("check", None, "consent")
         return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
 
@@ -475,7 +483,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     elif it in ("work_auth", "sponsorship", "adult"):
         want_yes = explicit_bool(F.get(it))
         if it == "work_auth":
-            countries = _authorization_countries(label)
+            named = _authorization_countries(label)
+            # A country outside the built-in list, in the question or (when it names none) in the job location: ask.
+            if _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(label)) or (
+                    not named and _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(job.get("location")))):
+                return unresolved("country-specific work authorization unknown")
+            countries = named or _authorization_countries(job.get("location"), profile=True)
             authorization = F.get("work_auth")
             if countries and want_yes is not False:
                 residence = _authorization_countries(F.get("country"), profile=True)
@@ -526,15 +539,17 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             hiring = fold(job.get("company"))
             if company and current and hiring and _company_match(company, hiring) == "same":
                 match = _company_match(company, current)
-                if match != "related":
-                    want_yes = match == "same"
+                if match == "same":
+                    want_yes = True
+                elif match != "related" and not _AFFILIATE_RX.search(employment_label):
+                    want_yes = False
         else:
             past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}
             supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
             confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
             matches = {_company_match(company, p) for p in past} | ({_company_match(company, current)} if current else set())
             if company and "same" in matches:
-                want_yes = True
+                want_yes = confirmed if _EMPLOYMENT_TYPE_RX.search(employment_label) else True
             elif company and confirmed is not None:
                 want_yes = confirmed
             elif company and ("related" in matches or _AFFILIATE_RX.search(employment_label)):

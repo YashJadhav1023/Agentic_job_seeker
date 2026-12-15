@@ -202,3 +202,67 @@ def test_review_employment_timeframe(question, current_company, job_company, exp
 def test_review_data_consent_scope(label, action):
     field = {"kind": "checkbox", "label": label, "required": True}
     assert decide(field, {}, {})[0] == action
+
+
+@pytest.mark.parametrize("question, job, expected", [
+    ("Are you legally authorized to work in the country where this position is based?", {"location": "Tokyo, Japan"}, "No"),
+    ("Are you legally authorized to work in the country where this position is based?", {"location": "Pune, India"}, "Yes"),
+    ("Are you legally authorized to work in the country where this position is based?", {}, "Yes"),
+    ("Are you authorized to work in Luxembourg?", {}, None),
+    ("Are you authorized to work in Malta?", {}, None),
+    ("Are you authorized to work in Iceland?", {}, None),
+    ("Are you authorized to work in India?", {}, "Yes"),
+    # A job in a country outside the built-in list is asked too, not answered from the residence Yes.
+    ("Are you legally authorized to work in the country where this position is based?",
+     {"location": "Luxembourg City, Luxembourg"}, None),
+    ("Are you legally authorized to work?", {"location": "Valletta, Malta"}, None),
+    ("Are you legally authorized to work?", {"location": "Atlanta, Georgia, United States"}, "No"),
+])
+def test_r7_job_country_authorization(question, job, expected):
+    f = india_facts()
+    assert decide_question(question, ["Yes", "No"], f, job) == expected
+    if expected is None:
+        assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
+
+
+def test_r7_sponsorship_with_full_time_preamble():
+    f = dict(india_facts(), job_types=["Full Time"])
+    q = "This is a full-time employment contract (not B2B). Do you require sponsorship?"
+    assert decide_question(q, ["Yes", "No"], f) == "No"
+
+
+def test_r7_authorization_with_full_time_preamble():
+    f = dict(india_facts(), job_types=["Full Time"])
+    q = "This is a full-time employment contract (not B2B). Are you eligible to work in Japan?"
+    assert decide_question(q, ["Yes", "No"], f) == "No"
+
+
+@pytest.mark.parametrize("autocomplete", ["section-contact tel-country-code", "shipping tel-country-code"])
+def test_r7_sectioned_calling_code(autocomplete):
+    field = {"kind": "text", "label": "Phone number", "required": True, "autocomplete": autocomplete}
+    assert decide(field, {"phone": "+91 98765 43210"}, {})[:2] == ("fill", "+91")
+
+
+@pytest.mark.parametrize("current, expected", [("Beta Corp", None), ("Acme India Pvt Ltd", "Yes")])
+def test_r7_current_subsidiary_employment(current, expected):
+    f = facts({"experience": {"current_company": current}})
+    q = "Are you currently employed by Acme or any of its subsidiaries?"
+    assert decide_question(q, ["Yes", "No"], f, {"company": "Acme"}) == expected
+    if expected is None:
+        assert decide({"kind": "text", "label": q, "required": True}, f, {"company": "Acme"})[0] == "unresolved"
+
+
+@pytest.mark.parametrize("label, expected", [
+    ("I agree to the privacy policy and consent to you contacting my current employer", "unresolved"),
+    ("I agree to the privacy policy and the processing of my personal data for this application", "check"),
+    ("I consent to the processing of my personal data", "check"),
+    ("I consent to the storage of my personal data for recruitment purposes", "check"),
+    ("I acknowledge the GDPR", "check"),
+    ("I agree that you may process my personal data and sell it to third parties", "unresolved"),
+    # Common harmless wording around the privacy policy still passes.
+    ("I consent to the processing of my personal data in accordance with the Privacy Policy", "check"),
+    ("I agree to the processing of my personal data as described in the privacy notice", "check"),
+    ("I agree that you may use my personal data for marketing", "unresolved"),
+])
+def test_r7_consent_allowlist(label, expected):
+    assert decide({"kind": "checkbox", "label": label, "required": True}, {}, {})[0] == expected

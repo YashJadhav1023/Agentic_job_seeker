@@ -200,7 +200,7 @@ def blob(d: dict) -> str:
 
 
 def has_calling_code_autocomplete(d: dict) -> bool:
-    return str(d.get("autocomplete") or "").strip().lower() == "tel-country-code"
+    return str(d.get("autocomplete") or "").lower().split()[-1:] == ["tel-country-code"]
 
 
 SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working with)\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
@@ -227,8 +227,10 @@ SCREENING_RULES = [
     ("prev_employee", CURRENT_EMPLOYMENT_RX),
     ("language_skill", re.compile(r"\blanguage (?:skills?|proficiency|level)\s*[(（]\s*[\w -]+|"
                                   r"\b(?:proficiency|fluency|skill level) (?:in|of) [\w -]+")),
-    ("full_time_interest", re.compile(r"\binterested in (?:a )?full[- ]time (?:employment|contract|position|role|job)|"
-                                     r"\bfull[- ]time (?:employment )?contract\s*\(not b2b\)")),
+    ("full_time_interest", re.compile(
+        r"^(?!.*\b(?:sponsor\w*|visas?|authori[sz](?:ed|ation)|permit\w*|eligible to work)\b).*"
+        r"\b(?:interested in (?:a )?full[- ]time (?:employment|contract|position|role|job)|"
+        r"full[- ]time (?:employment )?contract\s*\(not b2b\))")),
     ("nationality", re.compile(r"\bnationality\b")),
     ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
@@ -252,8 +254,9 @@ DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|w
 MARKETING_RX = re.compile(r"newsletter|marketing|promotion|subscribe|sms|text messages|talent (community|network|pool)|"
                           r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates|"
                           r"follow (?:this |the )?company|follow[-_ ]company", re.I)
-DATA_CONSENT_RX = re.compile(r"privacy|terms|data (processing|protection)|(?:store and )?process my (?:personal )?data|"
-                             r"processing of my (?:personal )?data", re.I)
+DATA_CONSENT_RX = re.compile(r"privacy|terms|\bgdpr\b|data (processing|protection)|"
+                             r"(?:store and )?process my (?:personal )?data|"
+                             r"(?:processing|storage) of my (?:personal )?data", re.I)
 CONSENT_RX = re.compile(r"agree|consent|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
                         r"gdpr|policy|i confirm|i declare|authori[sz]e|" + DATA_CONSENT_RX.pattern, re.I)
 

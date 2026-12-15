@@ -21,8 +21,18 @@ def test_previous_employer():
     assert decide_question(q, [], f, {"company": "Example Alpha"}) == "Yes"
     assert decide_question(q, [], f, {"company": "Example Beta"}) == "Yes"
     assert decide_question("Have you ever worked for an Example Beta company previously as a full-time employee?",
-                           [], f, {"company": "Gamma Corp"}) == "Yes"
+                           [], f, {"company": "Gamma Corp"}) is None
     assert decide_question(q, [], {"previously_employed_here": True}, {"company": "Gamma Corp"}) != "Yes"
+
+
+def test_previous_employer_with_explicit_employment_type_answer():
+    f = facts({"experience": {"history": [{"company": "Example Beta"}]}})
+    q = "Have you ever worked for us as a part-time employee?"
+    job = {"company": "Example Beta"}
+    assert decide_question(q, ["Yes", "No"], f, job) is None
+    for answer in ("Yes", "No"):
+        explicit = dict(f, employer_answers={"Example Beta": {"previously_employed": answer}})
+        assert decide_question(q, ["Yes", "No"], explicit, job) == answer
 
 
 def test_any_work_mode():

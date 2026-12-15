@@ -91,6 +91,12 @@ VERIFY_CACHE_DAYS = 14
 _VERIFY_CACHE_VERSION_KEY = "mailbox_verification_v2"
 
 
+def smtp_port_status() -> str:
+    """open | blocked | untested: whether this process could reach an MX on port 25. Blocked (AWS EC2 blocks outbound
+    25 by default) means mailboxes outside Microsoft 365 can only be 'unknown', never 'valid'."""
+    return {True: "open", False: "blocked"}.get(_PORT_25_AVAILABLE, "untested")
+
+
 def mx_hosts(domain: str) -> list:
     import dns.resolver
     try:

@@ -10,7 +10,7 @@ import unicodedata
 
 from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
-from career_apply_fields import SCREENING_BOOLEAN_INTENTS
+from career_apply_fields import SCREENING_BOOLEAN_INTENTS, DATA_CONSENT_RX
 from screening_answers import skill_question, number
 
 
@@ -73,6 +73,36 @@ def match_option(options: list, answer: str):
         if len(hits) == 1:
             return hits[0]
     return None
+
+# English country names for authorization questions, independent of option localization.
+_AUTH_COUNTRIES = (
+    "india|japan|united states|united states of america|usa|us|united kingdom|uk|great britain|"
+    "germany|canada|australia|singapore|united arab emirates|uae|france|ireland|netherlands|"
+    "new zealand|china|hong kong|south korea|south africa|switzerland|sweden|norway|denmark|"
+    "finland|spain|italy|portugal|poland|belgium|austria|czech republic|czechia|mexico|"
+    "brazil|argentina|israel|saudi arabia|qatar|kuwait|bahrain|oman|malaysia|indonesia|"
+    "thailand|vietnam|philippines|taiwan|pakistan|bangladesh|sri lanka|nepal|egypt|kenya|"
+    "nigeria|turkey|russia|ukraine|romania|greece|hungary|colombia|chile|peru"
+).split("|")
+_AUTH_ALIASES = {"usa": "united states", "us": "united states", "united states of america": "united states",
+                 "uk": "united kingdom", "great britain": "united kingdom", "uae": "united arab emirates",
+                 "czech republic": "czechia"}
+_AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
+
+
+def _authorization_countries(value):
+    return {_AUTH_ALIASES.get(m.group(), m.group()) for m in _AUTH_COUNTRY_RX.finditer(fold(value))}
+
+
+def _employment_target(label, job):
+    named = re.search(r"\b(?:worked|employed) (?:for|at|with|by) (?:an? |the )?(.+?)"
+                      r"(?=\s+(?:previously|before|in the past|as an?|as a full-time)\b|[?*]|$)", norm(label))
+    if named:
+        company = re.sub(r"\s+company$", "", named.group(1)).strip()
+        if company not in {"us", "our company", "this company", "the company", "your company", "company"}:
+            return fold(company)
+    return fold(job.get("company"))
+
 
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
@@ -198,7 +228,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             if answer is not None:
                 return ("check" if answer else "uncheck", None, note)
             return unresolved("screening answer unknown")
-        if it == "consent" and req and re.search(r"privacy|terms|data (processing|protection)", norm(label)) and not re.search(r"certif|declare|accurate|background|authori[sz]e", norm(label)):
+        if it == "consent" and req and DATA_CONSENT_RX.search(norm(label)) and not re.search(r"certif|declare|accura|background|authori[sz]e", norm(label)):
             return ("check", None, "consent")
         return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
 
@@ -319,6 +349,40 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else source)
     elif it in ("nationality", "earliest_start_date", "work_mode", "reason_for_change"):
         value = F.get(it)
+        if it == "work_mode" and norm(value) == "any" and opts:
+            modes = {"remote", "hybrid", "onsite"}
+            def mode(text):
+                return re.sub(r"[\s-]+", "", norm(text))
+            available = [(i, mode(o.get("text"))) for i, o in enumerate(opts)
+                         if not o.get("placeholder") and mode(o.get("text")) in modes]
+            preferred = mode(job.get("work_mode"))
+            i = next((i for i, m in available if m == preferred), available[0][0] if available else None)
+            return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching work mode")
+    elif it == "language_skill":
+        question = norm(label)
+        named = re.search(r"language (?:skills?|proficiency|level)\s*[(（]\s*([\w -]+)|"
+                          r"(?:proficiency|fluency|skill level) (?:in|of) ([\w -]+)", question)
+        language = norm(named.group(1) or named.group(2)) if named else ""
+        if not language:
+            return unresolved("language not identified")
+        entries = F.get("languages") or []
+        found = False
+        for entry in entries:
+            parts = re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)
+            if norm(parts[0]) == language:
+                found = True
+                value = parts[1].rstrip(") ").strip() if len(parts) > 1 else None
+                break
+        if not found:
+            value = "None"
+            if opts:
+                levels = ("none", "no proficiency", "no experience", "not applicable", "no", "a0",
+                          "beginner", "basic", "elementary", "a1", "a2")
+                i = next((i for level in levels for i, o in enumerate(opts)
+                          if not o.get("placeholder") and norm(o.get("text")) == level), None)
+                return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no honest language option")
+        elif not value:
+            return unresolved("language proficiency not recorded")
     elif it in ("languages", "preferred_locations"):
         values = F.get(it) or []
         if opts:
@@ -339,6 +403,25 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = number(F["notice_days"], 180) == 0
     elif it in ("work_auth", "sponsorship", "adult"):
         want_yes = explicit_bool(F.get(it))
+        if it == "work_auth":
+            countries = _authorization_countries(label)
+            authorization = F.get("work_auth")
+            allowed = _authorization_countries(F.get("country"))
+            if isinstance(authorization, dict):
+                allowed.update(c for name, answer in authorization.items() if explicit_bool(answer) is True
+                               for c in _authorization_countries(name))
+                want_yes = bool(countries & allowed) if countries else None
+                denied = {c for name, answer in authorization.items() if explicit_bool(answer) is False
+                          for c in _authorization_countries(name)}
+                if countries & denied:
+                    want_yes = False
+            elif explicit_bool(authorization) is None:
+                explicit_countries = _authorization_countries(authorization)
+                allowed.update(explicit_countries)
+                if countries and explicit_countries:
+                    want_yes = countries <= allowed
+            if countries - allowed:
+                want_yes = False
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
             want_yes = not want_yes if want_yes is not None else None
         if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):
@@ -351,14 +434,27 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = not want_yes if want_yes is not None else None
     elif it == "relocate":
         want_yes = explicit_bool(F.get("relocate"))
+    elif it == "full_time_interest":
+        types = F.get("job_types") or []
+        if isinstance(types, str):
+            types = [types]
+        want_yes = not types or any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
     elif it == "prev_employee":
-        company = norm(job.get("company"))
-        supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if norm(k) == company), {})
-        want_yes = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
-        if want_yes is None and company and company == norm(F.get("company")):
+        company = _employment_target(label, job)
+        past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}
+        current = fold(F.get("company"))
+        supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
+        confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
+        if company and (company in past or company == current):
             want_yes = True
-        if want_yes is None:
-            want_yes = explicit_bool(F.get("previously_employed_here"))
+        elif company and past:
+            want_yes = False
+        elif company and confirmed is not None:
+            want_yes = confirmed
+        elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:
+            want_yes = False
+        elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:
+            want_yes = False
     if want_yes is not None:
         if opts:
             i = yesno(opts, want_yes)

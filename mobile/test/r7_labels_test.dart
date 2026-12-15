@@ -51,7 +51,7 @@ void main() {
       await reveal(tester, find.text('Technical response'));
       await tester.tap(find.text('Technical response'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('${entry.key}'), findsWidgets);
+      expect(find.textContaining('"result": "${entry.key}"'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   }

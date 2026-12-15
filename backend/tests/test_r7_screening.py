@@ -46,7 +46,8 @@ def test_data_processing_consent():
 
 def test_full_time_interest():
     q = "This position is for a full-time employment contract (not B2B). Are you interested in full-time employment?"
-    for types in ([], ["Full Time"], ["part-time", "full-time"]):
+    assert decide_question(q, ["Yes", "No"], facts({"search": {"job_types": []}})) is None
+    for types in (["Full Time"], ["part-time", "full-time"]):
         assert decide_question(q, ["Yes", "No"], facts({"search": {"job_types": types}})) == "Yes"
     for types in (["contract"], ["B2B"], ["part-time"]):
         assert decide_question(q, ["Yes", "No"], facts({"search": {"job_types": types}})) == "No"
@@ -56,7 +57,7 @@ def test_language_skill():
     f = facts({"screening": {"languages": ["English - Fluent", "French"]}})
     options = ["None", "Basic", "Fluent", "Native"]
     assert decide_question("英語スキル Language skill (English) *", options, f) == "Fluent"
-    assert decide_question("日本語スキル Language Skill（Japanese) *", options, f) == "None"
-    assert decide_question("Language skill (Hindi)", [], f) == "None"
+    assert decide_question("日本語スキル Language Skill（Japanese) *", options, f) is None
+    assert decide_question("Language skill (Hindi)", [], f) is None
     assert decide_question("Language skill (French)", options, f) is None
     assert decide_question("Language skill (English)", [], f) == "Fluent"

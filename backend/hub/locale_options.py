@@ -358,6 +358,14 @@ def _parts(value, option=False):
     return _country(value, option), None, False
 
 
+def calling_code(phone, country="") -> str | None:
+    """Return the international calling code as digits, using the phone prefix first."""
+    _, code, international = _parts(phone)
+    if international and code:
+        return code
+    return _DIAL.get(_country(country))
+
+
 def _compatible(iso, code):
     known = _DIAL.get(iso)
     return not known or not code or known == code or (known == "1" and code.startswith("1") and len(code) == 4)

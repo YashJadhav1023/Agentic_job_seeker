@@ -57,6 +57,36 @@ def test_phone_country_code_from_profile(label):
     assert decide(d, {"phone": "+910000000000", "country": "Canada"}, {})[:2] == ("select", 2)
 
 
+@pytest.mark.parametrize("label, phone, country, field_attrs, expected", [
+    ("Dial code*", "+91 98765 43210", "", {}, ("fill", "+91")),
+    ("Enter your dial code", "+91 98765 43210", "", {}, ("fill", "+91")),
+    ("Country calling code", "9876543210", "India", {}, ("fill", "+91")),
+    ("国番号", "+81 90 1234 5678", "", {}, ("fill", "+81")),
+    ("Mobile phone country code", "+44 20 7946 0000", "India", {}, ("fill", "+44")),
+    ("Dial code", "9876543210", "", {}, ("unresolved", None)),
+    ("Dial code", "+91 98765 43210", "", {"maxlength": 2}, ("fill", "91")),
+    # A note in brackets describes the code field itself; it does not make it a phone number field.
+    ("Dial code (no spaces)", "+91 98765 43210", "", {}, ("fill", "+91")),
+    ("Código de país (con +)", "+34 600 000 000", "", {}, ("fill", "+34")),
+])
+def test_phone_country_code_text_field(label, phone, country, field_attrs, expected):
+    d = {"kind": "text", "label": label, "required": True, **field_attrs}
+    assert decide(d, {"phone": phone, "country": country}, {})[:2] == expected
+
+
+@pytest.mark.parametrize("label", [
+    "Mobile number (including dialling code)",
+    "Phone (with dialling code)",
+    "電話番号（国番号を含む）",
+    # The code named inside brackets is part of the number the field asks for.
+    "Phone (dial code first)",
+    "Teléfono con código de país",
+])
+def test_phone_number_with_calling_code_in_label(label):
+    d = {"kind": "text", "label": label, "required": True}
+    assert decide(d, {"phone": "+91 98765 43210"}, {})[:2] == ("fill", "+91 98765 43210")
+
+
 def test_full_option_list_is_used_beyond_question_display_limit():
     options = opts(*["Other country %s" % i for i in range(40)], "印度")
     d = {"kind": "radio", "label": "国*", "required": True, "options": options}

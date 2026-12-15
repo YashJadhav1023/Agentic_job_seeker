@@ -10,11 +10,26 @@ import unicodedata
 
 from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
-from career_apply_fields import SCREENING_BOOLEAN_INTENTS, DATA_CONSENT_RX
+from career_apply_fields import SCREENING_BOOLEAN_INTENTS, DATA_CONSENT_RX, PHONE_CODE_RX
+from locale_options import calling_code
 from screening_answers import skill_question, number
 
 
 MAX_LLM_QUESTIONS = 8
+
+# Words that join a calling code to the number it belongs to ("Mobile number including dialling code").
+_FULL_PHONE_RX = re.compile(r"\b(?:n[uú]m\w*|incl\w*|with|avec|mit|con|com)\b|nummer|#|番号|号码|號碼|含")
+_BRACKETS_RX = re.compile(r"[(（\[][^)）\]]*[)）\]]")
+
+
+def _code_only_label(label: str) -> bool:
+    """'Dial code', 'Mobile phone country code', '国番号': the field takes only the calling code. A code named in
+    brackets ('Phone (with dialling code)') or joined to a number ('Teléfono con código de país') belongs to a
+    phone number field. A note in brackets after the code ('Dial code (no spaces)') describes the code field."""
+    match = PHONE_CODE_RX.search(label)
+    if not match or any(b.start() <= match.start() < b.end() for b in _BRACKETS_RX.finditer(label)):
+        return False
+    return not _FULL_PHONE_RX.search(_BRACKETS_RX.sub(" ", label[:match.start()] + " " + label[match.end():]))
 
 # Localized names of the countries candidates most often answer with (folded: no accents, lower case).
 COUNTRY_ALIASES = [
@@ -318,6 +333,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         value = F.get("portfolio") or F.get("github") or F.get("linkedin") or None
     elif it == "phone":
         p = F.get("phone", "")
+        if not opts and kind in ("text", "textarea") and _code_only_label(norm(label)):
+            code = calling_code(p, F.get("country"))
+            if code is None:
+                return unresolved("calling code unknown")
+            maxlength = d.get("maxlength")
+            return ("fill", code if maxlength and maxlength < len(code) + 1 else "+" + code, it)
         if p and d.get("maxlength") and len(p) > d["maxlength"]:
             p = digits(p)[-10:]
         value = p or None
@@ -410,26 +431,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         language = norm(named.group(1) or named.group(2)) if named else ""
         if not language:
             return unresolved("language not identified")
-        entries = F.get("languages") or []
-        if not entries:
-            return unresolved("no languages recorded")  # nothing says the user lacks this language: ask
-        found = False
-        for entry in entries:
+        for entry in F.get("languages") or []:
             parts = re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)
             if norm(parts[0]) == language:
-                found = True
                 value = parts[1].rstrip(") ").strip() if len(parts) > 1 else None
                 break
-        if not found:
-            value = "None"
-            if opts:
-                # Only an option that means no knowledge at all: "Basic" or "A1" would claim a skill nobody recorded.
-                levels = ("none", "no proficiency", "no experience", "no knowledge", "not applicable", "n a", "no", "a0",
-                          "0", "nil")
-                i = next((i for level in levels for i, o in enumerate(opts)
-                          if not o.get("placeholder") and norm(o.get("text")) == level), None)
-                return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no honest language option")
-        elif not value:
+        if not value:
             return unresolved("language proficiency not recorded")
     elif it in ("languages", "preferred_locations"):
         values = F.get(it) or []
@@ -454,31 +461,27 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if it == "work_auth":
             countries = _authorization_countries(label)
             authorization = F.get("work_auth")
-            doubtful = False
-            allowed = _authorization_countries(F.get("country"), profile=True)
-            if isinstance(authorization, dict):
-                allowed.update(c for name, answer in authorization.items() if explicit_bool(answer) is True
-                               for c in _authorization_countries(name, profile=True))
-                want_yes = bool(countries & allowed) if countries else None
-                denied = {c for name, answer in authorization.items() if explicit_bool(answer) is False
-                          for c in _authorization_countries(name, profile=True)}
+            if countries and want_yes is not False:
+                residence = _authorization_countries(F.get("country"), profile=True)
+                allowed = set()
+                denied = set()
+                if want_yes is True:
+                    allowed = residence
+                elif isinstance(authorization, dict):
+                    allowed = {c for name, answer in authorization.items() if explicit_bool(answer) is True
+                               for c in _authorization_countries(name, profile=True)}
+                    denied = {c for name, answer in authorization.items() if explicit_bool(answer) is False
+                              for c in _authorization_countries(name, profile=True)}
+                elif _prose_is_plain(authorization):
+                    allowed = _authorization_countries(authorization, profile=True)
                 if countries & denied:
                     want_yes = False
-            elif explicit_bool(authorization) is None:
-                mentioned = _authorization_countries(authorization, profile=True)
-                if _prose_is_plain(authorization):
-                    allowed.update(mentioned)  # a plain positive statement grants the countries it names
-                    if countries and mentioned:
-                        want_yes = countries <= allowed
-                elif countries & mentioned:
-                    doubtful = True  # unclear wording about the asked country, even the home one: ask the user
-                elif countries and countries <= allowed:
-                    want_yes = True  # the home country is covered when the text says nothing about it
-            if countries - allowed:
-                # A named country the profile does not cover is "No"; with no known country at all, ask instead.
-                want_yes = False if (allowed or want_yes is False) else None
-            if doubtful:
-                want_yes = None
+                elif countries <= allowed:
+                    want_yes = True
+                elif not allowed or (countries - allowed) & residence:
+                    want_yes = None
+                else:
+                    want_yes = False
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
             want_yes = not want_yes if want_yes is not None else None
         if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):
@@ -495,7 +498,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         types = F.get("job_types") or []
         if isinstance(types, str):
             types = [types]
-        want_yes = not types or any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
+        if types:
+            want_yes = any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
     elif it == "prev_employee":
         company = _employment_target(label, job)
         past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}

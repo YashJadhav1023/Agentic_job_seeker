@@ -1,4 +1,6 @@
 """Findings from the OpenQodex review of the round 7 branch (15 Dec 2026)."""
+import pytest
+
 from career_apply_decide import decide_question
 from career_apply_fields import facts
 
@@ -64,11 +66,10 @@ def test_mixed_free_text_authorization_asks_instead_of_guessing():
 
 
 def test_free_text_authorization_still_answers_what_it_can():
-    # A plain positive statement grants its countries, and a country the text does not name is still "No" when
-    # the home country is known. Review 6: unclear text about the home country itself is asked too.
+    # Unclear text establishes no grant, so questions about either country need an answer from the applicant.
     f = india_facts(work_authorization="Authorized to work in India but not in the UK")
     assert decide_question("Are you authorized to work in India?", ["Yes", "No"], f) is None
-    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], f) == "No"
+    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], f) is None
     uk_home = facts({"applicant": {"work_authorization": "Not authorized to work in the US, UK or Canada",
                                    "location": {"country": "UK"}}})
     assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"], uk_home) is None
@@ -78,6 +79,25 @@ def test_free_text_authorization_still_answers_what_it_can():
                                india_facts(work_authorization=prose)) is None, prose
     assert decide_question("Are you legally authorized to work in the US?", ["Yes", "No"],
                            india_facts(work_authorization="US citizen")) == "Yes"
+
+
+@pytest.mark.parametrize("residence, authorization, answers", [
+    ("Canada", "Authorized to work in the UK", {"Canada": None, "UK": "Yes", "Japan": "No"}),
+    ("Canada", {"UK": "Yes"}, {"Canada": None, "UK": "Yes", "Japan": "No"}),
+    ("Canada", {"Canada": "No", "UK": "Yes"}, {"Canada": "No"}),
+    ("Canada", None, {"Canada": None}),
+    ("Canada", "Yes", {"Canada": "Yes", "Japan": "No"}),
+    ("India", {"India": "Yes"}, {"India": "Yes"}),
+    ("India", "Authorized to work in India and the UK", {"UK": "Yes", "Japan": "No"}),
+    ("India", "Authorized to work in India but not in the UK", {"India": None, "UK": None, "Japan": None}),
+])
+def test_residence_is_not_authorization(residence, authorization, answers):
+    applicant = {"location": {"country": residence}}
+    if authorization is not None:
+        applicant["work_authorization"] = authorization
+    f = facts({"applicant": applicant})
+    for country, expected in answers.items():
+        assert decide_question(f"Are you authorized to work in {country}?", ["Yes", "No"], f) == expected, country
 
 
 def test_dated_authorization_is_not_current():
@@ -104,13 +124,19 @@ def test_company_or_subsidiaries_question():
 
 
 def test_unrecorded_language_never_claims_a_level():
-    # Review 6: with no "none" option, a language missing from the profile is asked, never answered "Basic".
+    # A language missing from the profile needs an answer from the applicant.
     f = facts({"screening": {"languages": ["English - Fluent"]}})
     assert decide_question("Language skill (Japanese)", ["Basic", "Fluent", "Native"], f) is None
-    assert decide_question("Language skill (Japanese)", ["None", "Basic", "Fluent"], f) == "None"
+    assert decide_question("Language skill (Japanese)", ["None", "Basic", "Fluent"], f) is None
     plain = india_facts(work_authorization="Authorized to work in India and the UK")
     assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"], plain) == "Yes"
     assert decide_question("Are you legally authorized to work in Japan?", ["Yes", "No"], plain) == "No"
+
+
+def test_explicit_language_level_is_used():
+    f = facts({"screening": {"languages": ["English - Fluent", "Japanese - None"]}})
+    assert decide_question("Language skill (Japanese)", ["None", "Basic", "Fluent"], f) == "None"
+    assert decide_question("Language skill (Japanese)", [], f) == "None"
 
 
 def test_bare_us_in_the_profile_still_means_the_united_states():

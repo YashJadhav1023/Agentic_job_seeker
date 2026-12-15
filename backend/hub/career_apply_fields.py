@@ -236,8 +236,10 @@ DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|w
 MARKETING_RX = re.compile(r"newsletter|marketing|promotion|subscribe|sms|text messages|talent (community|network|pool)|"
                           r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates|"
                           r"follow (?:this |the )?company|follow[-_ ]company", re.I)
-CONSENT_RX = re.compile(r"agree|consent|privacy|terms|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
-                        r"gdpr|data (processing|protection)|policy|i confirm|i declare|authori[sz]e", re.I)
+DATA_CONSENT_RX = re.compile(r"privacy|terms|data (processing|protection)|(?:store and )?process my (?:personal )?data|"
+                             r"processing of my (?:personal )?data", re.I)
+CONSENT_RX = re.compile(r"agree|consent|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
+                        r"gdpr|policy|i confirm|i declare|authori[sz]e|" + DATA_CONSENT_RX.pattern, re.I)
 
 # Ordered rules: first match wins. Intent names are consumed by value_for().
 RULES = [

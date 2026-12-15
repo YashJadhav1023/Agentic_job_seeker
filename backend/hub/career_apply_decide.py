@@ -10,7 +10,7 @@ import unicodedata
 
 from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
-from career_apply_fields import SCREENING_BOOLEAN_INTENTS
+from career_apply_fields import SCREENING_BOOLEAN_INTENTS, DATA_CONSENT_RX
 from screening_answers import skill_question, number
 
 
@@ -224,7 +224,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             if answer is not None:
                 return ("check" if answer else "uncheck", None, note)
             return unresolved("screening answer unknown")
-        if it == "consent" and req and re.search(r"privacy|terms|data (processing|protection)", norm(label)) and not re.search(r"certif|declare|accurate|background|authori[sz]e", norm(label)):
+        if it == "consent" and req and DATA_CONSENT_RX.search(norm(label)) and not re.search(r"certif|declare|accura|background|authori[sz]e", norm(label)):
             return ("check", None, "consent")
         return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
 

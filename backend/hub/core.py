@@ -809,6 +809,7 @@ CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> list:
+    import autopilot
     import contacts
     if diagnostics is not None:
         diagnostics.update(examined=0, eligible=0, excluded={})
@@ -850,7 +851,9 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> l
             # Always go through the verifier's freshness and evidence checks.
             # Catch-all is not proof that this mailbox exists.
             verification = contacts.verify_email(r["email"], hr.get("gmail_user", ""))
-            if verification != "valid":
+            # An undecided check is enough only for an address the company published (autopilot.fresh_valid_contact).
+            if verification != "valid" and not (verification in contacts.UNDECIDED_CHECKS
+                                                 and autopilot.fresh_valid_contact(r["email"])):
                 exclude("verification_" + (verification if verification in
                         ("unknown", "catch_all", "invalid", "no_mx", "bad_syntax") else "unknown"))
                 continue

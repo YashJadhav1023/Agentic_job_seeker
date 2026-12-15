@@ -532,21 +532,33 @@ def domain_recently_emailed(domain: str, days: int) -> bool:
         return c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (domain, cutoff)).fetchone() is not None
 
 
-def fresh_valid_contact(email: str) -> bool:
+def fresh_valid_contact(email: str, source: str = "") -> bool:
+    """May outreach go to this address? Yes when a mailbox check within VERIFY_CACHE_DAYS proved it. Also yes when that
+    check could not decide but the employer published the address on a company domain with a mail server in DNS:
+    the owner's choice (15 Dec 2026), because the server cannot reach port 25 and most checks end 'unknown'.
+    `source` is where this run found the address; the provenance stored in hr_contacts wins when there is one."""
     email = (email or "").strip().lower()
     with core.db() as db:
         if db.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (email, contacts.domain_of(email))).fetchone():
             return False
         contacts._invalidate_legacy_verification_cache(db)
         row = db.execute("SELECT result,checked_at FROM email_checks WHERE email=?", (email,)).fetchone()
-    if not row or row["result"] != "valid" or not row["checked_at"]:
+        stored = db.execute("SELECT kind, note FROM hr_contacts WHERE lower(email)=?", (email,)).fetchone()
+    if not row or not row["checked_at"]:
         return False
     try:
         at = datetime.fromisoformat(row["checked_at"])
         now = datetime.now(at.tzinfo)
-        return now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now
+        if not now - timedelta(days=contacts.VERIFY_CACHE_DAYS) <= at <= now:
+            return False
     except (ValueError, TypeError):
         return False
+    if row["result"] == "valid":
+        return True
+    published = (contacts.is_published_contact(stored["kind"] or "", stored["note"] or "") if stored
+                 else contacts.is_published_contact(source))
+    return (row["result"] in contacts.UNDECIDED_CHECKS and published and not contacts.is_personal(email)
+            and bool(contacts.mx_hosts(contacts.domain_of(email))))
 
 
 def needs_contact_lookup(job: dict, restricted: bool) -> bool:
@@ -572,12 +584,13 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict 
             bad.add("below_confidence")
         if contacts.is_personal(ct["email"]) and ct["source"] != "jd":
             bad.add("personal_mailbox")
-        if ct.get("verify") != "valid":
+        if ct.get("verify") != "valid" and not (ct.get("verify") in contacts.UNDECIDED_CHECKS
+                                                and contacts.is_published_contact(ct.get("source", ""))):
             bad.add("verification_" + (ct.get("verify") or "unchecked"))
         if bad:
             rejected |= bad
             continue
-        if not fresh_valid_contact(ct["email"]):
+        if not fresh_valid_contact(ct["email"], ct.get("source", "")):
             rejected.add("verification_stale_or_suppressed")
             continue
         return ct

@@ -110,11 +110,16 @@ def _authorization_countries(value, profile=False):
 # UK", "US citizen"). Wording with any negation, condition or visa term ("not in the UK", "need no sponsorship",
 # "India: yes, UK: no") cannot be read safely, so a question about a country it names is asked, never guessed.
 _PROSE_DOUBT_RX = re.compile(r"\b(?:not|no|never|without|cannot|can t|unable|except|only|need|needs|require|requires|"
-                             r"requiring|sponsor\w*|visa|permit|pending|expired?)\b")
+                             r"requiring|sponsor\w*|visa|permit|pending|expired?|previously|formerly|former|past|"
+                             r"used to|was|were|had|until|till|will|after|upon|soon|future)\b")
+# ...and it must state a current right to work, not just name a country.
+_PROSE_AFFIRM_RX = re.compile(r"\b(?:authori[sz]ed|eligible|permitted|allowed|citizen|citizenship|national|"
+                              r"permanent resident|green card|right to work)\b")
 
 
 def _prose_is_plain(text) -> bool:
-    return ":" not in str(text or "") and not _PROSE_DOUBT_RX.search(fold(text))
+    folded = fold(text)
+    return ":" not in str(text or "") and bool(_PROSE_AFFIRM_RX.search(folded)) and not _PROSE_DOUBT_RX.search(folded)
 
 
 def _company_match(a, b):
@@ -410,8 +415,9 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if not found:
             value = "None"
             if opts:
-                levels = ("none", "no proficiency", "no experience", "not applicable", "no", "a0",
-                          "beginner", "basic", "elementary", "a1", "a2")
+                # Only an option that means no knowledge at all: "Basic" or "A1" would claim a skill nobody recorded.
+                levels = ("none", "no proficiency", "no experience", "no knowledge", "not applicable", "n a", "no", "a0",
+                          "0", "nil")
                 i = next((i for level in levels for i, o in enumerate(opts)
                           if not o.get("placeholder") and norm(o.get("text")) == level), None)
                 return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no honest language option")
@@ -456,10 +462,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                     allowed.update(mentioned)  # a plain positive statement grants the countries it names
                     if countries and mentioned:
                         want_yes = countries <= allowed
-                elif countries & (mentioned - allowed):
-                    doubtful = True  # mixed wording about the asked country: ask the user
+                elif countries & mentioned:
+                    doubtful = True  # unclear wording about the asked country, even the home one: ask the user
                 elif countries and countries <= allowed:
-                    want_yes = True  # the home country is covered whatever the text says about other countries
+                    want_yes = True  # the home country is covered when the text says nothing about it
             if countries - allowed:
                 # A named country the profile does not cover is "No"; with no known country at all, ask instead.
                 want_yes = False if (allowed or want_yes is False) else None

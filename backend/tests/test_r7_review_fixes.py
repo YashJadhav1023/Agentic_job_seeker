@@ -64,11 +64,27 @@ def test_mixed_free_text_authorization_asks_instead_of_guessing():
 
 
 def test_free_text_authorization_still_answers_what_it_can():
-    # The home country stays covered, a plain positive statement grants its countries, and a country the text
-    # does not name is still "No" when the home country is known.
+    # A plain positive statement grants its countries, and a country the text does not name is still "No" when
+    # the home country is known. Review 6: unclear text about the home country itself is asked too.
     f = india_facts(work_authorization="Authorized to work in India but not in the UK")
-    assert decide_question("Are you authorized to work in India?", ["Yes", "No"], f) == "Yes"
+    assert decide_question("Are you authorized to work in India?", ["Yes", "No"], f) is None
     assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], f) == "No"
+    uk_home = facts({"applicant": {"work_authorization": "Not authorized to work in the US, UK or Canada",
+                                   "location": {"country": "UK"}}})
+    assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"], uk_home) is None
+    # Review 6: past or future authorization is not a current right to work.
+    for prose in ("Previously authorized to work in the UK", "Will be authorized to work in the UK after March"):
+        assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"],
+                               india_facts(work_authorization=prose)) is None, prose
+    assert decide_question("Are you legally authorized to work in the US?", ["Yes", "No"],
+                           india_facts(work_authorization="US citizen")) == "Yes"
+
+
+def test_unrecorded_language_never_claims_a_level():
+    # Review 6: with no "none" option, a language missing from the profile is asked, never answered "Basic".
+    f = facts({"screening": {"languages": ["English - Fluent"]}})
+    assert decide_question("Language skill (Japanese)", ["Basic", "Fluent", "Native"], f) is None
+    assert decide_question("Language skill (Japanese)", ["None", "Basic", "Fluent"], f) == "None"
     plain = india_facts(work_authorization="Authorized to work in India and the UK")
     assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"], plain) == "Yes"
     assert decide_question("Are you legally authorized to work in Japan?", ["Yes", "No"], plain) == "No"

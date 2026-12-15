@@ -106,6 +106,26 @@ String runOutcomeText(Map<String, dynamic> run) {
       .join(' · ');
 }
 
+bool _isContactLookup(Map<String, dynamic> run) {
+  final kind = '${run['kind'] ?? ''}';
+  return kind.startsWith('hr-') ||
+      const {
+        'find_contact',
+        'find_contacts',
+        'find_hr_emails',
+        'task-find_contact',
+        'task-find_contacts',
+        'task-find_hr_emails',
+      }.contains(kind);
+}
+
+String? _runModeLabel(Map<String, dynamic> run) {
+  if (_isContactLookup(run) || const {'career', 'multi-board-search'}.contains(run['kind'])) {
+    return 'Lookup only';
+  }
+  return run['dry_run'] == true ? 'Preview' : null;
+}
+
 String _runDescription(Map<String, dynamic> run) {
   if (runIsQueued(run)) {
     return 'Waiting to start. Progress will update automatically.';
@@ -123,8 +143,11 @@ String _runDescription(Map<String, dynamic> run) {
     return 'This task was stopped.';
   }
   if (run['state'] == 'ok') {
-    if ('${run['kind']}'.startsWith('hr-')) {
+    if (_isContactLookup(run)) {
       return 'Contact discovery finished. This does not send emails.';
+    }
+    if (_runModeLabel(run) == 'Lookup only') {
+      return 'Job discovery finished. No emails or applications submitted.';
     }
     return run['dry_run'] == true
         ? 'Preview finished. No emails or applications submitted.'
@@ -356,7 +379,7 @@ class _RunCard extends StatelessWidget {
               runSpacing: 8,
               children: [
                 StatusChip('${run['state'] ?? 'unknown'}'),
-                if (run['dry_run'] == true) const StatusChip('preview'),
+                if (_runModeLabel(run) case final mode?) StatusChip(mode),
                 if (runNeedsReview(run)) const StatusChip('needs_review'),
               ],
             ),
@@ -496,8 +519,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                           runSpacing: 8,
                           children: [
                             StatusChip('${run['state'] ?? 'unknown'}'),
-                            if (run['dry_run'] == true)
-                              const StatusChip('preview'),
+                            if (_runModeLabel(run) case final mode?)
+                              StatusChip(mode),
                             if (runNeedsReview(run))
                               const StatusChip('needs_review'),
                           ],

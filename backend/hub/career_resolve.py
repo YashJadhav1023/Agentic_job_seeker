@@ -159,26 +159,31 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
     parsed = urlsplit(target)
     if parsed.scheme != "https" or parsed.port not in (None, 443) or not job.get("company") or not job.get("title"):
         return ""
-    if not owned_by(target, job["company"]):
-        return ""
     host = parsed.hostname or ""
     parts = [unquote(s).lower() for s in parsed.path.split("/") if s]
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
-    company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
     if ATS_HOST_RX.search(host):
         import ats_preflight
         workday = ats_preflight.WORKDAY_HOST_RX.fullmatch(host)
-        if workday:
-            site = parts[1] if len(parts) > 1 and re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", parts[0]) else parts[0] if parts else ""
-            if not any(w in workday[1] or w in site for w in _company_words(job["company"])):
+        if not workday:
+            company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
+            if not owned_by(target, job["company"]) or not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
                 return ""
-        elif not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
-            return ""
         # Only documented public endpoints whose exact result can be verified
         # without opening the application form.
         endpoint = ats_preflight.endpoint(target)
         if not endpoint:
             return ""
+        if workday:
+            company_words = [word for word in re.findall(r"[a-z0-9]+", job["company"].lower())
+                             if not legal_suffix.fullmatch(word)]
+            significant_words = {word for word in company_words if len(word) >= 3 and word.isalpha()}
+            # The endpoint identifies the site in /wday/cxs/<tenant>/<site>/job/...
+            site = urlsplit(endpoint).path.split("/")[4].lower()
+            tenant = workday[1]
+            tokens = set(re.split(r"[_.0-9-]+", tenant)) | set(re.split(r"[_.0-9-]+", site))
+            if tenant != "".join(company_words) and significant_words.isdisjoint(tokens):
+                return ""
         try:
             response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,
                                               headers={"Accept": "application/json"})

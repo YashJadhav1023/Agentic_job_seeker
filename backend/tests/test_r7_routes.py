@@ -78,7 +78,15 @@ def test_workday_preflight_refuses_unproven_identity(info):
     assert ats_preflight.check(RIB, lambda *a, **kw: Response({"jobPostingInfo": info}))["state"] == "unknown"
 
 
-@pytest.mark.parametrize("url,tenant,site,company,title,req_id", POSTINGS)
+@pytest.mark.parametrize("url,tenant,site,company,title,req_id", [
+    *POSTINGS,
+    ("https://ribsoftware.wd3.myworkdayjobs.com/Careers/job/Pune/Platform-Engineer_R1",
+     "ribsoftware", "Careers", "RIB Software Pvt. Ltd.", "Platform Engineer", "R1"),
+    ("https://jobs-data2.wd5.myworkdayjobs.com/Careers/job/Pune/Platform-Engineer_R1",
+     "jobs-data2", "Careers", "Data Corp", "Platform Engineer", "R1"),
+    ("https://aveva.wd3.myworkdayjobs.com/rib-us/job/Pune/Platform-Engineer_R1",
+     "aveva", "rib-us", "RIB Software", "Platform Engineer", "R1"),
+])
 def test_workday_verified_explicit_route(url, tenant, site, company, title, req_id):
     def get(target, **kwargs):
         assert target == ats_preflight.endpoint(url)
@@ -87,6 +95,17 @@ def test_workday_verified_explicit_route(url, tenant, site, company, title, req_
         return Response({"jobPostingInfo": workday_info(url, site, title, req_id)})
     assert career_resolve.verify_explicit_route({"company": company, "title": title, "location": "Pune, Maharashtra, India"},
                                                 url, http=get) == url
+
+
+@pytest.mark.parametrize("tenant,site", [("bigdatahub", "Careers"), ("other", "BigDataHub_Careers")])
+def test_workday_rejects_company_word_fragments(tenant, site):
+    url = f"https://{tenant}.wd5.myworkdayjobs.com/{site}/job/Pune/Platform-Engineer_R1"
+    job = {"company": "Data Corp", "title": "Platform Engineer"}
+    info = workday_info(url, site, job["title"], "R1")
+
+    assert career_resolve.verify_explicit_route(
+        job, url, http=lambda *args, **kwargs: Response({"jobPostingInfo": info})
+    ) == ""
 
 
 def test_workday_closed_posting_is_not_a_route():

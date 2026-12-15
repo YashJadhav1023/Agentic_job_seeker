@@ -162,12 +162,12 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     s = _as_dict(profile.get("screening"))
     # Prefer existing single-source profile facts, but accept screening aliases
     # for profiles imported from other clients.
-    for name, alias in (("years", "total_experience_years"), ("notice_days", "notice_period_days"),
+    for fact_name, alias in (("years", "total_experience_years"), ("notice_days", "notice_period_days"),
                         ("company", "current_company"), ("title", "current_title"),
                         ("city", "current_location"), ("relocate", "willing_to_relocate"),
                         ("adult", "is_18_or_older")):
-        if f.get(name) in (None, ""):
-            f[name] = s.get(alias)
+        if f.get(fact_name) in (None, ""):
+            f[fact_name] = s.get(alias)
     f["preferred_locations"] = (profile.get("search") or {}).get("locations") or s.get("preferred_locations") or []
     f["skill_years"] = {skill_key(k): number(v, 50) for k, v in _as_dict(s.get("skill_years")).items()
                         if number(v, 50) is not None}

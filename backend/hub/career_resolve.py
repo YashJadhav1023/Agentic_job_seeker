@@ -118,6 +118,12 @@ ATS_HOST_RX = re.compile(r"(^|\.)(myworkdayjobs\.com|greenhouse\.io|lever\.co|sm
                          r"bamboohr\.com|breezy\.hr|recruitee\.com|keka\.com|zohorecruit\.(com|in)|freshteam\.com|"
                          r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com))$", re.I)
 JOBPAGE_RX = re.compile(r"(job|career|position|opening|requisition|vacanc|apply)", re.I)
+WORKDAY_GENERIC_COMPANY_WORDS = {
+    "software", "careers", "career", "jobs", "job", "global", "solutions", "technologies",
+    "technology", "tech", "services", "systems", "group", "international", "india", "digital",
+    "labs", "consulting", "data", "cloud", "info", "infotech", "enterprises", "industries",
+    "company", "corp", "the",
+}
 
 
 def _company_words(company: str) -> set:
@@ -177,7 +183,10 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
         if workday:
             company_words = [word for word in re.findall(r"[a-z0-9]+", job["company"].lower())
                              if not legal_suffix.fullmatch(word)]
-            significant_words = {word for word in company_words if len(word) >= 3 and word.isalpha()}
+            significant_words = {
+                word for word in company_words
+                if len(word) >= 3 and word.isalpha() and word not in WORKDAY_GENERIC_COMPANY_WORDS
+            }
             # The endpoint identifies the site in /wday/cxs/<tenant>/<site>/job/...
             site = urlsplit(endpoint).path.split("/")[4].lower()
             tenant = workday[1]

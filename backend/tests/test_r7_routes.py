@@ -82,8 +82,8 @@ def test_workday_preflight_refuses_unproven_identity(info):
     *POSTINGS,
     ("https://ribsoftware.wd3.myworkdayjobs.com/Careers/job/Pune/Platform-Engineer_R1",
      "ribsoftware", "Careers", "RIB Software Pvt. Ltd.", "Platform Engineer", "R1"),
-    ("https://jobs-data2.wd5.myworkdayjobs.com/Careers/job/Pune/Platform-Engineer_R1",
-     "jobs-data2", "Careers", "Data Corp", "Platform Engineer", "R1"),
+    ("https://jobs-northstar2.wd5.myworkdayjobs.com/Careers/job/Pune/Platform-Engineer_R1",
+     "jobs-northstar2", "Careers", "Northstar Corp", "Platform Engineer", "R1"),
     ("https://aveva.wd3.myworkdayjobs.com/rib-us/job/Pune/Platform-Engineer_R1",
      "aveva", "rib-us", "RIB Software", "Platform Engineer", "R1"),
 ])
@@ -97,10 +97,24 @@ def test_workday_verified_explicit_route(url, tenant, site, company, title, req_
                                                 url, http=get) == url
 
 
-@pytest.mark.parametrize("tenant,site", [("bigdatahub", "Careers"), ("other", "BigDataHub_Careers")])
+@pytest.mark.parametrize("company,tenant,site", [
+    pytest.param("Northstar Software", "other", "Software_Careers", id="generic-site-token"),
+    pytest.param("Data Corp", "jobs-data2", "Careers", id="generic-tenant-token"),
+])
+def test_workday_rejects_generic_company_words(company, tenant, site):
+    url = f"https://{tenant}.wd5.myworkdayjobs.com/{site}/job/Pune/Platform-Engineer_R1"
+    job = {"company": company, "title": "Platform Engineer"}
+    info = workday_info(url, site, job["title"], "R1")
+
+    assert career_resolve.verify_explicit_route(
+        job, url, http=lambda *args, **kwargs: Response({"jobPostingInfo": info})
+    ) == ""
+
+
+@pytest.mark.parametrize("tenant,site", [("bignorthstarhub", "Careers"), ("other", "BigNorthstarHub_Careers")])
 def test_workday_rejects_company_word_fragments(tenant, site):
     url = f"https://{tenant}.wd5.myworkdayjobs.com/{site}/job/Pune/Platform-Engineer_R1"
-    job = {"company": "Data Corp", "title": "Platform Engineer"}
+    job = {"company": "Northstar Corp", "title": "Platform Engineer"}
     info = workday_info(url, site, job["title"], "R1")
 
     assert career_resolve.verify_explicit_route(

@@ -84,6 +84,10 @@ def _validate_profile(data: dict) -> None:
         if not valid:
             suffix = "whole number" if integer else "number"
             raise HTTPException(422, f"{section}.{name} must be a finite non-negative {suffix}, or null if unknown")
+    import screening_answers
+    error = screening_answers.validate(data)
+    if error:
+        raise HTTPException(422, error)
 
 
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
@@ -356,6 +360,11 @@ def create_app() -> FastAPI:
                     orig[k] = v
         with PROFILE_EDIT_LOCK:
             p = core.load_profile()
+            # The skill editor sends the entire map, including deletions. Other
+            # profile objects retain the usual recursive PATCH semantics.
+            if isinstance(patch_data.get("screening"), dict) and "skill_years" in patch_data["screening"]:
+                if isinstance(p.get("screening"), dict):
+                    p["screening"].pop("skill_years", None)
             _merge(p, patch_data)
             _validate_profile(p)
             target = _save_profile(p)

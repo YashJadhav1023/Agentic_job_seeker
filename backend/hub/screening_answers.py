@@ -1,0 +1,108 @@
+"""Optional, explicit screening facts and canonical skill-experience questions."""
+from __future__ import annotations
+
+from datetime import date
+import math
+import re
+
+ALIASES = {"k8s": "kubernetes", "js": "javascript", "ts": "typescript",
+           "nodejs": "node.js", "node js": "node.js", "postgres": "postgresql",
+           "py": "python"}
+
+BOOL_FIELDS = ("can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
+               "is_18_or_older", "previously_employed_here", "has_valid_passport")
+TEXT_FIELDS = ("nationality", "how_did_you_hear", "reason_for_change")
+# Legacy facts stay in their existing sections; these aliases are accepted for imported profiles.
+LEGACY_FIELDS = ("total_experience_years", "notice_period_days", "current_company", "current_title",
+                 "current_location", "preferred_locations", "willing_to_relocate")
+
+
+def skill_key(skill):
+    key = re.sub(r"\s+", " ", str(skill or "").strip().casefold())
+    return ALIASES.get(key, key)
+
+
+def skill_question(question):
+    """Recognize requests for an amount, never compound requirements or yes/no thresholds."""
+    q = re.sub(r"\s+", " ", str(question or "").split("|")[0].strip().lower()).rstrip(" ?*:")
+    canonical = re.fullmatch(r"skill experience years: (.+)", q)
+    if canonical:
+        return skill_key(canonical[1])
+    patterns = (
+        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical )?experience(?: do you have)? (?:with|in|using|on|of working with) (.+)",
+        r"(?:how many )?(?:years?|yrs?)(?: of)? (.+?) (?:work )?experience(?: do you have)?",
+        r"(?:your )?experience (?:with|in|using|on) (.+?) \((?:in )?years?\)",
+        r"(?:your )?experience (?:with|in|using|on) (.+?) (?:in )?years?",
+    )
+    for pattern in patterns:
+        m = re.fullmatch(pattern, q)
+        if not m:
+            continue
+        skill = re.sub(r"\s*\((?:in )?years?\)$", "", m[1]).strip()
+        if skill in {"work", "professional", "total", "overall", "relevant", "related", "industry", "experience"}:
+            return None
+        if not re.fullmatch(r"[a-z0-9][a-z0-9 .+#/_-]{0,60}", skill) or re.search(r"\b(?:and|or|at least|minimum|this|our|the role|years|months|experience)\b", skill):
+            return None
+        return skill_key(skill)
+    return None
+
+
+def number(value, maximum):
+    if isinstance(value, bool) or value is None or value == "":
+        return None
+    try:
+        n = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return n if math.isfinite(n) and 0 <= n <= maximum else None
+
+
+def validate(profile):
+    """Return a validation error string or None; no implicit defaults for unknown facts."""
+    s = profile.get("screening", {})
+    if not isinstance(s, dict):
+        return "screening must be an object"
+    for name in (*BOOL_FIELDS, "willing_to_relocate"):
+        if name in s and s[name] is not None and type(s[name]) is not bool:
+            return f"screening.{name} must be true, false, or null"
+    for name in (*TEXT_FIELDS, "current_company", "current_title", "current_location"):
+        if name in s and s[name] is not None and (not isinstance(s[name], str) or len(s[name]) > 500):
+            return f"screening.{name} must be text of at most 500 characters"
+    for name in ("languages", "preferred_locations"):
+        if name in s and s[name] is not None and (not isinstance(s[name], list) or
+                any(not isinstance(v, str) or not v.strip() or len(v) > 100 for v in s[name])):
+            return f"screening.{name} must be a list of text values"
+    if s.get("work_mode") not in (None, "", "remote", "hybrid", "onsite", "any"):
+        return "screening.work_mode must be remote, hybrid, onsite, any, or null"
+    if s.get("earliest_start_date") not in (None, ""):
+        try:
+            value = s["earliest_start_date"]
+            if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+                raise ValueError
+        except (TypeError, ValueError):
+            return "screening.earliest_start_date must be YYYY-MM-DD"
+    for section, key, maximum, whole in (
+        (s, "total_experience_years", 50, False), (s, "notice_period_days", 180, True),
+        (s, "willing_to_travel_percent", 100, False),
+        (profile.get("applicant", {}), "experience_years", 50, False),
+        (profile.get("compensation", {}), "notice_period_days", 180, True),
+    ):
+        v = section.get(key)
+        if v not in (None, ""):
+            n = number(v, maximum)
+            if n is None or (whole and not n.is_integer()):
+                return f"{key} must be between 0 and {maximum}" + (" (whole days)" if whole else "")
+    skills = s.get("skill_years", {})
+    if not isinstance(skills, dict):
+        return "screening.skill_years must be an object"
+    seen = set()
+    for skill, years in skills.items():
+        if not isinstance(skill, str) or not skill.strip() or len(skill) > 60:
+            return "screening.skill_years requires nonempty skill names (up to 60 characters)"
+        key = skill_key(skill)
+        if key in seen:
+            return f"screening.skill_years contains duplicate skill: {skill}"
+        seen.add(key)
+        if number(years, 50) is None:
+            return f"screening.skill_years.{skill} must be between 0 and 50"
+    return None

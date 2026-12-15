@@ -88,8 +88,19 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       _result = null;
     });
     try {
+      // Preview Autopilot otherwise accepts a run which immediately stops.
+      if (t.name == 'autopilot_run' && args['dry_run'] != false) {
+        final status = await ref.refresh(statusProvider.future);
+        if (!mounted) return;
+        if ((status['autopilot'] as Map?)?['stopped'] == true) {
+          throw ApiException('Applications are paused.');
+        }
+      }
       final r = await requireClientFrom(ref).call(t.name, args);
       if (!mounted) return;
+      if (r.isError && stopRefusalMessage(r.error) != null) {
+        throw ApiException(r.error!);
+      }
       setState(() => _result = r);
       if (r.runId != null) {
         ref.invalidate(runsProvider);
@@ -104,7 +115,18 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         ref.invalidate(statusProvider);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted) {
+        final stop = stopRefusalMessage(e);
+        setState(() => _error = stop ?? e);
+        if (stop != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final errorContext = _errorCard.currentContext;
+            if (mounted && errorContext != null) {
+              Scrollable.ensureVisible(errorContext);
+            }
+          });
+        }
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

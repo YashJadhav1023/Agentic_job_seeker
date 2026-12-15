@@ -45,7 +45,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   String? _applyRun;
   String? _error;
   String? _searchWarning;
-  DateTime? _retryUntil;
+  final _retryUntilBySite = <String, DateTime>{};
   Map<String, dynamic>? _run;
   List<Map<String, dynamic>> _jobs = [];
   final _picked = <int>{};
@@ -133,8 +133,15 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       showLaunchError(context, 'Pick at least one job board');
       return;
     }
-    final remaining = _retryUntil?.difference(DateTime.now());
-    if (remaining != null && remaining > Duration.zero) {
+    final now = DateTime.now();
+    var remaining = Duration.zero;
+    for (final site in _sites) {
+      final until = _retryUntilBySite[site];
+      if (until == null) continue;
+      final siteRemaining = until.difference(now);
+      if (siteRemaining > remaining) remaining = siteRemaining;
+    }
+    if (remaining > Duration.zero) {
       final minutes = (remaining.inMilliseconds / 60000).ceil().clamp(
         1,
         1 << 31,
@@ -270,7 +277,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final outcomes = data['provider_outcomes'];
     if (outcomes is! List) return '';
     final messages = <String>{};
-    var retrySeconds = 0;
+    final now = DateTime.now();
     for (final outcome in outcomes.whereType<Map>()) {
       if (outcome['status'] != 'failed' && outcome['status'] != 'partial') {
         continue;
@@ -290,7 +297,13 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 '',
           ) ??
           0;
-      if (retry > retrySeconds) retrySeconds = retry;
+      if (retry > 0) {
+        final until = now.add(Duration(seconds: retry));
+        final previous = _retryUntilBySite[site];
+        if (previous == null || until.isAfter(previous)) {
+          _retryUntilBySite[site] = until;
+        }
+      }
       final limited =
           normalized.contains('rate limit') ||
           normalized.contains('throttl') ||
@@ -311,12 +324,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             ? 'network timeout'
             : reason}. $wait',
       );
-    }
-    if (retrySeconds > 0) {
-      final until = DateTime.now().add(Duration(seconds: retrySeconds));
-      if (_retryUntil == null || until.isAfter(_retryUntil!)) {
-        _retryUntil = until;
-      }
     }
     return messages.join('\n');
   }

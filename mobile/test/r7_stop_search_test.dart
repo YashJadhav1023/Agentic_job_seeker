@@ -244,6 +244,87 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a rate-limited board does not block a search on another board', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    final searchedSites = <List<String>>[];
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'search-fixture') {
+              return http.Response(
+                '{"state":"ok","running":false,"queued":false}',
+                200,
+              );
+            }
+            if (tool == 'global_search') {
+              final args = jsonDecode(request.body) as Map<String, dynamic>;
+              searchedSites.add((args['sites'] as List).cast<String>());
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            if (searchedSites.length == 1) {
+              return response('search_results', {
+                'search_status': 'failed',
+                'provider_outcomes': [
+                  {
+                    'site': 'linkedin',
+                    'status': 'failed',
+                    'error': 'HTTP 429 rate limit',
+                    'retry_after_seconds': 180,
+                  },
+                ],
+              }, error: true);
+            }
+            return response('search_results', {
+              'search_status': 'ok',
+              'jobs': [],
+            });
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> toggleBoard(String name) async {
+      final chip = find.widgetWithText(FilterChip, name);
+      await reveal(tester, chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> startSearch() async {
+      final start = find.text('Find matching jobs');
+      await reveal(tester, start);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+    }
+
+    for (final board in ['Indeed', 'Naukri', 'Google Jobs']) {
+      await toggleBoard(board);
+    }
+    await startSearch();
+    expect(searchedSites, [['linkedin']]);
+    expect(
+      find.textContaining('LinkedIn: rate limit. Try again in 3 min.'),
+      findsOneWidget,
+    );
+
+    await toggleBoard('LinkedIn');
+    await toggleBoard('Indeed');
+    await startSearch();
+    expect(searchedSites, [
+      ['linkedin'],
+      ['indeed'],
+    ]);
+    expect(find.text('No matches this time'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'failed search retrieves saved provider reasons and retry guidance',
     (tester) async {

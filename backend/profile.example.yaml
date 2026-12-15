@@ -37,6 +37,26 @@ compensation:
   serving_notice: "No"
   last_working_day: ""
 
+# Optional candidate-confirmed application answers. Unknown facts stay null.
+# Total experience, notice days, company/title, location, preferred locations
+# and relocation are already in applicant, compensation, experience and search.
+screening:
+  skill_years: {}                   # e.g. {Kubernetes: 2, SQL: 0}; aliases/case are equivalent
+  can_join_immediately: null
+  notice_negotiable: null
+  earliest_start_date: null        # YYYY-MM-DD
+  work_mode: null                  # remote | hybrid | onsite | any
+  willing_to_travel_percent: null
+  shift_ok: null
+  night_shift_ok: null
+  nationality: null
+  is_18_or_older: null
+  previously_employed_here: false # change if applicable; employer-specific answers take precedence
+  how_did_you_hear: null           # defaults to the application source
+  languages: []
+  reason_for_change: null
+  has_valid_passport: null
+
 search:
   auto_from_resume: true          # on resume upload, also replace keywords/title rules (needs an LLM, see llm:)
   # Job titles searched on LinkedIn, Naukri and in hiring posts (every keyword x location, rotated across runs)

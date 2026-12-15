@@ -30,7 +30,9 @@ Map<String, dynamic> changedProfileFields(
   for (final entry in after.entries) {
     final old = before[entry.key];
     final value = entry.value;
-    if (old is Map && value is Map) {
+    if (entry.key == 'skill_years' && old is Map && value is Map) {
+      if (jsonEncode(old) != jsonEncode(value)) changes[entry.key] = value;
+    } else if (old is Map && value is Map) {
       final nested = changedProfileFields(
         old.cast<String, dynamic>(),
         value.cast<String, dynamic>(),

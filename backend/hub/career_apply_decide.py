@@ -106,6 +106,25 @@ def _authorization_countries(value, profile=False):
     return found
 
 
+# Negation that applies to authorization itself: "not (legally) authorized", "cannot work", "need visa sponsorship"
+# (but not "do not need" / "no need"), or a clause like "... but not in the UK". "no sponsorship needed",
+# "not requiring sponsorship" and "work permit holder" are positive.
+_NEG_AUTH_RX = re.compile(r"\b(?:not|cannot|can t|unable to|never)\s+(?:\w+\s+){0,2}(?:authori[sz]ed|eligible|permitted|"
+                          r"allowed|work)\b|(?<!not )(?<!no )(?<!t )(?<!never )\b(?:need|needs|require|requires|requiring)\s+"
+                          r"(?:an?\s+|for\s+an?\s+)?(?:\w+\s+){0,2}(?:visa|sponsorship|sponsor|work permit)\b|"
+                          r"^\s*not\s+(?:in|for|to|within)\b")
+
+
+def _prose_authorization(text):
+    """Free-text work authorization -> (countries granted, countries refused), clause by clause."""
+    granted, refused = set(), set()
+    for clause in re.split(r"[;,.\n]|\bbut\b", str(text or ""), flags=re.I):
+        names = _authorization_countries(clause, profile=True)
+        if names:
+            (refused if _NEG_AUTH_RX.search(fold(clause)) else granted).update(names)
+    return granted - refused, refused
+
+
 def _company_match(a, b):
     """'same' when two names are one employer once legal and generic words are dropped ('Google India Pvt Ltd' and
     'Google'), 'related' when they only share words ('Tech Mahindra' and 'Mahindra & Mahindra'), else None."""
@@ -439,13 +458,13 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 if countries & denied:
                     want_yes = False
             elif explicit_bool(authorization) is None:
-                # Free text names countries the user may work in, unless it is negated or about needing a visa
-                # ("Not authorized to work in the UK", "need visa sponsorship for UK"): then it grants none.
-                negated = re.search(r"\b(?:not|no|never|without|cannot|can t|unable|need|needs|require|requires|"
-                                    r"sponsor\w*|visa|permit)\b", fold(authorization))
-                explicit_countries = set() if negated else _authorization_countries(authorization, profile=True)
+                # Free text grants the countries it names, clause by clause, except where the clause negates the
+                # authorization itself ("Not authorized to work in the UK", "need visa sponsorship for UK").
+                explicit_countries, refused = _prose_authorization(authorization)
                 allowed.update(explicit_countries)
-                if countries and explicit_countries:
+                if countries & refused:
+                    want_yes = False
+                elif countries and explicit_countries:
                     want_yes = countries <= allowed
             if countries - allowed:
                 # A named country the profile does not cover is "No"; with no known country at all, ask instead.

@@ -42,11 +42,29 @@ def test_past_employer_matches_without_legal_suffixes():
 def test_negated_free_text_authorization_is_not_a_yes():
     # Review 3: a country named in negated prose ("not authorized", "need visa sponsorship") is not authorized.
     q = "Are you legally authorized to work in the UK?"
-    for prose in ("Not authorized to work in the UK", "Indian citizen; need visa sponsorship for UK"):
+    for prose in ("Not authorized to work in the UK", "Indian citizen; need visa sponsorship for UK",
+                  "Authorized to work in India but not in the UK"):
         assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) == "No", prose
         no_home = facts({"applicant": {"work_authorization": prose, "requires_sponsorship": "No"}})
-        assert decide_question(q, ["Yes", "No"], no_home) is None, prose
-    assert decide_question(q, ["Yes", "No"], india_facts(work_authorization="Authorized to work in India and the UK")) == "Yes"
+        assert decide_question(q, ["Yes", "No"], no_home) == "No", prose
+    assert decide_question("Are you authorized to work in India?", ["Yes", "No"],
+                           india_facts(work_authorization="Authorized to work in India but not in the UK")) == "Yes"
+
+
+def test_positive_free_text_authorization_keeps_its_countries():
+    # Review 4: "no", "visa" or "permit" in a positive statement must not drop the countries it grants.
+    for prose, asked in (("Authorized to work in the US and UK, no sponsorship needed", ("UK", "US")),
+                         ("UK work permit holder", ("UK",)),
+                         ("Authorized to work in India and the UK", ("UK",))):
+        for country in asked:
+            q = f"Are you legally authorized to work in the {country}?"
+            assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) == "Yes", (prose, country)
+    # "do not need" / "not requiring" sponsorship is a positive statement too.
+    for prose, country in (("I do not need sponsorship to work in the UK", "UK"),
+                           ("Not requiring sponsorship for US", "US"),
+                           ("No need for a visa to work in the UK", "UK")):
+        q = f"Are you legally authorized to work in the {country}?"
+        assert decide_question(q, ["Yes", "No"], india_facts(work_authorization=prose)) == "Yes", prose
 
 
 def test_bare_us_in_the_profile_still_means_the_united_states():

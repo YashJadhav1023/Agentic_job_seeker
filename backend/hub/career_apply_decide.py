@@ -113,10 +113,11 @@ _AUTH_ALIASES = {"usa": "united states", "united states of america": "united sta
                  "czech republic": "czechia"}
 _AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
 _AMBIGUOUS_COUNTRY_NAMES = {"georgia", "jersey", "chad", "jordan", "guinea", "niger", "mali", "togo", "man"}
-_UNSUPPORTED_AUTH_NAMES = {fold(names[0]) for names in _NAMES.values()} - set(_AUTH_COUNTRIES) - _AMBIGUOUS_COUNTRY_NAMES
+_UNSUPPORTED_AUTH_NAMES = {fold(names[0]) for names in _NAMES.values()} - set(_AUTH_COUNTRIES)
 _UNSUPPORTED_AUTH_COUNTRY_RX = re.compile(
     r"\b(?:" + "|".join(re.escape(name) for name in sorted(_UNSUPPORTED_AUTH_NAMES)) + r")\b"
 )
+_RESIDENCE_AUTH_RX = re.compile(r"\b(?:country of residence|country where you live|your (?:home|current) country)\b")
 
 
 # "US" only where it names the country ("the US", "in US", "U.S."): "let us know" is a pronoun.
@@ -483,15 +484,26 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     elif it in ("work_auth", "sponsorship", "adult"):
         want_yes = explicit_bool(F.get(it))
         if it == "work_auth":
-            named = _authorization_countries(label)
-            # A country outside the built-in list, in the question or (when it names none) in the job location: ask.
-            if _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(label)) or (
-                    not named and _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(job.get("location")))):
+            question = fold(label)
+            if _UNSUPPORTED_AUTH_COUNTRY_RX.search(question):
                 return unresolved("country-specific work authorization unknown")
-            countries = named or _authorization_countries(job.get("location"), profile=True)
+            residence = _authorization_countries(F.get("country"), profile=True)
+            countries = _authorization_countries(label)
+            if not countries:
+                if _RESIDENCE_AUTH_RX.search(question):
+                    if not F.get("country"):
+                        return unresolved("country of residence unknown")
+                    countries = residence
+                else:
+                    # Match the entire final component so a state such as New Mexico cannot supply a country.
+                    location = str(job.get("location") or "").rsplit(",", 1)[-1]
+                    country = fold(location).removeprefix("the ")
+                    if country in _UNSUPPORTED_AUTH_NAMES and country not in _AMBIGUOUS_COUNTRY_NAMES:
+                        return unresolved("country-specific work authorization unknown")
+                    if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):
+                        countries = _authorization_countries(country, profile=True)
             authorization = F.get("work_auth")
             if countries and want_yes is not False:
-                residence = _authorization_countries(F.get("country"), profile=True)
                 allowed = set()
                 denied = set()
                 if want_yes is True:
@@ -531,6 +543,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
     elif it == "prev_employee":
         employment_label = norm(label)
+        if _EMPLOYMENT_TYPE_RX.search(employment_label):
+            return unresolved("employment type is not in the profile")
         asks_current = bool(CURRENT_EMPLOYMENT_RX.search(employment_label))
         company = _employment_target(employment_label, job, current=asks_current)
         current = fold(F.get("company"))
@@ -549,7 +563,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
             matches = {_company_match(company, p) for p in past} | ({_company_match(company, current)} if current else set())
             if company and "same" in matches:
-                want_yes = confirmed if _EMPLOYMENT_TYPE_RX.search(employment_label) else True
+                want_yes = True
             elif company and confirmed is not None:
                 want_yes = confirmed
             elif company and ("related" in matches or _AFFILIATE_RX.search(employment_label)):

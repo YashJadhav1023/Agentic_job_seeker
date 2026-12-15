@@ -228,8 +228,7 @@ SCREENING_RULES = [
     ("language_skill", re.compile(r"\blanguage (?:skills?|proficiency|level)\s*[(（]\s*[\w -]+|"
                                   r"\b(?:proficiency|fluency|skill level) (?:in|of) [\w -]+")),
     ("full_time_interest", re.compile(
-        r"^(?!.*\b(?:sponsor\w*|visas?|authori[sz](?:ed|ation)|permit\w*|eligible to work)\b).*"
-        r"\b(?:interested in (?:a )?full[- ]time (?:employment|contract|position|role|job)|"
+        r"\b(?:interested in (?:a )?full[- ]time (?:employment|contract|position|role|job)\b|"
         r"full[- ]time (?:employment )?contract\s*\(not b2b\))")),
     ("nationality", re.compile(r"\bnationality\b")),
     ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
@@ -310,6 +309,17 @@ def _relocate_and_shifts(label: str) -> bool:
     return bool(RELOCATE_RX.search(label) and SHIFT_WORK_RX.search(label))
 
 
+def _screening_intent(label: str, boolean_only: bool = False) -> str | None:
+    sentences = re.split(r"(?<=[.!?])\s+", label.rstrip(" *"))
+    asking_clause = next((part for part in reversed(sentences) if part.endswith("?")), sentences[-1])
+    for name, rx in SCREENING_RULES:
+        if boolean_only and name not in SCREENING_BOOLEAN_INTENTS:
+            continue
+        if rx.search(asking_clause if name == "full_time_interest" else label):
+            return name
+    return None
+
+
 def intent(d: dict) -> str | None:
     if d.get("kind") not in ("file", "checkbox") and has_calling_code_autocomplete(d):
         return "phone"
@@ -331,12 +341,10 @@ def intent(d: dict) -> str | None:
             return "marketing"
         if CONSENT_RX.search(b):
             return "consent"
-        if _relocate_and_shifts(norm(d.get("label"))):
+        label = norm(d.get("label"))
+        if _relocate_and_shifts(label):
             return "relocate_and_shifts"
-        for name, rx in SCREENING_RULES:
-            if name in SCREENING_BOOLEAN_INTENTS and rx.search(norm(d.get("label"))):
-                return name
-        return None
+        return _screening_intent(label, boolean_only=True)
     label = norm(d.get("label") or d.get("name"))
     if skill_question(label) or SKILL_EXP_RX.search(label):
         return "skill_years"
@@ -344,9 +352,9 @@ def intent(d: dict) -> str | None:
         return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
-    for name, rx in SCREENING_RULES:
-        if rx.search(label):
-            return name
+    screening = _screening_intent(label)
+    if screening is not None:
+        return screening
     for name, rx in RULES:
         if name == "email" and d.get("type") == "email":
             return name

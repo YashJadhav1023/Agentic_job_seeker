@@ -266,3 +266,62 @@ def test_r7_current_subsidiary_employment(current, expected):
 ])
 def test_r7_consent_allowlist(label, expected):
     assert decide({"kind": "checkbox", "label": label, "required": True}, {}, {})[0] == expected
+
+
+@pytest.mark.parametrize("residence_wording", [
+    "your country of residence", "the country where you live", "your home country", "your current country",
+])
+def test_r7_residence_authorization_takes_precedence(residence_wording):
+    f = india_facts(location={"country": "Canada"})
+    question = f"Are you authorized to work in {residence_wording}?"
+    job = {"location": "Austin, Texas, United States"}
+    assert decide_question(question, ["Yes", "No"], f, job) == "Yes"
+
+
+def test_r7_neutral_authorization_uses_final_location_part():
+    question = "Are you authorized to work?"
+    # A profile authorized only in the US exposes a spurious match on the state name.
+    us_facts = india_facts(location={"country": "United States"})
+    job = {"location": "Albuquerque, New Mexico, United States"}
+    assert decide_question(question, ["Yes", "No"], us_facts, job) == "Yes"
+    f = india_facts()
+    for location, expected in (
+        ("Albuquerque, New Mexico, United States", "No"),
+        ("Atlanta, Georgia, United States", "No"),
+        ("Tokyo, Japan", "No"),
+        ("Valletta, Malta", None),
+        ("Pune", "Yes"),
+    ):
+        job = {"location": location}
+        assert decide_question(question, ["Yes", "No"], f, job) == expected, location
+        if expected is None:
+            assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("job_types, expected", [(["part-time"], "No"), (["Full Time"], "Yes")])
+def test_r7_full_time_interest_after_authorization_preamble(job_types, expected):
+    question = "You must be authorized to work in the United States. Are you interested in a full-time position?"
+    f = facts({"search": {"job_types": job_types}})
+    assert decide_question(question, ["Yes", "No"], f) == expected
+
+
+@pytest.mark.parametrize("question", [
+    "Are you currently employed by us as full-time staff?",
+    "Have you ever worked for Acme as full-time staff?",
+])
+def test_r7_type_specific_employment_requires_type_specific_facts(question):
+    f = facts({"experience": {"current_company": "Acme", "history": [{"company": "Acme"}]}})
+    f["employer_answers"] = {"Acme": {"previously_employed": "Yes"}}
+    job = {"company": "Acme"}
+    assert decide_question(question, ["Yes", "No"], f, job) is None
+    assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
+    assert decide_question("Have you previously worked for Acme?", ["Yes", "No"], f, job) == "Yes"
+
+
+@pytest.mark.parametrize("country", ["Jordan", "Georgia"])
+def test_r7_named_unsupported_country_requires_an_answer(country):
+    question = f"Are you authorized to work in {country}?"
+    f = india_facts()
+    assert decide_question(question, ["Yes", "No"], f) is None
+    assert decide({"kind": "text", "label": question, "required": True}, f, {})[0] == "unresolved"
+    assert decide_question("Are you authorized to work in India?", ["Yes", "No"], f) == "Yes"

@@ -39,6 +39,27 @@ def job_time_limit_sec(profile: dict) -> float:
     return max(1.0, min(3600.0, float((profile.get("limits") or {}).get("apply_job_timeout_sec") or 360)))
 
 
+def clear_job_marks(job: dict | None) -> None:
+    for key in ("_awaiting_answer", "_apply_progress"):
+        (job or {}).pop(key, None)
+
+
+def timeout_outcome(job: dict | None, limit: float, dry: bool) -> dict:
+    """Result for a job its time limit interrupted. If the form was waiting for the user's answer in the app and
+    nothing had been submitted, the job was never sent: it asks for that answer and stays retryable."""
+    waiting = str((job or {}).get("_awaiting_answer") or "")
+    progress = (job or {}).get("_apply_progress") or {}
+    clear_job_marks(job)
+    if waiting and not dry and not progress.get("submission_attempted"):
+        return {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
+                "submission_confirmed": False,
+                "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '
+                          "Answer it in the app, then retry this posting."}
+    # The page may have been mid-submit. End this job, never retry it automatically.
+    return {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
+            "reason": f"The application did not finish within {limit:g} s; review the posting before retrying."}
+
+
 @contextmanager
 def job_deadline(seconds: float):
     """Interrupt the current job after `seconds`. SIGALRM on POSIX (the server);
@@ -746,9 +767,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     result["reason"] = ("Apply on the company website yourself: " if manual
                                                         else result["fallback_reason"] + " Review it: ") + link
                 except JobTimedOut:
-                    # The page may have been mid-submit. End this job, never retry it automatically.
-                    result = {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
-                              "reason": f"The application did not finish within {limit:g} s; review the posting before retrying."}
+                    result = timeout_outcome(job, limit, dry)
                     if executor is not None:
                         executor.abandon()
                 except Exception as exc:
@@ -756,6 +775,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}
                 finally:
                     last_attempt = time.monotonic()
+            clear_job_marks(job)
             result = review_reason(normalize_outcome(result, dry), task["method"], task["target_url"])
             result.update(job_id=task["job_id"], application_method=task["method"], dry_run=dry)
             state = result_state(result)

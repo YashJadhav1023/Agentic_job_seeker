@@ -244,10 +244,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                         with selected_apply.job_deadline(limit):
                             r = one(ctx, j, None)
                 except selected_apply.JobTimedOut:
-                    # The form may have been mid-submit. End this job, never retry it automatically.
-                    r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed", "reason_code": "job_timeout",
-                         "reason": f"The application did not finish within {limit:g} s; review the posting before retrying.",
-                         "submission_confirmed": False}
+                    r = {"job_id": j["id"], "submission_confirmed": False, **selected_apply.timeout_outcome(j, limit, dry)}
                 except Exception as exc:
                     r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
                          "reason": f"Application interrupted ({type(exc).__name__})",
@@ -257,6 +254,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                         ctx.close()
                     except Exception:  # noqa: BLE001
                         pass
+                selected_apply.clear_job_marks(j)
                 results.append(r)
                 if can_help and r.get("status") in NEEDS_WINDOW and r.get("submission_attempted") is False:
                     retry.append((len(results) - 1, j))

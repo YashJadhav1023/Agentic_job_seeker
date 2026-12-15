@@ -944,10 +944,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     import ats
     if platform not in {"career", "linkedin", "naukri"}:
         raise ValueError("unsupported application platform")
+    caller_job = job
     job = {**job, "application_method": platform}
     res = {"job_id": job.get("id"), "url": job.get("url"), "status": "error", "reason": "", "filled": 0, "steps": 0,
            "screenshot": "", "dry_run": bool(dry), "application_method": platform, "submission_confirmed": False, "submission_attempted": False,
            "evidence": "", "field_failures": []}
+    caller_job["_apply_progress"] = res  # read by selected_apply.timeout_outcome when the job limit interrupts this call
     kind = ats.detect(job.get("url", "")) if platform == "career" else None
     if kind:
         res["ats"] = kind
@@ -1328,7 +1330,11 @@ def make_user_asker(profile: dict, job: dict):
 
     def ask_user(question, options):
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
-        return attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile)
+        # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
+        job["_awaiting_answer"] = question
+        answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile)
+        job.pop("_awaiting_answer", None)
+        return answer
     return ask_user
 
 

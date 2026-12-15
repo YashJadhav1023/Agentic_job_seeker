@@ -143,10 +143,11 @@ from datetime import datetime, timedelta  # noqa: E402
 MX = ["mx.acme.example.com"]
 
 
-def store(email, kind, result, note="", days_old=0, confidence="high"):
+def store(email, kind, result, note="", days_old=0, confidence="high", company="Acme", domain=None):
     with core.db() as db:
         db.execute("INSERT OR REPLACE INTO hr_contacts(email,company,domain,confidence,note,kind,found_at,status)"
-                   " VALUES(?,?,?,?,?,?,?,?)", (email, "Acme", contacts.domain_of(email), confidence, note, kind,
+                   " VALUES(?,?,?,?,?,?,?,?)", (email, company, domain if domain is not None else contacts.domain_of(email),
+                                                confidence, note, kind,
                                                 core.now_iso(), "new"))
     check(email, result, days_old)
 
@@ -198,11 +199,43 @@ def test_published_address_is_not_emailed_without_a_working_company_mail_server(
 def test_where_this_run_found_an_address_counts_only_until_the_hub_stores_it(p, monkeypatch):
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
     check("careers@acme.example.com", "unknown")
-    assert autopilot.fresh_valid_contact("careers@acme.example.com", "site")
+    assert autopilot.fresh_valid_contact("careers@acme.example.com", "site", "Acme")
     assert not autopilot.fresh_valid_contact("careers@acme.example.com", "role_inbox")
     assert not autopilot.fresh_valid_contact("careers@acme.example.com")
     store("careers@acme.example.com", "role_inbox", "unknown")  # stored as a guess: the stored provenance wins
-    assert not autopilot.fresh_valid_contact("careers@acme.example.com", "site")
+    assert not autopilot.fresh_valid_contact("careers@acme.example.com", "site", "Acme")
+
+
+def test_crawl_site_emails_keeps_only_the_company_domain_and_subdomains(monkeypatch):
+    import requests
+
+    page = SimpleNamespace(status_code=200, text="careers@acme.com hr@jobs.acme.com hr@notacme.com")
+    monkeypatch.setattr(requests, "get", lambda *a, **k: page)
+
+    assert contacts.crawl_site_emails("acme.com") == ["careers@acme.com", "hr@jobs.acme.com"]
+
+
+@pytest.mark.parametrize("kind", ["site", "hr_inbox"])
+def test_stored_published_address_on_an_unrelated_domain_is_refused(p, monkeypatch, kind):
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
+    email = "hr@notacme.com"
+    store(email, kind, "unknown", company="Acme Corp", domain="acme.com")
+
+    assert not autopilot.fresh_valid_contact(email)
+
+
+@pytest.mark.parametrize("company_domain, domain", [
+    ("acme.com", "acme.com"),
+    ("acme.com", "jobs.acme.com"),
+    ("employer.example", "employer.example"),
+    ("employer.example", "jobs.employer.example"),
+])
+def test_hr_inbox_can_match_the_stored_company_domain(p, monkeypatch, company_domain, domain):
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
+    email = f"careers@{domain}"
+    store(email, "hr_inbox", "unknown", company="Acme Corp", domain=company_domain)
+
+    assert autopilot.fresh_valid_contact(email)
 
 
 def test_lookup_picks_a_published_company_address(p, monkeypatch):
@@ -257,19 +290,21 @@ def test_job_listing_address_must_match_the_stored_company(p, monkeypatch, email
     assert autopilot.fresh_valid_contact(email) is allowed
 
 
-@pytest.mark.parametrize("domain, allowed", [
-    ("employer.example", True),
-    ("jobs.employer.example", True),
-    ("notemployer.example", False),
+@pytest.mark.parametrize("kind, note", [("job", "job listing: linkedin - Engineer"), ("site", "")])
+@pytest.mark.parametrize("source, domain, allowed", [
+    ("search", "employer.example", True),
+    ("search", "jobs.employer.example", True),
+    ("search", "notemployer.example", False),
+    ("guess", "employer.example", False),
 ])
-def test_job_listing_address_can_match_the_cached_company_domain(p, monkeypatch, domain, allowed):
+def test_published_address_can_match_the_cached_search_domain(p, monkeypatch, kind, note, source, domain, allowed):
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
     monkeypatch.setattr(contacts, "resolve_domain", lambda *a: pytest.fail("the gate must only read the cache"))
     with core.db() as db:
         db.execute("INSERT INTO domains(company,domain,source,at) VALUES(?,?,?,?)",
-                   ("acme", "employer.example", "search", core.now_iso()))
+                   ("acme", "employer.example", source, core.now_iso()))
     email = f"hr@{domain}"
-    store(email, "job", "unknown", "job listing: linkedin - Engineer")
+    store(email, kind, "unknown", note)
     assert autopilot.fresh_valid_contact(email) is allowed
 
 
@@ -344,10 +379,14 @@ def test_mx_hosts_drops_null_exchanges(monkeypatch, records, expected):
     ("Tech Mahindra Limited", "careers@techmahindra.com", True),
     ("Global Logic", "jobs@globallogic.com", True),
     ("Acme Corp", "careers@acme.example.com", True),
+    ("Acme Corp", "hr@jobs.acme.co.in", True),
+    ("Northstar Health", "help@health.thirdparty.example", False),
+    ("Northstar Health", "jobs@northstar.example", False),
+    ("Northstar Health", "hr@northstarhealth.example", True),
+    ("Northstar Health", "hr@jobs.northstar.health.example", True),
+    ("Northstar Health Services", "hr@northstarhealth.example", True),
 ])
-def test_job_listing_domain_needs_a_distinctive_part_of_the_company_name(p, monkeypatch, company, email, allowed):
+def test_job_listing_domain_requires_the_full_company_identity(p, monkeypatch, company, email, allowed):
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
-    store(email, "job", "unknown", "job listing: linkedin - Engineer")
-    with core.db() as db:
-        db.execute("UPDATE hr_contacts SET company=? WHERE email=?", (company, email))
+    store(email, "job", "unknown", "job listing: linkedin - Engineer", company=company)
     assert autopilot.fresh_valid_contact(email) is allowed

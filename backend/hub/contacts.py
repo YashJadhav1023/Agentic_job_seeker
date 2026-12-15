@@ -73,6 +73,12 @@ def domain_of(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower()
 
 
+def is_same_or_subdomain(domain: str, parent_domain: str) -> bool:
+    domain = domain.lower().rstrip(".")
+    parent = (parent_domain or "").lower().rstrip(".")
+    return bool(parent) and (domain == parent or domain.endswith("." + parent))
+
+
 def is_personal(email: str) -> bool:
     return domain_of(email) in PERSONAL_PROVIDERS
 
@@ -87,13 +93,14 @@ _LEGAL_WORDS = {"pvt", "private", "ltd", "limited", "llp", "inc", "llc", "corp",
 
 
 def company_owns_domain(company: str, domain: str) -> bool:
-    """True when one label of the domain carries the company's identity: the whole name as one label
-    ('techmahindra.com') or a distinctive word of it ('jobs.acme.co.in'). Generic words ('tech', 'data') never count."""
+    """Match all distinctive words as labels, their concatenation, or the name without legal words."""
     from career_resolve import WORKDAY_GENERIC_COMPANY_WORDS as generic
     labels = set((domain or "").lower().split("."))
     words = [w for w in re.findall(r"[a-z0-9]+", (company or "").lower()) if w not in _LEGAL_WORDS]
     distinctive = [w for w in words if len(w) > 2 and w not in generic]
-    return bool(distinctive) and ("".join(words) in labels or any(w in labels for w in distinctive))
+    return bool(distinctive) and (
+        all(w in labels for w in distinctive) or "".join(distinctive) in labels or "".join(words) in labels
+    )
 
 
 def is_published_contact(kind: str, note: str = "") -> bool:
@@ -332,7 +339,7 @@ def crawl_site_emails(domain: str, max_pages: int = 4) -> list:
             r = requests.get(f"https://{domain}{path}", headers={"User-Agent": UA}, timeout=8)
             if r.status_code == 200:
                 for e in extract_emails(r.text):
-                    if domain_of(e).endswith(domain) and e not in found:
+                    if is_same_or_subdomain(domain_of(e), domain) and e not in found:
                         found.append(e)
         except Exception:  # noqa: BLE001
             continue

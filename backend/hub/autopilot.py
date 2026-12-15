@@ -558,18 +558,18 @@ def fresh_valid_contact(email: str, source: str = "", company: str = "") -> bool
                 return True
             if row["result"] not in contacts.UNDECIDED_CHECKS or contacts.is_personal(email):
                 return False
-            stored = db.execute("SELECT kind, note, company FROM hr_contacts WHERE lower(email)=?", (email,)).fetchone()
-            kind, note, employer = tuple(stored) if stored else (source, "", company)
+            stored = db.execute("SELECT kind, note, company, domain FROM hr_contacts WHERE lower(email)=?",
+                                (email,)).fetchone()
+            kind, note, employer, stored_domain = tuple(stored) if stored else (source, "", company, "")
             if not contacts.is_published_contact(kind, note):
                 return False
-            if kind in {"site", "hr_inbox"}:
-                return None
             employer = (employer or "").strip().lower()
             if contacts.company_owns_domain(employer, domain):
                 return None
-            cached = db.execute("SELECT domain FROM domains WHERE company=?", (employer,)).fetchone()
-            cached_domain = (cached["domain"] or "").lower().rstrip(".") if cached else ""
-            if cached_domain and (domain == cached_domain or domain.endswith("." + cached_domain)):
+            if kind == "hr_inbox" and contacts.is_same_or_subdomain(domain, stored_domain):
+                return None
+            cached = db.execute("SELECT domain FROM domains WHERE company=? AND source='search'", (employer,)).fetchone()
+            if cached and contacts.is_same_or_subdomain(domain, cached["domain"]):
                 return None
             return False
 

@@ -325,6 +325,100 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  for (final hasTimestamp in [true, false]) {
+    testWidgets(
+      'refresh keeps the original board cooldown '
+      '(${hasTimestamp ? 'with' : 'without'} a saved timestamp)',
+      (tester) async {
+        phoneSize(tester);
+        final originalResponse = tester.binding.clock.now();
+        final searchedSites = <List<String>>[];
+        var savedResultReads = 0;
+        await tester.pumpWidget(
+          testApp(
+            GlobalSearchScreen(now: tester.binding.clock.now),
+            client: testClient(
+              handler: (request) async {
+                final tool = request.url.path.split('/').last;
+                if (tool == 'profile') {
+                  return http.Response('{"profile":{}}', 200);
+                }
+                if (tool.startsWith('search-fixture-')) {
+                  return http.Response(
+                    '{"state":"ok","running":false,"queued":false}',
+                    200,
+                  );
+                }
+                if (tool == 'global_search') {
+                  final args = jsonDecode(request.body) as Map<String, dynamic>;
+                  searchedSites.add((args['sites'] as List).cast<String>());
+                  return response(tool, {
+                    'run_id': 'search-fixture-${searchedSites.length}',
+                  });
+                }
+                if (searchedSites.length > 1) {
+                  return response('search_results', {
+                    'search_status': 'ok',
+                    'jobs': [],
+                  });
+                }
+                savedResultReads++;
+                return response('search_results', {
+                  if (hasTimestamp)
+                    'finished': originalResponse.toIso8601String(),
+                  'search_status': 'partial',
+                  'jobs': [
+                    for (var id = 1; id <= 4; id++)
+                      {'id': id, 'title': 'Job $id'},
+                  ],
+                  'provider_outcomes': [
+                    {
+                      'site': 'linkedin',
+                      'status': 'failed',
+                      'error': 'HTTP 429 rate limit',
+                      'retry_after_seconds': 60,
+                    },
+                  ],
+                });
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        if (hasTimestamp) await tester.pump(const Duration(seconds: 20));
+        final start = find.text('Find matching jobs');
+        await reveal(tester, start);
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        expect(savedResultReads, 1);
+
+        // With a timestamp, expire the saved deadline before a deadline
+        // based on the first read could expire.
+        await tester.pump(Duration(seconds: hasTimestamp ? 45 : 61));
+        await tester.drag(find.byType(ListView).first, const Offset(0, 450));
+        await tester.pumpAndSettle();
+        expect(savedResultReads, 2);
+
+        await tester.tap(find.text('New search'));
+        await tester.pumpAndSettle();
+        for (final board in ['Indeed', 'Naukri', 'Google Jobs']) {
+          final chip = find.widgetWithText(FilterChip, board);
+          await reveal(tester, chip);
+          await tester.tap(chip);
+          await tester.pumpAndSettle();
+        }
+        await reveal(tester, start);
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        expect(searchedSites.skip(1), [
+          ['linkedin'],
+        ]);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   testWidgets(
     'failed search retrieves saved provider reasons and retry guidance',
     (tester) async {

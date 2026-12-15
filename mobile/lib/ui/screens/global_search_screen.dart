@@ -22,7 +22,10 @@ const _boards = [
 enum _Phase { form, searching, results }
 
 class GlobalSearchScreen extends ConsumerStatefulWidget {
-  const GlobalSearchScreen({super.key});
+  const GlobalSearchScreen({super.key, this.now = DateTime.now});
+
+  final DateTime Function() now;
+
   @override
   ConsumerState<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
 }
@@ -46,6 +49,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   String? _error;
   String? _searchWarning;
   final _retryUntilBySite = <String, DateTime>{};
+  bool _retryDeadlinesRecorded = false;
   Map<String, dynamic>? _run;
   List<Map<String, dynamic>> _jobs = [];
   final _picked = <int>{};
@@ -133,7 +137,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       showLaunchError(context, 'Pick at least one job board');
       return;
     }
-    final now = DateTime.now();
+    final now = widget.now();
     var remaining = Duration.zero;
     for (final site in _sites) {
       final until = _retryUntilBySite[site];
@@ -163,6 +167,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       _searchWarning = null;
       _run = null;
       _runId = null;
+      _retryDeadlinesRecorded = false;
       _applyRun = null;
       _picked.clear();
       _jobs = [];
@@ -277,7 +282,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final outcomes = data['provider_outcomes'];
     if (outcomes is! List) return '';
     final messages = <String>{};
-    final now = DateTime.now();
+    // Refreshes re-read the same provider outcomes for this run.
+    final responseTime = _retryDeadlinesRecorded
+        ? null
+        : DateTime.tryParse('${data['finished'] ?? ''}') ?? widget.now();
     for (final outcome in outcomes.whereType<Map>()) {
       if (outcome['status'] != 'failed' && outcome['status'] != 'partial') {
         continue;
@@ -297,8 +305,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 '',
           ) ??
           0;
-      if (retry > 0) {
-        final until = now.add(Duration(seconds: retry));
+      if (retry > 0 && responseTime != null) {
+        final until = responseTime.add(Duration(seconds: retry));
         final previous = _retryUntilBySite[site];
         if (previous == null || until.isAfter(previous)) {
           _retryUntilBySite[site] = until;
@@ -325,6 +333,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             : reason}. $wait',
       );
     }
+    _retryDeadlinesRecorded = true;
     return messages.join('\n');
   }
 

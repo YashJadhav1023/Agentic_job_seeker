@@ -137,7 +137,11 @@ def _follow_link(page, rx) -> bool:
 def _sign_up(page, F: dict, host: str, log) -> str:
     import career_apply as ca
     sc, fields = _scope(page)
-    pw = site_accounts.create(host, F.get("email", ""), pending=True)
+    try:
+        pw = site_accounts.create(host, F.get("email", ""), pending=True)
+    except site_accounts.SignUpInProgress:  # another lane is signing up on this site: never replace its password
+        log(f"  account step: another application is signing up on {host}; not creating a second account")
+        return "failed"
     for f in fields:
         role = _role(f)
         if role == "password":
@@ -154,7 +158,10 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         sc, fields = _scope(page)
         if sc is None:
             return "failed"
-        pw = site_accounts.create(host, F.get("email", ""), simple=True, pending=True)
+        try:
+            pw = site_accounts.create(host, F.get("email", ""), simple=True, pending=True)
+        except site_accounts.SignUpInProgress:
+            return "failed"
         for f in fields:
             if _role(f) == "password":
                 _fill(sc, f, pw)

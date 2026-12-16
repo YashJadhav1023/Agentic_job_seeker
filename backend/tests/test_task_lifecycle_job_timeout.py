@@ -48,8 +48,10 @@ def states():
 
 @pytest.mark.parametrize("dry,expected", [(False, "form_unconfirmed"), (True, "failed")])
 def test_stuck_job_ends_at_its_time_limit_and_the_run_moves_on(candidate, dry, expected):
-    stuck = add_job("https://www.naukri.com/job-listings-engineer-example-40")
-    nxt = add_job("https://www.naukri.com/job-listings-engineer-example-41")
+    # A Naukri preview never opens a browser (X-01), so the preview case times out on LinkedIn postings.
+    base = "https://www.linkedin.com/jobs/view/" if dry else "https://www.naukri.com/job-listings-engineer-example-"
+    stuck = add_job(base + "40")
+    nxt = add_job(base + "41")
     queued = selected_apply.enqueue(candidate, [stuck, nxt], dry)
     calls = []
 

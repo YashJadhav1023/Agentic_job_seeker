@@ -43,8 +43,11 @@ def apply_to_jobs(a):
     import selected_apply
     p = core.load_profile()
     try:
+        fresh = a.get("fresh_preview", False)  # R-41: owner re-test of a preview today; ignored for live runs
+        if type(fresh) is not bool:
+            raise ValueError("fresh_preview must be true or false")
         return selected_apply.enqueue(p, selected_apply.job_ids(a.get("job_ids")),
-                                      selected_apply.dry_mode(a.get("dry_run"), p))
+                                      selected_apply.dry_mode(a.get("dry_run"), p), fresh_preview=fresh)
     except ValueError as exc:
         return {"error": str(exc)}
 

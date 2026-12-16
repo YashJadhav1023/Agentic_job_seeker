@@ -108,7 +108,7 @@ def test_need_categories_priority_sorting_and_latest_task_only():
     _add_task(j7, state="failed", result={"status": "error", "reason_code": "navigation_failed", "reason": "Timeout"},
               updated_at="2026-12-16T09:30:00+05:30")
 
-    # Job 8: newer answer item to verify newest-first within same need
+    # Job 8: resume_not_selected is an error (R-24), newer than job 7: newest-first within the same need
     j8 = _add_job(8)
     _add_task(j8, state="needs_review",
               result={"status": "error", "reason_code": "resume_not_selected", "reason": "Resume not selected"},
@@ -117,9 +117,9 @@ def test_need_categories_priority_sorting_and_latest_task_only():
     items = review_inbox.items()
     counts = review_inbox.counts()
 
-    assert [i["job_id"] for i in items] == [j8, j4, j5, j6, j3, j2, j7]
-    assert [i["need"] for i in items] == ["answer", "answer", "check_sent", "company_site", "human_check", "sign_in", "error"]
-    assert counts == {"answer": 2, "check_sent": 1, "company_site": 1, "human_check": 1, "sign_in": 1, "error": 1}
+    assert [i["job_id"] for i in items] == [j4, j5, j6, j3, j2, j8, j7]
+    assert [i["need"] for i in items] == ["answer", "check_sent", "company_site", "human_check", "sign_in", "error", "error"]
+    assert counts == {"answer": 1, "check_sent": 1, "company_site": 1, "human_check": 1, "sign_in": 1, "error": 2}
 
     by_job = {i["job_id"]: i for i in items}
     assert by_job[j4]["detail"] == "required Greenhouse fields not answerable: School*"

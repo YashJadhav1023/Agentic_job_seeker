@@ -24,7 +24,8 @@ _PLAIN_REASONS = {
     "unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "submission_unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "form_unconfirmed": "The bot pressed Submit but saw no confirmation.",
-    "resume_not_selected": "The bot could not attach your resume on this form.",
+    "resume_not_selected": "The bot could not confirm your resume on LinkedIn. Check the resume saved in your LinkedIn account, then retry.",
+    "apply_yourself": "Naukri blocks the bot's browser. Open the job and apply yourself.",
     "account_required": "This company's site asks you to create an account or sign in.",
     "login_required": "Your sign-in for this site has expired; sign in again from the app.",
     "login_expired": "Your sign-in for this site has expired; sign in again from the app.",
@@ -37,7 +38,7 @@ _PLAIN_REASONS = {
     "http_error": "The bot could not load this job page.",
     "browser_action_error": "The browser ran into an error while filling this form.",
     "unstable_form": "The form kept changing while the bot was filling it.",
-    "step_stuck": "The bot got stuck trying to move to the next step of the form.",
+    "step_stuck": "The form got stuck on a step. Open it to see why.",
     "job_timeout": "The application took too long and timed out before finishing.",
     "manual_review": "This application needs you to review and finish it yourself.",
     "no_form": "The bot could not find an application form on this page.",
@@ -59,9 +60,12 @@ def _need_for(state: str, result: dict) -> str:
         return "sign_in"
     if result.get("status") == "captcha":
         return "human_check"
-    if result.get("status") == "unresolved" or result.get("reason_code") in (
-        "ats_unanswered", "input_required", "resume_not_selected"
-    ):
+    code = result.get("reason_code")
+    if code == "apply_yourself":  # Naukri preview: the owner applies on the job page himself
+        return "company_site"
+    if code in ("step_stuck", "resume_not_selected"):  # R-24: nothing to answer; the reason says what to check
+        return "error"
+    if result.get("status") == "unresolved" or code in ("ats_unanswered", "input_required"):
         return "answer"
     if state == "form_unconfirmed" or result.get("status") == "unconfirmed":
         return "check_sent"

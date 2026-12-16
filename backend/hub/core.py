@@ -342,16 +342,48 @@ def applied_today() -> int:
 
 
 # ---------------------------------------------------------------- background runner
-def _profile_groups(kind: str) -> set:
+# Apply lanes (constants; no config/UI):
+#   career-1 -> {"career-apply"}                (1 company browser on .profiles/career)
+#   career-2 -> {"career-apply-2"}              (1 company browser on .profiles/career-2)
+#   board    -> {"linkedin", "naukri", "board"} (1 board browser at a time)
+#   email    -> {"hr-email"}                    (1 HR email run at a time)
+#   others   -> set() or own site profile       (up to MAX_PARALLEL = 6)
+#   at most APPLY_SLOTS (2) apply runs at once; email is separate
+_SELECTED_LANES = {
+    "career-1": {"career-apply"},
+    "career-2": {"career-apply-2"},
+    "board": {"linkedin", "naukri", "board"},
+}
+
+
+def _parse_run_args(args) -> dict:
+    if isinstance(args, dict):
+        return args
+    if isinstance(args, str) and args.strip():
+        try:
+            parsed = json.loads(args)
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+    return {}
+
+
+def _profile_groups(kind: str, args=None) -> set:
     """Browser profiles (or exclusive kinds) a run uses. Runs whose sets intersect must not overlap.
     Non-browser runs return empty set so they run concurrently without blocking browser profiles."""
     k = (kind or "").lower()
     if k == "autopilot":
-        return {"autopilot", "naukri", "linkedin", "career-apply", "hr-email"}
+        return {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "board", "hr-email"}
     if k == "autopilot-email":
         return {"hr-email"}
     if k.startswith(("applications-selected", "autopilot-selected")):
-        return {"career-apply", "linkedin", "naukri"}
+        lane = str(_parse_run_args(args).get("lane") or "").strip().lower()
+        if lane in _SELECTED_LANES:
+            return set(_SELECTED_LANES[lane])
+        groups = {"career-apply", "linkedin", "naukri"}
+        if k.startswith("autopilot-selected"):
+            groups.update({"career-apply-2", "board"})
+        return groups
     if k.startswith("career-apply"):
         return {"career-apply"}
     if k.startswith("task-send_hr_emails"):
@@ -359,11 +391,13 @@ def _profile_groups(kind: str) -> set:
     out = {site for site in ("linkedin", "naukri", "indeed") if site in k}
     if k.startswith(("posts", "prepare-linkedin")):
         out.add("linkedin")
+    if k.startswith("apply-") and ({"linkedin", "naukri"} & out):
+        out.add("board")
     return out
 
 
-def _profile_group(kind: str) -> str:  # kept for callers/tests that expect one name
-    g = _profile_groups(kind)
+def _profile_group(kind: str, args=None) -> str:  # kept for callers/tests that expect one name
+    g = _profile_groups(kind, args)
     return sorted(g)[0] if len(g) == 1 else "+".join(sorted(g))
 
 
@@ -383,16 +417,16 @@ def _skip_exited_row(r) -> bool:
     return _has_exit_file(r["log"])
 
 
-def running_conflict(kind: str, exclude: str = "") -> str:
+def running_conflict(kind: str, exclude: str = "", args=None) -> str:
     """Run id of an active run that would collide with `kind`, else ''. `exclude` is a parent run that is waiting
     for this one (the autopilot waits for its own platform bots), so it must not count as a conflict."""
-    groups = _profile_groups(kind)
+    groups = _profile_groups(kind, args)
     if not groups:
         return ""
     with db() as c:
-        rows = c.execute("SELECT id, kind, log, pid FROM runs ORDER BY started DESC").fetchall()
+        rows = c.execute("SELECT id, kind, args, log, pid FROM runs ORDER BY started DESC").fetchall()
     for r in rows:
-        if r["id"] == exclude or not (_profile_groups(r["kind"]) & groups) or _skip_exited_row(r):
+        if r["id"] == exclude or not (_profile_groups(r["kind"], r["args"]) & groups) or _skip_exited_row(r):
             continue
         if run_status(r["id"], 1).get("running"):
             return r["id"]
@@ -401,6 +435,12 @@ def running_conflict(kind: str, exclude: str = "") -> str:
 
 # At most this many runs execute at once; further runs wait in a FIFO queue and start by themselves.
 MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "6"))
+APPLY_SLOTS = max(1, int(os.environ.get("JOBHUB_APPLY_SLOTS", "2")))
+
+
+def _is_apply_kind(kind: str) -> bool:
+    """True for apply workers subject to APPLY_SLOTS (excludes waiting coordinators like autopilot)."""
+    return (kind or "").strip().lower().startswith(("applications-selected", "career-apply", "apply-"))
 _SPAWN_LOCK = threading.RLock()
 _EMAIL_LOCK = threading.RLock()
 DISPATCH_LOCK_TIMEOUT = 10.0
@@ -589,6 +629,15 @@ def _dispatch_queue_locked() -> list:
     import autopilot
     stopped = autopilot.stopped()
     active = set(running_runs())
+    active_apply = 0
+    if active:
+        placeholders = ",".join("?" for _ in active)
+        with db() as c:
+            active_apply = sum(
+                1 for (k,) in c.execute(f"SELECT kind FROM runs WHERE id IN ({placeholders})", tuple(active))
+                if _is_apply_kind(k)
+            )
+    started_apply = 0
     waiting = []
     for r in rows:
         # A process may have registered successfully before its dispatcher died
@@ -616,8 +665,11 @@ def _dispatch_queue_locked() -> list:
         # Keep scanning: a capacity-blocked outsider may precede such a child.
         if len(active) + len(started) - int(parent in active) >= MAX_PARALLEL:
             continue
-        groups = _profile_groups(r["kind"])
-        conflict = running_conflict(r["kind"], parent)
+        is_apply = _is_apply_kind(r["kind"])
+        if is_apply and active_apply + started_apply >= APPLY_SLOTS:
+            continue
+        groups = _profile_groups(r["kind"], r["args"])
+        conflict = running_conflict(r["kind"], parent, r["args"])
         blockers = {conflict} if conflict else set()
         for prior_groups, prior_blockers in waiting:
             if groups & prior_groups and (not parent or parent not in prior_blockers):
@@ -631,6 +683,8 @@ def _dispatch_queue_locked() -> list:
             _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], json.loads(r["env"]),
                     bool(r["dry_run"]), json.loads(r["args"]))
             started.append(r["id"])
+            if is_apply:
+                started_apply += 1
         except OSError as e:  # could not exec: record a failed run so the caller sees why
             log = RUNS / f"{r['id']}.log"
             log.write_text(f"could not start: {e}\n")

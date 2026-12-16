@@ -494,6 +494,7 @@ def test_verified_fallback_records_both_routes_and_blocks_alias(candidate, monke
 
 
 def test_native_career_reservation_consumes_fallback_budget(candidate, monkeypatch):
+    import uuid
     import career_resolve
     candidate["autopilot"]["career_apply_max_per_run"] = 1
     board = add_job()
@@ -504,8 +505,19 @@ def test_native_career_reservation_consumes_fallback_budget(candidate, monkeypat
     def execute(job, method, dry):
         seen.append(method)
         return external_result(target) if method == "linkedin" else {"status": "dry_filled"}
-    queued = selected_apply.enqueue(candidate, [board, native], True)
-    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **k: None)
+    batch_id = uuid.uuid4().hex
+    now = core.now_iso()
+    with core.db() as db:
+        for jid, method, url in (
+            (board, "linkedin", "https://www.linkedin.com/jobs/view/123456789"),
+            (native, "career", "https://careers.example.com/jobs/88"),
+        ):
+            db.execute(
+                "INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) "
+                "VALUES(?,?,?,?,1,'queued','scored',?,?)",
+                (batch_id, jid, method, url, now, now),
+            )
+    out = selected_apply.run(batch_id, profile=candidate, execute=execute, emit=lambda *a, **k: None)
     assert seen == ["career", "linkedin"]
     assert out["previewed"] == 1 and out["needs_review"] == 1
 

@@ -21,3 +21,7 @@ python-dotenv==1.2.4
 # --- lead-finder
 Flask==3.1.3
 openpyxl==3.1.5
+
+mem0ai==0.1.42
+fastembed==0.9.1
+qdrant-client==1.14.0

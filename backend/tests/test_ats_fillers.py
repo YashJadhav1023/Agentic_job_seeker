@@ -48,24 +48,10 @@ def F(tmp_path):
     return ca.facts(p, "Worked at Beta Corp on Kubernetes")
 
 
-def _chrome():
-    cands = [os.environ.get("JOBHUB_CHROME", "")]
-    cands += [str(p) for p in (ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome")]
-    cands += [str(p) for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright").glob("chromium-*/chrome-win*/chrome.exe")]
-    return next((c for c in cands if c and Path(c).exists()), "")
-
-
 @pytest.fixture
 def browser():
-    exe = _chrome()
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        try:
-            b = p.chromium.launch(headless=True, executable_path=exe) if exe else p.chromium.launch(headless=True)
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f"no Chromium available ({type(e).__name__})")
-        yield b
-        b.close()
+    from conftest import launch_chromium
+    yield from launch_chromium()
 
 
 def run(browser, F, tmp_path, url, pages, dry, **kw):

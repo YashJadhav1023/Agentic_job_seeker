@@ -262,6 +262,26 @@ class ApiClient {
         ),
       )) as Map<String, dynamic>;
 
+  /// Phone alert channels: {ntfy: {configured, server, topic_hint}, telegram: {configured}, last_test}.
+  Future<Map<String, dynamic>> notificationStatus() async => (await _send(
+    () => _http.get(_u('/api/v1/notifications/status'), headers: _headers),
+  )) as Map<String, dynamic>;
+
+  /// Creates (or with [rotate] replaces) the ntfy topic; returns topic, subscribe_url and install links.
+  Future<Map<String, dynamic>> setupNtfy({bool rotate = false}) async =>
+      (await _send(
+        () => _http.post(
+          _u('/api/v1/notifications/ntfy/setup'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'rotate': rotate}),
+        ),
+      )) as Map<String, dynamic>;
+
+  /// Sends one test alert; returns {sent, channels: {ntfy, telegram}, message?}.
+  Future<Map<String, dynamic>> testNotification() async => (await _send(
+    () => _http.post(_u('/api/v1/notifications/test'), headers: _headers),
+  )) as Map<String, dynamic>;
+
   /// Upload a PDF / Word / Excel / CSV / text file; every phone number in it joins the WhatsApp list.
   Future<Map<String, dynamic>> uploadWhatsappNumbers(
     List<int> bytes,

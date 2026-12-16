@@ -96,6 +96,16 @@ def open_link(rid: int) -> str:
     return f"{origin}/api/v1/attention/open?id={rid}&k={sign(rid, r['expires'])}"
 
 
+def answer_link(rid: int) -> str:
+    """Signed link to the small answer page for an otp / question request ("" without a public origin)."""
+    import browser_access
+    r = get(rid)
+    origin = browser_access.public_origin()
+    if not r or not origin or r["kind"] not in VALUE_KINDS:
+        return ""
+    return f"{origin}/api/v1/attention/answer?id={rid}&k={sign(rid, r['expires'])}"
+
+
 def get(rid: int):
     with _db() as c:
         row = c.execute("SELECT * FROM attention WHERE id=?", (rid,)).fetchone()
@@ -222,9 +232,10 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
             "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {r['reason']}"}.get(
         r["kind"], f"{r['site']} needs you")
     if r["kind"] in VALUE_KINDS:
+        link = answer_link(rid)
         text = (f"{r['reason']}" + (f" ({r['job']})" if r["job"] else "") +
+                (". Tap Answer now to reply from your phone" if link else "") +
                 f". Type it in the app; the bot waits {minutes} min.")
-        link = ""
     else:
         text = (f"{what} so the bot can continue" + (f" applying to {r['job']}" if r["job"] else "") +
                 f". It waits {minutes} min. Open the link, finish the step in the browser, then leave it open.")

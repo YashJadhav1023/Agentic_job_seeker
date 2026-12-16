@@ -175,7 +175,8 @@ def test_ask_value_needs_no_display(monkeypatch, sent):
 def test_value_requests_notify_without_browser_link(sent):
     attention.request("otp", "Workday", "u", "Enter the code sent to your phone", "SRE @ X", P)
     title, text, url = sent[0]
-    assert "code" in title.lower() and url == ""
+    # r9: the link opens the small answer page, never the remote browser
+    assert "code" in title.lower() and "/attention/open" not in url and "/api/v1/attention/answer?id=" in url
 
 
 def test_list_hides_value_and_flags_needs_value(sent):

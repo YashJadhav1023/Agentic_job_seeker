@@ -538,6 +538,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                           Text(runOriginLabel(run)),
                         if (runOutcomeText(run).isNotEmpty)
                           Text(runOutcomeText(run)),
+                        if (!active && _runModeLabel(run) == 'Preview')
+                          const _PreviewOnlyNote(),
                         const SizedBox(height: 12),
                         if (run['started'] != null)
                           Text(
@@ -655,6 +657,36 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Under a finished preview: says nothing was sent and, while the saved profile
+/// keeps the scheduled autopilot in preview, links to the switch that changes it.
+class _PreviewOnlyNote extends ConsumerWidget {
+  const _PreviewOnlyNote();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profile = ref.watch(profileProvider).value?['profile'];
+    final safety = profile is Map ? profile['safety'] : null;
+    // The server treats a missing dry_run_default as true (selected_apply.dry_mode).
+    final previewDefault =
+        profile is Map && (safety is! Map || safety['dry_run_default'] != false);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          const Text('Preview only. Nothing was sent to employers.'),
+          if (previewDefault)
+            TextButton(
+              onPressed: () => context.push('/settings/profile'),
+              child: const Text('Turn on sending'),
+            ),
+        ],
       ),
     );
   }

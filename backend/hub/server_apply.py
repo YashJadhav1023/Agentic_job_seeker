@@ -43,8 +43,11 @@ def apply_to_jobs(a):
     import selected_apply
     p = core.load_profile()
     try:
+        fresh = a.get("fresh_preview", False)  # R-41: owner re-test of a preview today; ignored for live runs
+        if type(fresh) is not bool:
+            raise ValueError("fresh_preview must be true or false")
         return selected_apply.enqueue(p, selected_apply.job_ids(a.get("job_ids")),
-                                      selected_apply.dry_mode(a.get("dry_run"), p))
+                                      selected_apply.dry_mode(a.get("dry_run"), p), fresh_preview=fresh)
     except ValueError as exc:
         return {"error": str(exc)}
 
@@ -225,7 +228,16 @@ def list_jobs(a):
 
 def autopilot_stop(a):
     if a["on"]:
+        autopilot.STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
         autopilot.STOP_FILE.write_text(core.now_iso())
+        cancelled = []
+        for rid in core.running_runs():
+            st = core.run_status(rid, 0)
+            if st.get("running") and str(st.get("kind") or "").startswith("apply-") and not st.get("dry_run"):
+                res = core.cancel_run(rid)
+                if res.get("cancelled"):
+                    cancelled.append(rid)
+        return {"stopped": autopilot.stopped(), "cancelled_runs": cancelled}
     else:
         autopilot.STOP_FILE.unlink(missing_ok=True)
     return {"stopped": autopilot.stopped()}

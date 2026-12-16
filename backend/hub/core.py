@@ -227,6 +227,10 @@ def db() -> sqlite3.Connection:
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_application_per_target ON application_tasks(target_url)
       WHERE state IN ('queued','running');
     CREATE INDEX IF NOT EXISTS application_task_history ON application_tasks(job_id,id);
+    CREATE INDEX IF NOT EXISTS form_attempts_job_id ON form_attempts(job_id,id);
+    CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
+    CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
+    CREATE INDEX IF NOT EXISTS jobs_source ON jobs(source);
     """)
         _migrate(c)
         _INITIALIZED_DBS.add(db_key)
@@ -279,7 +283,7 @@ def start_of_today_iso() -> str:
 
 def sent_today() -> int:
     with db() as c:
-        return c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND sent_at>=?",
+        return c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
                          (start_of_today_iso(),)).fetchone()[0]
 
 
@@ -332,7 +336,7 @@ def applied_today() -> int:
     """Count today's applications across the hub tracker and the vendored bot DB."""
     sync_applications()
     with db() as c:
-        return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND at>=?",
+        return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
                          (start_of_today_iso(),)).fetchone()[0]
 
 
@@ -369,6 +373,16 @@ def email_run_timeout(profile: dict, n: int) -> str:
     return str(max(2700, int(n) * int(profile["hr_outreach"]["send_delay_sec"][1]) + 900))
 
 
+def _has_exit_file(log_path) -> bool:
+    return bool(log_path) and Path(str(log_path) + ".exit").exists()
+
+
+def _skip_exited_row(r) -> bool:
+    """A run whose '<log>.exit' file exists has finished (the launcher writes it when the child ends, and run_status
+    writes it for a vanished process), so it never needs a full run_status read to learn that it is not running."""
+    return _has_exit_file(r["log"])
+
+
 def running_conflict(kind: str, exclude: str = "") -> str:
     """Run id of an active run that would collide with `kind`, else ''. `exclude` is a parent run that is waiting
     for this one (the autopilot waits for its own platform bots), so it must not count as a conflict."""
@@ -376,9 +390,11 @@ def running_conflict(kind: str, exclude: str = "") -> str:
     if not groups:
         return ""
     with db() as c:
-        rows = c.execute("SELECT id, kind FROM runs ORDER BY started DESC").fetchall()
+        rows = c.execute("SELECT id, kind, log, pid FROM runs ORDER BY started DESC").fetchall()
     for r in rows:
-        if r["id"] != exclude and _profile_groups(r["kind"]) & groups and run_status(r["id"], 1).get("running"):
+        if r["id"] == exclude or not (_profile_groups(r["kind"]) & groups) or _skip_exited_row(r):
+            continue
+        if run_status(r["id"], 1).get("running"):
             return r["id"]
     return ""
 
@@ -451,8 +467,8 @@ def _dispatcher_guard(timeout: float | None = None, *, email: bool = False):
 
 def running_runs() -> list:
     with db() as c:
-        rows = c.execute("SELECT id FROM runs ORDER BY started DESC").fetchall()
-    return [r["id"] for r in rows if run_status(r["id"], 1).get("running")]
+        rows = c.execute("SELECT id, log, pid FROM runs ORDER BY started DESC").fetchall()
+    return [r["id"] for r in rows if not _skip_exited_row(r) and run_status(r["id"], 1).get("running")]
 
 
 # Env vars that only our own code may see. Runs of kinds in THIRD_PARTY_KINDS execute vendored upstream code.
@@ -499,7 +515,7 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
     clear_stale_browser_locks()
     log = RUNS / f"{rid}.log"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY",
-                                                         "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "SYSTEMROOT", "WINDIR",
+                                                         "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "TZ", "SYSTEMROOT", "WINDIR",
                                                          "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT", "COMSPEC",
                                                          "KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN")
            or k.startswith(("JOBHUB_", "PLAYWRIGHT_"))}
@@ -570,6 +586,8 @@ def _dispatch_queue_locked() -> list:
         rows = [dict(r) for r in c.execute("SELECT * FROM run_queue ORDER BY n")]
     if not rows:
         return started
+    import autopilot
+    stopped = autopilot.stopped()
     active = set(running_runs())
     waiting = []
     for r in rows:
@@ -580,6 +598,18 @@ def _dispatch_queue_locked() -> list:
             if registered:
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
         if registered:
+            continue
+        # STOP may be written while this pass runs: read it again for every live run, right before it can start.
+        if not bool(r["dry_run"]) and (stopped or autopilot.stopped()):
+            RUNS.mkdir(parents=True, exist_ok=True)
+            log = RUNS / f"{r['id']}.log"
+            log.write_text("Applications are paused\n")
+            Path(str(log) + ".cancel").write_text(now_iso())
+            Path(str(log) + ".exit").write_text("130\n")
+            with db() as c:
+                c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                          (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+                c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
             continue
         parent = r["parent"] or ""
         # A waiting coordinator is not another working slot while its child
@@ -638,8 +668,8 @@ def queue_state() -> dict:
     dispatch_queue()
     with db() as c:
         waiting = [dict(r) for r in c.execute("SELECT id, kind, queued_at, dry_run FROM run_queue ORDER BY n")]
-        run_ids = [(r["id"], r["kind"]) for r in c.execute("SELECT id, kind FROM runs ORDER BY started DESC")]
-    running = [{"run_id": i, "kind": k} for i, k in run_ids if run_status(i, 1).get("running")]
+        rows = c.execute("SELECT id, kind, log, pid FROM runs ORDER BY started DESC").fetchall()
+    running = [{"run_id": r["id"], "kind": r["kind"]} for r in rows if not _skip_exited_row(r) and run_status(r["id"], 1).get("running")]
     return {"max_parallel": MAX_PARALLEL, "running": running,
             "queued": [{"run_id": w["id"], "kind": w["kind"], "position": n + 1, "queued_at": w["queued_at"],
                         "dry_run": bool(w["dry_run"])} for n, w in enumerate(waiting)]}
@@ -745,12 +775,19 @@ def _alive(pid: int, log_path: str = "") -> bool:
     return True
 
 
-def application_outcomes(rid: str) -> list:
-    with db() as c:
-        rows = c.execute("SELECT t.*,j.title,j.company FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.run_id=? ORDER BY t.id", (rid,)).fetchall()
+def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
+    rows = c.execute(
+        "SELECT t.*,j.title,j.company FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.run_id=? ORDER BY t.id",
+        (rid,),
+    ).fetchall()
     return [{**json.loads(r["result"] or "{}"), "job_id": r["job_id"], "title": r["title"] or "",
              "company": r["company"] or "", "state": r["state"], "application_method": r["method"],
              "dry_run": bool(r["dry_run"])} for r in rows]
+
+
+def application_outcomes(rid: str) -> list:
+    with db() as c:
+        return _application_outcomes_db(c, rid)
 
 
 def run_origin(row) -> str:
@@ -782,18 +819,43 @@ def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
             print("Run outcome counts could not be stored; review the worker log.", flush=True)
 
 
+_LOG_TAIL_BYTES = 65536
+
+
+def _read_log_tail(log_path: str, tail: int) -> list[str]:
+    if tail <= 0:
+        return []
+    p = Path(log_path)
+    if not p.exists():
+        return []
+    if tail <= 40:
+        with p.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            if size > _LOG_TAIL_BYTES:
+                f.seek(size - _LOG_TAIL_BYTES)
+                lines = f.read().decode("utf-8", errors="replace").splitlines()
+                if len(lines) > tail:
+                    return lines[-tail:]
+    return p.read_text(errors="replace").splitlines()[-tail:]
+
+
 def run_status(rid: str, tail: int = 40) -> dict:
     with db() as c:
         r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
-        q = None if r else c.execute("SELECT * FROM run_queue WHERE id=?", (rid,)).fetchone()
-    if q:
-        pos = queue_position(rid)
-        return {"run_id": rid, "kind": q["kind"], "running": False, "queued": True, "position": pos, "state": "queued",
-                "exit_code": None, "dry_run": bool(q["dry_run"]), "started": q["queued_at"],
-                "log_tail": [f"queued (position {pos}); starts when one of the {MAX_PARALLEL} slots and its browser profile are free"],
-                "application_outcomes": application_outcomes(rid), "origin": run_origin(q)}
-    if not r:
-        return {"error": f"unknown run_id {rid}"}
+        if not r:
+            q = c.execute("SELECT * FROM run_queue WHERE id=?", (rid,)).fetchone()
+            if not q:
+                return {"error": f"unknown run_id {rid}"}
+            pos_row = c.execute("SELECT COUNT(*) FROM run_queue WHERE n <= ?", (q["n"],)).fetchone()
+            pos = pos_row[0] if pos_row else 0
+            return {"run_id": rid, "kind": q["kind"], "running": False, "queued": True, "position": pos, "state": "queued",
+                    "exit_code": None, "dry_run": bool(q["dry_run"]), "started": q["queued_at"],
+                    "log_tail": [f"queued (position {pos}); starts when one of the {MAX_PARALLEL} slots and its browser profile are free"],
+                    "application_outcomes": _application_outcomes_db(c, rid), "origin": run_origin(q)}
+        outcomes = _application_outcomes_db(c, rid)
+        kv_row = c.execute("SELECT value FROM kv WHERE key=?", ("run_summary:" + rid,)).fetchone()
+        summary = json.loads(kv_row[0]) if kv_row else None
     exitf = Path(str(r["log"]) + ".exit")
     code = None
     if exitf.exists():
@@ -810,19 +872,18 @@ def run_status(rid: str, tail: int = 40) -> dict:
             pass
     state = "running" if alive else ("cancelled" if Path(str(r["log"]) + ".cancel").exists()
                                       else "ok" if code == 0 else "failed" if code is not None else "unknown")
-    lines = Path(r["log"]).read_text(errors="replace").splitlines()[-tail:] if tail > 0 and Path(r["log"]).exists() else []
+    lines = _read_log_tail(r["log"], tail)
     result = {"run_id": rid, "kind": r["kind"], "running": alive, "state": state, "exit_code": code,
               "dry_run": bool(r["dry_run"]), "started": r["started"], "log_tail": [redact(l) for l in lines],
               "origin": run_origin(r)}
-    if r["kind"] == "applications-selected":
+    if r["kind"] == "applications-selected" and not alive and any(o["state"] in ("queued", "running") for o in outcomes):
         import selected_apply
         selected_apply.reconcile(rid, statuses={rid: result})
-    result["application_outcomes"] = application_outcomes(rid)
-    summary = kv_get("run_summary:" + rid)
+        outcomes = application_outcomes(rid)
+    result["application_outcomes"] = outcomes
     if isinstance(summary, dict):
         result["outcome_summary"] = summary
     elif r["kind"] == "applications-selected":
-        outcomes = result["application_outcomes"]
         result["outcome_summary"] = {
             "applications_submitted": sum(x.get("submission_confirmed") is True and
                                           x.get("status") == "applied" and not x["dry_run"] for x in outcomes),

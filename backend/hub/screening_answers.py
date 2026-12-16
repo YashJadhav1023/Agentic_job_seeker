@@ -17,6 +17,16 @@ LEGACY_FIELDS = ("total_experience_years", "notice_period_days", "current_compan
                  "current_location", "preferred_locations", "willing_to_relocate")
 
 
+# Negation, exclusion and antonym wording. A question with any of these means something different from its positive
+# twin, so saved answers, the skills list and the model are never used for it (form_qa, career_apply_decide).
+NEGATION_RX = re.compile(
+    r"\b(?:not|no|never|without|except|excluding|besides|other than|apart from|avoid\w*|dislike\w*|refuse\w*|cannot|"
+    r"lack\w*|none|neither|nor|least|weak\w*|worst|stop\w*|quit\w*|"
+    r"un(?:able|aware|comfortable|familiar|willing|interested|happy|keen|qualified|skilled|experienced|prepared|"
+    r"available|sure|certain|confident|trained|eligible|fit|used)\w*|"
+    r"in(?:capable|experienced|competent|eligible|ability)\w*)\b|n['’]t\b", re.I)
+
+
 def skill_key(skill):
     key = re.sub(r"\s+", " ", str(skill or "").strip().casefold())
     return ALIASES.get(key, key)
@@ -29,7 +39,7 @@ def skill_question(question):
     if canonical:
         return skill_key(canonical[1])
     patterns = (
-        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical )?experience(?: do you have)? (?:with|in|using|on|of working with) (.+)",
+        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical )?experience(?: do you have)? (?:with|in|using|on|(?:of )?working (?:with|on)) (.+)",
         r"(?:how many )?(?:years?|yrs?)(?: of)? (.+?) (?:work )?experience(?: do you have)?",
         r"(?:your )?experience (?:with|in|using|on) (.+?) \((?:in )?years?\)",
         r"(?:your )?experience (?:with|in|using|on) (.+?) (?:in )?years?",
@@ -45,6 +55,55 @@ def skill_question(question):
             return None
         return skill_key(skill)
     return None
+
+
+def skill_threshold(label):
+    """Return an explicit comparison and a single normalized skill, or None for ordinary questions."""
+    text = re.sub(r"\s+", " ", str(label or "").lower()).strip().rstrip("?*. ")
+    match = re.fullmatch(
+        r"do you have (?:(at least|a minimum of|more than|over) )?(\d{1,2}(?:\.\d{1,2})?)(\+)? "
+        r"(?:years?|yrs?)(?: of)? (?:work )?experience (?:working )?(?:in|on|with|using) (.+)", text)
+    if not match or (not match[1] and not match[3]):
+        return None
+    skill = skill_question("Years of experience with " + match[4])
+    return skill, float(match[2]), match[1] in ("over", "more than")
+
+
+def verified_skill_years(facts, skill):
+    """Use a saved number or a single explicit resume line. Never derive years from a job title or date range."""
+    if not skill:
+        return None
+    for source, key in ((facts.get("skill_years"), skill), (facts.get("qa"), "skill experience years:" + skill)):
+        if source and key in source:
+            return number(source[key], 50)
+    found = set()
+    for line in str(facts.get("resume_text") or "")[:24000].splitlines():
+        match = re.fullmatch(r"\s*(?:[-•*]\s*)?([a-z0-9.+#/_ -]{1,60}?)\s*[:–—-]\s*"
+                             r"(\d{1,2}(?:\.\d{1,2})?)\s*(?:years?|yrs?)\.?\s*", line, re.I)
+        if match and skill_key(match[1]) == skill:
+            found.add(number(match[2], 50))
+    return found.pop() if len(found) == 1 else None
+
+
+def verified_skills(facts):
+    """Profile skills with evidence: saved years above 0, or listed on a resume 'Skills:' line.
+    A job-search keyword alone isn't evidence of a skill."""
+    def norm(s):
+        return re.sub(r"\s+", " ", str(s or "").lower()).strip()
+
+    listed = set()
+    for line in str(facts.get("resume_text") or "")[:30000].splitlines():
+        if re.fullmatch(r"(?:technical\s+)?(?:skills|technologies|tools)\s*:\s*.*", line, re.I):
+            listed |= {norm(x) for x in re.split(r"[,;|]", line.split(":", 1)[1])}
+    skills = []
+    for item in str(facts.get("skills") or "").split(","):
+        s = item.strip()
+        if not s or s in skills:
+            continue
+        years = verified_skill_years(facts, skill_key(s))
+        if (years > 0) if years is not None else norm(s) in listed:
+            skills.append(s)
+    return skills
 
 
 def number(value, maximum):

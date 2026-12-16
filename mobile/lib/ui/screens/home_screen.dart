@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +7,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/polling_helper.dart';
 import '../widgets/queue_banner.dart';
 import 'feature_menu_screen.dart';
 import 'runs_screen.dart'
@@ -29,32 +28,41 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
-  Timer? _timer;
-  bool _foreground = true;
-  bool _visible = true;
+  late final AdaptivePoller _poller;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (!mounted || !_foreground || !_visible) return;
-      final value = ref.read(runsProvider);
-      if (!value.isLoading &&
-          (value.value?.any((run) => runIsRunning(run) || runIsQueued(run)) ??
-              false)) {
-        ref.invalidate(runsProvider);
-      }
-    });
+    _poller = AdaptivePoller(
+      onPoll: () {
+        if (!mounted || ref.read(clientProvider) == null) return;
+        if (!ref.read(runsProvider).isLoading) {
+          ref.invalidate(runsProvider);
+        }
+        // While a run is active only the runs list is polled, as before.
+        // The heavier status call is refreshed on the idle tick.
+        if (!_poller.isActive) _refreshStatus();
+      },
+    )..start();
+  }
+
+  void _refreshStatus() {
+    if (!mounted || ref.read(clientProvider) == null) return;
+    if (!ref.read(statusProvider).isLoading) {
+      ref.invalidate(statusProvider);
+    }
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _foreground = state == AppLifecycleState.resumed;
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _poller.handleLifecycle(state);
+    if (state == AppLifecycleState.resumed) _refreshStatus();
+  }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _poller.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -68,9 +76,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    _visible = TickerMode.valuesOf(context).enabled;
+    _poller.setVisible(TickerMode.valuesOf(context).enabled);
     final configured = ref.watch(clientProvider) != null;
     final status = ref.watch(statusProvider);
+    final runs = ref.watch(runsProvider).value;
+    final statusRuns = status.value?['runs'] as Map?;
+    final hasActiveStatusRuns =
+        ((statusRuns?['running'] as List?)?.isNotEmpty ?? false) ||
+        ((statusRuns?['queued'] as List?)?.isNotEmpty ?? false);
+    final hasActiveRuns =
+        runs?.any((run) => runIsRunning(run) || runIsQueued(run)) ?? false;
+    // The runs list is the live source once it has loaded. The status snapshot is not refreshed while a run is
+    // active, so it would keep the fast timer on after the run ends; it is only used before the list loads.
+    final active = runs != null ? hasActiveRuns : hasActiveStatusRuns;
+    final wasActive = _poller.isActive;
+    _poller.setActive(active);
+    if (wasActive && !active) {
+      // The run just ended: bring the status counts up to date once.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
+    }
     return Scaffold(
       appBar: AppBar(
         title: Row(

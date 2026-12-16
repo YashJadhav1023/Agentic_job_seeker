@@ -12,6 +12,15 @@ import 'tool_run_screen.dart';
 
 export 'profile_screen.dart' show ProfileEditorScreen;
 
+const _appBuildNumber = String.fromEnvironment(
+  'APP_BUILD_NUMBER',
+  defaultValue: 'local',
+);
+const _appBuildSha = String.fromEnvironment(
+  'APP_BUILD_SHA',
+  defaultValue: 'local',
+);
+
 /// Modern Settings Screen: Server connection, candidate profile, resume upload, and credentials.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key, this.resumeOnly = false});
@@ -31,6 +40,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _loaded = false;
   bool _uploadingResume = false;
   int _resumeRevision = 0;
+  ApiClient? _healthClient;
+  Future<Map<String, dynamic>>? _healthFuture;
 
   @override
   void dispose() {
@@ -89,6 +100,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ..invalidate(statusProvider)
         ..invalidate(runsProvider);
       setState(() {
+        _healthFuture = Future.value(h);
         _testSuccess = true;
         _testMsg =
             'Connected to server v${h['version']} with ${tools.length} tools available.';
@@ -368,7 +380,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _token.text = s.value!.token;
       _loaded = true;
     }
-    final connected = ref.watch(clientProvider) != null;
+    final client = ref.watch(clientProvider);
+    if (!identical(client, _healthClient)) {
+      _healthClient = client;
+      _healthFuture = client?.health();
+    }
+    final connected = client != null;
     final statusSnapshot = ref.watch(statusProvider);
     final status = statusSnapshot.value;
     final verified = statusSnapshot.hasValue && !statusSnapshot.hasError;
@@ -570,6 +587,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ],
+                  const SizedBox(height: 12),
+                  Text(
+                    'App build: ${_appBuildNumber.isEmpty ? 'local' : _appBuildNumber} '
+                    '(${_appBuildSha.isEmpty ? 'local' : _appBuildSha})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  FutureBuilder<Map<String, dynamic>>(
+                    future: _healthFuture,
+                    builder: (context, snapshot) {
+                      final String commitText;
+                      if (client == null) {
+                        commitText = 'not connected';
+                      } else if (snapshot.connectionState ==
+                              ConnectionState.waiting &&
+                          !snapshot.hasData) {
+                        commitText = 'checking...';
+                      } else if (snapshot.hasError) {
+                        commitText = 'unknown';
+                      } else {
+                        final raw = '${snapshot.data?['commit'] ?? ''}'.trim();
+                        commitText = raw.isEmpty ? 'unknown' : raw;
+                      }
+                      return Text(
+                        'Server commit: $commitText',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textMuted,
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),

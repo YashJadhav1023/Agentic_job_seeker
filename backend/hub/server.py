@@ -104,6 +104,7 @@ def hub_status(_):
         chrome, chrome_error = True, ""
     except Exception as exc:
         chrome, chrome_error = False, str(exc)
+    q_state = core.queue_state()
     return {
         "candidate": p["applicant"]["name"],
         "target_ctc": {"min": p["compensation"].get("min_ctc_inr"), "expected": p["compensation"].get("expected_ctc_inr")},
@@ -124,9 +125,10 @@ def hub_status(_):
         "resume": resume.info(p),
         "llm": llm.status(p),
         "scheduler": scheduler.status(),
+        "backup": core.kv_get("backup:last"),
         "send_window": autopilot.send_window_text(autopilot.cfg(p)),
-        "runs": {"running": core.running_runs(), "max_parallel": core.MAX_PARALLEL,
-                 "queued": [q["run_id"] for q in core.queue_state()["queued"]]},
+        "runs": {"running": [r["run_id"] for r in q_state["running"]], "max_parallel": q_state["max_parallel"],
+                 "queued": [q["run_id"] for q in q_state["queued"]]},
         "login_sessions_saved": {pl: _has_session(pl) for pl in ("naukri", "indeed", "linkedin")},
         "chromium_installed": chrome,
         "chromium_error": chrome_error,
@@ -136,6 +138,7 @@ def hub_status(_):
         "today": {"applications": core.applied_today(), "emails_sent": core.sent_today(),
                   "caps": {"applications": p["limits"]["max_applies_per_day_total"],
                            "emails": p["hr_outreach"]["max_emails_per_day"]}},
+        "commit": (os.environ.get("JOBHUB_GIT_SHA") or "").strip()[:12] or "unknown",
     }
 
 
@@ -191,11 +194,17 @@ def apply_jobs(a):
     p = core.load_profile()
     platform = a["platform"]
     import autopilot
+    import selected_apply
     blocked = autopilot.platform_blocked(platform)
     if blocked and not a.get("ignore_cooldown"):
         return {"error": f"{platform} is on cooldown: {blocked}",
                 "hint": "pass ignore_cooldown=true to override"}
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if autopilot.stopped():
+        return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
     remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today()
@@ -294,12 +303,26 @@ def sync_resume(a):
     import shutil
     import tempfile
     p = core.load_profile()
-    src = Path(p["applicant"]["resume_path"])
-    if not src.exists():
+    try:  # same rule as the resume file endpoints: a PDF inside data/
+        src = resume.safe_resume_path((p.get("applicant") or {}).get("resume_path"), allow_empty=True)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if src is None or not src.exists():
         return {"error": "no resume uploaded yet"}
     if not _has_session("naukri"):
         return {"error": "Naukri is not linked - call login_platform('naukri') first"}
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    import autopilot
+    import selected_apply
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if not dry:
+        if autopilot.stopped():
+            return {"error": "Applications are paused. Resume them before syncing live."}
+        ok, why = core.real_actions_allowed(p)
+        if not ok:
+            return {"error": "live resume sync blocked: " + why, "hint": "run with dry_run=true to preview"}
     tmpd = Path(tempfile.mkdtemp(prefix="resume-", dir=str(core.ROOT / "data")))
     named = tmpd / resume.attachment_name(p)
     shutil.copyfile(src, named)  # Naukri shows the uploaded file name to recruiters

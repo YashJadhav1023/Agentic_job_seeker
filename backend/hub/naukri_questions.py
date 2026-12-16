@@ -73,6 +73,18 @@ STATE_JS = """([DRAWER, BOT, USER, RADIO_C, RADIO_L, CHECK_C, CHECK_L, CHIPS, TE
   const radio = lastVisible(RADIO_C), check = lastVisible(CHECK_C);
   if (radio) { mark([...radio.querySelectorAll(RADIO_L)], 'radio'); return out; }
   if (check) { mark([...check.querySelectorAll(CHECK_L)], 'checkbox'); return out; }
+  const pickers = [...drawer.querySelectorAll("select")].filter(vis);
+  if (pickers.length) {
+    if (pickers.length !== 1 || pickers[0].multiple || pickers[0].disabled) return out;
+    const picker = pickers[0];
+    const choices = [...picker.options].filter(o => !o.matches(':disabled') && !o.hidden && o.value.trim()
+      && !/^(?:please )?(?:select|choose)(?: an? option| one)?[ .…-]*$/i.test(o.text.trim()));
+    if (!choices.length) return out;
+    picker.setAttribute('data-nq', 'select');
+    mark(choices, 'option');
+    out.kind = 'select';
+    return out;
+  }
   const text = [...drawer.querySelectorAll(TEXT)].find(e => vis(e) && e.getAttribute('contenteditable') === 'true')
             || [...drawer.querySelectorAll(PLAIN)].find(e => vis(e) && !e.disabled && !e.readOnly);
   if (text) { text.setAttribute('data-nq', 'text'); out.kind = 'text'; return out; }
@@ -81,14 +93,33 @@ STATE_JS = """([DRAWER, BOT, USER, RADIO_C, RADIO_L, CHECK_C, CHECK_L, CHIPS, TE
   return out;
 }"""
 
-CLICK_JS = """(sel) => { const e = document.querySelector(sel); if (!e) return false; e.click(); return true; }"""
+CLICK_JS = """([sel, expected]) => {
+  const e = document.querySelector(sel);
+  if (!e || e.matches(':disabled') || e.control?.disabled || e.getAttribute('aria-disabled') === 'true'
+      || (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim() !== expected) return false;
+  if (!e.control?.checked) e.click();
+  return true;
+}"""
+
+SELECT_JS = """([idx, expected]) => {
+  const picker = document.querySelector("select[data-nq='select']");
+  const opt = document.querySelector("[data-nq='option" + idx + "']");
+  if (!picker || !opt || !picker.contains(opt) || picker.disabled || picker.multiple || opt.matches(':disabled')
+      || opt.hidden || opt.text.replace(/\\s+/g, ' ').trim() !== expected) return false;
+  picker.selectedIndex = opt.index;
+  picker.dispatchEvent(new Event("input", {bubbles: true}));
+  picker.dispatchEvent(new Event("change", {bubbles: true}));
+  return !picker.isConnected || picker.selectedOptions[0] === opt;
+}"""
 
 # The Save control is a div, not a button, and a chatbot_Overlay sits over it: click it from JS once it is enabled.
-SEND_STATE_JS = """([SEND, WRAP]) => {
+SEND_STATE_JS = """([SEND, WRAP, DRAWER]) => {
   const vis = e => !!e && !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
   // In priority order: '[class*=sendMsg]' also matches the 'sendMsgbtn_container' wrapper, which is not clickable.
+  const drawer = [...document.querySelectorAll(DRAWER)].find(vis);
+  if (!drawer) return 'missing';
   let s = null;
-  for (const sel of SEND.split(',')) { s = [...document.querySelectorAll(sel)].find(vis); if (s) break; }
+  for (const sel of SEND.split(',')) { s = [...drawer.querySelectorAll(sel)].find(vis); if (s) break; }
   if (!s) return 'missing';
   const w = s.closest(WRAP) || document.querySelector(WRAP);
   const cls = [s.className, w ? w.className : ''].join(' ').toLowerCase();
@@ -135,14 +166,17 @@ def _evidence(before: str, after: str) -> str:
 
 def _descriptor(st: dict) -> dict:
     """The newest question as a career-form field descriptor, so decide() treats it like any required form field."""
-    choice = st["kind"] in ("radio", "checkbox", "chip")
-    return {"kind": "radio" if choice else "text", "type": "text", "label": st["question"], "name": "", "id": "",
+    choice = st["kind"] in ("radio", "checkbox", "chip", "select")
+    return {"kind": "select" if st["kind"] == "select" else "radio" if choice else "text", "type": "text", "label": st["question"], "name": "", "id": "",
             "autocomplete": "", "required": True, "value": "", "checked": False, "maxlength": 0, "role": "",
             "options": [{"i": f"o{i}", "text": t} for i, t in enumerate(st["options"])] if choice else [], "i": "q"}
 
 
 def _skill_years(label: str) -> str:
     """'How many years of experience do you have in Kubernetes?' -> 'Kubernetes' ('' when not a skill-specific ask)."""
+    from screening_answers import skill_threshold
+    if skill_threshold(label):
+        return ""  # Yes/no cutoffs are not requests for a number.
     for rx in SKILL_YEARS_RX:
         m = rx.search(label or "")
         if m:
@@ -160,11 +194,10 @@ def _skill_label(skill: str) -> str:
 def _decide(d: dict, F: dict, job: dict, ask):
     """-> ('fill', text, note) | ('choose', index, note) | None, using the shared guarded career decision."""
     from career_apply_decide import decide
-    from career_apply_fields import SKILL_EXP_RX, norm
     skill = _skill_years(d["label"])
-    if skill and not SKILL_EXP_RX.search(norm(d["label"])):
-        # Naukri words it so the career-form rule misses it, and decide() would answer with the TOTAL years.
-        # Ask it in the wording that rule knows (resume / saved answer / model only); a saved answer keeps its key.
+    if skill:
+        # Use the same key as _ask_user, including multi-skill questions without a single skill key.
+        # Keep the original saved answer usable when a question has alternate wording.
         import form_qa
         canon = _skill_label(skill)
         qa = dict(F.get("qa") or {})
@@ -229,16 +262,30 @@ def _put(page, st: dict, decision) -> bool:
         target.fill(val)
         got = target.evaluate("e => (e.value !== undefined && e.tagName !== 'DIV') ? e.value : (e.innerText || e.textContent || '')")
         return " ".join(str(got).split()) == val
-    if st["kind"] not in ("radio", "checkbox", "chip") or not 0 <= val < len(st["options"]):
+    if st["kind"] not in ("radio", "checkbox", "chip", "select") or not 0 <= val < len(st["options"]):
         return False
-    return bool(page.evaluate(CLICK_JS, f"[data-nq='{st['kind']}{val}']"))
+    expected = st["options"][val]
+    if not expected or st["options"].count(expected) != 1:
+        return False
+    if st["kind"] == "select":
+        return bool(page.evaluate(SELECT_JS, [val, expected]))
+    return bool(page.evaluate(CLICK_JS, [f"[data-nq='{st['kind']}{val}']", expected]))
 
 
-def _press_send(page, deadline: float) -> str:
-    """-> 'sent' | 'missing' | 'disabled'. Waits (bounded) for Save to enable after the answer is in."""
+def _press_send(page, deadline: float, stop, signature) -> str:
+    """Revalidate the question after any delay, including an automatic advance."""
     end = min(deadline, time.monotonic() + SEND_WAIT_SEC)
     while True:
-        r = page.evaluate(SEND_STATE_JS, [SEND, SEND_WRAPPER])
+        current = _state(page)
+        if current.get("captcha") or current.get("password"):
+            return "blocked"
+        if stop():
+            return "stopped"
+        if time.monotonic() >= deadline:
+            return "timeout"
+        if _signature(current) != signature:
+            return "advanced"
+        r = page.evaluate(SEND_STATE_JS, [SEND, SEND_WRAPPER, DRAWER])
         if r == "sent" or time.monotonic() >= end:
             return r
         page.wait_for_timeout(250)
@@ -285,6 +332,8 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         while st.get("open") and (not st["question"] or st["kind"] == "none") and not (st["password"] or st["captcha"]):
             if time.monotonic() >= end:
                 break
+            if stop():
+                return done("stopped", "Applications paused")
             page.wait_for_timeout(250)
             st = _state(page)
         evidence = _evidence(before, _body(page))
@@ -309,9 +358,25 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             asked_user += 1
             if _ask_user(d, F, job, ask_user):
                 decision = _decide(d, F, job, ask)
-            st = _state(page)  # the user took a while: re-read the drawer before acting
-            if not st.get("open") or _descriptor(st)["label"] != d["label"]:
-                continue
+        # Never apply an old index after waiting for a person or a model.
+        fresh = _state(page)
+        if stop():
+            return done("stopped", "Applications paused")
+        if time.monotonic() >= end:
+            return done("timeout", "Question expired while waiting for an answer")
+        if fresh.get("password") or fresh.get("captcha"):
+            return done("blocked", "Question needs human verification")
+        if _signature(fresh) != _signature(st):
+            return done("stalled", "The question changed while an answer was pending")
+        if decision and decision[0] == "choose":
+            idx = decision[1]
+            if not 0 <= idx < len(st["options"]):
+                return done("stalled", "No matching option")
+            meaning = st["options"][idx]
+            if st["options"].count(meaning) != 1 or fresh["options"].count(meaning) != 1:
+                return done("stalled", "The answer is missing or ambiguous")
+            decision = ("choose", fresh["options"].index(meaning), decision[2])
+        st = fresh
         if decision is None:
             _record_unanswered(d, job)
             out["questions"].append(d["label"])
@@ -323,16 +388,16 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             # Naukri may submit the application with any answer (the last one); a preview never sends one.
             return done("preview_ready", "Naukri questions found; preview stopped before answering")
         sig = _signature(st)
+        if stop():
+            return done("stopped", "Applications paused")
         if not _put(page, st, decision[:2]):
             return done("stalled", "could not enter the answer to: " + d["label"][:120])
-        sent = "sent"
         if st["kind"] == "chip":
             page.wait_for_timeout(1500)  # a chip usually sends itself
-            if _signature(_state(page)) == sig:
-                sent = _press_send(page, end)
-        else:
-            sent = _press_send(page, end)
-        if sent != "sent" and _signature(_state(page)) == sig:
+        sent = _press_send(page, end, stop, sig)
+        if sent in ("stopped", "blocked", "timeout"):
+            return done(sent, "Answer paused before Save")
+        if sent not in ("sent", "advanced") and _signature(_state(page)) == sig:
             return done("stalled", f"Save stayed {sent} for: " + d["label"][:120])
         out["answered"] += 1
         # Wait for the next question (a new bot message), the drawer to close, or a success message.

@@ -203,7 +203,7 @@ def has_calling_code_autocomplete(d: dict) -> bool:
     return str(d.get("autocomplete") or "").lower().split()[-1:] == ["tel-country-code"]
 
 
-SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working with)\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
+SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (?:do you have )?(with|in|using|on|(?:of )?working (?:with|on))\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
 NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expected_ctc", "current_ctc", "notice", "grad_year",
           "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch",
@@ -262,8 +262,8 @@ CONSENT_RX = re.compile(r"agree|consent|acknowledg|certif|accurate|true and (cor
 # Ordered rules: first match wins. Intent names are consumed by value_for().
 PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|no))?[\s_-]*country[\s_-]*code|"
                            r"country[\s_-]*calling[\s_-]*code|"
-                           r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|ländervorwahl|"
-                           r"c[oó]digo (?:de pa[ií]s|telef[oó]nico)|prefisso internazionale|"
+                           r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|(?:länder|landes)?vorwahl|"
+                           r"c[oó]digo (?:de|do) pa[ií]s|c[oó]digo telef[oó]nico|prefisso(?: internazionale| telefonico)?|"
                            r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),

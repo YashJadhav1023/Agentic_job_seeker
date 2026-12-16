@@ -342,7 +342,8 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
     if platform_blocked(platform):
         return {"platform": platform, "skipped": f"cooldown: {platform_blocked(platform)}"}
     import session_check
-    if not session_check.gate(platform, profile):  # expired / missing sign-in: the user was asked once to sign in
+    naukri_preview = platform == "naukri" and dry  # X-01: a Naukri preview never opens Naukri in a browser
+    if not naukri_preview and not session_check.gate(platform, profile):  # expired / missing sign-in: asked once
         return {"platform": platform, "skipped": "login expired"}
     import selected_apply
     with core.db() as db:
@@ -360,6 +361,15 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
                 continue
             if chosen["application_method"] != platform:
                 continue
+            if platform == "linkedin":
+                # R-10: Easy Apply slots go to Easy Apply jobs. Skip jobs already seen sending applicants to an
+                # employer site, and jobs whose apply link is an employer site route() did not send to LinkedIn.
+                from urllib.parse import urlsplit
+                employer = selected_apply._web_url(job.get("apply_url"))
+                host = (urlsplit(employer).hostname or "").lower().rstrip(".")
+                if job.get("apply_type") == "external" or (
+                        employer and host != "linkedin.com" and not host.endswith(".linkedin.com")):
+                    continue
             reason, _ = selected_apply.job_ineligible_reason(db, job, chosen, c, dry, profile=profile)
             if reason:
                 hold_msg = selected_apply.hold_reason(db, platform, chosen["target_url"], dry, profile=profile, job=job)
@@ -400,7 +410,7 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
     hit = next((str(item.get("reason") or item.get("status")) for item in outcomes
                 if item.get("status") in ("captcha", "login", "restricted")
                 or item.get("reason_code") in ("human_verification", "rate_limited", "access_denied")), "")
-    if hit and not platform_blocked(platform):
+    if hit and not naukri_preview and not platform_blocked(platform):
         block_platform(platform, c["platform_cooldown_hours"], hit)
     out = {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],
            "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}

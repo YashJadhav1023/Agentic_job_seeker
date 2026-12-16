@@ -45,12 +45,16 @@ def _fingerprint(platform: str) -> list:
 
 
 def _open_page(platform: str, url: str, timeout_ms: int = 30000) -> dict:
-    """Load `url` in the saved profile, headless. -> {url, status, title} of where the page ended up."""
+    """Load `url` in the saved profile. -> {url, status, title} of where the page ended up.
+    Naukri answers a headless browser with "Access Denied", so on the server display it is opened visible, the
+    same setting the real Naukri runs use (selected_apply.BrowserExecutor)."""
+    import os
     import browser_runtime
     from playwright.sync_api import sync_playwright
+    headless = not (platform == "naukri" and os.environ.get("DISPLAY"))
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            str(_profile_dir(platform)), executable_path=browser_runtime.executable(p), headless=True,
+            str(_profile_dir(platform)), executable_path=browser_runtime.executable(p), headless=headless,
             viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
             args=["--password-store=basic"])
         try:

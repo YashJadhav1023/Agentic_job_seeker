@@ -156,12 +156,6 @@ def test_phone_respects_maxlength(F):
 
 
 # ---------------------------------------------------------------- browser flow against local fixture sites
-def _chrome():
-    cands = [os.environ.get("JOBHUB_CHROME", "")]
-    cands += [str(p) for p in (ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome")]
-    cands += [str(p) for p in (Path.home() / "Personal/job-hub/.browsers").glob("chromium-*/chrome-linux*/chrome")]
-    cands += [str(p) for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright").glob("chromium-*/chrome-win*/chrome.exe")]
-    return next((c for c in cands if c and Path(c).exists()), "")
 
 
 APPLY_FORM = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
@@ -222,15 +216,8 @@ def site(tmp_path):
 
 @pytest.fixture
 def browser():
-    exe = _chrome()
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        try:
-            b = p.chromium.launch(headless=True, executable_path=exe) if exe else p.chromium.launch(headless=True)
-        except Exception as e:  # noqa: BLE001 - no browser installed on this machine
-            pytest.skip(f"no Chromium available ({type(e).__name__}); run `playwright install chromium` or set JOBHUB_CHROME")
-        yield b
-        b.close()
+    from conftest import launch_chromium
+    yield from launch_chromium()
 
 
 def run(browser, F, tmp_path, url, dry=False, ask=None, title="DevOps Engineer"):

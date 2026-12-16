@@ -1,5 +1,6 @@
 """Build the release APK, retrying only transient dependency download failures."""
 
+import os
 import re
 import subprocess
 import sys
@@ -13,10 +14,26 @@ DOWNLOAD_ERROR = re.compile(
 )
 
 
+def build_command():
+    """Return the flutter build command with optional CI provenance flags."""
+    cmd = ["flutter", "build", "apk", "--release", "--no-pub"]
+    run_number = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
+    if re.fullmatch(r"\d+", run_number) and int(run_number) > 0:
+        cmd.extend([
+            "--build-number",
+            run_number,
+            f"--dart-define=APP_BUILD_NUMBER={run_number}",
+        ])
+    sha = os.environ.get("GITHUB_SHA", "").strip()
+    if sha:
+        cmd.append(f"--dart-define=APP_BUILD_SHA={sha[:12]}")
+    return cmd
+
+
 def run_attempt():
     retryable = False
     with subprocess.Popen(
-        ["flutter", "build", "apk", "--release", "--no-pub"],
+        build_command(),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         encoding="utf-8",

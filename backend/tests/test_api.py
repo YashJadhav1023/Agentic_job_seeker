@@ -28,7 +28,8 @@ def client(monkeypatch):
 @pytest.fixture
 def tmp_profile(tmp_path, monkeypatch):
     src = (Path(__file__).resolve().parent.parent / "profile.example.yaml").read_text()
-    src = src.replace("/app/data/resume.pdf", str(tmp_path / "resume.pdf"))
+    # Same layout as production (/app/data/resume.pdf under ROOT=/app): the resume must live in ROOT/data.
+    src = src.replace("/app/data/resume.pdf", str(tmp_path / "data" / "resume.pdf"))
     p = tmp_path / "profile.yaml"
     p.write_text(src)
     monkeypatch.setenv("JOBHUB_PROFILE", str(p))
@@ -36,6 +37,7 @@ def tmp_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
     monkeypatch.setattr(core, "ROOT", tmp_path)  # resume history / sandbox files stay in tmp
     (tmp_path / "secrets").mkdir()
+    (tmp_path / "data").mkdir(exist_ok=True)
     return p
 
 
@@ -159,7 +161,7 @@ def test_profile_roundtrip_and_validation(client, tmp_profile):
 def test_resume_upload(client, tmp_profile, tmp_path):
     from test_resume_ats import pdf
     r = client.post("/api/v1/resume", headers=H, files={"file": ("cv.pdf", pdf("Hello"), "application/pdf")})
-    assert r.status_code == 200 and (tmp_path / "resume.pdf").read_bytes().startswith(b"%PDF-")
+    assert r.status_code == 200 and (tmp_path / "data" / "resume.pdf").read_bytes().startswith(b"%PDF-")
     bad = client.post("/api/v1/resume", headers=H, files={"file": ("cv.pdf", b"MZ not a pdf", "application/pdf")})
     assert bad.status_code == 422
 

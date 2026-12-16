@@ -83,9 +83,11 @@ def run_status(a):
 def tracker_report(_):
     """Everything in one report: today's counters, 7-day trend, jobs by stage, contacts, recent emails and runs."""
     from datetime import timedelta
+    from automation_progress import progress
     core.sync_applications()
     days = [(datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
     with core.db() as c:
+        automation = progress(c)
         hr = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM hr_contacts GROUP BY status")}
         sent = [dict(r) for r in c.execute("SELECT to_email,subject,sent_at,result FROM emails_sent ORDER BY id DESC LIMIT 10")]
         runs = [dict(r) for r in c.execute("SELECT id,kind,started,dry_run FROM runs ORDER BY started DESC LIMIT 10")]
@@ -101,6 +103,7 @@ def tracker_report(_):
         top = [dict(r) for r in c.execute(
             "SELECT id,title,company,score,status FROM jobs WHERE status IN ('scored','queued') ORDER BY score DESC LIMIT 5")]
     return {"applications_today": core.applied_today(), "emails_sent_today": core.sent_today(),
+            "automation_7d": automation,
             "totals": {"emails_sent": total_sent, "emails_failed": failed, "applications": sum(apps.values()),
                        "jobs_found": sum(jobs.values()), "hr_contacts": sum(hr.values())},
             "applications_by_platform": apps, "jobs_by_status": jobs, "jobs_by_source": by_src,

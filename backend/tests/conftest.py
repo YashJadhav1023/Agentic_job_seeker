@@ -39,3 +39,33 @@ def profile():
     if not Path(p["applicant"]["resume_path"]).exists():
         pytest.skip("resume PDF not available (set JOBHUB_PROFILE to a profile with a real resume_path)")
     return p
+
+
+def _find_chrome() -> str:
+    root = Path(__file__).resolve().parent.parent
+    cands = [os.environ.get("JOBHUB_CHROME", "")]
+    cands += [str(p) for p in (root / ".browsers").glob("chromium-*/chrome-linux*/chrome")]
+    pb_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
+    # Fall back to host-level caches only when PLAYWRIGHT_BROWSERS_PATH wasn't overridden to a custom dir.
+    if not pb_path or Path(pb_path) == root / ".browsers":
+        cands += [str(p) for p in (Path.home() / "Personal/job-hub/.browsers").glob("chromium-*/chrome-linux*/chrome")]
+        cands += [str(p) for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright").glob("chromium-*/chrome-win*/chrome.exe")]
+    return next((c for c in cands if c and Path(c).exists()), "")
+
+
+def launch_chromium():
+    """Yield a headless Chromium browser for tests; under CI, fail instead of skipping on launch error."""
+    exe = _find_chrome()
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        try:
+            b = p.chromium.launch(headless=True, executable_path=exe) if exe else p.chromium.launch(headless=True)
+        except Exception as e:  # noqa: BLE001 - no browser installed on this machine
+            msg = f"no Chromium available ({type(e).__name__}); run `playwright install chromium` or set JOBHUB_CHROME"
+            if os.environ.get("CI", "").lower() in ("1", "true", "yes"):
+                pytest.fail(msg)
+            pytest.skip(msg)
+        try:
+            yield b
+        finally:
+            b.close()

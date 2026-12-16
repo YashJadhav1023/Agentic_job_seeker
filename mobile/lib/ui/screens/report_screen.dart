@@ -25,6 +25,48 @@ Widget _title(String t) => Padding(
 
 int _n(dynamic v) => v is num ? v.round() : 0;
 
+/// Counts reflect live attempts only. A legacy or empty report must never imply success.
+class AutomationProgress extends StatelessWidget {
+  const AutomationProgress(this.data, {super.key});
+
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = _n(data['jobs']);
+    final confirmed = _n(data['hands_free']).clamp(0, total < 0 ? 0 : total);
+    final ratio = total > 0 ? confirmed / total : 0.0;
+    final percent = (ratio * 1000).floor() / 10;
+    return _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _title('Hands-free applications'),
+      Text(
+        total > 0 ? '$percent%  ·  98% target' : '98% target',
+        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppTheme.primaryLight),
+      ),
+      const SizedBox(height: 8),
+      if (total > 0) ...[
+        LinearProgressIndicator(value: ratio, color: AppTheme.primaryLight, backgroundColor: AppTheme.borderSubtle),
+        const SizedBox(height: 8),
+        Text('$confirmed of $total jobs confirmed without a prompt for help',
+            style: const TextStyle(color: AppTheme.textPrimary)),
+        const SizedBox(height: 6),
+        Text(
+          '${_n(data['blocked'])} blocked  ·  ${_n(data['review'])} need review  ·  ${_n(data['unconfirmed'])} unconfirmed\n'
+          '${_n(data['assisted'])} assisted  ·  ${_n(data['unknown'])} unknown  ·  ${_n(data['other'])} other',
+          style: const TextStyle(color: AppTheme.textSecondary, height: 1.55),
+        ),
+        const SizedBox(height: 6),
+        Text('Model returned an answer for ${_n(data['model_answered'])} of $total jobs.',
+            style: const TextStyle(color: AppTheme.textSecondary)),
+      ] else
+        const Text('No completed live attempts in the last 7 days.', style: TextStyle(color: AppTheme.textSecondary)),
+      const SizedBox(height: 6),
+      const Text('First completed live attempt per job in the last 7 days. Previews are excluded.',
+          style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+    ]));
+  }
+}
+
 /// Progress report: totals, the last seven days, jobs by stage, best jobs still waiting, recent emails.
 class ReportScreen extends ConsumerWidget {
   const ReportScreen({super.key});
@@ -64,6 +106,8 @@ class ReportScreen extends ConsumerWidget {
                   _Stat('Applied today', _n(r['applications_today']), AppTheme.successLight),
                   _Stat('Send failures', _n(totals['emails_failed']), AppTheme.error),
                 ])),
+                if (r['automation_7d'] is Map)
+                  AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
                 _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _title('Last 7 days'),
                   SizedBox(

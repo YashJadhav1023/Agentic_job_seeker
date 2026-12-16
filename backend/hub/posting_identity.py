@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import hashlib
 import importlib.util
 from pathlib import Path
+import re
 
 _spec = importlib.util.spec_from_file_location(
     "_jobhub_posting_keys", Path(__file__).resolve().parent.parent / "ai-job-search" / "tools" / "job_key.py")
@@ -63,3 +65,62 @@ class PostingIndex:
             names = self.legacy_only if key["posting_id"] else self.by_legacy
             return names.get(key["archive_key"])
         return None
+
+
+def description_fingerprint(description: str) -> str:
+    """Return a short whitespace- and case-normalized hash of a posting description."""
+    normalized = " ".join(str(description or "").split()).casefold()
+    if not normalized:
+        return ""
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+
+
+def vacancy_parts(job: dict) -> tuple[str, str, str, str]:
+    """Return normalized (company, title, location, description_fp) for conservative vacancy matching."""
+    return (
+        _keys.slugify(job.get("company") or ""),
+        _keys.slugify(job.get("title") or ""),
+        _keys.slugify(job.get("location") or ""),
+        description_fingerprint(job.get("description") or ""),
+    )
+
+
+def vacancy_key(job: dict) -> str | None:
+    """Return a deterministic same-vacancy key when company, title, and location or description exist."""
+    company, title, location, desc_fp = vacancy_parts(job)
+    if not (company and title and (location or desc_fp)):
+        return None
+    detail = f"loc:{location}" if location else f"desc:{desc_fp}"
+    return f"{company}|{title}|{detail}"
+
+
+# Boards write the same place differently ("MH, India" on Indeed, "Pune Division, Maharashtra, India" on LinkedIn).
+_STATE_ABBR = {"mh": "maharashtra", "ka": "karnataka", "tn": "tamil nadu", "ts": "telangana", "tg": "telangana",
+               "dl": "delhi", "hr": "haryana", "gj": "gujarat", "wb": "west bengal", "kl": "kerala", "rj": "rajasthan",
+               "ap": "andhra pradesh", "mp": "madhya pradesh", "pb": "punjab", "ga": "goa"}
+_PLACE_NOISE = {"india", "division", "district", "area", "region", "metropolitan", "greater", "urban", "city", "state"}
+
+
+def _place_tokens(location: str) -> set[str]:
+    out: set[str] = set()
+    for word in re.findall(r"[a-z]+", str(location or "").casefold()):
+        out.update(_STATE_ABBR.get(word, word).split())
+    return {w for w in out if len(w) > 1 and w not in _PLACE_NOISE}
+
+
+def _same_place(left: str, right: str) -> bool:
+    """Places share a name and neither names a different city: 'MH, India' matches 'Pune, Maharashtra, India';
+    'Mumbai, Maharashtra' does not match 'Pune, Maharashtra'."""
+    lp, rp = _place_tokens(left), _place_tokens(right)
+    shared = lp & rp
+    return bool(shared) and not ((lp - shared) and (rp - shared))
+
+
+def same_vacancy(left: dict, right: dict) -> bool:
+    """Match two job rows conservatively: same company and title, plus the same place or description."""
+    lc, lt, ll, ld = vacancy_parts(left)
+    rc, rt, rl, rd = vacancy_parts(right)
+    if not (lc and lt and lc == rc and lt == rt):
+        return False
+    return bool((ll and rl and ll == rl) or (ld and rd and ld == rd)
+                or _same_place(left.get("location") or "", right.get("location") or ""))

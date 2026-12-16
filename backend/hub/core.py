@@ -570,6 +570,8 @@ def _dispatch_queue_locked() -> list:
         rows = [dict(r) for r in c.execute("SELECT * FROM run_queue ORDER BY n")]
     if not rows:
         return started
+    import autopilot
+    stopped = autopilot.stopped()
     active = set(running_runs())
     waiting = []
     for r in rows:
@@ -580,6 +582,17 @@ def _dispatch_queue_locked() -> list:
             if registered:
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
         if registered:
+            continue
+        if stopped and not bool(r["dry_run"]):
+            RUNS.mkdir(parents=True, exist_ok=True)
+            log = RUNS / f"{r['id']}.log"
+            log.write_text("Applications are paused\n")
+            Path(str(log) + ".cancel").write_text(now_iso())
+            Path(str(log) + ".exit").write_text("130\n")
+            with db() as c:
+                c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                          (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+                c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
             continue
         parent = r["parent"] or ""
         # A waiting coordinator is not another working slot while its child

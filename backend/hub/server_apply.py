@@ -225,7 +225,16 @@ def list_jobs(a):
 
 def autopilot_stop(a):
     if a["on"]:
+        autopilot.STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
         autopilot.STOP_FILE.write_text(core.now_iso())
+        cancelled = []
+        for rid in core.running_runs():
+            st = core.run_status(rid, 0)
+            if st.get("running") and str(st.get("kind") or "").startswith("apply-") and not st.get("dry_run"):
+                res = core.cancel_run(rid)
+                if res.get("cancelled"):
+                    cancelled.append(rid)
+        return {"stopped": autopilot.stopped(), "cancelled_runs": cancelled}
     else:
         autopilot.STOP_FILE.unlink(missing_ok=True)
     return {"stopped": autopilot.stopped()}

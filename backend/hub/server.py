@@ -191,11 +191,17 @@ def apply_jobs(a):
     p = core.load_profile()
     platform = a["platform"]
     import autopilot
+    import selected_apply
     blocked = autopilot.platform_blocked(platform)
     if blocked and not a.get("ignore_cooldown"):
         return {"error": f"{platform} is on cooldown: {blocked}",
                 "hint": "pass ignore_cooldown=true to override"}
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if autopilot.stopped():
+        return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
     remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today()
@@ -299,7 +305,18 @@ def sync_resume(a):
         return {"error": "no resume uploaded yet"}
     if not _has_session("naukri"):
         return {"error": "Naukri is not linked - call login_platform('naukri') first"}
-    dry = a.get("dry_run", p["safety"]["dry_run_default"])
+    import autopilot
+    import selected_apply
+    try:
+        dry = selected_apply.dry_mode(a.get("dry_run"), p)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if not dry:
+        if autopilot.stopped():
+            return {"error": "Applications are paused. Resume them before syncing live."}
+        ok, why = core.real_actions_allowed(p)
+        if not ok:
+            return {"error": "live resume sync blocked: " + why, "hint": "run with dry_run=true to preview"}
     tmpd = Path(tempfile.mkdtemp(prefix="resume-", dir=str(core.ROOT / "data")))
     named = tmpd / resume.attachment_name(p)
     shutil.copyfile(src, named)  # Naukri shows the uploaded file name to recruiters

@@ -867,6 +867,24 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return fail()
         digest = hashlib.sha256(data).hexdigest()
         res["resume_filename"] = name
+        def owner_resume_names():
+            out = [name]
+            raw_name = Path(F.get("resume_path") or "").name
+            if raw_name and raw_name.casefold() != "resume.pdf":
+                out.append(raw_name)
+            meta_name = (core.kv_get("resume:meta") or {}).get("original_filename") or ""
+            if meta_name:
+                out.append(meta_name)
+            resumes_dir = ROOT / "data" / "resumes"
+            if resumes_dir.is_dir():
+                for item in resumes_dir.glob("*.pdf"):
+                    out.append(item.name)
+                    stripped = re.sub(r"^\d{8}-\d{6}_", "", item.name)
+                    if stripped:
+                        out.append(stripped)
+            return {re.sub(r"[\s_-]+", "_", Path(x.strip()).name.casefold()) for x in out if x and x.strip()}
+
+        attempted_upload = False
         candidates = match(info, name)
         if state:
             # A replan or pre-navigation check must never upload again.
@@ -949,8 +967,11 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     else:
                         core.kv_set("linkedin_resume_card", pending_meta)
                         loc(info["files"][0]).set_input_files(str(path), timeout=5000)
+                attempted_upload = True
                 deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
                 refused_at = None
+                action = "uploaded"
+                expected_name = name
                 while True:
                     current = read()
                     fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
@@ -964,14 +985,25 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
                     refused_at = (refused_at or time.monotonic()) if refused else None
                     if refused and time.monotonic() - refused_at >= 3:
+                        cards = (current or {}).get("cards") or []
+                        keys = owner_resume_names()
+                        hits = [i for i, c in enumerate(cards, 1)
+                                if c.get("name") and re.sub(r"[\s_-]+", "_", Path(c["name"].strip()).name.casefold()) in keys]
+                        if len(hits) == 1:
+                            hit = cards[hits[0] - 1]
+                            chosen = _choose_saved_resume(cards, hit["value"].strip() or str(hits[0]))
+                            if chosen:
+                                select(chosen)
+                                action = "selected_existing"
+                                target_key = identity(chosen)
+                                expected_name = chosen["name"]
+                                break
                         core.kv_set("linkedin_resume_card", meta)
                         core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
                         return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
                     if time.monotonic() >= deadline:
                         return fail()
                     scope.wait_for_timeout(250)
-                action = "uploaded"
-                expected_name = name
         current = read()
         verified = match(current, expected_name, target_key) if current else []
         if len(verified) != 1 or not verified[0]["selected"]:
@@ -984,7 +1016,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
         core.kv_set("linkedin_resume_upload_blocked", "")
         if state is not None:
             state.update(sha256=digest, name=verified[0]["name"], identity=identity(verified[0]))
-        if action == "uploaded":  # LinkedIn's upload toast covers the footer and would intercept the Next click
+        if attempted_upload:  # LinkedIn's upload/refusal toast covers the footer and would intercept the Next click
             try:
                 scope.evaluate("() => document.querySelectorAll('section:has([data-testid=toasts-title]) [role=alert] button')"
                                ".forEach(b => b.click())")
@@ -1153,10 +1185,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             descs = _collect(scope)
             plan, bad, missing = [], [], []
             preview_upload = False
+            job_ctx = job
+            if not job.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
+                job_ctx = dict(job, page_text=_body_text(page))  # a salary question without a unit reads the page for an India/INR signal
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
                     continue
-                act, val, note = decide(d, F, job, ask)
+                act, val, note = decide(d, F, job_ctx, ask)
                 if platform == "linkedin" and act == "upload":
                     if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
                         res.update(status="unresolved", reason_code="resume_not_selected",

@@ -93,11 +93,94 @@ def job_deadline(seconds: float):
         timer.cancel()
 
 
+HOLD_DAYS = 7
+_HOLD_PREFIX = "apply_hold:"
+_PROFILE_HOLD_SECTIONS = ("applicant", "compensation", "experience", "screening", "search", "safety")
+
+
 def _retry_key(method, target, dry):
     return "apply_cooldown:" + hashlib.sha256(f"{method}:{canonical_posting_url(target)}:{int(dry)}".encode()).hexdigest()
 
 
-def retry_reason(db, method, target, dry):
+def _hold_key(method: str, target: str, dry: bool) -> str:
+    return _HOLD_PREFIX + hashlib.sha256(f"{method}:{canonical_posting_url(target)}:{int(dry)}".encode()).hexdigest()
+
+
+def _profile_fingerprint(profile: dict | None) -> str:
+    if not isinstance(profile, dict):
+        return ""
+    relevant = {section: profile.get(section) for section in _PROFILE_HOLD_SECTIONS}
+    return hashlib.sha256(json.dumps(relevant, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _qa_fingerprint(company: str = "", db=None) -> str:
+    import form_qa
+    from screening_answers import number, skill_question
+    company_scope = form_qa.key(company)
+    ans = {}
+    own_conn = db is None
+    conn = core.db() if own_conn else db
+    try:
+        has_table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='form_qa'").fetchone()
+        if has_table:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(form_qa)")}
+            if "scope" in cols:
+                rows = conn.execute(
+                    "SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                    "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope",
+                    (company_scope, company_scope),
+                )
+            else:
+                rows = conn.execute("SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>''")
+            ans = {
+                form_qa.answer_key(r["question"]): r["answer"]
+                for r in rows
+                if not skill_question(r["question"]) or number(r["answer"], 50) is not None
+            }
+    finally:
+        if own_conn:
+            conn.close()
+    return hashlib.sha256(json.dumps(ans, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | None = None, job: dict | None = None) -> dict | None:
+    row = db.execute("SELECT value FROM kv WHERE key=?", (_hold_key(method, target, dry),)).fetchone()
+    if not row:
+        return None
+    try:
+        hold = json.loads(row[0])
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(hold, dict):
+        return None
+    if profile is None:
+        try:
+            profile = core.load_profile()
+        except Exception:  # noqa: BLE001
+            profile = None
+    company = (job or {}).get("company") or hold.get("company") or ""
+    if profile is not None and hold.get("profile_fp") and _profile_fingerprint(profile) != hold["profile_fp"]:
+        return None
+    if hold.get("qa_fp") and _qa_fingerprint(company, db=db) != hold["qa_fp"]:
+        return None
+    try:
+        until = datetime.fromisoformat(hold["until"])
+    except (ValueError, TypeError, KeyError):
+        until = None
+    if until is not None and datetime.now(timezone.utc) >= until and not hold.get("max_hold_retried"):
+        return None
+    return hold
+
+
+def hold_reason(db, method: str, target: str, dry: bool, *, profile: dict | None = None, job: dict | None = None) -> str:
+    hold = _active_hold(db, method, target, dry, profile=profile, job=job)
+    if not hold:
+        return ""
+    detail = hold.get("reason") or hold.get("status") or "unanswered required questions"
+    return f"Held for missing information ({detail}); update profile or answer the question to retry."
+
+
+def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: dict | None = None):
     row = db.execute("SELECT value FROM kv WHERE key=?", (_retry_key(method, target, dry),)).fetchone()
     if row:
         try:
@@ -106,6 +189,9 @@ def retry_reason(db, method, target, dry):
                 return f"Application route on cooldown ({data['status']}); retry after {data['until']}."
         except (ValueError, TypeError, KeyError):
             pass
+    held = hold_reason(db, method, target, dry, profile=profile, job=job)
+    if held:
+        return held
     # Older selected attempts predate route cooldown records.
     rows = db.execute("SELECT state, result, updated_at FROM application_tasks WHERE target_url=? AND method=? AND dry_run=? "
                       "AND state IN ('previewed','requires_input','login_required','needs_review','failed','closed','retryable') "
@@ -127,18 +213,126 @@ def cooldown_hours(result, dry):
         return 24 * 7
     if status == "error" and result.get("submission_attempted") is False:
         return 1
-    if dry and status in ("captcha", "login", "restricted", "no_form", "unresolved", "dry_filled", "preview_ready", "error"):
+    if dry and status in ("captcha", "login", "restricted", "no_form", "unresolved", "requires_input", "dry_filled", "preview_ready", "error"):
         return 24
     if status == "no_form" and result.get("submission_attempted") is False:
         return 24
     return 0
 
 
-def remember_route(method, target, dry, result):
+def remember_route(method, target, dry, result, *, profile: dict | None = None, company: str = "", job_id: int | None = None):
     hours = cooldown_hours(result, dry)
     if hours:
         core.kv_set(_retry_key(method, target, dry),
                     {"status": result["status"], "until": (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()})
+    status = result.get("status")
+    hkey = _hold_key(method, target, dry)
+    if status in ("applied", "already_applied", "closed"):
+        with core.db() as db:
+            db.execute("DELETE FROM kv WHERE key=?", (hkey,))
+        return
+    if not dry and status in ("unresolved", "requires_input") and result.get("submission_attempted") is not True:
+        if profile is None:
+            try:
+                profile = core.load_profile()
+            except Exception:  # noqa: BLE001
+                profile = {}
+        canon = canonical_posting_url(target)
+        title = ""
+        if not company or job_id is None:
+            with core.db() as db:
+                row = db.execute("SELECT id,company,title FROM jobs WHERE url=? OR apply_url=? LIMIT 1", (canon, canon)).fetchone()
+                if row:
+                    job_id = row["id"] if job_id is None else job_id
+                    company = company or row["company"] or ""
+                    title = row["title"] or ""
+        profile_fp = _profile_fingerprint(profile)
+        qa_fp = _qa_fingerprint(company)
+        now = datetime.now(timezone.utc)
+        prev = core.kv_get(hkey)
+        max_hold_retried = False
+        if isinstance(prev, dict) and prev.get("profile_fp") == profile_fp and prev.get("qa_fp") == qa_fp:
+            if prev.get("max_hold_retried"):
+                max_hold_retried = True
+            else:
+                try:
+                    prev_until = datetime.fromisoformat(prev["until"])
+                    prev_held = datetime.fromisoformat(prev["held_at"])
+                    if now >= prev_until and (now - prev_held).total_seconds() > 60:
+                        max_hold_retried = True
+                except (ValueError, TypeError, KeyError):
+                    pass
+        core.kv_set(hkey, {
+            "status": status,
+            "reason": str(result.get("reason") or "Stopped on unanswered required questions.")[:300],
+            "reason_code": str(result.get("reason_code") or ""),
+            "method": method,
+            "target_url": canon,
+            "dry_run": bool(dry),
+            "job_id": job_id,
+            "title": title,
+            "company": company,
+            "held_at": now.isoformat(),
+            "until": (now + timedelta(days=HOLD_DAYS)).isoformat(),
+            "profile_fp": profile_fp,
+            "qa_fp": qa_fp,
+            "max_hold_retried": max_hold_retried,
+        })
+
+
+def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[dict]:
+    out = []
+    with core.db() as db:
+        rows = db.execute("SELECT key,value FROM kv WHERE key LIKE ?", (_HOLD_PREFIX + "%",)).fetchall()
+        for row in rows:
+            try:
+                hold = json.loads(row["value"])
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(hold, dict):
+                continue
+            if dry is not None and bool(hold.get("dry_run")) != bool(dry):
+                continue
+            method = hold.get("method") or ""
+            target = hold.get("target_url") or ""
+            if not method or not target:
+                continue
+            active = _active_hold(db, method, target, bool(hold.get("dry_run")), profile=profile)
+            if not active:
+                continue
+            out.append({
+                "job_id": active.get("job_id"),
+                "title": active.get("title") or "",
+                "company": active.get("company") or "",
+                "platform": method,
+                "target_url": target,
+                "reason": active.get("reason") or "",
+                "held_at": active.get("held_at") or "",
+                "until": active.get("until") or "",
+            })
+    return out
+
+
+def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None) -> tuple[str, dict]:
+    import autopilot
+    active = active_task(db, job, chosen["target_url"])
+    if active:
+        return "An application run is already active for this job.", {"active_run_id": active["run_id"]}
+    guarded = _submission_guard(db, job, chosen["target_url"])
+    if guarded:
+        extra = {"application_method": chosen["application_method"],
+                 **{key: guarded[key] for key in ("blocking_job_id", "blocking_task_id") if key in guarded}}
+        return guarded["reason"], extra
+    if not job.get("title"):
+        return "The posting title is missing; verify the job before applying.", {"application_method": chosen["application_method"]}
+    if any(str(x).lower() in str(job.get("company") or "").lower() for x in config.get("company_blocklist") or []):
+        return "This company is excluded by your preferences.", {"application_method": chosen["application_method"]}
+    if chosen["application_method"] in ("linkedin", "naukri") and autopilot.platform_blocked(chosen["application_method"]):
+        return "This platform is on cooldown; retry after it becomes available.", {"application_method": chosen["application_method"]}
+    retry = retry_reason(db, chosen["application_method"], chosen["target_url"], dry, profile=profile, job=job)
+    if retry:
+        return retry, {"application_method": chosen["application_method"]}
+    return "", {}
 
 
 def result_state(result):
@@ -393,24 +587,11 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
             except ValueError as exc:
                 skipped.append({"job_id": jid, "reason": str(exc)})
                 continue
-            active = active_task(db, job, chosen["target_url"])
-            if active:
-                skipped.append({"job_id": jid, "reason": "An application run is already active for this job.", "active_run_id": active["run_id"]})
+            reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile)
+            if reason:
+                skipped.append({"job_id": jid, "reason": reason, **extra})
                 continue
-            guarded = _submission_guard(db, job, chosen["target_url"])
-            if guarded:
-                skipped.append({"job_id": jid, "reason": guarded["reason"], "application_method": chosen["application_method"],
-                                **{key: guarded[key] for key in ("blocking_job_id", "blocking_task_id") if key in guarded}})
-                continue
-            elif not job.get("title"):
-                reason = "The posting title is missing; verify the job before applying."
-            elif any(str(x).lower() in str(job.get("company") or "").lower() for x in config.get("company_blocklist") or []):
-                reason = "This company is excluded by your preferences."
-            elif chosen["application_method"] in ("linkedin", "naukri") and autopilot.platform_blocked(chosen["application_method"]):
-                reason = "This platform is on cooldown; retry after it becomes available."
-            elif retry_reason(db, chosen["application_method"], chosen["target_url"], dry):
-                reason = retry_reason(db, chosen["application_method"], chosen["target_url"], dry)
-            elif len(routes) >= remaining:
+            if len(routes) >= remaining:
                 reason = "The daily application limit has been reached."
             elif counts[chosen["application_method"]] >= method_limits[chosen["application_method"]]:
                 reason = "The application limit for this route has been reached for this run."
@@ -627,7 +808,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     executor = BrowserExecutor(profile) if execute is None else None
     execute = execute or executor
     summary = {"task_id": task_id, "selected": len(tasks), "applied": 0, "already_applied": 0, "previewed": 0,
-               "needs_review": 0, "retryable": 0, "closed": 0, "cancelled": 0, "results": []}
+               "needs_review": 0, "retryable": 0, "closed": 0, "cancelled": 0, "results": [], "held_jobs": []}
     config = autopilot.cfg(profile)
     # Reserve every native career task in this batch before granting fallback
     # slots. A failed or interrupted browser attempt still consumes a slot.
@@ -680,7 +861,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = (_submission_guard(db, dict(current), task["target_url"], task_id=task["id"])
                               if current else {"status": "error", "reason": "The selected job was removed."})
                     if result is None:
-                        reason = retry_reason(db, task["method"], task["target_url"], dry)
+                        reason = retry_reason(db, task["method"], task["target_url"], dry, profile=profile, job=job)
                         if reason:
                             result = {"status": "cancelled", "reason": reason, "submission_attempted": False}
             if result is None and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
@@ -782,6 +963,16 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
             result["state"] = state
             if job:
                 career_apply.record(job, result, dry, platform=task["method"])
+                if not dry and result.get("status") in ("unresolved", "requires_input") and result.get("submission_attempted") is not True:
+                    remember_route(task["method"], task["target_url"], dry, result, profile=profile,
+                                   company=job.get("company", ""), job_id=task["job_id"])
+                    summary["held_jobs"].append({
+                        "job_id": task["job_id"],
+                        "title": job.get("title") or "",
+                        "company": job.get("company") or "",
+                        "platform": task["method"],
+                        "reason": result.get("reason") or "",
+                    })
             with core.db() as db:
                 db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?",
                            (state, json.dumps(result), core.now_iso(), task["id"]))

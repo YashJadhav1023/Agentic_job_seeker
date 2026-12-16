@@ -124,6 +124,7 @@ def hub_status(_):
         "resume": resume.info(p),
         "llm": llm.status(p),
         "scheduler": scheduler.status(),
+        "backup": core.kv_get("backup:last"),
         "send_window": autopilot.send_window_text(autopilot.cfg(p)),
         "runs": {"running": core.running_runs(), "max_parallel": core.MAX_PARALLEL,
                  "queued": [q["run_id"] for q in core.queue_state()["queued"]]},

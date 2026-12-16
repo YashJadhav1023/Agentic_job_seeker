@@ -125,13 +125,15 @@ def _button_match(b, rx) -> bool:
     return not b.get("cookie") and any(rx.match(t) for t in (b.get("text", ""), b.get("aria", "")) if t)
 
 
-def _nav_kind(b, platform="career"):
+def _nav_kind(b, platform="career", kind=None):
     """'next' (Next/Review), 'submit' or None. On LinkedIn: its data attributes first, then the label in any UI language."""
     if platform == "linkedin" and b.get("li"):
         return "submit" if b["li"] == "submit" else "next"
     if _button_match(b, NEXT_RX) or (platform == "linkedin" and _button_match(b, LI_NEXT_RX)):
         return "next"
     if b["tag"] != "a" and (_button_match(b, SUBMIT_RX) or (platform == "linkedin" and _button_match(b, LI_SUBMIT_RX))):
+        if kind in ("greenhouse", "lever") and not b.get("form"):
+            return None
         return "submit"
     return None
 
@@ -797,7 +799,23 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     return page, scope, descs
 
 
-def _linkedin_resume_step(scope, F, dry, res, state=None):
+def _choose_saved_resume(cards: list[dict], raw_reply) -> dict | None:
+    """Resolve an owner reply (1-based index, document ID, or option text) to a unique saved resume card."""
+    reply = str(raw_reply if raw_reply is not None else "").strip()
+    if not reply:
+        return None
+    if reply.isdigit():
+        idx = int(reply)
+        return cards[idx - 1] if 1 <= idx <= len(cards) else None
+    by_id = [c for c in cards if c["value"].strip() == reply]
+    if len(by_id) == 1:
+        return by_id[0]
+    by_opt = [c for i, c in enumerate(cards, 1)
+              if reply.lower() in (f"{i}. {c['name']} ({c['value'][:12]})".lower(), f"{i}. {c['name']}".lower())]
+    return by_opt[0] if len(by_opt) == 1 else None
+
+
+def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
     """None: ordinary step; True: resume step handled; False: stop safely."""
     import hashlib
     import tempfile
@@ -819,8 +837,8 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             return ("document", card["value"])
         return ("dom", card["id"]) if card["id"] else None
 
-    def match(info, name, key=None):
-        return [c for c in info["cards"] if c["name"] == name and (not key or identity(c) == key)]
+    def match(info, card_name, key=None):
+        return [c for c in info["cards"] if c["name"] == card_name and (not key or identity(c) == key)]
 
     def select(card):
         if not card["selected"]:
@@ -842,13 +860,14 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
         candidates = match(info, name)
         if state:
             # A replan or pre-navigation check must never upload again.
-            verified = match(info, name, state["identity"])
-            if (state["sha256"] != digest or state["name"] != name or len(verified) != 1
+            verified = match(info, state["name"], state["identity"])
+            if (state["sha256"] != digest or len(verified) != 1
                     or not verified[0]["selected"] or sum(c["selected"] for c in info["cards"]) != 1):
                 return fail()
             return True
         stored = core.kv_get("linkedin_resume_sha256")
         meta = core.kv_get("linkedin_resume_card", {})
+        blocked = core.kv_get("linkedin_resume_upload_blocked")
         # A pending upload can be confirmed across page loads only by a new document ID.
         # Older pending records without a snapshot cannot confirm an upload.
         pending = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
@@ -859,11 +878,18 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             if not candidates:
                 return fail("Could not confirm the pending resume upload with a new LinkedIn document ID. "
                             "Check the saved resumes in LinkedIn's job application settings.")
-        # Generated DOM IDs can change between jobs. Only a unique document
-        # value can disambiguate identical filenames across page loads.
-        key = meta.get("value", "") if meta.get("sha256") == digest and meta.get("name") == name else ""
-        known = candidates if len(candidates) == 1 else [c for c in candidates if key and c["value"] == key]
-        if (stored == digest or pending) and candidates:
+            known = candidates if len(candidates) == 1 else []
+        elif stored == digest:
+            # Generated DOM IDs can change between jobs. Only a unique document
+            # value can disambiguate identical filenames across page loads.
+            key = meta.get("value", "").strip() if meta.get("sha256") == digest else ""
+            if key:
+                known = [c for c in info["cards"] if c["value"].strip() == key]
+            else:
+                known = candidates if len(candidates) == 1 else []
+        else:
+            known = []
+        if (stored == digest or pending) and (candidates or (stored == digest and meta.get("value", "").strip())):
             if len(known) != 1:
                 return fail()
             if dry:
@@ -872,61 +898,82 @@ def _linkedin_resume_step(scope, F, dry, res, state=None):
             select(known[0])
             action = "selected_existing"
             target_key = identity(known[0])
+            expected_name = known[0]["name"]
         elif dry:
             res["resume_action"] = "would_upload"
             return True
         else:
-            before = {identity(c) for c in candidates}
-            if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):
-                return fail()
-            alerts = set(_linkedin_alerts(scope))
-            # Recorded just before the file is sent, so a copy LinkedIn lists late is reused, never uploaded twice.
-            pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True,
-                            "before_upload": sorted({c["value"] for c in candidates if c["value"].strip()})}
-            with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
-                path = Path(directory) / name
-                path.write_bytes(data)
-                if info["uploads"]:
-                    page = getattr(scope, "page", scope)
-                    with page.expect_file_chooser(timeout=5000) as chooser:
-                        loc(info["uploads"][0]).click(timeout=3000)
-                    core.kv_set("linkedin_resume_card", pending_meta)
-                    chooser.value.set_files(str(path), timeout=5000)
-                else:
-                    core.kv_set("linkedin_resume_card", pending_meta)
-                    loc(info["files"][0]).set_input_files(str(path), timeout=5000)
-            deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
-            refused_at = None
-            while True:
-                current = read()
-                fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
-                if len(fresh) == 1:
-                    select(fresh[0])
-                    target_key = identity(fresh[0])
-                    break
-                # A new error toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please
-                # try again."). A success toast can show before its card, so only an error-like toast counts, after a
-                # short grace; any other toast just waits for the card until the upload deadline.
-                refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
-                refused_at = (refused_at or time.monotonic()) if refused else None
-                if refused and time.monotonic() - refused_at >= 3:
-                    core.kv_set("linkedin_resume_card", meta)  # LinkedIn kept no copy: a later try may upload again
-                    return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
-                if time.monotonic() >= deadline:
+            # The current PDF is uploaded while LinkedIn accepts uploads. Only after a refusal is the owner
+            # asked to pick a saved copy, from at most the first ten LinkedIn lists.
+            selectable = [c for c in info["cards"] if c["value"].strip()][:10]
+            if blocked and ask_user is not None and selectable:
+                opts = [f"{i}. {c['name']} ({c['value'][:12]})" for i, c in enumerate(selectable, 1)]
+                q = f"Which saved LinkedIn resume matches {name}? Reply with its number (1-{len(selectable)})."
+                chosen = _choose_saved_resume(selectable, ask_user(q, opts))
+                if not chosen or len([c for c in info["cards"] if c["value"].strip() == chosen["value"].strip()]) != 1:
+                    return fail("Select or verify the current resume on LinkedIn before continuing")
+                select(chosen)
+                action = "selected_existing"
+                target_key = identity(chosen)
+                expected_name = chosen["name"]
+            elif blocked:
+                return fail(f"LinkedIn refused a resume upload earlier ({blocked}). Delete old resumes in LinkedIn's "
+                            "job application settings, or pick the current one when the app asks")
+            else:
+                before = {identity(c) for c in candidates}
+                if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):
                     return fail()
-                scope.wait_for_timeout(250)
-            action = "uploaded"
+                alerts = set(_linkedin_alerts(scope))
+                # Recorded just before the file is sent, so a copy LinkedIn lists late is reused, never uploaded twice.
+                pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True,
+                                "before_upload": sorted({c["value"] for c in candidates if c["value"].strip()})}
+                with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
+                    path = Path(directory) / name
+                    path.write_bytes(data)
+                    if info["uploads"]:
+                        page = getattr(scope, "page", scope)
+                        with page.expect_file_chooser(timeout=5000) as chooser:
+                            loc(info["uploads"][0]).click(timeout=3000)
+                        core.kv_set("linkedin_resume_card", pending_meta)
+                        chooser.value.set_files(str(path), timeout=5000)
+                    else:
+                        core.kv_set("linkedin_resume_card", pending_meta)
+                        loc(info["files"][0]).set_input_files(str(path), timeout=5000)
+                deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
+                refused_at = None
+                while True:
+                    current = read()
+                    fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
+                    if len(fresh) == 1:
+                        select(fresh[0])
+                        target_key = identity(fresh[0])
+                        break
+                    # A new error toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please
+                    # try again."). A success toast can show before its card, so only an error-like toast counts, after a
+                    # short grace; any other toast just waits for the card until the upload deadline.
+                    refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
+                    refused_at = (refused_at or time.monotonic()) if refused else None
+                    if refused and time.monotonic() - refused_at >= 3:
+                        core.kv_set("linkedin_resume_card", meta)
+                        core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
+                        return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
+                    if time.monotonic() >= deadline:
+                        return fail()
+                    scope.wait_for_timeout(250)
+                action = "uploaded"
+                expected_name = name
         current = read()
-        verified = match(current, name, target_key) if current else []
+        verified = match(current, expected_name, target_key) if current else []
         if len(verified) != 1 or not verified[0]["selected"]:
             return fail()
         if sum(c["selected"] for c in current["cards"]) != 1:
             return fail()
-        core.kv_set("linkedin_resume_card", {"sha256": digest, "name": name,
+        core.kv_set("linkedin_resume_card", {"sha256": digest, "name": verified[0]["name"],
                                               "value": verified[0]["value"]})
         core.kv_set("linkedin_resume_sha256", digest)
+        core.kv_set("linkedin_resume_upload_blocked", "")
         if state is not None:
-            state.update(sha256=digest, name=name, identity=identity(verified[0]))
+            state.update(sha256=digest, name=verified[0]["name"], identity=identity(verified[0]))
         if action == "uploaded":  # LinkedIn's upload toast covers the footer and would intercept the Next click
             try:
                 scope.evaluate("() => document.querySelectorAll('section:has([data-testid=toasts-title]) [role=alert] button')"
@@ -1078,7 +1125,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
                     return res
             resume_state = resume_states.setdefault(step, {})
-            resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state) if platform == "linkedin" else None
+            resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state, ask_user=ask_user) if platform == "linkedin" else None
             if resume_step is False:
                 return res
             descs = _collect(scope)
@@ -1154,19 +1201,21 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
 
             btns = _buttons(scope)
-            next_controls = [x for x in btns if _nav_kind(x, platform) == "next"]
-            submit_controls = [x for x in btns if _nav_kind(x, platform) == "submit"]
+            next_controls = [x for x in btns if _nav_kind(x, platform, kind) == "next"]
+            submit_controls = [x for x in btns if _nav_kind(x, platform, kind) == "submit"]
             nxt = next((x for x in next_controls if not x["disabled"]), None)
             submit = next((x for x in submit_controls if not x["disabled"]), None)
             # Asynchronous upload/validation may keep navigation disabled briefly.
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
-            while ((next_controls and not nxt) or (not next_controls and submit_controls and not submit)) and time.monotonic() < deadline:
+            # Lever may also render its submit control slightly after fields are filled.
+            while ((next_controls and not nxt) or (not next_controls and submit_controls and not submit)
+                   or (kind == "lever" and not next_controls and not submit)) and time.monotonic() < deadline:
                 if _blocked(page, res):
                     return res
                 page.wait_for_timeout(250)
                 btns = _buttons(scope)
-                next_controls = [x for x in btns if _nav_kind(x, platform) == "next"]
-                submit_controls = [x for x in btns if _nav_kind(x, platform) == "submit"]
+                next_controls = [x for x in btns if _nav_kind(x, platform, kind) == "next"]
+                submit_controls = [x for x in btns if _nav_kind(x, platform, kind) == "submit"]
                 nxt = next((x for x in next_controls if not x["disabled"]), None)
                 submit = next((x for x in submit_controls if not x["disabled"]), None)
             refreshed = _collect(scope)

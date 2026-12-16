@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:flutter/material.dart';
@@ -51,6 +52,9 @@ void main() {
     expect(canSelectJob(_job(1)), isTrue);
     expect(canSelectJob(_job(2, status: 'applied')), isFalse);
     expect(canSelectJob({..._job(3), 'active_run_id': 'run-1'}), isFalse);
+    expect(canSelectJob(_job(5, status: 'form_submitted')), isFalse);
+    expect(jobHasUncertainOutcome(_job(5, status: 'form_submitted')), isTrue);
+    expect(jobNeedsReview(_job(5, status: 'form_submitted')), isTrue);
     expect(
       canSelectJob({..._job(4, status: 'applied'), 'need': 'answer'}),
       isTrue,
@@ -62,7 +66,13 @@ void main() {
   ) async {
     await _pumpJobs(
       tester,
-      (_) => [_job(1), _job(2), _job(3), _job(4, status: 'applied')],
+      (_) => [
+        _job(1),
+        _job(2),
+        _job(3),
+        _job(4, status: 'applied'),
+        _job(5, status: 'form_submitted'),
+      ],
     );
     expect(find.text('Select all'), findsOneWidget);
     expect(find.textContaining('selected'), findsNothing);
@@ -75,6 +85,21 @@ void main() {
         .widgetList<JobCard>(find.byType(JobCard))
         .singleWhere((card) => jobId(card.job) == 4);
     expect(applied.selected, isFalse, reason: 'unselectable card is skipped');
+    final legacySubmitted = tester
+        .widgetList<JobCard>(find.byType(JobCard))
+        .singleWhere((card) => jobId(card.job) == 5);
+    expect(
+      legacySubmitted.selected,
+      isFalse,
+      reason: 'legacy form_submitted card is uncertain and unselectable',
+    );
+    final legacyCheckbox = tester.widget<Checkbox>(
+      find.descendant(
+        of: find.byWidget(legacySubmitted),
+        matching: find.byType(Checkbox),
+      ),
+    );
+    expect(legacyCheckbox.onChanged, isNull);
     expect(find.text('Clear selection'), findsOneWidget);
     expect(find.text('Select all'), findsNothing);
 
@@ -184,4 +209,108 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'refreshing disjoint pages reconciles selection and drops applied or running jobs',
+    (tester) async {
+      var round = 0;
+      await _pumpJobs(tester, (_) {
+        if (round < 4) {
+          final base = round * 30 + 1;
+          return [for (var i = 0; i < 30; i++) _job(base + i)];
+        }
+        return [
+          _job(91),
+          _job(92, status: 'applied'),
+          {..._job(93), 'application_state': 'running', 'active_run_id': 'r1'},
+        ];
+      });
+
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.text('Select all'));
+        await tester.pumpAndSettle();
+        expect(find.text('30 selected'), findsOneWidget);
+        round++;
+        await tester.tap(find.byTooltip('Refresh applications'));
+        await tester.pumpAndSettle();
+        if (i < 3) {
+          expect(find.textContaining('selected'), findsNothing);
+          expect(_checked(tester), 0);
+        }
+      }
+      // After round 4 (91..93 with 92 applied and 93 running), 91 stays selected
+      // and 92..120 are dropped.
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(_checked(tester), 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('more than 100 selected jobs are blocked before review or apply', (
+    tester,
+  ) async {
+    final calls = <http.Request>[];
+    await _pumpJobs(
+      tester,
+      (_) => [for (var id = 1; id <= 105; id++) _job(id)],
+      handler: (request) async {
+        calls.add(request);
+        return http.Response('{"profile":{}}', 200);
+      },
+    );
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    expect(find.text('105 selected'), findsOneWidget);
+    await tester.tap(find.text('Review selected'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Review your next move'), findsNothing);
+    expect(find.textContaining('100'), findsWidgets);
+    expect(calls, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+
+    // Also verify GlobalSearchScreen blocks >100 before opening review/apply.
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            if (request.url.path == '/api/v1/profile') {
+              return http.Response('{"profile":{}}', 200);
+            }
+            if (request.url.path == '/api/v1/runs/search-105') {
+              return http.Response(
+                '{"state":"ok","running":false,"queued":false}',
+                200,
+              );
+            }
+            final tool = request.url.path.split('/').last;
+            if (tool == 'apply_to_jobs') calls.add(request);
+            final data = switch (tool) {
+              'global_search' => {'run_id': 'search-105'},
+              'search_results' => {
+                'jobs': [for (var id = 1; id <= 105; id++) _job(id)],
+              },
+              _ => <String, dynamic>{},
+            };
+            return http.Response(
+              jsonEncode({'tool': tool, 'is_error': false, 'result': data}),
+              200,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Find matching jobs'));
+    await tester.tap(find.text('Find matching jobs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select available'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review selected (105)'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Review your next move'), findsNothing);
+    expect(find.textContaining('100'), findsWidgets);
+    expect(calls, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

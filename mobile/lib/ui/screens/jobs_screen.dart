@@ -28,7 +28,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   bool _busy = false;
   final _selected = <int, Map<String, dynamic>>{};
   final _requested = <int, String>{};
-  String? _lastRun;
+  List<String> _lastRuns = const [];
   JobFilter get _filter => JobFilter(
     status: _status,
     minScore: _strongMatch ? 45 : null,
@@ -49,31 +49,35 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   });
 
   Future<void> _review(List<Map<String, dynamic>> jobs) async {
-    if (_busy || jobs.isEmpty) return;
+    final ids = jobs.map(jobId).whereType<int>().toList();
+    if (_busy || ids.isEmpty || exceedsSelectionLimit(context, ids)) return;
     setState(() => _busy = true);
     try {
       final preview = await reviewApplications(context, jobs);
       if (!mounted || preview == null) return;
-      final ids = jobs.map(jobId).whereType<int>().toList();
       final result = await requireClientFrom(ref)
           .call('apply_to_jobs', {'job_ids': ids, 'dry_run': preview});
       if (!mounted) return;
+      final hasRun = result.runId != null || result.runIds.isNotEmpty;
       final launch = ApplicationLaunch.fromResult(
         result.result,
         ids,
-        failed: result.isError || result.runId == null,
+        failed: result.isError || !hasRun,
       );
       if ((result.isError && launch.skipped.isEmpty) ||
-          (result.runId == null && launch.skipped.isEmpty)) {
+          (!hasRun && launch.skipped.isEmpty)) {
         throw ApiException(
           result.error ?? 'The application task could not be started.',
         );
       }
       setState(() {
-        if (result.runId != null && launch.acceptedIds.isNotEmpty) {
-          _lastRun = result.runId;
+        if (launch.acceptedIds.isNotEmpty && launch.runIds.isNotEmpty) {
+          _lastRuns = launch.runIds;
           for (final id in launch.acceptedIds) {
-            _requested[id] = result.runId!;
+            final jobRunId = launch.runIdFor(id);
+            if (jobRunId != null && jobRunId.isNotEmpty) {
+              _requested[id] = jobRunId;
+            }
           }
         }
         _selected.removeWhere((id, _) => launch.acceptedIds.contains(id));
@@ -101,7 +105,11 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     final run = _requested[jobId(job)];
     if (run == null ||
         jobText(job, 'application_state').isNotEmpty ||
-        const {'applied', 'form_unconfirmed'}.contains(jobState(job))) {
+        const {
+          'applied',
+          'form_unconfirmed',
+          'form_submitted',
+        }.contains(jobState(job))) {
       return job;
     }
     return {...job, 'application_state': 'queued', 'active_run_id': run};
@@ -113,7 +121,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   }) async {
     final jobs = _selected.values.toList();
     final ids = jobs.map(jobId).whereType<int>().toList();
-    if (_busy || ids.isEmpty) return;
+    if (_busy || ids.isEmpty || exceedsSelectionLimit(context, ids)) return;
     bool? preview;
     if (askPreview) {
       preview = await reviewApplications(context, jobs);
@@ -138,6 +146,65 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     }
   }
 
+  List<Map<String, dynamic>> _visibleJobs(List<Map<String, dynamic>> all) {
+    final query = _search.text.trim().toLowerCase();
+    return all
+        .where(
+          (job) =>
+              query.isEmpty ||
+              ['title', 'company', 'location'].any(
+                (key) => jobText(job, key).toLowerCase().contains(query),
+              ) ||
+              (job['matched'] as List? ?? const [])
+                  .join(' ')
+                  .toLowerCase()
+                  .contains(query),
+        )
+        .toList();
+  }
+
+  List<Map<String, dynamic>> _visibleReviewJobs(
+    List<Map<String, dynamic>> items,
+  ) {
+    final query = _search.text.trim().toLowerCase();
+    return items
+        .where(
+          (job) =>
+              query.isEmpty ||
+              ['title', 'company', 'reason', 'detail', 'platform'].any(
+                (key) => jobText(job, key).toLowerCase().contains(query),
+              ),
+        )
+        .toList();
+  }
+
+  void _reconcileSelectionWith(List<Map<String, dynamic>> visible) {
+    final selectable = {
+      for (final job in visible)
+        if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
+    };
+    _selected.removeWhere((id, _) => !selectable.containsKey(id));
+    for (final id in _selected.keys.toList()) {
+      _selected[id] = selectable[id]!;
+    }
+  }
+
+  void _reconcileJobsSelection(Map<String, dynamic> data) {
+    final all = (data['jobs'] as List? ?? const [])
+        .whereType<Map>()
+        .map((j) => _withPending(j.cast<String, dynamic>()))
+        .toList();
+    _reconcileSelectionWith(_visibleJobs(all));
+  }
+
+  void _reconcileReviewSelection(Map<String, dynamic> data) {
+    final items = (data['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((j) => j.cast<String, dynamic>())
+        .toList();
+    _reconcileSelectionWith(_visibleReviewJobs(items));
+  }
+
   Widget _buildReviewBody(AsyncValue<Map<String, dynamic>> reviewResult) {
     return AsyncBody<Map<String, dynamic>>(
       value: reviewResult,
@@ -152,15 +219,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
             .toList();
         final counts = (data['counts'] as Map? ?? const {});
         final query = _search.text.trim().toLowerCase();
-        final visible = items
-            .where(
-              (job) =>
-                  query.isEmpty ||
-                  ['title', 'company', 'reason', 'detail', 'platform'].any(
-                    (key) => jobText(job, key).toLowerCase().contains(query),
-                  ),
-            )
-            .toList();
+        final visible = _visibleReviewJobs(items);
         final grouped = <String, List<Map<String, dynamic>>>{};
         for (final item in visible) {
           final need = jobText(item, 'need', 'error');
@@ -242,6 +301,19 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   @override
   Widget build(BuildContext context) {
     final filter = _filter;
+    if (widget.reviewOnly) {
+      ref.listen(reviewProvider, (_, next) {
+        if (next is AsyncData<Map<String, dynamic>>) {
+          setState(() => _reconcileReviewSelection(next.value));
+        }
+      });
+    } else {
+      ref.listen(jobsProvider(filter), (_, next) {
+        if (next is AsyncData<Map<String, dynamic>>) {
+          setState(() => _reconcileJobsSelection(next.value));
+        }
+      });
+    }
     final result = widget.reviewOnly ? null : ref.watch(jobsProvider(filter));
     final reviewResult = widget.reviewOnly ? ref.watch(reviewProvider) : null;
     return Scaffold(
@@ -391,20 +463,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                   .map((j) => _withPending(j.cast<String, dynamic>()))
                   .toList();
               final query = _search.text.trim().toLowerCase();
-              final visible = all
-                  .where(
-                    (job) =>
-                        query.isEmpty ||
-                        ['title', 'company', 'location'].any(
-                          (key) =>
-                              jobText(job, key).toLowerCase().contains(query),
-                        ) ||
-                        (job['matched'] as List? ?? const [])
-                            .join(' ')
-                            .toLowerCase()
-                            .contains(query),
-                  )
-                  .toList();
+              final visible = _visibleJobs(all);
               final total = data['total'] as num?;
               final start = all.isEmpty ? 0 : _offset + 1;
               final end = _offset + all.length;
@@ -425,16 +484,13 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
                   children: [
                     if (widget.reviewOnly) const AttentionBanner(),
-                    if (_lastRun != null) ...[
-                      InfoNotice(
-                        message: 'Follow your latest task and review each application outcome.',
+                    if (_lastRuns.isNotEmpty) ...[
+                      ApplicationRunsNotice(
+                        runIds: _lastRuns,
                         icon: Icons.timelapse_rounded,
-                        action: TextButton(
-                          onPressed: () => context.push(
-                            '/runs/${Uri.encodeComponent(_lastRun!)}',
-                          ),
-                          child: const Text('View latest task'),
-                        ),
+                        singleMessage:
+                            'Follow your latest task and review each application outcome.',
+                        singleActionLabel: 'View latest task',
                       ),
                       const SizedBox(height: 16),
                     ],

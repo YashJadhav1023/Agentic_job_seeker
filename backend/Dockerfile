@@ -61,6 +61,9 @@ ARG INSTALL_KIRO=0
 ENV PATH=/home/jobhub/.local/bin:$PATH
 RUN if [ "$INSTALL_KIRO" = "1" ]; then curl -fsSL https://cli.kiro.dev/install | bash && kiro-cli --version; fi
 
+ARG GIT_SHA=unknown
+ENV JOBHUB_GIT_SHA=$GIT_SHA
+
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/health || exit 1

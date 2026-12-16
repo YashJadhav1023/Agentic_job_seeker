@@ -137,6 +137,7 @@ def hub_status(_):
         "today": {"applications": core.applied_today(), "emails_sent": core.sent_today(),
                   "caps": {"applications": p["limits"]["max_applies_per_day_total"],
                            "emails": p["hr_outreach"]["max_emails_per_day"]}},
+        "commit": (os.environ.get("JOBHUB_GIT_SHA") or "").strip()[:12] or "unknown",
     }
 
 

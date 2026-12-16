@@ -1,9 +1,10 @@
 """Offline tests for the CI APK retry policy."""
 
+import os
 import unittest
 from unittest.mock import Mock, call, patch
 
-from build_apk import DOWNLOAD_ERROR, build_apk, run_attempt
+from build_apk import DOWNLOAD_ERROR, build_apk, build_command, run_attempt
 
 
 class BuildApkTests(unittest.TestCase):
@@ -46,6 +47,7 @@ class BuildApkTests(unittest.TestCase):
         run.assert_called_once()
         sleep.assert_not_called()
 
+    @patch.dict(os.environ, {}, clear=True)
     @patch("build_apk.subprocess.Popen")
     def test_attempt_preserves_build_command_and_reads_network_error(self, popen):
         process = popen.return_value.__enter__.return_value
@@ -57,6 +59,66 @@ class BuildApkTests(unittest.TestCase):
         self.assertEqual(run_attempt(), (1, True))
         self.assertEqual(popen.call_args.args[0],
                          ["flutter", "build", "apk", "--release", "--no-pub"])
+
+    def test_build_command_adds_ci_provenance_when_valid(self):
+        env = {
+            "GITHUB_RUN_NUMBER": "42",
+            "GITHUB_SHA": "0123456789abcdef0123456789abcdef01234567",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            cmd = build_command()
+        self.assertEqual(
+            cmd,
+            [
+                "flutter",
+                "build",
+                "apk",
+                "--release",
+                "--no-pub",
+                "--build-number",
+                "42",
+                "--dart-define=APP_BUILD_NUMBER=42",
+                "--dart-define=APP_BUILD_SHA=0123456789ab",
+            ],
+        )
+
+    def test_build_command_ignores_invalid_run_number_and_empty_sha(self):
+        for bad in ("", "   ", "0", "-5", "abc", "12.3"):
+            with patch.dict(
+                os.environ,
+                {"GITHUB_RUN_NUMBER": bad, "GITHUB_SHA": "   "},
+                clear=True,
+            ):
+                self.assertEqual(
+                    build_command(),
+                    ["flutter", "build", "apk", "--release", "--no-pub"],
+                )
+
+    @patch.dict(
+        os.environ,
+        {"GITHUB_RUN_NUMBER": "108", "GITHUB_SHA": "fedcba9876543210"},
+        clear=True,
+    )
+    @patch("build_apk.subprocess.Popen")
+    def test_run_attempt_passes_provenance_flags_to_flutter(self, popen):
+        process = popen.return_value.__enter__.return_value
+        process.stdout = ["Built build/app/outputs/flutter-apk/app-release.apk\n"]
+        process.wait.return_value = 0
+        self.assertEqual(run_attempt(), (0, False))
+        self.assertEqual(
+            popen.call_args.args[0],
+            [
+                "flutter",
+                "build",
+                "apk",
+                "--release",
+                "--no-pub",
+                "--build-number",
+                "108",
+                "--dart-define=APP_BUILD_NUMBER=108",
+                "--dart-define=APP_BUILD_SHA=fedcba987654",
+            ],
+        )
 
 
 if __name__ == "__main__":

@@ -92,6 +92,7 @@ jobs:
           if docker image inspect agentic-job-seeker:latest >/dev/null 2>&1; then
             docker tag agentic-job-seeker:latest agentic-job-seeker:previous
           fi
+          export JOBHUB_GIT_SHA="$SHA"
           docker compose build jobhub
           # CI/build can take long enough for a scheduled job to start.
           # Check the running container again immediately before replacing it.

@@ -126,6 +126,42 @@ def answer(rid: int, value: str) -> bool:
     return bool(n)
 
 
+def answer_or_remember(rid: int, value: str) -> dict:
+    """Deliver a timely answer, or remember an expired form question for future applications."""
+    result = {"closed": False, "saved_for_next_time": False}
+    value = str(value or "").strip()[:200]
+    if not value:
+        return result
+    if answer(rid, value):
+        return dict(result, closed=True)
+
+    r = get(rid)
+    if not r or r["kind"] != "question":
+        return result
+    if r["status"] == "open" and r["expires"] < time.time():
+        # The timeout may not have been swept yet. Do not save if another request
+        # handler finished or skipped the row in the meantime.
+        if not resolve(rid, "expired"):
+            r = get(rid)
+            if not r or r["status"] != "expired":
+                return result
+    elif r["status"] != "expired":
+        return result
+
+    import form_qa
+    # make_user_asker appends the choices to the reason for display, and uses
+    # "title @ company" as the job label. Store only the original question.
+    question = (r["reason"] or "").partition(" Options: ")[0].strip()
+    _, separator, job_company = (r["job"] or "").rpartition(" @ ")
+    company = (job_company.strip() if separator else "") or (r["site"] or "").strip()
+    if company == "A company":
+        company = ""
+    if len(form_qa.key(question)) < 3:
+        return result
+    form_qa.remember(question, value, company)
+    return dict(result, saved_for_next_time=True)
+
+
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None) -> int:
     """Open a request. kind: login | human_check. -> request id.
 

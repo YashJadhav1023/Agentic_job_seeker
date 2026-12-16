@@ -185,6 +185,13 @@ class ApiClient {
     return res['ok'] == true;
   }
 
+  Future<bool> deleteFormQuestion(int id) async {
+    final res = (await _send(
+      () => _http.delete(_u('/api/v1/form-questions/$id'), headers: _headers),
+    )) as Map<String, dynamic>;
+    return res['deleted'] == true;
+  }
+
   /// Upload the resume. By default the server refreshes profile skills from it; [replaceSearch] also lets it pick
   /// the job titles to search, [syncNaukri] pushes it to the Naukri profile.
   Future<Map<String, dynamic>> uploadResume(

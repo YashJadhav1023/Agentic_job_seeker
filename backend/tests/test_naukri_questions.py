@@ -121,16 +121,8 @@ def F(tmp_path):
 
 @pytest.fixture
 def browser():
-    from test_career_apply import _chrome
-    exe = _chrome()
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        try:
-            b = p.chromium.launch(headless=True, executable_path=exe) if exe else p.chromium.launch(headless=True)
-        except Exception as e:  # noqa: BLE001 - no browser installed on this machine
-            pytest.skip(f"no Chromium available ({type(e).__name__})")
-        yield b
-        b.close()
+    from conftest import launch_chromium
+    yield from launch_chromium()
 
 
 @pytest.fixture

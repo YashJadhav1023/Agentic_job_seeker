@@ -45,7 +45,12 @@ def form_answer(a):
 def attention_resolve(a):
     import attention
     if str(a.get("value") or "").strip():
-        return {"closed": attention.answer(int(a["id"]), a["value"])}
+        rid = int(a["id"])
+        result = attention.answer_or_remember(rid, a["value"])
+        # Preserve the existing successful OTP response contract.
+        if result["closed"] and attention.get(rid)["kind"] == "otp":
+            return {"closed": True}
+        return result
     return {"closed": attention.resolve(int(a["id"]), a.get("status") or "skipped")}
 
 

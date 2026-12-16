@@ -20,6 +20,17 @@ def tmp_db(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def isolate_smart_memory(tmp_path, monkeypatch):
+    """Isolate smart_memory store to tmp_path, reset cached handles, and disable smart answers by default."""
+    monkeypatch.setenv("JOBHUB_SMART_STORE", str(tmp_path / "form_qa_qdrant"))
+    monkeypatch.setenv("JOBHUB_SMART_ANSWERS", "0")
+    import smart_memory
+    smart_memory.reset_cache()
+    yield
+    smart_memory.reset_cache()
+
+
 @pytest.fixture
 def profile():
     """Real candidate profile. Point JOBHUB_PROFILE at your profile.yaml to run the resume-based tests;

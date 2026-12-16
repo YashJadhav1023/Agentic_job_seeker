@@ -185,12 +185,21 @@ def _employment_target(label, job, current=False):
 _AFFILIATE_RX = re.compile(r"\b(?:subsidiar\w*|affiliat\w*|group compan\w*|sister compan\w*|parent compan\w*)\b")
 
 
+def _decision_intent(d: dict) -> str | None:
+    it = intent(d)
+    if d.get("kind") not in ("file", "checkbox") and it in (None, "skills", "language_skill"):
+        from profile_promote import language_name
+        if language_name(d.get("label", "")):
+            return "language_skill"
+    return it
+
+
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
     A question the profile cannot answer gets the answer you saved for it earlier (form_qa), if there is one."""
     out = _decide(d, F, job)
-    it = intent(d)
+    it = _decision_intent(d)
     if d["kind"] == "file" or it == "marketing" or out[2] == "prefilled":
         return out
     if it == "skill_years" and skill_question(d.get("label", "")):
@@ -199,22 +208,33 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         # A compound requirement has no shared skill key and uses the saved answer below, as before.
         return _decide(d, F, job, ask) if out[0] == "unresolved" and ask is not None else out
     import form_qa
-    ans = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", "")))
-    scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover"}
+    label = d.get("label", "")
+    ans = (F.get("qa") or {}).get(form_qa.answer_key(label))
+    scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover", "demographic"}
     if out[0] != "unresolved" and not (ans and scoped_override):
         return out
+    note = "saved answer"
     if not ans:
-        return _decide(d, F, job, ask) if ask is not None else out
+        if form_qa.is_semantic_eligible(label, it):
+            matched = form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
+                                             kind=d["kind"], intent_name=it)
+            if matched:
+                ans, matched_q = matched
+                note = f"saved answer (from: {matched_q})"
+        if not ans:
+            return _decide(d, F, job, ask) if ask is not None else out
     if d["kind"] == "checkbox":
         yes = explicit_bool(ans)
         if yes is True:
-            return ("check", None, "saved consent")
+            return ("check", None, note if note != "saved answer" else "saved consent")
+        if note != "saved answer" and yes is False:
+            return ("uncheck", None, note)
         return ("unresolved", None, "saved answer declined this required consent") if d.get("required") else ("skip", None, "consent declined")
     opts = d.get("options") or []
     if opts:
         i = match_option(opts, ans)
-        return ("select" if d["kind"] == "select" else "choose", i, "saved answer") if i is not None else out
-    return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, "saved answer")
+        return ("select" if d["kind"] == "select" else "choose", i, note) if i is not None else out
+    return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, note)
 
 
 MAX_USER_QUESTIONS = 3  # per job: the user answers in the app while the form waits
@@ -273,7 +293,7 @@ def tailored_cover(F: dict, job: dict) -> str:
 
 def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     kind, req = d["kind"], d.get("required")
-    it = intent(d)
+    it = _decision_intent(d)
     label = d.get("label", "")
     opts = d.get("options") or []
 
@@ -451,10 +471,11 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             i = next((i for i, m in available if m == preferred), available[0][0] if available else None)
             return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching work mode")
     elif it == "language_skill":
+        from profile_promote import language_name
         question = norm(label)
         named = re.search(r"language (?:skills?|proficiency|level)\s*[(（]\s*([\w -]+)|"
                           r"(?:proficiency|fluency|skill level) (?:in|of) ([\w -]+)", question)
-        language = norm(named.group(1) or named.group(2)) if named else ""
+        language = language_name(label) or (norm(named.group(1) or named.group(2)) if named else "")
         if not language:
             return unresolved("language not identified")
         for entry in F.get("languages") or []:

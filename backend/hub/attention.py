@@ -21,9 +21,20 @@ import core
 
 DEFAULTS = {"enabled": True, "wait_minutes": 15}
 VALUE_KINDS = ("otp", "question")  # the user types a value in the app instead of working in the remote browser
+MAX_NOTIFY_ATTEMPTS = 10
+NOTIFY_BACKOFF_BASE = 5.0
+NOTIFY_BACKOFF_MAX = 60.0
+NOTIFY_SENDING_STALE_SEC = 60.0
+_CLAIMABLE_SQL = (
+    "status='open' AND notified=0 AND expires>? "
+    "AND (notify_state='' "
+    "  OR (notify_state='failed' AND notify_attempts<? AND notify_next<=?) "
+    "  OR (notify_state='sending' AND notify_attempts<? AND notify_started<=?))"
+)
 _TABLE = """CREATE TABLE IF NOT EXISTS attention(
   id INTEGER PRIMARY KEY, kind TEXT, site TEXT, url TEXT, job TEXT, reason TEXT, status TEXT DEFAULT 'open',
-  created REAL, expires REAL, resolved_at TEXT, notified INTEGER DEFAULT 0, value TEXT)"""
+  created REAL, expires REAL, resolved_at TEXT, notified INTEGER DEFAULT 0, value TEXT,
+  notify_state TEXT DEFAULT '', notify_attempts INTEGER DEFAULT 0, notify_next REAL DEFAULT 0, notify_started REAL DEFAULT 0)"""
 
 
 def cfg(profile: dict | None = None) -> dict:
@@ -41,8 +52,16 @@ def available(profile: dict | None = None) -> bool:
 def _db():
     c = core.db()
     c.execute(_TABLE)
-    if "value" not in {r[1] for r in c.execute("PRAGMA table_info(attention)")}:
-        c.execute("ALTER TABLE attention ADD COLUMN value TEXT")  # DBs created before answers existed
+    cols = {r[1] for r in c.execute("PRAGMA table_info(attention)")}
+    for col, ddl in (
+        ("value", "TEXT"),  # DBs created before answers existed
+        ("notify_state", "TEXT DEFAULT ''"),
+        ("notify_attempts", "INTEGER DEFAULT 0"),
+        ("notify_next", "REAL DEFAULT 0"),
+        ("notify_started", "REAL DEFAULT 0"),
+    ):
+        if col not in cols:
+            c.execute(f"ALTER TABLE attention ADD COLUMN {col} {ddl}")
     return c
 
 
@@ -179,15 +198,26 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     return rid
 
 
-def _notify(rid: int, profile: dict | None = None) -> bool:
+def _claimable_params(t: float) -> tuple:
+    return (t, MAX_NOTIFY_ATTEMPTS, t, MAX_NOTIFY_ATTEMPTS, t - NOTIFY_SENDING_STALE_SEC)
+
+
+def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
     r = get(rid)
-    if not r or r["status"] != "open" or r.get("notified"):
+    t = now()
+    if not r or r["status"] != "open" or r.get("notified") or r.get("notify_state") == "delivered" or r["expires"] <= t:
         return False
     with _db() as c:  # claim first: the queue loop and the run must not both send it
-        if not c.execute("UPDATE attention SET notified=1 WHERE id=? AND notified=0", (rid,)).rowcount:
+        claimed = c.execute(
+            f"UPDATE attention SET notify_state='sending', notify_started=?, notify_attempts=notify_attempts+1 "
+            f"WHERE id=? AND {_CLAIMABLE_SQL}",
+            (t, rid, *_claimable_params(t)),
+        ).rowcount
+        if not claimed:
             return False
+        attempts = c.execute("SELECT notify_attempts FROM attention WHERE id=?", (rid,)).fetchone()[0]
     p = profile if profile is not None else core.load_profile()
-    minutes = max(1, int((r["expires"] - time.time()) // 60))
+    minutes = max(1, int((r["expires"] - t) // 60))
     what = {"login": f"Sign in to {r['site']}", "human_check": f"{r['site']} wants to check you are human",
             "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {r['reason']}"}.get(
         r["kind"], f"{r['site']} needs you")
@@ -199,19 +229,28 @@ def _notify(rid: int, profile: dict | None = None) -> bool:
         text = (f"{what} so the bot can continue" + (f" applying to {r['job']}" if r["job"] else "") +
                 f". It waits {minutes} min. Open the link, finish the step in the browser, then leave it open.")
         link = open_link(rid)
+    ok = False
     try:
         import notify
-        return bool(notify.push(p, "Job bot needs you: " + what, text, link))
+        ok = bool(notify.push(p, "Job bot needs you: " + what, text, link))
     except Exception:  # noqa: BLE001 - a failed alert must never break the run
-        return False
-
-
-def notify_pending() -> int:
-    """Send notifications for open requests made by processes that could not send them. -> how many were sent."""
+        ok = False
     with _db() as c:
-        ids = [r[0] for r in c.execute("SELECT id FROM attention WHERE status='open' AND notified=0 AND expires>?",
-                                       (time.time(),))]
-    return sum(1 for rid in ids if _notify(rid))
+        if ok:
+            c.execute("UPDATE attention SET notify_state='delivered', notified=1 WHERE id=?", (rid,))
+        else:
+            delay = min(NOTIFY_BACKOFF_MAX, NOTIFY_BACKOFF_BASE * (2 ** max(0, attempts - 1)))
+            c.execute("UPDATE attention SET notify_state='failed', notify_next=? WHERE id=?", (t + delay, rid))
+    return ok
+
+
+def notify_pending(now=time.time) -> int:
+    """Send notifications for open requests made by processes that could not send them, and retry failed ones.
+    -> how many were delivered."""
+    t = now()
+    with _db() as c:
+        ids = [r[0] for r in c.execute(f"SELECT id FROM attention WHERE {_CLAIMABLE_SQL}", _claimable_params(t))]
+    return sum(1 for rid in ids if _notify(rid, now=lambda: t))
 
 
 def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time) -> bool:

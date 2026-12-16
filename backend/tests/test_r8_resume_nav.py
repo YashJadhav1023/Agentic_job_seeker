@@ -64,6 +64,8 @@ def test_verified_legacy_resume_reused(browser, resume):
         def owner(question, options):
             asks.append((question, options))
             return "2"
+        # The owner is asked only after LinkedIn refused an upload.
+        core.kv_set("linkedin_resume_upload_blocked", "Failed to upload resume. Please try again.")
         assert cb._linkedin_resume_step(page, resume, False, result, state, ask_user=owner)
         assert page.locator("#_r_20_").is_checked()
         assert page.evaluate("attempts") == 0
@@ -128,8 +130,39 @@ def test_saved_resume_id_must_be_unique_and_match_current_pdf(browser, resume):
         # Preview is read-only even when the right legacy document is unselected.
         assert cb._linkedin_resume_step(page, resume, True, {})
         assert page.locator("#_r_1s_").is_checked()
+        # A new resume version is uploaded first; the owner is not asked while uploads work.
         Path(resume["resume_path"]).write_bytes(b"%PDF-1.4 new fixture")
-        assert cb._linkedin_resume_step(page, resume, False, {}, ask_user=lambda *args: None) is False
-        assert page.locator("#_r_1s_").is_checked() and page.evaluate("attempts") == 0
+        asked = []
+        result = {}
+        assert cb._linkedin_resume_step(page, resume, False, result, ask_user=lambda *args: asked.append(args))
+        assert page.evaluate("attempts") == 1 and not asked
+        assert result["resume_action"] == "uploaded"
+    finally:
+        page.close()
+
+
+def test_owner_question_lists_at_most_ten_saved_resumes(browser, resume):
+    page = browser.new_page()
+    try:
+        page.set_content(PAGE2)
+        page.evaluate("""() => {
+            const host = document.getElementById('cards');
+            const first = host.querySelector('#cards > div');
+            for (let i = 0; i < 12; i++) {
+                const copy = first.cloneNode(true);
+                const radio = copy.querySelector('input');
+                radio.id = 'extra-' + i;
+                radio.value = 'fixture-doc-extra-' + i;
+                radio.checked = false;
+                host.appendChild(copy);
+            }
+            document.getElementById('_r_1s_').value = 'fixture-doc-a';
+            document.getElementById('_r_20_').value = 'fixture-doc-b';
+        }""")
+        core.kv_set("linkedin_resume_upload_blocked", "Failed to upload resume. Please try again.")
+        asks = []
+        assert cb._linkedin_resume_step(page, resume, False, {}, ask_user=lambda q, o: asks.append(o)) is False
+        assert len(asks) == 1 and len(asks[0]) == 10
+        assert page.evaluate("attempts") == 0
     finally:
         page.close()

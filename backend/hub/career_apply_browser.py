@@ -903,8 +903,10 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             res["resume_action"] = "would_upload"
             return True
         else:
-            selectable = [c for c in info["cards"] if c["value"].strip()]
-            if ask_user is not None and selectable:
+            # The current PDF is uploaded while LinkedIn accepts uploads. Only after a refusal is the owner
+            # asked to pick a saved copy, from at most the first ten LinkedIn lists.
+            selectable = [c for c in info["cards"] if c["value"].strip()][:10]
+            if blocked and ask_user is not None and selectable:
                 opts = [f"{i}. {c['name']} ({c['value'][:12]})" for i, c in enumerate(selectable, 1)]
                 q = f"Which saved LinkedIn resume matches {name}? Reply with its number (1-{len(selectable)})."
                 chosen = _choose_saved_resume(selectable, ask_user(q, opts))
@@ -915,8 +917,8 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                 target_key = identity(chosen)
                 expected_name = chosen["name"]
             elif blocked:
-                return fail(f"LinkedIn upload is blocked after a previous refusal ({blocked}); "
-                            "select a saved resume or clear the block in LinkedIn settings")
+                return fail(f"LinkedIn refused a resume upload earlier ({blocked}). Delete old resumes in LinkedIn's "
+                            "job application settings, or pick the current one when the app asks")
             else:
                 before = {identity(c) for c in candidates}
                 if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):

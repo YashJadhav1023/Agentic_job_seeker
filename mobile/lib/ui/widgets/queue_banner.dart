@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../state/providers.dart';
 import '../theme.dart';
+import 'polling_helper.dart';
 
 /// Shows the server's actual queue while this screen is visible.
 class QueueBanner extends ConsumerStatefulWidget {
@@ -17,43 +16,42 @@ class QueueBanner extends ConsumerStatefulWidget {
 
 class _QueueBannerState extends ConsumerState<QueueBanner>
     with WidgetsBindingObserver {
-  Timer? _timer;
-  bool _foreground = true;
-  bool _visible = true;
+  late final AdaptivePoller _poller;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (mounted &&
-          _foreground &&
-          _visible &&
-          ref.read(clientProvider) != null &&
-          !ref.read(queueProvider).isLoading) {
-        ref.invalidate(queueProvider);
-      }
-    });
+    _poller = AdaptivePoller(
+      onPoll: () {
+        if (mounted &&
+            ref.read(clientProvider) != null &&
+            !ref.read(queueProvider).isLoading) {
+          ref.invalidate(queueProvider);
+        }
+      },
+    )..start();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _foreground = state == AppLifecycleState.resumed;
+      _poller.handleLifecycle(state);
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _poller.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    _visible = TickerMode.valuesOf(context).enabled;
+    _poller.setVisible(TickerMode.valuesOf(context).enabled);
     final queue = ref.watch(queueProvider).value;
+    final running = queue?['running'] as List? ?? const [];
+    final waiting = queue?['queued'] as List? ?? const [];
+    _poller.setActive(running.isNotEmpty || waiting.isNotEmpty);
     if (queue == null) return const SizedBox.shrink();
-    final running = queue['running'] as List? ?? const [];
-    final waiting = queue['queued'] as List? ?? const [];
     if (running.isEmpty && waiting.isEmpty) return const SizedBox.shrink();
     final capacity = queue['max_parallel'] as num?;
     return Padding(

@@ -104,6 +104,7 @@ def hub_status(_):
         chrome, chrome_error = True, ""
     except Exception as exc:
         chrome, chrome_error = False, str(exc)
+    q_state = core.queue_state()
     return {
         "candidate": p["applicant"]["name"],
         "target_ctc": {"min": p["compensation"].get("min_ctc_inr"), "expected": p["compensation"].get("expected_ctc_inr")},
@@ -126,8 +127,8 @@ def hub_status(_):
         "scheduler": scheduler.status(),
         "backup": core.kv_get("backup:last"),
         "send_window": autopilot.send_window_text(autopilot.cfg(p)),
-        "runs": {"running": core.running_runs(), "max_parallel": core.MAX_PARALLEL,
-                 "queued": [q["run_id"] for q in core.queue_state()["queued"]]},
+        "runs": {"running": [r["run_id"] for r in q_state["running"]], "max_parallel": q_state["max_parallel"],
+                 "queued": [q["run_id"] for q in q_state["queued"]]},
         "login_sessions_saved": {pl: _has_session(pl) for pl in ("naukri", "indeed", "linkedin")},
         "chromium_installed": chrome,
         "chromium_error": chrome_error,

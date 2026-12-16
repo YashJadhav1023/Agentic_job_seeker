@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,6 +6,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
+import 'polling_helper.dart';
 
 /// Interactive Human Interface: prompts the user when a career portal requires
 /// account creation, sign-in, or a security verification check.
@@ -20,32 +19,30 @@ class AttentionBanner extends ConsumerStatefulWidget {
 
 class _AttentionBannerState extends ConsumerState<AttentionBanner>
     with WidgetsBindingObserver {
-  Timer? _t;
-  bool _foreground = true;
-  bool _visible = true;
+  late final AdaptivePoller _poller;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _t = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (mounted &&
-          _foreground &&
-          _visible &&
-          ref.read(clientProvider) != null &&
-          !ref.read(attentionProvider).isLoading) {
-        ref.invalidate(attentionProvider);
-      }
-    });
+    _poller = AdaptivePoller(
+      onPoll: () {
+        if (mounted &&
+            ref.read(clientProvider) != null &&
+            !ref.read(attentionProvider).isLoading) {
+          ref.invalidate(attentionProvider);
+        }
+      },
+    )..start();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _foreground = state == AppLifecycleState.resumed;
+      _poller.handleLifecycle(state);
 
   @override
   void dispose() {
-    _t?.cancel();
+    _poller.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -360,8 +357,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
 
   @override
   Widget build(BuildContext context) {
-    _visible = TickerMode.valuesOf(context).enabled;
+    _poller.setVisible(TickerMode.valuesOf(context).enabled);
     final items = ref.watch(attentionProvider).value ?? const [];
+    _poller.setActive(items.isNotEmpty);
     if (items.isEmpty) return const SizedBox.shrink();
 
     return Column(

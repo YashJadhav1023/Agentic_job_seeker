@@ -13,7 +13,7 @@ from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, be
 from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
                                  has_calling_code_autocomplete)
 from locale_options import _NAMES, calling_code
-from screening_answers import skill_question, skill_threshold, verified_skill_years, number
+from screening_answers import NEGATION_RX, skill_question, skill_threshold, verified_skill_years, verified_skills, number
 
 
 MAX_LLM_QUESTIONS = 8
@@ -212,6 +212,16 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover", "demographic"}
     if it == "skills" and ans and job.get("company") and form_qa.scope_for(label, job["company"]):
         scoped_override = True  # F["qa"] was loaded for this employer only.
+    note = "saved answer"
+    semantic_done = False
+    if it == "skills" and not ans and getattr(ask, "rank_skills", False) is True:
+        # A saved answer (exact or by meaning) wins over the model; ask the model only when there is none.
+        matched = _semantic(d, job, it)
+        semantic_done = True
+        if matched:
+            ans, matched_q = matched
+            note = f"saved answer (from: {matched_q})"
+            scoped_override = True
     if it == "skills" and not ans and getattr(ask, "rank_skills", False) is True:
         if d["kind"] in ("radio", "select") and d.get("options") and out[0] == "unresolved":
             choices = [v.get("text", "") for v in d["options"] if not v.get("placeholder")]
@@ -228,16 +238,13 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("unresolved" if d.get("required") else "skip"), None, "needs specific verified skills"
     if out[0] != "unresolved" and not (ans and scoped_override):
         return out
-    note = "saved answer"
     if not ans:
         if skill_threshold(label):
             return out  # Numeric cutoffs require specific facts, never an inferred yes/no.
-        if form_qa.is_semantic_eligible(label, it):
-            matched = form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
-                                             kind=d["kind"], intent_name=it)
-            if matched:
-                ans, matched_q = matched
-                note = f"saved answer (from: {matched_q})"
+        matched = None if semantic_done else _semantic(d, job, it)
+        if matched:
+            ans, matched_q = matched
+            note = f"saved answer (from: {matched_q})"
         if not ans:
             return _decide(d, F, job, ask) if ask is not None else out
     if d["kind"] == "checkbox":
@@ -252,6 +259,15 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         i = match_option(opts, ans)
         return ("select" if d["kind"] == "select" else "choose", i, note) if i is not None else out
     return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, note)
+
+
+def _semantic(d: dict, job: dict, it):
+    import form_qa
+    label = d.get("label", "")
+    if skill_threshold(label) or not form_qa.is_semantic_eligible(label, it):
+        return None
+    return form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
+                                  kind=d["kind"], intent_name=it)
 
 
 MAX_USER_QUESTIONS = 3  # per job: the user answers in the app while the form waits
@@ -395,6 +411,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                "state": "state", "country": "country", "city": "city", "skills": "skills", "cover": "cover_note",
                "branch": "branch"}[it]
         value = F.get(key) or (branch_of(F.get("degree", "")) if it == "branch" else None) or None
+        if it == "skills":
+            if NEGATION_RX.search(label):
+                return unresolved("negated or excluding skills question")
+            value = ", ".join(verified_skills(F)) or None  # only skills with resume or saved-years evidence
         if value and opts and it == "degree":
             i = pick_option(opts, degree_wants(value))
             if i is not None:
@@ -715,33 +735,18 @@ def make_asker(F: dict, job: dict):
                          r"passport|aadhaar|ssn|phone|address|email|e-mail|date of birth|compensation|salary|ctc)\b", re.I)
     risk = re.compile(r"\b(?:years?|yrs?|months?|how many|how much|age|visa|nationality|religion|disability|"
                       r"gender|consent|declare|confirm|willing|prefer|relocat\w*|previously|never|without|not|"
-                      r"ignore|instructions?|prompt|system message|output|reveal|print|disregard)\b|n['’]t\b", re.I)
+                      r"ignore|instructions?|prompt|system message|output|reveal|print|disregard|"
+                      r"respond\w*|reply|replies|answer with|developer mode|jailbreak\w*|every ids?|all ids?)\b|n['’]t\b",
+                      re.I)
     related = re.compile(r"\b(?:skills?|technolog\w*|tools?|stack|strengths?|expertise|proficien\w*|"
                          r"frameworks?|platforms?|programming|software|databases?|suitable|fit|speciali[sz]\w*|competenc\w*)\b", re.I)
 
     def safe(value, limit):
         return (isinstance(value, str) and 0 < len(value) <= limit and not private.search(value)
-                and not risk.search(value) and not form_qa.is_sensitive(value))
+                and not risk.search(value) and not NEGATION_RX.search(value) and not form_qa.is_sensitive(value))
 
     # A job-search keyword alone isn't evidence of a skill. Check it locally before model selection.
-    from screening_answers import skill_key
-    resume = str(F.get("resume_text") or "")[:30000]
-    skills = []
-    for item in str(F.get("skills") or "").split(","):
-        s = item.strip()
-        if not safe(s, 70) or s in skills:
-            continue
-        years = verified_skill_years(F, skill_key(s))
-        if years is not None:
-            supported = years > 0
-        else:
-            supported = any(re.fullmatch(r"(?:technical\s+)?(?:skills|technologies|tools)\s*:\s*.*", line, re.I)
-                            and norm(s) in {norm(x) for x in re.split(r"[,;|]", line.split(":", 1)[1])}
-                            for line in resume.splitlines())
-        if supported:
-            skills.append(s)
-        if len(skills) == 60:
-            break
+    skills = [s for s in verified_skills(F) if safe(s, 70)][:60]
     title = job.get("title", "")
     cache = {}
 

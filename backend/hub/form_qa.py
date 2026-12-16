@@ -10,7 +10,7 @@ import logging
 import re
 
 import core
-from screening_answers import skill_question, number
+from screening_answers import NEGATION_RX, skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
@@ -62,8 +62,7 @@ def guards_pass(query: str, candidate_question: str, query_scope: str, candidate
             language_names(query) != language_names(candidate_question)):
         return False
     # Similar embeddings for opposite meanings must never authorize reuse.
-    polarity = r"\b(?:not|no|never|without|except|avoid|dislike|refuse|cannot)\b|n['’]t\b"
-    if any(re.search(polarity, s, re.I) for s in (query, candidate_question)):
+    if any(NEGATION_RX.search(s) for s in (query, candidate_question)):
         return key(query) == key(candidate_question)
     qs, cs = skill_question(query), skill_question(candidate_question)
     if qs != cs:
@@ -251,10 +250,12 @@ def delete_question(qid: int) -> bool:
     with _db() as c:
         if not c.in_transaction:
             c.execute("BEGIN IMMEDIATE")
-        row = c.execute("SELECT qkey FROM form_qa WHERE id=?", (qid,)).fetchone()
+        row = c.execute("SELECT qkey,question,answer FROM form_qa WHERE id=?", (qid,)).fetchone()
         if row is None:
             return False
         c.execute("DELETE FROM form_qa WHERE id=?", (qid,))
+    if row["answer"]:
+        _demote_answer(row["question"], row["answer"])
     try:
         import smart_memory
         smart_memory.remove_answer(row["qkey"], profile=core.load_profile())
@@ -268,23 +269,38 @@ def save_answer(qid: int, answer: str) -> bool:
     if not answer:
         raise ValueError("answer is empty")
     with _db() as c:
-        row = c.execute("SELECT qkey,question,scope FROM form_qa WHERE id=?", (qid,)).fetchone()
+        row = c.execute("SELECT qkey,question,scope,answer FROM form_qa WHERE id=?", (qid,)).fetchone()
         if row and skill_question(row["question"]) and number(answer, 50) is None:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
         saved = bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
     if saved:
-        _promote_answer(row["question"], answer)
+        _replace_promoted(row["question"], row["answer"], answer)
         _index_answer(row["qkey"], row["question"], answer, row["scope"])
     return saved
 
 
-def _promote_answer(question: str, answer: str) -> None:
+def _replace_promoted(question: str, old: str | None, new: str) -> None:
+    """Promote the new answer; if it cannot be promoted, the old answer's promoted value must not stay in force."""
+    if _promote_answer(question, new) is None and old and old != new:
+        _demote_answer(question, old)
+
+
+def _promote_answer(question: str, answer: str):
     # The explicit SQLite answer remains saved even if the optional profile update fails.
     try:
         from profile_promote import promote_to_profile
-        promote_to_profile(question, answer)
+        return promote_to_profile(question, answer)
     except Exception:
         logging.getLogger(__name__).warning("Could not promote saved form answer to profile")
+    return None
+
+
+def _demote_answer(question: str, answer: str) -> None:
+    try:
+        from profile_promote import demote
+        demote(question, answer)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not remove promoted form answer from profile")
 
 
 def remember(question: str, answer: str, company: str = "") -> None:
@@ -299,8 +315,9 @@ def remember(question: str, answer: str, company: str = "") -> None:
     if len(key(question)) < 3 or not answer:
         return
     with _db() as c:
+        old = c.execute("SELECT answer FROM form_qa WHERE qkey=?", (k,)).fetchone()
         if not c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
             c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope) VALUES(?,?,?,?,?,?,?,?)",
                       (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope))
-    _promote_answer(question, answer)
+    _replace_promoted(question, old["answer"] if old else None, answer)
     _index_answer(k, question, answer, scope)

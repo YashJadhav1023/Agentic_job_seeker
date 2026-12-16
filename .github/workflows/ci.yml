@@ -21,6 +21,10 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: ./scripts/fetch_vendored.sh
       - run: python -m playwright install --with-deps chromium   # the career-form tests drive a real browser
+      # Smart answers load their embedding model offline only; fetch it once so its tests run for real.
+      - uses: actions/cache@v4
+        with: {path: ~/.cache/job-seeker/fastembed, key: fastembed-BAAI-bge-small-en-v1.5}
+      - run: python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-en-v1.5', cache_dir='$HOME/.cache/job-seeker/fastembed')"
       - run: python -m pytest -q tests
 
   docker:

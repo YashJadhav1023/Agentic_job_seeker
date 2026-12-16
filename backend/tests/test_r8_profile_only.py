@@ -581,7 +581,9 @@ def test_job_automation_patch_applies_cleanly(tmp_path):
         p.write_bytes(content)
 
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=repo, check=True)
+    # CI runners have no git identity; give this throwaway repo its own.
+    subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                    "commit", "-q", "-m", "base"], cwd=repo, check=True)
     res = subprocess.run(["git", "apply", "--check", str(PATCH_PATH)], cwd=repo, capture_output=True, text=True)
     assert res.returncode == 0, f"git apply --check failed: {res.stderr}"
     res2 = subprocess.run(["git", "apply", str(PATCH_PATH)], cwd=repo, capture_output=True, text=True)

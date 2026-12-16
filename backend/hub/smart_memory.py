@@ -45,7 +45,7 @@ def get_memory(profile: dict | None = None) -> tuple | None:
     # Create collection if missing
     collections = {c.name for c in _client.get_collections().collections}
     if COLLECTION not in collections:
-        dim = 384 if "small" in model else 768
+        dim = 768 if "base" in model or "large" in model else 384
         _client.create_collection(
             collection_name=COLLECTION,
             vectors_config=VectorParams(size=dim, distance=Distance.COSINE, on_disk=True),
@@ -101,12 +101,14 @@ def search_similar(
     # Build filter: global (scope="") OR exact company match
     filter_dict = None
     if company_scope:
-        filter_dict = {
-            "should": [
-                {"key": "scope", "match": {"value": ""}},
-                {"key": "scope", "match": {"value": company_scope.lower()}},
+        from qdrant_client.models import Filter, FieldCondition, MatchValue
+        
+        filter_dict = Filter(
+            should=[
+                FieldCondition(key="scope", match=MatchValue(value="")),
+                FieldCondition(key="scope", match=MatchValue(value=company_scope.lower())),
             ]
-        }
+        )
     
     results = client.query_points(
         collection_name=COLLECTION,

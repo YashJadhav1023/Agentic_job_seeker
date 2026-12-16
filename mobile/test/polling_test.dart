@@ -322,6 +322,28 @@ void main() {
     expect(runsCalls, 5);
     expect(statusCalls, 3);
 
+    // The run ends: the runs list is the live source, so the poller goes idle and the status is refreshed once,
+    // even though the old status snapshot still listed the run as running.
+    hasActive = false;
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    await tester.pump();
+    expect(runsCalls, 6);
+    expect(statusCalls, 4);
+
+    // Idle again: nothing polls at 6 s.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(runsCalls, 6);
+    expect(statusCalls, 4);
+
+    // ... and the idle tick (30 s after it went idle) refreshes both.
+    await tester.pump(const Duration(seconds: 24));
+    await tester.pump();
+    await tester.pump();
+    expect(runsCalls, 7);
+    expect(statusCalls, 5);
+
     await tester.pumpWidget(const SizedBox());
   });
 }

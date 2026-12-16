@@ -86,7 +86,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ((statusRuns?['queued'] as List?)?.isNotEmpty ?? false);
     final hasActiveRuns =
         runs?.any((run) => runIsRunning(run) || runIsQueued(run)) ?? false;
-    _poller.setActive(hasActiveStatusRuns || hasActiveRuns);
+    // The runs list is the live source once it has loaded. The status snapshot is not refreshed while a run is
+    // active, so it would keep the fast timer on after the run ends; it is only used before the list loads.
+    final active = runs != null ? hasActiveRuns : hasActiveStatusRuns;
+    final wasActive = _poller.isActive;
+    _poller.setActive(active);
+    if (wasActive && !active) {
+      // The run just ended: bring the status counts up to date once.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
+    }
     return Scaffold(
       appBar: AppBar(
         title: Row(

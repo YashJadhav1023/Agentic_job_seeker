@@ -20,12 +20,14 @@ HOSTS = [
     ("greenhouse", re.compile(r"^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$")),
     ("lever", re.compile(r"^jobs(?:\.eu)?\.lever\.co$")),
     ("ashby", re.compile(r"^jobs\.ashbyhq\.com$")),
+    ("workable", re.compile(r"^apply\.workable\.com$")),
 ]
-MODULES = {"workday": "ats.workday", "greenhouse": "ats.greenhouse", "lever": "ats.onepage", "ashby": "ats.onepage"}
+MODULES = {"workday": "ats.workday", "greenhouse": "ats.greenhouse", "lever": "ats.onepage", "ashby": "ats.onepage",
+           "workable": "ats.workable"}
 
 
 def detect(url: str) -> str | None:
-    """-> "workday" | "greenhouse" | "lever" | "ashby" | None (any other site keeps the generic behaviour)."""
+    """-> ATS name or None (any other site keeps the generic behaviour)."""
     try:
         u = urlparse(url or "")
     except (TypeError, ValueError):

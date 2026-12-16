@@ -1,0 +1,252 @@
+"""Tests for prioritizing ready jobs, holding unanswered forms, and reporting held jobs."""
+from datetime import datetime, timedelta, timezone
+import json
+
+import pytest
+
+import autopilot
+import core
+import form_qa
+import selected_apply
+
+
+@pytest.fixture
+def candidate(tmp_path, monkeypatch):
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"fixture document")
+    profile = {
+        "applicant": {"name": "Example Applicant", "email": "candidate@example.test", "resume_path": str(resume)},
+        "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},
+        "safety": {"dry_run_default": False, "confirmed_by_user": True},
+        "limits": {"max_applies_per_day_total": 20, "max_applies_per_run_per_platform": 5},
+        "autopilot": {
+            "apply_limits": {"linkedin": 2, "naukri": 2},
+            "company_blocklist": ["BlockedCorp"],
+            "career_apply": False,
+            "career_resolve": False,
+        },
+        "search": {"skills": ["python", "devops"], "locations": ["Pune"]},
+    }
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(core, "applied_today", lambda: 0)
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(autopilot, "platform_blocked", lambda _: "")
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": False, "state": "ok", "application_outcomes": []})
+    spawned = []
+
+    def spawn(kind, argv, cwd, env, dry_run, args):
+        run = {"run_id": f"selected-{len(spawned) + 1}", "dry_run": dry_run}
+        spawned.append({"kind": kind, "argv": argv, "args": args, **run})
+        return run
+
+    monkeypatch.setattr(core, "spawn", spawn)
+    profile["_spawned"] = spawned
+    with core.db():
+        pass
+    return profile
+
+
+def add_job(url, *, source="linkedin", title="Software Engineer", company="ExampleCo",
+            status="scored", score=80.0, apply_url=""):
+    with core.db() as db:
+        row = db.execute(
+            "INSERT INTO jobs(source,url,title,company,status,score,matched,apply_url) VALUES(?,?,?,?,?,?,'[]',?)",
+            (source, url, title, company, status, score, apply_url),
+        )
+        return row.lastrowid
+
+
+def test_blocked_top_scored_jobs_fill_slots_with_lower_scored_ready_jobs(candidate, monkeypatch):
+    # Top-scored jobs blocked by: duplicate/applied history, blocklisted company, and unanswered-question hold.
+    top_applied = add_job("https://www.linkedin.com/jobs/view/1001", score=99.0, company="AppliedCo")
+    with core.db() as db:
+        db.execute(
+            "INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?)",
+            ("linkedin", "Software Engineer", "AppliedCo", "Pune",
+             "https://www.linkedin.com/jobs/view/1001", "applied", core.now_iso()),
+        )
+    add_job("https://www.linkedin.com/jobs/view/1002", score=98.0, company="BlockedCorp")
+    top_held = add_job("https://www.linkedin.com/jobs/view/1003", score=97.0, company="HeldCo")
+    selected_apply.remember_route(
+        "linkedin",
+        "https://www.linkedin.com/jobs/view/1003",
+        False,
+        {"status": "unresolved", "reason": "Missing expected CTC", "submission_attempted": False},
+    )
+
+    ready_high = add_job("https://www.linkedin.com/jobs/view/1004", score=85.0, company="ReadyOne")
+    ready_low = add_job("https://www.linkedin.com/jobs/view/1005", score=80.0, company="ReadyTwo")
+    add_job("https://www.linkedin.com/jobs/view/1006", score=70.0, company="ReadyThree")
+
+    monkeypatch.setattr(autopilot, "sync_existing_job_contacts", lambda *a, **k: 0)
+    monkeypatch.setattr("session_check.gate", lambda *a, **k: True)
+    seen = []
+    monkeypatch.setattr(
+        selected_apply,
+        "enqueue",
+        lambda p, ids, dry: seen.append((ids, dry)) or {"run_id": "ranked-ready-1", "jobs": len(ids)},
+    )
+
+    result = autopilot.apply_platform(candidate, autopilot.cfg(candidate), "linkedin", False)
+    assert seen == [([ready_high, ready_low], False)]
+    assert result["jobs"] == 2
+    assert any(h["job_id"] == top_held and "Missing expected CTC" in h["reason"] for h in result.get("held_jobs", []))
+    assert top_applied not in seen[0][0]
+
+
+def test_held_job_skipped_until_question_answered_or_profile_changed(candidate, monkeypatch):
+    jid = add_job("https://www.linkedin.com/jobs/view/2001", score=95.0, company="AlphaCo")
+    monkeypatch.setattr("session_check.gate", lambda *a, **k: True)
+
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    out = selected_apply.run(
+        queued["task_id"],
+        profile=candidate,
+        execute=lambda *a: {
+            "status": "unresolved",
+            "reason_code": "input_required",
+            "reason": "required fields not answerable: Why do you want to join AlphaCo?",
+            "submission_attempted": False,
+            "submission_confirmed": False,
+        },
+        emit=lambda *a, **k: None,
+    )
+    assert out["needs_review"] == 1
+
+    # Nothing changed -> skipped in both selected_apply.enqueue and autopilot.apply_platform
+    skipped = selected_apply.enqueue(candidate, [jid], False)
+    assert "error" in skipped and skipped["jobs"] == 0
+    plat = autopilot.apply_platform(candidate, autopilot.cfg(candidate), "linkedin", False)
+    assert plat.get("skipped")
+    assert any(h["job_id"] == jid for h in plat.get("held_jobs", []))
+
+    # Answering a question for a different company must NOT release AlphaCo's hold
+    form_qa.remember("Why do you want to join BetaCo?", "Great team", company="BetaCo")
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+    # Answering AlphaCo's question in form_qa releases the hold
+    form_qa.record_unanswered("Why do you want to join AlphaCo?", [], company="AlphaCo")
+    qid = form_qa.pending()[0]["id"]
+    form_qa.save_answer(qid, "Exciting engineering challenges")
+    resumed = selected_apply.enqueue(candidate, [jid], False)
+    assert resumed["jobs"] == 1
+
+    # Hold again, then test that changing a related profile field releases the hold
+    selected_apply.run(
+        resumed["task_id"],
+        profile=candidate,
+        execute=lambda *a: {
+            "status": "requires_input",
+            "reason": "Missing notice period",
+            "submission_attempted": False,
+            "submission_confirmed": False,
+        },
+        emit=lambda *a, **k: None,
+    )
+    assert "error" in selected_apply.enqueue(candidate, [jid], False)
+
+    candidate["compensation"]["notice_period_days"] = 30
+    resumed_after_profile = selected_apply.enqueue(candidate, [jid], False)
+    assert resumed_after_profile["jobs"] == 1
+
+
+def test_held_job_past_maximum_hold_retries_once(candidate):
+    url = "https://www.linkedin.com/jobs/view/3001"
+    jid = add_job(url, score=92.0, company="WaitCo")
+    selected_apply.remember_route(
+        "linkedin",
+        url,
+        False,
+        {"status": "unresolved", "reason": "Missing relocation answer", "submission_attempted": False},
+    )
+
+    # Backdate the hold past 7 days
+    key = selected_apply._hold_key("linkedin", url, False)
+    hold = core.kv_get(key)
+    past = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    hold["held_at"] = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    hold["until"] = past
+    core.kv_set(key, hold)
+
+    # Past max hold -> allowed to retry once
+    first_retry = selected_apply.enqueue(candidate, [jid], False)
+    assert first_retry["jobs"] == 1
+
+    # If it stops on unanswered questions again without any info change, it is held and cannot retry a second time
+    selected_apply.run(
+        first_retry["task_id"],
+        profile=candidate,
+        execute=lambda *a: {
+            "status": "unresolved",
+            "reason": "Missing relocation answer",
+            "submission_attempted": False,
+            "submission_confirmed": False,
+        },
+        emit=lambda *a, **k: None,
+    )
+    second_retry = selected_apply.enqueue(candidate, [jid], False)
+    assert "error" in second_retry and second_retry["jobs"] == 0
+
+
+def test_run_summary_lists_held_jobs_and_reasons(candidate, monkeypatch):
+    url = "https://www.linkedin.com/jobs/view/4001"
+    jid = add_job(url, score=90.0, company="SummaryCo")
+    selected_apply.remember_route(
+        "linkedin",
+        url,
+        False,
+        {"status": "unresolved", "reason": "Missing work authorization", "submission_attempted": False},
+    )
+    monkeypatch.setattr(autopilot, "sync_existing_job_contacts", lambda *a, **k: 0)
+    monkeypatch.setattr("session_check.gate", lambda *a, **k: True)
+
+    summary = autopilot.run({
+        "dry_run": False,
+        "discover": False,
+        "posts": False,
+        "career": False,
+        "careerops": False,
+        "apply": True,
+        "form": False,
+        "email": False,
+        "platforms": ["linkedin"],
+    })
+    assert "held_jobs" in summary
+    assert any(h["job_id"] == jid and "Missing work authorization" in h["reason"] for h in summary["held_jobs"])
+
+
+def test_caps_cooldowns_duplicates_uncertain_never_retry_and_preview_safety(candidate, monkeypatch):
+    # 1. Uncertain submission never retries even if profile/QA changes
+    uncertain_url = "https://www.linkedin.com/jobs/view/5001"
+    uncertain_id = add_job(uncertain_url, score=99.0, company="UncertainCo")
+    q1 = selected_apply.enqueue(candidate, [uncertain_id], False)
+    selected_apply.run(
+        q1["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "unconfirmed", "submission_attempted": True, "submission_confirmed": False},
+        emit=lambda *a, **k: None,
+    )
+    candidate["compensation"]["expected_ctc_inr"] = 2500000
+    assert "error" in selected_apply.enqueue(candidate, [uncertain_id], False)
+
+    # 2. Preview safety: dry=True does not mutate jobs.status or charge daily caps
+    dry_url = "https://www.linkedin.com/jobs/view/5002"
+    dry_id = add_job(dry_url, score=90.0, company="PreviewCo")
+    q2 = selected_apply.enqueue(candidate, [dry_id], True)
+    selected_apply.run(
+        q2["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "dry_filled", "submission_attempted": False, "submission_confirmed": False},
+        emit=lambda *a, **k: None,
+    )
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs WHERE id=?", (dry_id,)).fetchone()["status"] == "scored"
+    # Preview cooldown still holds for dry=True
+    assert "error" in selected_apply.enqueue(candidate, [dry_id], True)
+
+    # 3. Daily cap still holds
+    candidate["limits"]["max_applies_per_day_total"] = 1
+    monkeypatch.setattr(core, "applied_today", lambda: 1)
+    cap_id = add_job("https://www.linkedin.com/jobs/view/5003", score=88.0, company="CapCo")
+    capped = selected_apply.enqueue(candidate, [cap_id], False)
+    assert "error" in capped and capped["jobs"] == 0

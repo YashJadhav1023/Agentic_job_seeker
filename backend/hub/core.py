@@ -393,6 +393,9 @@ def _profile_groups(kind: str, args=None) -> set:
         out.add("linkedin")
     if k.startswith("apply-") and ({"linkedin", "naukri"} & out):
         out.add("board")
+    if k.startswith("apply-") and _parse_run_args(args).get("dry_run") is False:
+        # A live legacy bot holds no shared capacity reservation, so it never overlaps any selected lane.
+        out.update({"career-apply", "career-apply-2", "board"})
     return out
 
 
@@ -435,7 +438,7 @@ def running_conflict(kind: str, exclude: str = "", args=None) -> str:
 
 # At most this many runs execute at once; further runs wait in a FIFO queue and start by themselves.
 MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "6"))
-APPLY_SLOTS = max(1, int(os.environ.get("JOBHUB_APPLY_SLOTS", "2")))
+APPLY_SLOTS = min(2, max(1, int(os.environ.get("JOBHUB_APPLY_SLOTS", "2"))))  # the owner's ceiling: 2 apply browsers
 
 
 def _is_apply_kind(kind: str) -> bool:
@@ -618,6 +621,15 @@ def reconcile_stale_runs() -> list:
     return reconciled
 
 
+def _defer_dispatch() -> bool:
+    """A short-lived coordinator (global search, post scan) only queues its runs: anything it launched itself would be
+    its descendant, and its launcher ends all descendants when it exits. The long-lived server dispatcher starts them."""
+    return os.environ.get("JOBHUB_DEFER_DISPATCH") == "1"
+
+
+_LAUNCH_FAILURES: dict = {}  # run id -> OSError of a process the OS could not start (read by spawn() under the lock)
+
+
 def _dispatch_queue_locked() -> list:
     """Dispatch with _dispatcher_guard held through process registration."""
     reconcile_stale_runs()
@@ -680,19 +692,34 @@ def _dispatch_queue_locked() -> list:
             # It still waits for running siblings and unrelated FIFO blockers.
             waiting.append((groups, blockers))
             continue
+        env_extra = json.loads(r["env"])
+        if not bool(r["dry_run"]) and r["kind"].startswith("apply-") and "JOBHUB_DAILY_CAP" in env_extra:
+            # A queued legacy bot's allowance was computed when it was requested; count again now that it starts.
+            remaining = int(env_extra["JOBHUB_DAILY_CAP"]) - applied_today()
+            if remaining <= 0:
+                log = RUNS / f"{r['id']}.log"
+                log.write_text("Daily application cap reached; this run did not start\n")
+                Path(str(log) + ".exit").write_text("1\n")
+                with db() as c:
+                    c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                              (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+                    c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
+                continue
+            env_extra["JOBHUB_APPLY_REMAINING"] = str(remaining)
         try:
-            _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], json.loads(r["env"]),
+            _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], env_extra,
                     bool(r["dry_run"]), json.loads(r["args"]))
             started.append(r["id"])
             if is_apply:
                 started_apply += 1
-        except OSError as e:  # could not exec: record a failed run so the caller sees why
+        except OSError as e:  # could not exec: record a finished, failed run so status readers see why
             log = RUNS / f"{r['id']}.log"
             log.write_text(f"could not start: {e}\n")
             Path(str(log) + ".exit").write_text("127")
             with db() as c:
                 c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                           (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+            _LAUNCH_FAILURES[r["id"]] = e
         # Keep the queue row visible until its run is registered: readers must
         # always see either queued work or a running/completed process.
         with db() as c:
@@ -702,6 +729,8 @@ def _dispatch_queue_locked() -> list:
 
 def dispatch_queue() -> list:
     """Start eligible queued runs once, within shared capacity/profile limits."""
+    if _defer_dispatch():
+        return []
     try:
         with _dispatcher_guard():
             return _dispatch_queue_locked()
@@ -740,7 +769,12 @@ def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args
                       (rid, kind, json.dumps([str(x) for x in argv]), str(cwd),
                        json.dumps({k: str(v) for k, v in env_extra.items()}), int(dry_run), json.dumps(args),
                        os.environ.get("JOBHUB_RUN_ID", ""), now_iso()))
-        _dispatch_queue_locked()
+        _LAUNCH_FAILURES.clear()  # only this pass's failures matter here; the lock is held
+        if not _defer_dispatch():
+            _dispatch_queue_locked()
+        error = _LAUNCH_FAILURES.pop(rid, None)
+        if error is not None:  # the OS could not start the process: never report it as a started run
+            raise OSError(f"could not start {kind}: {error}") from error
         pos = queue_position(rid)
         if not pos:
             with db() as c:

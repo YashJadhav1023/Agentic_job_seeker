@@ -29,8 +29,15 @@ import core
 TICK_SEC = 60
 QUEUE_TICK_SEC = 5
 APPLY_CONFIRM_HOURS = 0.5
+HEARTBEAT_MAX_AGE_SEC = 600
+BACKUP_TIME = (3, 30)
 JOBS = {"autopilot": ("autopilot", "autopilot_run"), "posts": ("post_scan", "scan_hiring_posts")}
 _thread = None
+_queue_thread = None
+_tick_heartbeat: float | None = None
+_queue_heartbeat: float | None = None
+_started_at: float | None = None
+_watchdog_restarted: set[str] = set()
 run_origin = ContextVar("run_origin", default="manual")
 
 
@@ -104,6 +111,23 @@ def tick(now: datetime | None = None) -> dict:
         core.kv_set("scheduler:apply_confirm:result", {"at": now.isoformat(timespec="seconds"), "result": res})
         if res.get("checked") or res.get("error"):
             out["apply_confirm"] = res
+
+    backup_at = now.replace(hour=BACKUP_TIME[0], minute=BACKUP_TIME[1], second=0, microsecond=0)
+    if (backup_at <= now <= backup_at + timedelta(minutes=CATCH_UP_MIN)
+            and core.kv_get("scheduler:backup:last") != now.date().isoformat()):
+        core.kv_set("scheduler:backup:last", now.date().isoformat())  # once per day, even if backup fails
+        try:
+            import backup
+            res = backup.make_backup()
+        except Exception as e:  # noqa: BLE001 - backup trouble must not stop the scheduler
+            print(f"daily backup failed: {type(e).__name__}: {e}", flush=True)
+            res = {"time": now.isoformat(timespec="seconds"), "ok": False, "size_bytes": 0,
+                   "integrity": "", "error": f"{type(e).__name__}: {e}"}
+            try:
+                core.kv_set("backup:last", res)
+            except Exception:  # noqa: BLE001
+                pass
+        out["backup"] = res
 
     return out
 
@@ -305,17 +329,69 @@ def status() -> dict:
     return out
 
 
+def _start_tick_thread() -> threading.Thread:
+    t = threading.Thread(target=_loop, name="jobhub-scheduler", daemon=True)
+    t.start()
+    return t
+
+
+def _start_queue_thread() -> threading.Thread:
+    t = threading.Thread(target=_queue_loop, name="jobhub-queue", daemon=True)
+    t.start()
+    return t
+
+
+def watchdog() -> list[str]:
+    """Restart a dead scheduler thread once and log it."""
+    global _thread, _queue_thread
+    if os.environ.get("JOBHUB_SCHEDULER", "1") == "0" or _started_at is None:
+        return []
+    restarted = []
+    if not (_thread and _thread.is_alive()) and "tick" not in _watchdog_restarted:
+        _watchdog_restarted.add("tick")
+        print("scheduler watchdog: restarting dead tick thread", flush=True)
+        _thread = _start_tick_thread()
+        restarted.append("tick")
+    if not (_queue_thread and _queue_thread.is_alive()) and "queue" not in _watchdog_restarted:
+        _watchdog_restarted.add("queue")
+        print("scheduler watchdog: restarting dead queue thread", flush=True)
+        _queue_thread = _start_queue_thread()
+        restarted.append("queue")
+    return restarted
+
+
+def health_status() -> tuple[bool, str | None]:
+    """Return (ok, reason) for /health based on scheduler thread liveness and heartbeats."""
+    if os.environ.get("JOBHUB_SCHEDULER", "1") == "0" or _started_at is None:
+        return True, None
+    now = time.monotonic()
+    in_grace = (now - _started_at) < HEARTBEAT_MAX_AGE_SEC
+    for name, thr, hb in (("tick", _thread, _tick_heartbeat), ("queue", _queue_thread, _queue_heartbeat)):
+        if not (thr and thr.is_alive()):
+            return False, f"scheduler {name} thread is not alive"
+        if not in_grace and (hb is None or (now - hb) > HEARTBEAT_MAX_AGE_SEC):
+            return False, f"scheduler {name} heartbeat is stale"
+    return True, None
+
+
 def _loop() -> None:
+    global _tick_heartbeat
     while True:
         try:
             tick()
         except Exception as e:  # noqa: BLE001
             print(f"scheduler tick failed: {type(e).__name__}: {e}", flush=True)
+        _tick_heartbeat = time.monotonic()
+        try:
+            watchdog()
+        except Exception as e:  # noqa: BLE001
+            print(f"scheduler watchdog failed: {type(e).__name__}: {e}", flush=True)
         time.sleep(TICK_SEC)
 
 
 def _queue_loop() -> None:
     """Start queued runs as soon as a slot frees up (every few seconds), independent of the minute-level scheduler."""
+    global _queue_heartbeat
     while True:
         try:
             core.dispatch_queue()
@@ -326,11 +402,16 @@ def _queue_loop() -> None:
             attention.notify_pending()  # "needs you" requests from bots that cannot send notifications themselves
         except Exception as e:  # noqa: BLE001
             print(f"attention notify failed: {type(e).__name__}: {e}", flush=True)
+        _queue_heartbeat = time.monotonic()
+        try:
+            watchdog()
+        except Exception as e:  # noqa: BLE001
+            print(f"scheduler watchdog failed: {type(e).__name__}: {e}", flush=True)
         time.sleep(QUEUE_TICK_SEC)
 
 
 def start() -> bool:
-    global _thread
+    global _thread, _queue_thread, _started_at, _tick_heartbeat, _queue_heartbeat
     if os.environ.get("JOBHUB_SCHEDULER", "1") == "0" or (_thread and _thread.is_alive()):
         return False
     try:
@@ -338,7 +419,10 @@ def start() -> bool:
         core.reconcile_stale_runs()  # finalize any runs whose processes died across restarts
     except Exception as e:  # noqa: BLE001
         print(f"startup stale cleanup failed: {e}", flush=True)
-    threading.Thread(target=_queue_loop, name="jobhub-queue", daemon=True).start()
-    _thread = threading.Thread(target=_loop, name="jobhub-scheduler", daemon=True)
-    _thread.start()
+    _started_at = time.monotonic()
+    _tick_heartbeat = None
+    _queue_heartbeat = None
+    _watchdog_restarted.clear()
+    _queue_thread = _start_queue_thread()
+    _thread = _start_tick_thread()
     return True

@@ -200,6 +200,9 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health():
+        ok, reason = scheduler.health_status()
+        if not ok:
+            return JSONResponse({"ok": False, "reason": reason}, status_code=503)
         return {"ok": True, "version": API_VERSION, "tools": len(server.TOOLS)}
 
     @app.get("/api/v1/tools", dependencies=auth)

@@ -199,12 +199,22 @@ class _ReviewWhatsNeededSectionState
         ? ''
         : '${client.baseUrl}/${value.replaceFirst(RegExp(r'^/+'), '')}';
     if (url.isEmpty) return null;
+    final resolvedUri = Uri.tryParse(url);
+    final baseUri = client == null ? null : Uri.tryParse(client.baseUrl);
+    final sameOrigin =
+        client != null &&
+        resolvedUri != null &&
+        baseUri != null &&
+        resolvedUri.host.isNotEmpty &&
+        resolvedUri.scheme == baseUri.scheme &&
+        resolvedUri.host == baseUri.host &&
+        resolvedUri.port == baseUri.port;
     return _screenshotBox(
       Image.network(
         url,
-        headers: client == null
-            ? null
-            : {'Authorization': 'Bearer ${client.token}'},
+        headers: sameOrigin
+            ? {'Authorization': 'Bearer ${client.token}'}
+            : null,
         fit: BoxFit.contain,
         errorBuilder: (_, _, _) => const Text('Screenshot unavailable'),
       ),

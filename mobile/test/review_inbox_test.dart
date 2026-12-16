@@ -447,4 +447,66 @@ void main() {
       expect(answerIdx, lessThan(actionIdx));
     },
   );
+
+  testWidgets(
+    'screenshot attaches Authorization header only for same-origin URLs',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Future<void> pumpSheetWithScreenshot(String screenshot) async {
+        final item = Map<String, dynamic>.from(
+          (_reviewResponse()['items'] as List).first as Map<String, dynamic>,
+        );
+        item['screenshot'] = screenshot;
+        final client = testClient(
+          handler: (request) async {
+            if (request.url.path == '/api/v1/review') {
+              return http.Response(
+                jsonEncode(_reviewResponse(items: [item])),
+                200,
+              );
+            }
+            return http.Response('{}', 200);
+          },
+        );
+        await tester.pumpWidget(
+          testApp(const JobsScreen(reviewOnly: true), client: client),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Site Reliability Engineer'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Details'));
+        await tester.tap(find.text('Details'));
+        await tester.pumpAndSettle();
+      }
+
+      // External URL: must NOT include Authorization header
+      await pumpSheetWithScreenshot('https://evil.example.com/shot.png');
+      final externalImage = tester.widget<Image>(find.byType(Image).first);
+      expect(externalImage.image, isA<NetworkImage>());
+      final externalProvider = externalImage.image as NetworkImage;
+      expect(externalProvider.url, 'https://evil.example.com/shot.png');
+      expect(
+        externalProvider.headers?.containsKey('Authorization') ?? false,
+        isFalse,
+      );
+
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // Relative path: resolves against client.baseUrl and MUST include Authorization header
+      await pumpSheetWithScreenshot('/api/v1/screenshots/452.png');
+      final localImage = tester.widget<Image>(find.byType(Image).first);
+      expect(localImage.image, isA<NetworkImage>());
+      final localProvider = localImage.image as NetworkImage;
+      expect(
+        localProvider.url,
+        'https://example.invalid/api/v1/screenshots/452.png',
+      );
+      expect(localProvider.headers?['Authorization'], 'Bearer test-token');
+    },
+  );
 }

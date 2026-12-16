@@ -144,7 +144,20 @@ def _write_job_automation_config(p, limit):
     a, c, s = p.get("applicant") or {}, p.get("compensation") or {}, p.get("search") or {}
     loc = _location(p)
     edu = a.get("education") if isinstance(a.get("education"), dict) else {}
-    _s = lambda v: "" if v is None else str(v)
+    country = ("" if loc.get("country") is None else str(loc.get("country"))).strip()
+
+    def _s(v):
+        if v is None:
+            return ""
+        if isinstance(v, dict):
+            if not country:
+                return ""
+            val = v.get(country)
+            if val is None:
+                cf = country.casefold()
+                val = next((v2 for k, v2 in v.items() if str(k).strip().casefold() == cf), None)
+            return "" if val is None or isinstance(val, (dict, list)) else str(val)
+        return str(v)
     cfg = {
         "keywords": s["keywords"],
         "filters": {"locations": [l.replace(" ", "-") for l in s["locations"]], "experience": s["experience_years_filter"],

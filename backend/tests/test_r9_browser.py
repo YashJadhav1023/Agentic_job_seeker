@@ -12,7 +12,8 @@ import career_apply as ca
 import career_apply_browser as cb
 import core
 import notify
-from test_career_apply import _batch_rig, _chrome
+from conftest import launch_chromium
+from test_career_apply import _batch_rig
 
 PROFILE = {
     "applicant": {"name": "Test Applicant", "email": "test.applicant@example.invalid", "phone": "+15550101234",
@@ -50,15 +51,7 @@ def F(tmp_path):
 
 @pytest.fixture(scope="module")
 def browser():
-    from playwright.sync_api import sync_playwright
-    exe = _chrome()
-    with sync_playwright() as p:
-        try:
-            b = p.chromium.launch(headless=True, executable_path=exe) if exe else p.chromium.launch(headless=True)
-        except Exception as e:  # noqa: BLE001 - no browser installed on this machine
-            pytest.skip(f"no Chromium available ({type(e).__name__})")
-        yield b
-        b.close()
+    yield from launch_chromium()
 
 
 def _ctx(browser, pages):

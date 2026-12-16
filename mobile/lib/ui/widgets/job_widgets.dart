@@ -7,16 +7,18 @@ import '../theme.dart';
 import 'application_outcome_review.dart';
 import 'common.dart';
 import 'resume_match_panel.dart';
+import 'review_widgets.dart';
 
 String jobText(Map<String, dynamic> job, String key, [String fallback = '']) {
   final value = job[key]?.toString().trim() ?? '';
   return value.isEmpty ? fallback : value;
 }
 
-int? jobId(Map<String, dynamic> job) => int.tryParse('${job['id'] ?? ''}');
+int? jobId(Map<String, dynamic> job) =>
+    int.tryParse('${job['id'] ?? job['job_id'] ?? ''}');
 
 String jobState(Map<String, dynamic> job) {
-  final status = jobText(job, 'status', 'new');
+  final status = jobText(job, 'status');
   final state = jobText(job, 'application_state');
   if (status == 'applied') return status;
   if (const {'already_applied', 'reviewed_not_submitted'}.contains(state)) {
@@ -25,7 +27,19 @@ String jobState(Map<String, dynamic> job) {
   if (status == 'form_unconfirmed') {
     return status;
   }
-  return state.isNotEmpty ? state : status;
+  if (state.isNotEmpty) return state;
+  if (status.isNotEmpty) return status;
+  final need = jobText(job, 'need');
+  if (need.isNotEmpty) {
+    return switch (need) {
+      'answer' => 'requires_input',
+      'check_sent' => 'form_unconfirmed',
+      'sign_in' => 'login_required',
+      'error' => 'failed',
+      _ => 'needs_review',
+    };
+  }
+  return 'new';
 }
 
 bool jobNeedsReview(Map<String, dynamic> job) => const {
@@ -67,7 +81,7 @@ String jobMethod(Map<String, dynamic> job) =>
     };
 
 String jobSource(Map<String, dynamic> job) {
-  final source = jobText(job, 'source');
+  final source = jobText(job, 'source', jobText(job, 'platform'));
   if (source.isEmpty) return 'Source not provided';
   return switch (source.replaceAll('jobspy-', '').toLowerCase()) {
     'linkedin' => 'LinkedIn',
@@ -184,6 +198,7 @@ class JobCard extends StatelessWidget {
         .take(4);
     final state = jobState(job);
     final eligible = canApplyToJob(job);
+    final canSelect = eligible || jobText(job, 'need').isNotEmpty;
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
@@ -245,7 +260,7 @@ class JobCard extends StatelessWidget {
                     Checkbox(
                       semanticLabel: 'Select $title at $company',
                       value: selected,
-                      onChanged: eligible && !busy
+                      onChanged: canSelect && !busy
                           ? (value) => onSelect!(value ?? false)
                           : null,
                     ),
@@ -400,7 +415,9 @@ Future<void> showJobDetails(
     initialChildSize: 0.8,
     minChildSize: 0.4,
     maxChildSize: 0.95,
-    builder: (_, controller) => ListView(
+    builder: (_, controller) {
+      final isReviewJob = jobText(job, 'need').isNotEmpty;
+      return ListView(
       controller: controller,
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
       children: [
@@ -422,13 +439,21 @@ Future<void> showJobDetails(
           children: [StatusChip(jobState(job)), StatusChip(jobSource(job))],
         ),
         const SizedBox(height: 24),
-        Text(
-          'Application path',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 6),
-        Text(jobMethod(job)),
-        const SizedBox(height: 16),
+        if (isReviewJob) ...[
+          ReviewWhatsNeededSection(
+            job: job,
+            onActionDone: () => Navigator.pop(sheetContext),
+          ),
+          const SizedBox(height: 24),
+        ] else ...[
+          Text(
+            'Application path',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          Text(jobMethod(job)),
+          const SizedBox(height: 16),
+        ],
         if (job['score'] is num) ...[
           Text(
             'Match score: ${(job['score'] as num).round()} / 100',
@@ -456,7 +481,7 @@ Future<void> showJobDetails(
           ),
           const SizedBox(height: 16),
         ],
-        if (jobText(job, 'reason').isNotEmpty) ...[
+        if (!isReviewJob && jobText(job, 'reason').isNotEmpty) ...[
           InfoNotice(
             message: jobText(job, 'reason'),
             attention: jobNeedsReview(job),
@@ -467,7 +492,7 @@ Future<void> showJobDetails(
           ResumeMatchPanel(jobId: jobId(job)!),
           const SizedBox(height: 16),
         ],
-        if (job['application_outcome'] is Map) ...[
+        if (!isReviewJob && job['application_outcome'] is Map) ...[
           Text(
             'Latest attempt',
             style: Theme.of(context).textTheme.titleMedium,
@@ -496,21 +521,22 @@ Future<void> showJobDetails(
               ),
           const SizedBox(height: 16),
         ],
-        if (jobState(job) == 'retryable') ...[
+        if (!isReviewJob && jobState(job) == 'retryable') ...[
           const InfoNotice(
             message: 'A technical error occurred before submission. Retry after the route cooldown. No application was confirmed.',
             attention: true,
           ),
           const SizedBox(height: 16),
         ],
-        if (jobState(job) == 'form_unconfirmed') ...[
+        if (!isReviewJob && jobState(job) == 'form_unconfirmed') ...[
           const InfoNotice(
             attention: true,
             message: 'Submission was not confirmed. Check the employer site before repeating this application.',
           ),
           const SizedBox(height: 16),
         ],
-        if (jobId(job) != null &&
+        if (!isReviewJob &&
+            jobId(job) != null &&
             int.tryParse(jobText(job, 'application_task_id')) != null &&
             jobText(job, 'active_run_id').isEmpty &&
             jobHasUncertainOutcome(job)) ...[
@@ -521,7 +547,7 @@ Future<void> showJobDetails(
           ),
           const SizedBox(height: 20),
         ],
-        if (onReview != null) ...[
+        if (!isReviewJob && onReview != null) ...[
           FilledButton.icon(
             onPressed: () {
               Navigator.pop(sheetContext);
@@ -532,11 +558,12 @@ Future<void> showJobDetails(
           ),
           const SizedBox(height: 10),
         ],
-        OutlinedButton.icon(
-          onPressed: () => openJobPosting(context, jobText(job, 'url')),
-          icon: const Icon(Icons.open_in_new_rounded, size: 18),
-          label: const Text('Open original posting'),
-        ),
+        if (!isReviewJob)
+          OutlinedButton.icon(
+            onPressed: () => openJobPosting(context, jobText(job, 'url')),
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Open original posting'),
+          ),
         const SizedBox(height: 20),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
@@ -570,7 +597,8 @@ Future<void> showJobDetails(
           ],
         ),
       ],
-    ),
+    );
+    },
   ),
 );
 

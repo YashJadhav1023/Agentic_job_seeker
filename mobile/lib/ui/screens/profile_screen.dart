@@ -119,6 +119,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   // Form QA questions
   List<dynamic> _qaList = [];
   bool _loadingQa = false;
+  bool _qaBusy = false;
 
   @override
   void initState() {
@@ -1474,7 +1475,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                           ),
                         )
                       else
-                        for (final q in _qaList.take(15)) _buildQaItem(q),
+                        for (final q in _qaList) _buildQaItem(q),
                     ],
                   ),
 
@@ -1765,13 +1766,117 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     );
   }
 
+  Future<void> _changeQa(
+    Future<bool> Function() change,
+    String failure,
+  ) async {
+    if (!mounted || _qaBusy) return;
+    setState(() => _qaBusy = true);
+    try {
+      if (!await change()) throw StateError(failure);
+      if (mounted) await _loadQa();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _qaBusy = false);
+    }
+  }
+
+  Future<void> _editQa(int id, String question, String answer) async {
+    final formKey = GlobalKey<FormState>();
+    var value = answer;
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Update Answer'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(question),
+              const SizedBox(height: 12),
+              TextFormField(
+                initialValue: answer,
+                decoration: const InputDecoration(labelText: 'Answer'),
+                onChanged: (text) => value = text,
+                validator: (text) => (text ?? '').trim().isEmpty
+                    ? 'Enter an answer'
+                    : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(ctx, value.trim());
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (edited == null || !mounted) return;
+    await _changeQa(
+      () => requireClientFrom(ref).answerFormQuestion(id, edited),
+      'The answer was not saved.',
+    );
+  }
+
+  Future<void> _deleteQa(int id, String question) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete saved question?'),
+        content: Text('Remove the saved answer to "$question"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _changeQa(
+      () => requireClientFrom(ref).deleteFormQuestion(id),
+      'The question was not deleted.',
+    );
+  }
+
   Widget _buildQaItem(dynamic q) {
     final qMap = q as Map<String, dynamic>;
     final question = '${qMap['question'] ?? ''}';
     final answer = '${qMap['answer'] ?? ''}';
     final qid = qMap['id'] as int;
+    final company = '${qMap['company'] ?? ''}'.trim();
+    final scope = '${qMap['scope'] ?? company}'.trim();
+    final scopeLabel = scope.isEmpty
+        ? 'All companies'
+        : scope == '__unknown_company__'
+            ? 'Company unknown'
+            : company.isNotEmpty ? company : scope;
 
     return Container(
+      key: ValueKey('saved-question-$qid'),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1782,91 +1887,19 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _ResponsiveFields(
-            children: [
-              Expanded(
-                child: Text(
-                  question,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(
-                  Icons.edit_rounded,
-                  size: 16,
-                  color: AppTheme.secondaryLight,
-                ),
-                onPressed: () {
-                  final aCtrl = TextEditingController(text: answer);
-                  showDialog(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: AppTheme.surface,
-                      title: const Text(
-                        'Update Answer',
-                        style: TextStyle(
-                          fontSize: 16,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            question,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: aCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Answer',
-                            ),
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          onPressed: () async {
-                            Navigator.pop(ctx);
-                            try {
-                              final saved = await requireClientFrom(ref)
-                                  .answerFormQuestion(qid, aCtrl.text.trim());
-                              if (!saved) {
-                                throw StateError('The answer was not saved.');
-                              }
-                              if (!mounted) return;
-                              await _loadQa();
-                            } catch (error) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('$error')),
-                                );
-                              }
-                            }
-                          },
-                          child: const Text('Save'),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ],
+          Text(
+            question,
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              color: AppTheme.textPrimary,
+            ),
           ),
           const SizedBox(height: 4),
+          Chip(
+            label: Text(scopeLabel, overflow: TextOverflow.ellipsis),
+            visualDensity: VisualDensity.compact,
+          ),
           Text(
             answer.isNotEmpty
                 ? 'Answer: $answer'
@@ -1880,6 +1913,23 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   ? AppTheme.secondaryLight
                   : AppTheme.warningLight,
             ),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.edit_rounded, size: 16),
+                label: const Text('Edit'),
+                onPressed: _qaBusy
+                    ? null
+                    : () => _editQa(qid, question, answer),
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                label: const Text('Delete'),
+                onPressed: _qaBusy ? null : () => _deleteQa(qid, question),
+              ),
+            ],
           ),
         ],
       ),

@@ -189,3 +189,41 @@ def test_hub_status_includes_backup(env_setup):
     st = server.hub_status({})
     assert "backup" in st
     assert st["backup"]["ok"] is True
+
+
+# ---------------------------------------------------------------- OpenQodex finding: a failed backup leaves no files
+@pytest.mark.parametrize("failing_step", ["profile", "smart"])
+def test_failed_backup_removes_its_own_partial_files_and_keeps_older_sets(env_setup, monkeypatch, failing_step):
+    dest_dir = env_setup / "backups"
+    smart_dir = smart_memory.store_dir()
+    smart_dir.mkdir(parents=True, exist_ok=True)
+    (smart_dir / "meta.json").write_text('{"ok": true}', encoding="utf-8")
+
+    monkeypatch.setattr(backup, "_now", lambda: datetime(2026, 12, 10, 3, 30, 0))
+    assert backup.make_backup(dest_dir=dest_dir, keep=7)["ok"] is True
+    older = sorted(p.name for p in dest_dir.iterdir())
+    assert "hub-20261210-033000.db" in older
+
+    def boom(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(backup, "_now", lambda: datetime(2026, 12, 11, 3, 30, 0))
+    monkeypatch.setattr(backup.shutil, "copy2" if failing_step == "profile" else "copytree", boom)
+    res = backup.make_backup(dest_dir=dest_dir, keep=7)
+
+    assert res["ok"] is False and "disk full" in res["error"]
+    # The failed stamp left nothing behind, so it cannot displace a good set from the keep=7 window.
+    assert sorted(p.name for p in dest_dir.iterdir()) == older
+    assert core.kv_get("backup:last")["ok"] is False
+
+
+def test_failed_backup_keeps_a_complete_set_with_the_same_stamp(env_setup, monkeypatch):
+    dest_dir = env_setup / "backups"
+    monkeypatch.setattr(backup, "_now", lambda: datetime(2026, 12, 10, 3, 30, 0))
+    assert backup.make_backup(dest_dir=dest_dir, keep=7)["ok"] is True
+    before = sorted(p.name for p in dest_dir.iterdir())
+
+    monkeypatch.setattr(backup.shutil, "copy2", lambda *a, **kw: (_ for _ in ()).throw(OSError("disk full")))
+    assert backup.make_backup(dest_dir=dest_dir, keep=7)["ok"] is False  # same second, same file names
+    # Files that existed before this attempt are not this attempt's partial output.
+    assert sorted(p.name for p in dest_dir.iterdir()) == before

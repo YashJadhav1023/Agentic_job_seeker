@@ -303,8 +303,11 @@ def sync_resume(a):
     import shutil
     import tempfile
     p = core.load_profile()
-    src = Path(p["applicant"]["resume_path"])
-    if not src.exists():
+    try:  # same rule as the resume file endpoints: a PDF inside data/
+        src = resume.safe_resume_path((p.get("applicant") or {}).get("resume_path"), allow_empty=True)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if src is None or not src.exists():
         return {"error": "no resume uploaded yet"}
     if not _has_session("naukri"):
         return {"error": "Naukri is not linked - call login_platform('naukri') first"}

@@ -53,10 +53,14 @@ def make_backup(dest_dir: Path | str | None = None, keep: int = 7) -> dict:
     now = _now()
     stamp = now.strftime("%Y%m%d-%H%M%S")
     target_dir = Path(dest_dir) if dest_dir is not None else (Path(core.DB_PATH).parent / "backups")
+    db_dest = target_dir / f"hub-{stamp}.db"
+    prof_dest = target_dir / f"profile-{stamp}.yaml"
+    smart_dest = target_dir / f"smart-{stamp}"
+    # Files that were already there are not this attempt's output and must survive a failure.
+    pre_existing = {p for p in (db_dest, prof_dest, smart_dest) if p.exists()}
     integrity = ""
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
-        db_dest = target_dir / f"hub-{stamp}.db"
         src_conn = sqlite3.connect(core.DB_PATH, timeout=15.0)
         try:
             dst_conn = sqlite3.connect(db_dest)
@@ -73,13 +77,11 @@ def make_backup(dest_dir: Path | str | None = None, keep: int = 7) -> dict:
         if integrity != "ok":
             raise RuntimeError(f"backup integrity_check failed: {integrity}")
 
-        prof_dest = target_dir / f"profile-{stamp}.yaml"
         prof_src = Path(os.environ.get("JOBHUB_PROFILE") or core.PROFILE_PATH)
         if prof_src.exists():
             with core.profile_lock(prof_src):
                 shutil.copy2(prof_src, prof_dest)
 
-        smart_dest = target_dir / f"smart-{stamp}"
         with smart_memory._LOCK:
             sdir = smart_memory.store_dir()
             if sdir.exists():
@@ -95,6 +97,18 @@ def make_backup(dest_dir: Path | str | None = None, keep: int = 7) -> dict:
             "error": "",
         }
     except Exception as exc:  # noqa: BLE001
+        # A failed set must leave nothing behind: partial files would count against the keep window and
+        # look like a usable restore set.
+        for leftover in (db_dest, prof_dest, smart_dest):
+            if leftover in pre_existing:
+                continue
+            try:
+                if leftover.is_dir():
+                    shutil.rmtree(leftover, ignore_errors=True)
+                else:
+                    leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
         result = {
             "time": now.isoformat(timespec="seconds"),
             "ok": False,

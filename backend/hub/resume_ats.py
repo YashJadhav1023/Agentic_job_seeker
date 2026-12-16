@@ -45,8 +45,10 @@ def parse_keywords(value) -> list[str]:
 
 
 def saved_bytes(profile: dict) -> bytes:
-    path = Path((profile.get("applicant") or {}).get("resume_path") or "__no_resume__")
-    if not path.is_file():
+    import resume
+    # Same rule as the resume file endpoints: a PDF inside data/ (raises ValueError otherwise).
+    path = resume.safe_resume_path((profile.get("applicant") or {}).get("resume_path"), allow_empty=True)
+    if path is None or not path.is_file():
         raise ValueError("No saved resume. Upload a PDF first.")
     with path.open("rb") as f:
         data = f.read(MAX_BYTES + 1)

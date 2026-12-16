@@ -216,6 +216,9 @@ def test_scheduler_retries_when_a_run_is_busy(monkeypatch):
 def test_up_to_four_parallel_runs(monkeypatch):
     monkeypatch.setattr(core, "MAX_PARALLEL", 4)
     monkeypatch.setattr(core, "run_status", lambda rid, tail=1: {"running": True})
+    # The `python -c pass` children exit at once and leave an exit file; the test pretends they still run, so the
+    # exit-file shortcut (a finished run is never "running") must not hide them.
+    monkeypatch.setattr(core, "_has_exit_file", lambda log_path: False)
     kinds = ["apply-linkedin", "apply-naukri", "career", "hr-pune"]
     for k in kinds:
         assert "run_id" in core.spawn(k, [sys.executable, "-c", "pass"], core.ROOT, {}, True, {}), k
@@ -226,6 +229,7 @@ def test_up_to_four_parallel_runs(monkeypatch):
 def test_autopilot_conflicts_with_platform_runs(monkeypatch):
     first = core.spawn("apply-naukri", [sys.executable, "-c", "pass"], core.ROOT, {}, True, {})
     monkeypatch.setattr(core, "run_status", lambda rid, tail=1: {"running": rid == first["run_id"]})
+    monkeypatch.setattr(core, "_has_exit_file", lambda log_path: False)  # the fast child may already have exited
     assert core.running_conflict("autopilot") == first["run_id"]
     assert core.running_conflict("career") == ""
 

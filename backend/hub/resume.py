@@ -76,9 +76,12 @@ def attachment_name(profile: dict) -> str:
 
 def info(profile: dict) -> dict:
     import composer
-    p = Path(profile["applicant"]["resume_path"])
-    if not p.exists():
-        return {"exists": False, "path": str(p), "hint": "upload your resume PDF in Settings > Resume"}
+    try:  # a stored path outside data/ (saved before the rule existed) is never read
+        p = safe_resume_path((profile.get("applicant") or {}).get("resume_path"), allow_empty=True)
+    except ValueError as exc:
+        return {"exists": False, "path": "", "hint": str(exc)}
+    if p is None or not p.exists():
+        return {"exists": False, "path": str(p or ""), "hint": "upload your resume PDF in Settings > Resume"}
     data = p.read_bytes()
     text = composer.resume_text(str(p))
     meta = core.kv_get("resume:meta") or {}

@@ -4,6 +4,7 @@ import os
 import time
 import uuid
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
 import core
@@ -21,6 +22,7 @@ log = logging.getLogger(__name__)
 DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 COLLECTION = "form_qa"
 
+_LOCK = RLock()
 _client = None
 _client_dir: Path | None = None
 _embedder = None
@@ -38,17 +40,18 @@ def _warn_once(key: tuple[str, str], msg: str, *args: Any) -> None:
 def reset_cache() -> None:
     """Close any open local Qdrant client and clear cached embedder and warnings."""
     global _client, _client_dir, _embedder, _embedder_model, _embedder_cache
-    if _client is not None:
-        try:
-            _client.close()
-        except Exception:
-            pass
-    _client = None
-    _client_dir = None
-    _embedder = None
-    _embedder_model = None
-    _embedder_cache = None
-    _warned_keys.clear()
+    with _LOCK:
+        if _client is not None:
+            try:
+                _client.close()
+            except Exception:
+                pass
+        _client = None
+        _client_dir = None
+        _embedder = None
+        _embedder_model = None
+        _embedder_cache = None
+        _warned_keys.clear()
 
 
 def point_id(qkey: str) -> str:
@@ -173,34 +176,36 @@ def index_answer(
     qkey: str, question: str, answer: str, scope: str, profile: dict | None = None
 ) -> None:
     """Index a question-answer pair."""
-    mem = get_memory(profile)
-    if not mem:
-        return
+    with _LOCK:
+        mem = get_memory(profile)
+        if not mem:
+            return
 
-    client, embedder = mem
-    try:
-        vec = list(embedder.embed([question]))[0].tolist()
-        point = PointStruct(
-            id=point_id(qkey),
-            vector=vec,
-            payload={"qkey": qkey, "question": question, "answer": answer, "scope": scope},
-        )
-        client.upsert(collection_name=COLLECTION, points=[point])
-    finally:
-        _release_store()
+        client, embedder = mem
+        try:
+            vec = list(embedder.embed([question]))[0].tolist()
+            point = PointStruct(
+                id=point_id(qkey),
+                vector=vec,
+                payload={"qkey": qkey, "question": question, "answer": answer, "scope": scope},
+            )
+            client.upsert(collection_name=COLLECTION, points=[point])
+        finally:
+            _release_store()
 
 
 def remove_answer(qkey: str, profile: dict | None = None) -> None:
     """Remove a question by qkey."""
-    mem = get_memory(profile)
-    if not mem:
-        return
+    with _LOCK:
+        mem = get_memory(profile)
+        if not mem:
+            return
 
-    client, _ = mem
-    try:
-        client.delete(collection_name=COLLECTION, points_selector=[point_id(qkey)])
-    finally:
-        _release_store()
+        client, _ = mem
+        try:
+            client.delete(collection_name=COLLECTION, points_selector=[point_id(qkey)])
+        finally:
+            _release_store()
 
 
 def search_similar(
@@ -211,40 +216,41 @@ def search_similar(
     profile: dict | None = None,
 ) -> list[dict[str, Any]]:
     """Search for similar questions."""
-    mem = get_memory(profile)
-    if not mem:
-        return []
+    with _LOCK:
+        mem = get_memory(profile)
+        if not mem:
+            return []
 
-    client, embedder = mem
-    try:
-        vec = list(embedder.embed([question]))[0].tolist()
+        client, embedder = mem
+        try:
+            vec = list(embedder.embed([question]))[0].tolist()
 
-        # Build filter: global (scope="") OR exact company match
-        filter_dict = None
-        if company_scope:
-            from qdrant_client.models import Filter, FieldCondition, MatchValue
+            # Build filter: global (scope="") OR exact company match
+            filter_dict = None
+            if company_scope:
+                from qdrant_client.models import Filter, FieldCondition, MatchValue
 
-            filter_dict = Filter(
-                should=[
-                    FieldCondition(key="scope", match=MatchValue(value="")),
-                    FieldCondition(key="scope", match=MatchValue(value=company_scope.lower())),
-                ]
-            )
+                filter_dict = Filter(
+                    should=[
+                        FieldCondition(key="scope", match=MatchValue(value="")),
+                        FieldCondition(key="scope", match=MatchValue(value=company_scope.lower())),
+                    ]
+                )
 
-        results = client.query_points(
-            collection_name=COLLECTION,
-            query=vec,
-            limit=limit,
-            score_threshold=min_score,
-            query_filter=filter_dict,
-        ).points
-    finally:
-        _release_store()
+            results = client.query_points(
+                collection_name=COLLECTION,
+                query=vec,
+                limit=limit,
+                score_threshold=min_score,
+                query_filter=filter_dict,
+            ).points
+        finally:
+            _release_store()
 
-    return [
-        {
-            "score": r.score,
-            "metadata": r.payload,
-        }
-        for r in results
-    ]
+        return [
+            {
+                "score": r.score,
+                "metadata": r.payload,
+            }
+            for r in results
+        ]

@@ -230,14 +230,17 @@ def apply_jobs(a):
            "JOBHUB_PROFILES": str(core.ROOT / ".profiles"), "JOBHUB_LINKEDIN_PROFILE": str(core.ROOT / ".profiles" / "linkedin"),
            "DISPLAY": os.environ.get("DISPLAY", ":0"),
            "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers"),
-           "JOBHUB_CHROME": chrome}
+           "JOBHUB_CHROME": chrome,
+           # the dispatcher recounts today's applications when a queued run starts; the bot checks STOP and the cap
+           # again right before each submission
+           "JOBHUB_DAILY_CAP": str(p["limits"]["max_applies_per_day_total"]), "JOBHUB_STOP_FILE": str(autopilot.STOP_FILE)}
     if platform == "linkedin":
         prepare_linkedin({}, limit=limit)
         argv, cwd = [core.PY, str(core.ROOT / "hub" / "linkedin_runner.py")], core.ROOT
     else:
         _write_job_automation_config(p, limit)
         argv, cwd = [core.PY, "main.py", "--platform", platform], core.TOOLS / "job-automation"
-    r = core.spawn("apply-" + platform, argv, cwd, env, dry, {"platform": platform, "limit": limit})
+    r = core.spawn("apply-" + platform, argv, cwd, env, dry, {"platform": platform, "limit": limit, "dry_run": dry})
     r["headless"] = headless
     r["note"] = (("Runs hidden in the background; if the saved session has expired the run stops - call login_platform. "
                   if headless else "A visible Chrome window opens (captchas/OTP: complete them yourself). ")

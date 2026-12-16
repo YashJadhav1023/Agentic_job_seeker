@@ -230,6 +230,13 @@ def autopilot_stop(a):
     if a["on"]:
         autopilot.STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
         autopilot.STOP_FILE.write_text(core.now_iso())
+        try:
+            # A dispatch pass that read STOP before it was written registers its process inside this lock, so after
+            # the lock the sweep below sees that run; a later pass reads STOP and does not start live work.
+            with core._dispatcher_guard(30):
+                pass
+        except TimeoutError:
+            pass  # sweep anyway; the bots also check STOP right before each submission
         cancelled = []
         for rid in core.running_runs():
             st = core.run_status(rid, 0)
@@ -256,7 +263,5 @@ def resume_to_profile(a):
     if not a.get("apply", False):
         return {"suggestion": sugg, "applied": False,
                 "note": "Preview only. Call again with apply=true (and replace_search=true to also replace search keywords)."}
-    changed = resume.apply_suggestion(p, sugg, replace_search=a.get("replace_search", False))
-    if changed:
-        resume.write_profile(p)
+    changed = resume.update_profile(sugg, replace_search=a.get("replace_search", False))
     return {"applied": True, "changed": changed, "via": sugg.get("via"), "llm_error": sugg.get("llm_error")}

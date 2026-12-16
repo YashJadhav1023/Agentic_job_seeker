@@ -404,6 +404,36 @@ def report_for_review(job_title, unanswered_questions):
         pass
 
 
+# job-hub patch: the hub's last checks before a real submission. Set when one fails; the run then ends.
+_HALT = ""
+
+
+def _hub_submit_block():
+    """'' when a submission may go ahead, else why not: the hub's STOP switch is on, or today's applications
+    (counted now, so runs that finished meanwhile are included) already reached JOBHUB_DAILY_CAP."""
+    import os
+    import sqlite3
+    root = Path(__file__).resolve().parents[2]
+    if Path(os.getenv("JOBHUB_STOP_FILE") or (root / "data" / "STOP")).exists():
+        return "STOP is on"
+    cap = os.getenv("JOBHUB_DAILY_CAP")
+    if not cap:
+        return ""
+    try:
+        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        c = sqlite3.connect(os.getenv("JOBHUB_DB") or str(root / "data" / "hub.db"), timeout=10)
+        try:
+            n = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
+                          (start,)).fetchone()[0]
+        finally:
+            c.close()
+        if n >= int(cap):
+            return "daily application cap reached"
+    except Exception:  # noqa: BLE001 - an unreadable count never allows a submission
+        return "the daily application count could not be read"
+    return ""
+
+
 # ─── Handle Easy Apply Modal ──────────────────────────────────
 def handle_easy_apply_modal(driver, job_title):
     """
@@ -463,6 +493,16 @@ def handle_easy_apply_modal(driver, job_title):
                 By.CSS_SELECTOR,
                 "button[aria-label='Submit application']"
             )
+            blocked = _hub_submit_block()
+            if blocked:
+                global _HALT
+                _HALT = blocked
+                log.warning(f"⛔ Not submitting ({blocked}): {job_title}")
+                try:
+                    driver.find_element(By.CSS_SELECTOR, "button[aria-label='Dismiss'], button[aria-label='Cancel']").click()
+                except Exception:
+                    pass
+                return False
             submit_btn.click()
             sleep(2, 3)
             log.info(f"✅ APPLIED: {job_title}")
@@ -656,6 +696,8 @@ def run_linkedin_bot():
                     break
 
                 for i in range(len(cards)):
+                    if _HALT:
+                        break
                     try:
                         # job-hub patch: re-locate the card each time; LinkedIn re-renders the list after every click
                         fresh = driver.find_elements(By.CSS_SELECTOR, ".job-card-container, .jobs-search-results__list-item")
@@ -671,6 +713,10 @@ def run_linkedin_bot():
                         log.error(f"Card {i} error: {e}")
                         continue
 
+                if _HALT:
+                    log.info(f"⛔ Stopping the run: {_HALT}")
+                    break
+
                 # Next page
                 try:
                     next_btn = driver.find_element(
@@ -684,6 +730,8 @@ def run_linkedin_bot():
                     log.info("Reached end of pagination for this keyword.")
                     break
 
+            if _HALT:
+                break
             # Keyword ke beech delay
             sleep(5, 10)
 

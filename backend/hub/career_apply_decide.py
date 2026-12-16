@@ -300,7 +300,13 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         else:
             label_for_user = label
         budget["left"] -= 1
-        raw_reply = ask_user(label_for_user, opts)
+        import attention
+        # The request keeps the real question and expected answer, so a late answer from the phone is checked and
+        # saved against them, not against the display prompt.
+        meta = ({"key": f"Skill experience years: {skill}", "max_value": 50} if skill else
+                {"key": label, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else []})
+        with attention.question_meta(**meta):
+            raw_reply = ask_user(label_for_user, opts)
         reply = str(raw_reply if raw_reply is not None else "").strip()
         if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and match_option(d["options"], reply) is None):
             continue

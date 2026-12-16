@@ -39,8 +39,17 @@
 		}
 	}
 
+	# Access log without the secrets that travel in a query: the signed k of attention links (/api/v1/attention/open
+	# and /answer), the remote-browser ticket t (/api/v1/browser/enter) and the WhatsApp webhook secret s.
 	log {
 		output stdout
-		format console
+		format filter {
+			request>uri query {
+				replace k REDACTED
+				replace t REDACTED
+				replace s REDACTED
+			}
+			wrap console
+		}
 	}
 }

@@ -16,7 +16,7 @@ def token(monkeypatch):
 @pytest.fixture
 def sent(monkeypatch):
     calls = []
-    monkeypatch.setattr(notify, "push", lambda p, title, text, url="": calls.append((title, text, url)) or True)
+    monkeypatch.setattr(notify, "push", lambda p, title, text, url="", **_kw: calls.append((title, text, url)) or True)
     return calls
 
 
@@ -30,15 +30,15 @@ def test_request_notifies_with_signed_link(sent):
     assert "Workday" in title and "SRE @ X" in text
     assert url.startswith("https://jobs.example.com/api/v1/attention/open?id=")
     k = url.split("k=")[1]
-    assert attention.link_ok(rid, k)
-    assert not attention.link_ok(rid, "0" * 64)
+    assert attention.link_ok(rid, k, "browser")
+    assert not attention.link_ok(rid, "0" * 64, "browser")
 
 
 def test_link_dies_when_resolved_or_expired(sent):
     rid = attention.request("human_check", "Naukri", "https://naukri.com/j", "check box", profile=P)
     k = sent[0][2].split("k=")[1]
     assert attention.resolve(rid, "done")
-    assert not attention.link_ok(rid, k)
+    assert not attention.link_ok(rid, k, "browser")
     rid2 = attention.request("login", "Deloitte", "https://d", "login", profile={"human_help": {"wait_minutes": 0}})
     time.sleep(0.01)
     assert attention.pending() == []

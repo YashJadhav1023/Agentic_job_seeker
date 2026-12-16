@@ -272,6 +272,8 @@ def create_app() -> FastAPI:
     def queue():
         return core.queue_state()
 
+    browser_access.redact_access_log()  # signed attention links carry k in the query string
+
     @app.post("/api/v1/browser/session", dependencies=auth)
     async def browser_session(req: Request, body: dict = Body(default_factory=dict)):
         """Start the sign-in browser for a platform and return a single-use link that opens it directly: no basic-auth
@@ -308,7 +310,7 @@ def create_app() -> FastAPI:
         import attention
         ip = _client_ip(req)
         lockout.check(ip)
-        if not attention.link_ok(id, k):
+        if not attention.link_ok(id, k, "browser"):  # only login / human_check links open the browser
             lockout.fail(ip)
             raise HTTPException(403, "this request is finished or expired")
         r = RedirectResponse(browser_access.vnc_url(os.environ.get("JOBHUB_VNC_PASSWORD", "")), status_code=303)
@@ -324,13 +326,9 @@ def create_app() -> FastAPI:
         ip = _client_ip(req)
         lockout.check(ip)
         r = attention.get(rid) if rid else None
-        try:
-            good = bool(r) and r["kind"] in attention.VALUE_KINDS and hmac.compare_digest(
-                k or "", attention.sign(rid, r["expires"]))
-        except RuntimeError:
-            good = False
+        good = attention.sig_ok(r, k, "answer")  # otp / question rows only; a malformed k is a normal failure
         if good and need_open:
-            good = attention.link_ok(rid, k)
+            good = attention.link_ok(rid, k, "answer")
         if not good:
             lockout.fail(ip)
             raise HTTPException(403, "this request is finished or expired")

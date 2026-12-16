@@ -499,9 +499,9 @@ def career_cap_available(profile, db, dry):
         return True
     import autopilot
     limits = profile.get("limits") or {}
-    total = db.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND at>=?",
+    total = db.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
                        (core.start_of_today_iso(),)).fetchone()[0]
-    career = db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND at>=?",
+    career = db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND julianday(at)>=julianday(?)",
                         (core.start_of_today_iso(),)).fetchone()[0]
     return (total < int(limits.get("max_applies_per_day_total", 20))
             and career < int(autopilot.cfg(profile)["career_apply_max_per_day"]))

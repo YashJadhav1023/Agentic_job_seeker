@@ -17,6 +17,16 @@ LEGACY_FIELDS = ("total_experience_years", "notice_period_days", "current_compan
                  "current_location", "preferred_locations", "willing_to_relocate")
 
 
+# Negation, exclusion and antonym wording. A question with any of these means something different from its positive
+# twin, so saved answers, the skills list and the model are never used for it (form_qa, career_apply_decide).
+NEGATION_RX = re.compile(
+    r"\b(?:not|no|never|without|except|excluding|besides|other than|apart from|avoid\w*|dislike\w*|refuse\w*|cannot|"
+    r"lack\w*|none|neither|nor|least|weak\w*|worst|stop\w*|quit\w*|"
+    r"un(?:able|aware|comfortable|familiar|willing|interested|happy|keen|qualified|skilled|experienced|prepared|"
+    r"available|sure|certain|confident|trained|eligible|fit|used)\w*|"
+    r"in(?:capable|experienced|competent|eligible|ability)\w*)\b|n['’]t\b", re.I)
+
+
 def skill_key(skill):
     key = re.sub(r"\s+", " ", str(skill or "").strip().casefold())
     return ALIASES.get(key, key)
@@ -73,6 +83,27 @@ def verified_skill_years(facts, skill):
         if match and skill_key(match[1]) == skill:
             found.add(number(match[2], 50))
     return found.pop() if len(found) == 1 else None
+
+
+def verified_skills(facts):
+    """Profile skills with evidence: saved years above 0, or listed on a resume 'Skills:' line.
+    A job-search keyword alone isn't evidence of a skill."""
+    def norm(s):
+        return re.sub(r"\s+", " ", str(s or "").lower()).strip()
+
+    listed = set()
+    for line in str(facts.get("resume_text") or "")[:30000].splitlines():
+        if re.fullmatch(r"(?:technical\s+)?(?:skills|technologies|tools)\s*:\s*.*", line, re.I):
+            listed |= {norm(x) for x in re.split(r"[,;|]", line.split(":", 1)[1])}
+    skills = []
+    for item in str(facts.get("skills") or "").split(","):
+        s = item.strip()
+        if not s or s in skills:
+            continue
+        years = verified_skill_years(facts, skill_key(s))
+        if (years > 0) if years is not None else norm(s) in listed:
+            skills.append(s)
+    return skills
 
 
 def number(value, maximum):

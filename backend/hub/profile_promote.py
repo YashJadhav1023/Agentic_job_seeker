@@ -13,6 +13,7 @@ from career_apply_decide import _authorization_countries, _AUTH_COUNTRY_RX, expl
 
 
 _LOCK = RLock()
+_KV_PREFIX = "profile_promotion:"
 _LANGUAGES = (
     "English", "Japanese", "French", "German", "Spanish", "Hindi", "Marathi", "Gujarati",
     "Tamil", "Telugu", "Kannada", "Malayalam", "Bengali", "Punjabi", "Urdu", "Arabic",
@@ -99,6 +100,113 @@ def _section(profile: dict, name: str) -> dict:
     return section
 
 
+def _question_key(question: str) -> str:
+    import form_qa
+    return form_qa.answer_key(question)
+
+
+def _kv_delete(key: str) -> None:
+    with core.db() as c:
+        c.execute("DELETE FROM kv WHERE key=?", (key,))
+
+
+def _values_equal(a, b) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a is b
+    return a == b
+
+
+def _language_entry_name(entry) -> str:
+    return re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)[0].casefold()
+
+
+def _record_promotions(records: list[tuple[str, dict]]) -> None:
+    for field_path, rec in records:
+        kv_key = _KV_PREFIX + field_path
+        existing = core.kv_get(kv_key)
+        # Keep the original pre-promotion value when the same question updates its own unedited promotion.
+        if (not rec["absent"] and isinstance(existing, dict)
+                and existing.get("qkey") == rec["qkey"]
+                and _values_equal(rec["prev"], existing.get("new"))):
+            rec = dict(rec, absent=bool(existing.get("absent")), prev=existing.get("prev"))
+            if "prev_key" in existing:
+                rec["prev_key"] = existing["prev_key"]
+            else:
+                rec.pop("prev_key", None)
+        core.kv_set(kv_key, rec)
+
+
+def _revert_field(p: dict, field_path: str, rec: dict) -> tuple[str, object] | None:
+    if field_path.startswith("applicant.work_authorization."):
+        country = field_path.split(".", 2)[2]
+        auth_map = (p.get("applicant") or {}).get("work_authorization")
+        if isinstance(auth_map, dict) and country in auth_map and _values_equal(auth_map[country], rec.get("new")):
+            if rec.get("absent"):
+                del auth_map[country]
+            else:
+                prev_key = rec.get("prev_key")
+                if prev_key and prev_key != country:
+                    del auth_map[country]
+                    auth_map[prev_key] = rec.get("prev")
+                else:
+                    auth_map[country] = rec.get("prev")
+            return "applicant.work_authorization", auth_map
+        return None
+    if field_path.startswith("screening.languages."):
+        languages = (p.get("screening") or {}).get("languages")
+        if isinstance(languages, list) and rec.get("new") in languages:
+            if rec.get("absent"):
+                p["screening"]["languages"] = [e for e in languages if e != rec.get("new")]
+            else:
+                idx = languages.index(rec.get("new"))
+                languages[idx] = rec.get("prev")
+            return "screening.languages", p["screening"]["languages"]
+        return None
+    if field_path.startswith("screening.skill_years."):
+        skill_name = field_path.split(".", 2)[2]
+        skills = (p.get("screening") or {}).get("skill_years")
+        if isinstance(skills, dict) and skill_name in skills and _values_equal(skills[skill_name], rec.get("new")):
+            if rec.get("absent"):
+                del skills[skill_name]
+            else:
+                prev_key = rec.get("prev_key")
+                if prev_key and prev_key != skill_name:
+                    del skills[skill_name]
+                    skills[prev_key] = rec.get("prev")
+                else:
+                    skills[skill_name] = rec.get("prev")
+            return "screening.skill_years", dict(skills)
+        return None
+    sec_name, key_name = field_path.split(".", 1)
+    sec = p.get(sec_name)
+    if isinstance(sec, dict) and key_name in sec and _values_equal(sec[key_name], rec.get("new")):
+        if rec.get("absent"):
+            del sec[key_name]
+            return field_path, None
+        sec[key_name] = rec.get("prev")
+        return field_path, rec.get("prev")
+    return None
+
+
+def _demote_candidates(question: str, answer: str) -> list[str]:
+    auth = _parse_work_auth(question, answer)
+    language = _parse_language_level(question, answer)
+    notice = _parse_notice_days(question, answer)
+    relocate = _parse_relocate(question, answer)
+    skill = _parse_skill_years(question, answer)
+    if auth:
+        return [f"applicant.work_authorization.{auth[0]}"]
+    if language:
+        return [f"screening.languages.{_language_entry_name(language)}"]
+    if notice is not None:
+        return ["compensation.notice_period_days", "screening.notice_period_days"]
+    if relocate is not None:
+        return ["screening.willing_to_relocate", "applicant.willing_to_relocate"]
+    if skill:
+        return [f"screening.skill_years.{skill[0]}"]
+    return []
+
+
 def promote_to_profile(question: str, answer: str, profile: dict | None = None) -> dict | None:
     """Validate a copied profile before writing; leave unclear answers solely in form_qa."""
     auth = _parse_work_auth(question, answer)
@@ -108,6 +216,7 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
     skill = _parse_skill_years(question, answer)
     if all(value is None for value in (auth, language, notice, relocate, skill)):
         return None
+    qkey = _question_key(question)
 
     with _LOCK:
         path = _owner_profile_path()
@@ -121,6 +230,7 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
             if not isinstance(source, dict):
                 return None
             p = deepcopy(source)
+            records: list[tuple[str, dict]] = []
             try:
                 applicant = _section(p, "applicant")
                 compensation = _section(p, "compensation")
@@ -131,51 +241,149 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
                     # Legacy prose/booleans may contain rights not represented by this one answer.
                     if old not in (None, "") and not isinstance(old, dict):
                         return None
-                    auth_map = dict(old or {})
+                    old_map = dict(old or {})
+                    auth_map = dict(old_map)
+                    removed_keys = []
                     for name in list(auth_map):
                         if _authorization_countries(name, profile=True) == {country.casefold()}:
+                            removed_keys.append(name)
                             del auth_map[name]
                     auth_map[country] = value
                     applicant["work_authorization"] = auth_map
                     changes = {"applicant.work_authorization": auth_map}
+                    if auth_map != old_map:
+                        if country in old_map:
+                            records.append((f"applicant.work_authorization.{country}",
+                                            {"absent": False, "prev": old_map[country], "new": value, "qkey": qkey}))
+                        elif removed_keys:
+                            records.append((f"applicant.work_authorization.{country}",
+                                            {"absent": False, "prev": old_map[removed_keys[0]],
+                                             "prev_key": removed_keys[0], "new": value, "qkey": qkey}))
+                        else:
+                            records.append((f"applicant.work_authorization.{country}",
+                                            {"absent": True, "prev": None, "new": value, "qkey": qkey}))
                 elif language:
                     old = screening.get("languages")
                     if old is not None and not isinstance(old, list):
                         return None
                     languages = list(old or [])
-                    name = language.split(" (", 1)[0].casefold()
+                    name = _language_entry_name(language)
+                    old_entry = None
                     for i, entry in enumerate(languages):
-                        if re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)[0].casefold() == name:
+                        if _language_entry_name(entry) == name:
+                            old_entry = entry
                             languages[i] = language
                             break
                     else:
                         languages.append(language)
                     screening["languages"] = languages
                     changes = {"screening.languages": languages}
+                    if old_entry is None:
+                        records.append((f"screening.languages.{name}",
+                                        {"absent": True, "prev": None, "new": language, "qkey": qkey}))
+                    elif old_entry != language:
+                        records.append((f"screening.languages.{name}",
+                                        {"absent": False, "prev": old_entry, "new": language, "qkey": qkey}))
                 elif notice is not None:
+                    old_comp = source.get("compensation") if isinstance(source.get("compensation"), dict) else {}
+                    old_scr = source.get("screening") if isinstance(source.get("screening"), dict) else {}
                     compensation["notice_period_days"] = screening["notice_period_days"] = notice
                     changes = {"compensation.notice_period_days": notice, "screening.notice_period_days": notice}
+                    for sec_name, old_sec in (("compensation", old_comp), ("screening", old_scr)):
+                        if "notice_period_days" not in old_sec:
+                            records.append((f"{sec_name}.notice_period_days",
+                                            {"absent": True, "prev": None, "new": notice, "qkey": qkey}))
+                        elif not _values_equal(old_sec["notice_period_days"], notice):
+                            records.append((f"{sec_name}.notice_period_days",
+                                            {"absent": False, "prev": old_sec["notice_period_days"], "new": notice, "qkey": qkey}))
                 elif relocate is not None:
+                    old_scr = source.get("screening") if isinstance(source.get("screening"), dict) else {}
+                    old_app = source.get("applicant") if isinstance(source.get("applicant"), dict) else {}
                     screening["willing_to_relocate"] = relocate
                     changes = {"screening.willing_to_relocate": relocate}
+                    if "willing_to_relocate" not in old_scr:
+                        records.append(("screening.willing_to_relocate",
+                                        {"absent": True, "prev": None, "new": relocate, "qkey": qkey}))
+                    elif not _values_equal(old_scr["willing_to_relocate"], relocate):
+                        records.append(("screening.willing_to_relocate",
+                                        {"absent": False, "prev": old_scr["willing_to_relocate"], "new": relocate, "qkey": qkey}))
                     if "willing_to_relocate" in applicant:
                         applicant["willing_to_relocate"] = relocate
                         changes["applicant.willing_to_relocate"] = relocate
+                        if not _values_equal(old_app.get("willing_to_relocate"), relocate):
+                            records.append(("applicant.willing_to_relocate",
+                                            {"absent": False, "prev": old_app.get("willing_to_relocate"), "new": relocate, "qkey": qkey}))
                 else:
                     name, years = skill
                     skills = _section(screening, "skill_years")
+                    old_skills = dict(skills)
+                    removed_keys = []
                     for key in list(skills):
                         if screening_answers.skill_key(key) == name:
+                            removed_keys.append(key)
                             del skills[key]
                     skills[name] = years
                     changes = {"screening.skill_years": dict(skills)}
+                    if name in old_skills and removed_keys == [name]:
+                        if not _values_equal(old_skills[name], years):
+                            records.append((f"screening.skill_years.{name}",
+                                            {"absent": False, "prev": old_skills[name], "new": years, "qkey": qkey}))
+                    elif removed_keys:
+                        records.append((f"screening.skill_years.{name}",
+                                        {"absent": False, "prev": old_skills[removed_keys[0]],
+                                         "prev_key": removed_keys[0], "new": years, "qkey": qkey}))
+                    else:
+                        records.append((f"screening.skill_years.{name}",
+                                        {"absent": True, "prev": None, "new": years, "qkey": qkey}))
                 if screening_answers.validate(p):
                     return None
             except (ValueError, TypeError):
                 return None
             if p != source:
                 _write_profile(path, p)
+                _record_promotions(records)
             return changes
+
+
+def demote(question: str, answer: str) -> dict | None:
+    """Undo a recorded promote_to_profile for this question key, only while the profile still holds
+    the recorded new value. Owner-set values or values edited by hand since promotion are never touched."""
+    candidates = _demote_candidates(question, answer)
+    if not candidates:
+        return None
+    qkey = _question_key(question)
+
+    with _LOCK:
+        path = _owner_profile_path()
+        if path is None:
+            return None
+        with core.profile_lock(path):
+            matched: list[tuple[str, dict]] = []
+            for fp in candidates:
+                rec = core.kv_get(_KV_PREFIX + fp)
+                if isinstance(rec, dict) and rec.get("qkey") == qkey:
+                    matched.append((fp, rec))
+            if not matched:
+                return None
+            try:
+                source = _read_profile(path)
+            except (OSError, ValueError):
+                return None
+            if not isinstance(source, dict):
+                return None
+            p = deepcopy(source)
+            changes = {}
+            for fp, rec in matched:
+                reverted = _revert_field(p, fp, rec)
+                if reverted is not None:
+                    changes[reverted[0]] = reverted[1]
+            if changes and screening_answers.validate(p):
+                return None
+            if changes:
+                _write_profile(path, p)
+            for fp, _ in matched:
+                _kv_delete(_KV_PREFIX + fp)
+            return changes or None
 
 
 def _owner_profile_path():

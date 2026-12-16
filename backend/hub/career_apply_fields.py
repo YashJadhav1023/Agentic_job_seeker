@@ -262,8 +262,8 @@ CONSENT_RX = re.compile(r"agree|consent|acknowledg|certif|accurate|true and (cor
 # Ordered rules: first match wins. Intent names are consumed by value_for().
 PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|no))?[\s_-]*country[\s_-]*code|"
                            r"country[\s_-]*calling[\s_-]*code|"
-                           r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|ländervorwahl|"
-                           r"c[oó]digo (?:de pa[ií]s|telef[oó]nico)|prefisso internazionale|"
+                           r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|(?:länder|landes)?vorwahl|"
+                           r"c[oó]digo (?:de|do) pa[ií]s|c[oó]digo telef[oó]nico|prefisso(?: internazionale| telefonico)?|"
                            r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),

@@ -316,7 +316,9 @@ def _screening_intent(label: str, boolean_only: bool = False) -> str | None:
         if boolean_only and name not in SCREENING_BOOLEAN_INTENTS:
             continue
         if name == "full_time_interest" and re.search(
-            r"\b(?:sponsor\w*|visas?|authori[sz](?:ed|ation)|permits?|eligible to work)\b", asking_clause
+            r"\b(?:visa (?:sponsorship|status)|(?:need|require|hold|have) a visa|sponsor(?:ship|ed)?|"
+            r"work (?:visa|permit|authori[sz]ation)|permit to work|authori[sz]ed to work|eligible to work)\b",
+            asking_clause,
         ):
             continue
         if rx.search(asking_clause if name == "full_time_interest" else label):

@@ -773,9 +773,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         l_routes = lane_routes[lane]
         if lane == "board":
             l_routes = [r for _, r in sorted(enumerate(l_routes), key=lambda item: (item[1]["application_method"], item[0]))]
-        params = {"task_id": batch_id}
-        if multi_lane:
-            params["lane"] = lane
+        params = {"task_id": batch_id, "lane": lane}  # every batch, so its company fallback has its own profile
         if fresh:
             params["fresh_preview"] = True
         spawn_args = {"task_id": batch_id, "lane": lane, "job_ids": [r["job_id"] for r in l_routes], "dry_run": dry}
@@ -891,8 +889,14 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
 
 
 def executor_profile_dir(method: str, lane: str = "") -> Path:
-    """Return the browser user-data directory for `method` and `lane`."""
-    name = "career-2" if (lane or "").strip().lower() == "career-2" and method == "career" else method
+    """Return the browser user-data directory for `method` and `lane`.
+    Two browsers never share a user-data directory: career-1 uses .profiles/career, career-2 .profiles/career-2, and a
+    company-site fallback of the board lane (a LinkedIn or Naukri job that turns out to apply on the employer's site)
+    uses .profiles/career-board, so it cannot collide with a company lane running at the same time."""
+    lane = (lane or "").strip().lower()
+    name = method
+    if method == "career":
+        name = {"career-2": "career-2", "board": "career-board"}.get(lane, "career")
     return core.ROOT / ".profiles" / name
 
 

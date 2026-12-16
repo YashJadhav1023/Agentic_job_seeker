@@ -421,7 +421,9 @@ def test_enqueue_single_lane_matches_legacy_shape_and_params(candidate, dry):
     s = candidate["_spawned"][0]
     assert s["kind"] == "applications-selected"
     params = json.loads(s["argv"][2])
-    assert list(params.keys()) == ["task_id"]
+    # The lane travels with every batch (also a single-lane one): the worker needs it to pick a browser profile
+    # directory that no other lane uses for its company-site fallback.
+    assert list(params.keys()) == ["task_id", "lane"] and params["lane"] == "board"
     assert s["args"]["lane"] == "board"
     assert set(res.keys()) == {"run_id", "dry_run", "task_id", "jobs", "routes", "skipped", "note"}
     assert "lanes" not in res and "run_ids" not in res

@@ -264,7 +264,7 @@ def test_answer_page_escapes_hostile_text(client, sent):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "<script>alert(1)</script>" not in r.text and "&lt;script&gt;alert(1)&lt;/script&gt;" in r.text
     assert "<b>x</b>" not in r.text and "&lt;b&gt;x&lt;/b&gt;" in r.text
-    assert "Acme Careers" in r.text and 'name="viewport"' in r.text and 'maxlength="500"' in r.text
+    assert "Acme Careers" in r.text and 'name="viewport"' in r.text and 'maxlength="200"' in r.text
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -335,7 +335,7 @@ def test_post_after_expiry_otp_is_not_saved(client, sent):
     assert not attention.get(rid)["value"] and form_qa.all_questions() == []
 
 
-def test_post_value_limited_to_500(client, sent):
+def test_post_value_over_the_limit_is_refused(client, sent):
     rid, (_, _, url) = _question(sent)
     k = url.split("k=")[1]
     r = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "x" * 501})

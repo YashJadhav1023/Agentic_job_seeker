@@ -59,6 +59,7 @@ def _db():
         ("notify_attempts", "INTEGER DEFAULT 0"),
         ("notify_next", "REAL DEFAULT 0"),
         ("notify_started", "REAL DEFAULT 0"),
+        ("late_answered", "INTEGER DEFAULT 0"),  # a late answer was saved from this request (once)
     ):
         if col not in cols:
             c.execute(f"ALTER TABLE attention ADD COLUMN {col} {ddl}")
@@ -144,9 +145,13 @@ def resolve(rid: int, status: str = "done") -> bool:
     return bool(n)
 
 
+MAX_ANSWER = 200  # the page, the API and this module all use the same length: nothing is cut silently
+LATE_ANSWER_GRACE_SEC = 24 * 3600  # an answer after the deadline is still remembered, but only for this long, once
+
+
 def answer(rid: int, value: str) -> bool:
     """The user's answer from the app (an OTP, a form answer). Accepted only while the request is open and not expired."""
-    value = str(value or "").strip()[:200]
+    value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return False
     with _db() as c:
@@ -158,7 +163,7 @@ def answer(rid: int, value: str) -> bool:
 def answer_or_remember(rid: int, value: str) -> dict:
     """Deliver a timely answer, or remember an expired form question for future applications."""
     result = {"closed": False, "saved_for_next_time": False}
-    value = str(value or "").strip()[:200]
+    value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return result
     if answer(rid, value):
@@ -177,6 +182,8 @@ def answer_or_remember(rid: int, value: str) -> dict:
     elif r["status"] != "expired":
         return result
 
+    if time.time() - float(r["expires"] or 0) > LATE_ANSWER_GRACE_SEC:
+        return result  # too late: the link no longer changes saved answers
     import form_qa
     # make_user_asker appends the choices to the reason for display, and uses
     # "title @ company" as the job label. Store only the original question.
@@ -186,6 +193,11 @@ def answer_or_remember(rid: int, value: str) -> dict:
     if company == "A company":
         company = ""
     if len(form_qa.key(question)) < 3:
+        return result
+    with _db() as c:  # one late answer per request: the first claim wins, the same link cannot rewrite it later
+        claimed = c.execute("UPDATE attention SET late_answered=1 WHERE id=? AND status='expired' AND COALESCE(late_answered,0)=0",
+                            (rid,)).rowcount
+    if not claimed:
         return result
     form_qa.remember(question, value, company)
     return dict(result, saved_for_next_time=True)

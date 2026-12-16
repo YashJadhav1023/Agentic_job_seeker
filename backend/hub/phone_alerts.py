@@ -17,7 +17,7 @@ INSTALL_URL = "https://play.google.com/store/apps/details?id=io.heckel.ntfy"
 FDROID_URL = "https://f-droid.org/packages/io.heckel.ntfy/"
 TEST_TEXT = "Test alert from your Job Seeker: if you can read this on your phone, alerts work."
 LAST_TEST_KEY = "notify:last_test"
-MAX_ANSWER = 500
+MAX_ANSWER = 200  # keep equal to attention.MAX_ANSWER (a test checks it)
 
 
 def topic_ok(topic) -> bool:

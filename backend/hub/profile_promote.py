@@ -6,7 +6,6 @@ import re
 from threading import RLock
 
 import core
-import resume
 import screening_answers
 from career_apply_decide import _authorization_countries, _AUTH_COUNTRY_RX, explicit_bool, fold
 
@@ -109,7 +108,13 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
         return None
 
     with _LOCK:
-        source = core.load_profile() if profile is None else profile
+        path = _owner_profile_path()
+        if path is None:
+            return None
+        try:
+            source = _read_profile(path) if profile is None else profile
+        except (OSError, ValueError):
+            return None
         if not isinstance(source, dict):
             return None
         p = deepcopy(source)
@@ -166,5 +171,26 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
         except (ValueError, TypeError):
             return None
         if p != source:
-            resume.write_profile(p)
+            _write_profile(path, p)
         return changes
+
+
+def _owner_profile_path():
+    """The owner's own profile file, or None. Promotion never creates a profile from the template."""
+    path = core.PROFILE_PATH
+    if path.name == "profile.example.yaml" or not path.is_file():
+        return None
+    return path
+
+
+def _read_profile(path) -> dict:
+    import yaml
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _write_profile(path, profile: dict) -> None:
+    """Atomic write back to the same file; core.PROFILE_PATH is left as it is."""
+    import yaml
+    tmp = path.with_suffix(".promote.tmp")
+    tmp.write_text(yaml.safe_dump(profile, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    tmp.replace(path)

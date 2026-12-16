@@ -67,6 +67,27 @@ def test_rejects_ambiguous_or_invalid_values(saved_profile, question, answer):
     assert saved_profile.read_bytes() == before
 
 
+def test_promotion_never_creates_a_profile_from_the_template(tmp_path, monkeypatch):
+    # A stubbed profile must not be written next to the template, and the profile path must not move.
+    template = tmp_path / "profile.example.yaml"
+    template.write_text(yaml.safe_dump({"applicant": {}, "compensation": {}, "screening": {}}), encoding="utf-8")
+    monkeypatch.setattr(core, "PROFILE_PATH", template)
+    monkeypatch.setattr(core, "load_profile", lambda: {"applicant": {"name": "Stub"}})
+    form_qa.remember("Notice period (days)", "30", "Example")
+    assert not (tmp_path / "profile.yaml").exists()
+    assert core.PROFILE_PATH == template
+
+
+def test_promotion_updates_the_profile_file_it_read(saved_profile, monkeypatch):
+    # The owner's file is the only source: a stubbed or cached profile never leaks into it.
+    monkeypatch.setattr(core, "load_profile", lambda: {"applicant": {"name": "Stub"}})
+    assert promote("Notice period (days)", "30")
+    saved = yaml.safe_load(saved_profile.read_text(encoding="utf-8"))
+    assert "name" not in saved["applicant"]
+    assert saved["compensation"]["notice_period_days"] == 30
+    assert core.PROFILE_PATH == saved_profile
+
+
 def test_remember_and_save_answer_promote_after_persisting(saved_profile):
     form_qa.remember("Years of experience with Python", "3", "Example")
     assert core.load_profile()["screening"]["skill_years"] == {"python": 3}

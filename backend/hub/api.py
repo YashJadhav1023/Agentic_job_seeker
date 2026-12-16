@@ -318,6 +318,69 @@ def create_app() -> FastAPI:
         r.headers["Cache-Control"] = "no-store"
         return r
 
+    def _answer_row(req: Request, rid: int, k: str, need_open: bool):
+        """The otp / question row a signed answer link points at, or 403 (counted by the lockout)."""
+        import attention
+        ip = _client_ip(req)
+        lockout.check(ip)
+        r = attention.get(rid) if rid else None
+        try:
+            good = bool(r) and r["kind"] in attention.VALUE_KINDS and hmac.compare_digest(
+                k or "", attention.sign(rid, r["expires"]))
+        except RuntimeError:
+            good = False
+        if good and need_open:
+            good = attention.link_ok(rid, k)
+        if not good:
+            lockout.fail(ip)
+            raise HTTPException(403, "this request is finished or expired")
+        return r
+
+    @app.get("/api/v1/attention/answer")
+    def attention_answer_page(req: Request, id: int = 0, k: str = ""):
+        """Answer page a question / OTP push opens: no bearer token, the signed k is the capability (like /open)."""
+        import phone_alerts
+        r = _answer_row(req, id, k, need_open=True)
+        return Response(phone_alerts.answer_form(r, k), media_type="text/html; charset=utf-8",
+                        headers=phone_alerts.HEADERS)
+
+    @app.post("/api/v1/attention/answer")
+    def attention_answer_post(req: Request, id: int = Form(0), k: str = Form(""),
+                              value: str = Form("", max_length=500)):
+        import attention
+        import phone_alerts
+        _answer_row(req, id, k, need_open=False)  # a late answer is still signed: remembered, not lost
+        if not value.strip():
+            return Response(phone_alerts.message_page("No answer", "Go back and type an answer first."),
+                            media_type="text/html; charset=utf-8", headers=phone_alerts.HEADERS)
+        res = attention.answer_or_remember(id, value)
+        return Response(phone_alerts.result_page(res), media_type="text/html; charset=utf-8",
+                        headers=phone_alerts.HEADERS)
+
+    @app.post("/api/v1/notifications/ntfy/setup", dependencies=auth)
+    def ntfy_setup(body: dict | None = Body(default=None)):
+        """Create (or with {"rotate": true} replace) the ntfy topic and save it through the profile save path.
+        The only route that returns the topic."""
+        import phone_alerts
+        rotate = bool((body or {}).get("rotate")) if isinstance(body, dict) else False
+        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
+            p = core.load_profile()
+            if phone_alerts.ensure_topic(p, rotate):
+                _validate_profile(p, (p.get("applicant") or {}).get("resume_path"))
+                _save_profile(p)
+        return phone_alerts.setup_info(p)
+
+    @app.get("/api/v1/notifications/status", dependencies=auth)
+    def notifications_status():
+        import phone_alerts
+        return phone_alerts.status(core.load_profile())
+
+    @app.post("/api/v1/notifications/test", dependencies=auth)
+    def notifications_test():
+        import phone_alerts
+        return phone_alerts.send_test(core.load_profile())
+
     @app.get("/internal/browser-auth")
     def browser_auth(req: Request):
         """Called by Caddy (forward_auth) before it serves /browser/*: 204 only with a valid ticket cookie."""

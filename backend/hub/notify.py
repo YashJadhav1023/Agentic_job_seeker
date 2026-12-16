@@ -49,6 +49,9 @@ def ntfy(profile: dict, title: str, text: str, click: str = "") -> bool:
     headers = {"Title": title.encode("ascii", "ignore").decode()[:200], "Priority": "high", "Tags": "raising_hand"}
     if click:
         headers["Click"] = click
+        # One "Answer now" button, only on "job bot needs you" links; job-match and email alerts keep their headers.
+        if "/api/v1/attention/" in click and click.isascii() and "," not in click and ";" not in click:
+            headers["Actions"] = f"view, Answer now, {click}, clear=true"
     req = urllib.request.Request(f"{server}/{topic}", data=text[:3000].encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - https only, server from the profile

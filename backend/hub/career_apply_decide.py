@@ -118,6 +118,7 @@ _UNSUPPORTED_AUTH_COUNTRY_RX = re.compile(
     r"\b(?:" + "|".join(re.escape(name) for name in sorted(_UNSUPPORTED_AUTH_NAMES)) + r")\b"
 )
 _RESIDENCE_AUTH_RX = re.compile(r"\b(?:country of residence|country where you live|your (?:home|current) country)\b")
+_WORK_MODE_RX = re.compile(r"\b(?:remote|hybrid|on ?site|wfh|work from home)\b")
 
 
 # "US" only where it names the country ("the US", "in US", "U.S."): "let us know" is a pronoun.
@@ -498,9 +499,16 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                         return unresolved("country of residence unknown")
                     countries = residence
                 else:
+                    location = str(job.get("location") or "")
+                    if any(_authorization_countries(note, profile=True) or _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(note))
+                           for note in _BRACKETS_RX.findall(location)):
+                        return unresolved("country-specific work authorization unknown")
                     # Match the entire final component so a state such as New Mexico cannot supply a country.
-                    location = _BRACKETS_RX.sub(" ", str(job.get("location") or "")).rsplit(",", 1)[-1]
-                    country = re.sub(r"\b(?:remote|hybrid|on ?site|wfh|work from home)\b", " ", fold(location))
+                    parts = _BRACKETS_RX.sub(" ", location).rsplit(",", 2)
+                    last = fold(parts[-1])
+                    country = _WORK_MODE_RX.sub(" ", last)
+                    if len(parts) > 1 and last and not country.strip():
+                        country = _WORK_MODE_RX.sub(" ", fold(parts[-2]))
                     country = " ".join(country.split()).removeprefix("the ")
                     if country in _UNSUPPORTED_AUTH_NAMES and country not in _AMBIGUOUS_COUNTRY_NAMES:
                         return unresolved("country-specific work authorization unknown")

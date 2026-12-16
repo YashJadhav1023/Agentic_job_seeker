@@ -328,6 +328,9 @@ def test_r7_named_unsupported_country_requires_an_answer(country):
 
 
 @pytest.mark.parametrize("location, expected", [
+    ("Toronto, Canada (Remote, US only)", None),
+    ("Toronto, Canada [Remote, Malta only]", None),
+    ("Toronto, Canada, Hybrid", "No"),
     ("Toronto, Canada (Hybrid)", "No"),
     ("Bengaluru, India (Remote)", "Yes"),
     ("Remote - Japan", "No"),
@@ -335,7 +338,19 @@ def test_r7_named_unsupported_country_requires_an_answer(country):
 ])
 def test_r7_work_mode_in_job_location(location, expected):
     question = "Are you authorized to work?"
-    assert decide_question(question, ["Yes", "No"], india_facts(), {"location": location}) == expected
+    f = india_facts()
+    job = {"location": location}
+    assert decide_question(question, ["Yes", "No"], f, job) == expected
+    if expected is None:
+        assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
+
+
+def test_r7_full_time_interest_at_visa():
+    question = "Are you interested in a full-time position at Visa?"
+    f = india_facts()
+    assert decide_question(question, ["Yes", "No"], dict(f, job_types=["Full Time"])) == "Yes"
+    assert decide_question(question, ["Yes", "No"], f) is None
+    assert decide({"kind": "text", "label": question, "required": True}, f, {})[0] == "unresolved"
 
 
 @pytest.mark.parametrize("wording, expected", [

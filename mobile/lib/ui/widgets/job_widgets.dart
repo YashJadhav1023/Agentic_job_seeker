@@ -72,6 +72,10 @@ bool canApplyToJob(Map<String, dynamic> job) =>
       'running',
     }.contains(jobState(job));
 
+/// The rule the card checkbox uses; Select all on the Jobs screen uses it too.
+bool canSelectJob(Map<String, dynamic> job) =>
+    canApplyToJob(job) || jobText(job, 'need').isNotEmpty;
+
 String jobMethod(Map<String, dynamic> job) =>
     switch (jobText(job, 'application_method')) {
       'linkedin' => 'LinkedIn Easy Apply',
@@ -198,7 +202,7 @@ class JobCard extends StatelessWidget {
         .take(4);
     final state = jobState(job);
     final eligible = canApplyToJob(job);
-    final canSelect = eligible || jobText(job, 'need').isNotEmpty;
+    final canSelect = canSelectJob(job);
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),

@@ -408,6 +408,12 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
               final total = data['total'] as num?;
               final start = all.isEmpty ? 0 : _offset + 1;
               final end = _offset + all.length;
+              final selectable = {
+                for (final job in visible)
+                  if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
+              };
+              final allSelected = selectable.isNotEmpty &&
+                  selectable.keys.every(_selected.containsKey);
               return RefreshIndicator(
                 onRefresh: () async {
                   await ref
@@ -432,11 +438,32 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    Text(
-                      total == null
-                          ? '${all.length} jobs loaded'
-                          : '$start–$end of $total jobs',
-                      style: Theme.of(context).textTheme.bodySmall,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            total == null
+                                ? '${all.length} jobs loaded'
+                                : '$start–$end of $total jobs',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        if (selectable.isNotEmpty)
+                          TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() {
+                                    if (allSelected) {
+                                      selectable.keys.forEach(_selected.remove);
+                                    } else {
+                                      _selected.addAll(selectable);
+                                    }
+                                  }),
+                            child: Text(
+                              allSelected ? 'Clear selection' : 'Select all',
+                            ),
+                          ),
+                      ],
                     ),
                     if (query.isNotEmpty)
                       Text(

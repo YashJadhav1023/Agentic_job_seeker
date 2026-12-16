@@ -23,6 +23,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   bool _saving = false;
   bool _syncingResume = false;
   bool _liveConfirmed = false;
+  // ON means safety.dry_run_default is false: the scheduled autopilot sends.
+  bool _autopilotSends = false;
   String? _msg;
   bool _isError = false;
 
@@ -184,6 +186,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _profile = _safeMap(p['profile']);
       _liveConfirmed =
           _safeMap(_profile['safety'])['confirmed_by_user'] == true;
+      _autopilotSends =
+          _safeMap(_profile['safety'])['dry_run_default'] == false;
 
       // Populate form controllers from profile dictionary safely
       final applicant = _safeMap(_profile['applicant']);
@@ -577,6 +581,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
     final safety = _safeMap(updated['safety']);
     safety['confirmed_by_user'] = _liveConfirmed;
+    safety['dry_run_default'] = !_autopilotSends;
     updated['safety'] = safety;
     final screening = _safeMap(updated['screening']);
     for (final entry in _screeningText.entries) {
@@ -631,7 +636,49 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       );
       if (confirmed != true || !mounted) return;
     }
-    if (mounted) setState(() => _liveConfirmed = enabled);
+    if (mounted) {
+      setState(() {
+        _liveConfirmed = enabled;
+        // Without live confirmation the server refuses live runs, so sending
+        // goes back to preview; re-enabling it later asks again.
+        if (!enabled) _autopilotSends = false;
+      });
+    }
+  }
+
+  Future<void> _changeAutopilotSends(bool enabled) async {
+    if (enabled) {
+      final hours = _safeMap(_profile['autopilot'])['schedule_every_hours'];
+      final cap = _safeMap(_profile['limits'])['max_applies_per_day_total'];
+      final every = hours is num && hours > 0
+          ? 'every ${hours == hours.roundToDouble() ? hours.toInt() : hours} hours'
+          : 'on its schedule';
+      final limit = cap is num
+          ? 'up to your daily limit of ${cap.toInt()}'
+          : 'up to your daily limit';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Send real applications?'),
+          content: Text(
+            'Full Autopilot will send real applications $every, $limit. '
+            'You can stop it any time with the Stop button on Home.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Turn on sending'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    if (mounted) setState(() => _autopilotSends = enabled);
   }
 
   Future<void> _saveForm() async {
@@ -657,6 +704,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       if (!mounted) return;
       final missing = response['missing_profile_fields'] as List? ?? const [];
       ref.invalidate(statusProvider);
+      ref.invalidate(profileProvider);
       await _load();
       if (!mounted) return;
       setState(() {
@@ -921,6 +969,23 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       ),
                       value: _liveConfirmed,
                       onChanged: _saving ? null : _changeLivePermission,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: SwitchListTile(
+                      title: const Text(
+                        'Scheduled autopilot sends real applications',
+                      ),
+                      subtitle: Text(
+                        _liveConfirmed
+                            ? 'Off: Full Autopilot only previews. Tap Save Profile after a change.'
+                            : 'Turn on live emails and applications first.',
+                      ),
+                      value: _autopilotSends,
+                      onChanged: _saving || !_liveConfirmed
+                          ? null
+                          : _changeAutopilotSends,
                     ),
                   ),
                   const SizedBox(height: 12),

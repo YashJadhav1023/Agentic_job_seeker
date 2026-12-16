@@ -215,6 +215,7 @@ class StatusChip extends StatelessWidget {
       'warning' ||
       'retryable' ||
       'form_unconfirmed' ||
+      'form_submitted' ||
       'requires_input' ||
       'needs_review' ||
       'pending_review' ||
@@ -315,7 +316,7 @@ String statusLabel(String status) => switch (status.toLowerCase()) {
   'reviewed_not_submitted' => 'Verified not submitted',
   'emailed' || 'sent' => 'Email sent',
   'replied' => 'Reply received',
-  'form_unconfirmed' => 'Submission unconfirmed',
+  'form_unconfirmed' || 'form_submitted' => 'Submission unconfirmed',
   'requires_input' => 'Needs an answer',
   'needs_review' || 'pending_review' => 'Needs review',
   'retryable' => 'Technical error · retry later',

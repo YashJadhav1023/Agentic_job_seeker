@@ -45,7 +45,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   int _generation = 0;
   _Phase _phase = _Phase.form;
   String? _runId;
-  String? _applyRun;
+  List<String> _applyRuns = const [];
   String? _error;
   String? _searchWarning;
   final _retryUntilBySite = <String, DateTime>{};
@@ -168,7 +168,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       _run = null;
       _runId = null;
       _retryDeadlinesRecorded = false;
-      _applyRun = null;
+      _applyRuns = const [];
       _picked.clear();
       _jobs = [];
     });
@@ -255,7 +255,12 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     if (status != 'failed' && result.isError) {
       throw ApiException(result.error ?? 'Search results could not be loaded.');
     }
-    final automatic = data['auto_apply'] as Map?;
+    final automatic = data['auto_apply'] is Map
+        ? (data['auto_apply'] as Map).cast<String, dynamic>()
+        : null;
+    final autoRunIds = automatic == null
+        ? const <String>[]
+        : ApplicationLaunch.fromResult(automatic, const []).runIds;
     final refusal = automatic?['error'];
     final refusalMessage = refusal == null
         ? null
@@ -277,13 +282,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           .whereType<Map>()
           .map((j) => j.cast<String, dynamic>())
           .toList();
+      _picked.retainAll(
+        _jobs.where(canSelectJob).map(jobId).whereType<int>(),
+      );
       _phase = _Phase.results;
       _error = refusalMessage;
       _searchWarning = status == 'partial'
           ? 'Partial search results. Some boards could not complete the search.'
                 '${details.isEmpty ? '' : ' $details'}'
           : null;
-      _applyRun ??= automatic?['run_id'] as String?;
+      if (_applyRuns.isEmpty && autoRunIds.isNotEmpty) {
+        _applyRuns = autoRunIds;
+      }
     });
     ref.invalidate(jobsProvider);
   }
@@ -348,7 +358,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   }
 
   Future<void> _apply(List<Map<String, dynamic>> selected) async {
-    if (_applying || selected.isEmpty) return;
+    final ids = selected.map(jobId).whereType<int>().toList();
+    if (_applying || ids.isEmpty || exceedsSelectionLimit(context, ids)) return;
     setState(() => _applying = true);
     try {
       final preview = await reviewApplications(
@@ -357,39 +368,41 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         preview: _preview,
       );
       if (!mounted || preview == null) return;
-      final ids = selected.map(jobId).whereType<int>().toList();
       final result = await requireClientFrom(ref)
           .call('apply_to_jobs', {'job_ids': ids, 'dry_run': preview});
       if (!mounted) return;
+      final hasRun = result.runId != null || result.runIds.isNotEmpty;
       final launch = ApplicationLaunch.fromResult(
         result.result,
         ids,
-        failed: result.isError || result.runId == null,
+        failed: result.isError || !hasRun,
       );
       if ((result.isError && launch.skipped.isEmpty) ||
-          (result.runId == null && launch.skipped.isEmpty)) {
+          (!hasRun && launch.skipped.isEmpty)) {
         throw ApiException(
           result.error ?? 'The application task could not be started.',
         );
       }
       setState(() {
-        if (result.runId != null && launch.acceptedIds.isNotEmpty) {
-          _applyRun = result.runId;
+        if (launch.acceptedIds.isNotEmpty && launch.runIds.isNotEmpty) {
+          _applyRuns = launch.runIds;
         }
         _picked.removeAll(launch.acceptedIds);
-        _jobs = _jobs
-            .map(
-              (job) =>
-                  result.runId != null &&
-                      launch.acceptedIds.contains(jobId(job))
-                  ? {
-                      ...job,
-                      'application_state': 'queued',
-                      'active_run_id': result.runId,
-                    }
-                  : job,
-            )
-            .toList();
+        _jobs = _jobs.map((job) {
+          final id = jobId(job);
+          final jobRunId = id == null ? null : launch.runIdFor(id);
+          if (id != null &&
+              launch.acceptedIds.contains(id) &&
+              jobRunId != null &&
+              jobRunId.isNotEmpty) {
+            return {
+              ...job,
+              'application_state': 'queued',
+              'active_run_id': jobRunId,
+            };
+          }
+          return job;
+        }).toList();
       });
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
@@ -752,15 +765,13 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               ),
             ],
           ),
-          if (_applyRun != null) ...[
+          if (_applyRuns.isNotEmpty) ...[
             const SizedBox(height: 16),
-            InfoNotice(
-              message: 'An application task has started. Each job will show its actual outcome when confirmed.',
-              action: TextButton(
-                onPressed: () =>
-                    context.push('/runs/${Uri.encodeComponent(_applyRun!)}'),
-                child: const Text('Follow application progress'),
-              ),
+            ApplicationRunsNotice(
+              runIds: _applyRuns,
+              singleMessage:
+                  'An application task has started. Each job will show its actual outcome when confirmed.',
+              singleActionLabel: 'Follow application progress',
             ),
           ],
           const SizedBox(height: 20),

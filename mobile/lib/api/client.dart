@@ -24,6 +24,30 @@ class ToolResult {
   /// Background tools (apply_jobs, autopilot_run, ...) return a run id to poll.
   String? get runId => result is Map ? result['run_id'] as String? : null;
 
+  /// Multi-lane tools return run_ids / job_run_ids in addition to run_id.
+  List<String> get runIds {
+    if (result is! Map) return const [];
+    final seen = <String>{};
+    final out = <String>[];
+    void add(dynamic raw) {
+      final id = raw?.toString().trim() ?? '';
+      if (id.isNotEmpty && seen.add(id)) out.add(id);
+    }
+
+    if (result['run_ids'] is List) {
+      for (final item in result['run_ids'] as List) {
+        add(item);
+      }
+    }
+    if (result['job_run_ids'] is Map) {
+      for (final value in (result['job_run_ids'] as Map).values) {
+        add(value);
+      }
+    }
+    add(runId);
+    return out;
+  }
+
   String? get error => result is Map ? result['error']?.toString() : null;
 
   factory ToolResult.fromJson(Map<String, dynamic> j) => ToolResult(

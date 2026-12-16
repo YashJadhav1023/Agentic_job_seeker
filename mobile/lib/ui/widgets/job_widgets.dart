@@ -24,7 +24,7 @@ String jobState(Map<String, dynamic> job) {
   if (const {'already_applied', 'reviewed_not_submitted'}.contains(state)) {
     return state;
   }
-  if (status == 'form_unconfirmed') {
+  if (const {'form_unconfirmed', 'form_submitted'}.contains(status)) {
     return status;
   }
   if (state.isNotEmpty) return state;
@@ -44,6 +44,7 @@ String jobState(Map<String, dynamic> job) {
 
 bool jobNeedsReview(Map<String, dynamic> job) => const {
   'form_unconfirmed',
+  'form_submitted',
   'requires_input',
   'login_required',
   'needs_review',
@@ -54,8 +55,10 @@ bool jobNeedsReview(Map<String, dynamic> job) => const {
 
 bool jobHasUncertainOutcome(Map<String, dynamic> job) {
   final outcome = job['application_outcome'];
-  return jobState(job) == 'form_unconfirmed' ||
-      (jobState(job) == 'needs_review' &&
+  final state = jobState(job);
+  return state == 'form_unconfirmed' ||
+      state == 'form_submitted' ||
+      (state == 'needs_review' &&
           (outcome is! Map || outcome['submission_attempted'] != false));
 }
 
@@ -68,6 +71,7 @@ bool canApplyToJob(Map<String, dynamic> job) =>
       'already_applied',
       'closed',
       'form_unconfirmed',
+      'form_submitted',
       'queued',
       'running',
     }.contains(jobState(job));
@@ -75,6 +79,17 @@ bool canApplyToJob(Map<String, dynamic> job) =>
 /// The rule the card checkbox uses; Select all on the Jobs screen uses it too.
 bool canSelectJob(Map<String, dynamic> job) =>
     canApplyToJob(job) || jobText(job, 'need').isNotEmpty;
+
+const int maxSelectedApplications = 100;
+
+bool exceedsSelectionLimit(BuildContext context, Iterable<int> ids) {
+  if (ids.length <= maxSelectedApplications) return false;
+  showLaunchError(
+    context,
+    'Select $maxSelectedApplications or fewer jobs at a time.',
+  );
+  return true;
+}
 
 String jobMethod(Map<String, dynamic> job) =>
     switch (jobText(job, 'application_method')) {
@@ -163,18 +178,74 @@ void showApplicationLaunchFeedback(
                 );
               },
             )
-          : runId != null
+          : launch.runIds.length > 1
           ? SnackBarAction(
               label: 'View progress',
               onPressed: () {
                 if (context.mounted) {
-                  context.push('/runs/${Uri.encodeComponent(runId)}');
+                  context.go('/runs');
+                }
+              },
+            )
+          : (launch.runIds.singleOrNull ?? runId) != null
+          ? SnackBarAction(
+              label: 'View progress',
+              onPressed: () {
+                if (context.mounted) {
+                  final target = launch.runIds.singleOrNull ?? runId!;
+                  context.push('/runs/${Uri.encodeComponent(target)}');
                 }
               },
             )
           : null,
     ),
   );
+}
+
+class ApplicationRunsNotice extends StatelessWidget {
+  const ApplicationRunsNotice({
+    super.key,
+    required this.runIds,
+    required this.singleMessage,
+    required this.singleActionLabel,
+    this.icon = Icons.info_outline_rounded,
+  });
+
+  final List<String> runIds;
+  final String singleMessage;
+  final String singleActionLabel;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final multi = runIds.length > 1;
+    return InfoNotice(
+      icon: icon,
+      message: multi
+          ? '${runIds.length} application tasks started. Follow each lane or open any job card.'
+          : singleMessage,
+      action: multi
+          ? Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (var i = 0; i < runIds.length; i++)
+                  TextButton(
+                    onPressed: () => context.push(
+                      '/runs/${Uri.encodeComponent(runIds[i])}',
+                    ),
+                    child: Text('View task ${i + 1}'),
+                  ),
+              ],
+            )
+          : TextButton(
+              onPressed: () => context.push(
+                '/runs/${Uri.encodeComponent(runIds.single)}',
+              ),
+              child: Text(singleActionLabel),
+            ),
+    );
+  }
 }
 
 class JobCard extends StatelessWidget {
@@ -312,7 +383,7 @@ class JobCard extends StatelessWidget {
                   jobText(
                     job,
                     'reason',
-                    state == 'form_unconfirmed'
+                    state == 'form_unconfirmed' || state == 'form_submitted'
                         ? 'The site did not confirm submission. Check the original posting before trying again.'
                         : 'Open the details to resolve the next step.',
                   ),
@@ -532,7 +603,9 @@ Future<void> showJobDetails(
           ),
           const SizedBox(height: 16),
         ],
-        if (!isReviewJob && jobState(job) == 'form_unconfirmed') ...[
+        if (!isReviewJob &&
+            (jobState(job) == 'form_unconfirmed' ||
+                jobState(job) == 'form_submitted')) ...[
           const InfoNotice(
             attention: true,
             message: 'Submission was not confirmed. Check the employer site before repeating this application.',

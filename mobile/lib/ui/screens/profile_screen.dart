@@ -21,6 +21,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   bool _loading = true;
   bool _loadFailed = false;
   bool _saving = false;
+  bool _reloadBeforeSave = false;
+  bool _unresolvedSafetyWrite = false;
   bool _syncingResume = false;
   bool _liveConfirmed = false;
   // ON means safety.dry_run_default is false: the scheduled autopilot sends.
@@ -170,6 +172,226 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     super.dispose();
   }
 
+  List<TextEditingController> get _formControllers => [
+    ..._screeningText.values,
+    _currentCtcCtrl,
+    _expectedCtcCtrl,
+    _minCtcCtrl,
+    _noticeDaysCtrl,
+    _lastWorkingDayCtrl,
+    _currentTitleCtrl,
+    _currentCompanyCtrl,
+    _experienceYearsCtrl,
+    _headlineCtrl,
+    _keywordsCtrl,
+    _skillsCtrl,
+    _nameCtrl,
+    _emailCtrl,
+    _phoneCtrl,
+    _cityCtrl,
+    _stateCtrl,
+    _countryCtrl,
+    _postalCodeCtrl,
+    _prefLocationsCtrl,
+    _degreeCtrl,
+    _branchCtrl,
+    _universityCtrl,
+    _gradYearCtrl,
+    _gpaCtrl,
+    _linkedinCtrl,
+    _githubCtrl,
+    _portfolioCtrl,
+    _coverNoteCtrl,
+  ];
+
+  ({
+    bool liveConfirmed,
+    bool autopilotSends,
+    String servingNotice,
+    String willingToRelocate,
+    String workAuth,
+    String sponsorship,
+    String gender,
+    String disability,
+    String veteran,
+    Map<String, String> screeningChoices,
+    List<String> texts,
+    List<(String, String)> skills,
+  })
+  _captureFormDraft() => (
+    liveConfirmed: _liveConfirmed,
+    autopilotSends: _autopilotSends,
+    servingNotice: _servingNotice,
+    willingToRelocate: _willingToRelocate,
+    workAuth: _workAuth,
+    sponsorship: _sponsorship,
+    gender: _gender,
+    disability: _disability,
+    veteran: _veteran,
+    screeningChoices: Map<String, String>.from(_screeningChoices),
+    texts: [for (final c in _formControllers) c.text],
+    skills: [for (final r in _skillRows) (r.$1.text, r.$2.text)],
+  );
+
+  void _restoreFormDraft(
+    ({
+      bool liveConfirmed,
+      bool autopilotSends,
+      String servingNotice,
+      String willingToRelocate,
+      String workAuth,
+      String sponsorship,
+      String gender,
+      String disability,
+      String veteran,
+      Map<String, String> screeningChoices,
+      List<String> texts,
+      List<(String, String)> skills,
+    })
+    draft,
+  ) {
+    _liveConfirmed = draft.liveConfirmed;
+    _autopilotSends = draft.autopilotSends;
+    _servingNotice = draft.servingNotice;
+    _willingToRelocate = draft.willingToRelocate;
+    _workAuth = draft.workAuth;
+    _sponsorship = draft.sponsorship;
+    _gender = draft.gender;
+    _disability = draft.disability;
+    _veteran = draft.veteran;
+    _screeningChoices
+      ..clear()
+      ..addAll(draft.screeningChoices);
+    final controllers = _formControllers;
+    for (var i = 0; i < controllers.length; i++) {
+      controllers[i].text = draft.texts[i];
+    }
+    _retiredSkillRows.addAll(_skillRows);
+    _skillRows.clear();
+    for (final skill in draft.skills) {
+      _skillRows.add((
+        TextEditingController(text: skill.$1),
+        TextEditingController(text: skill.$2),
+      ));
+    }
+  }
+
+  void _applyLoadedProfile(Map<String, dynamic> p) {
+    _rawYaml = '${p['yaml'] ?? ''}';
+    _yamlCtrl.text = _rawYaml;
+    _profile = _safeMap(p['profile']);
+    _liveConfirmed =
+        _safeMap(_profile['safety'])['confirmed_by_user'] == true;
+    _autopilotSends =
+        _safeMap(_profile['safety'])['dry_run_default'] == false;
+
+    // Populate form controllers from profile dictionary safely
+    final applicant = _safeMap(_profile['applicant']);
+    final comp = _safeMap(_profile['compensation']);
+    final exp = _safeMap(_profile['experience']);
+    final search = _safeMap(_profile['search']);
+
+    Map<String, dynamic> loc = _safeMap(applicant['location']);
+    if (applicant['location'] is String &&
+        (applicant['location'] as String).trim().isNotEmpty) {
+      loc = {'city': (applicant['location'] as String).trim()};
+    }
+
+    Map<String, dynamic> edu = _safeMap(applicant['education']);
+    if (applicant['education'] is String &&
+        (applicant['education'] as String).trim().isNotEmpty) {
+      edu = {'degree': (applicant['education'] as String).trim()};
+    }
+
+    // Compensation
+    _currentCtcCtrl.text = comp['current_ctc_inr'] != null
+        ? '${comp['current_ctc_inr']}'
+        : '';
+    _expectedCtcCtrl.text = comp['expected_ctc_inr'] != null
+        ? '${comp['expected_ctc_inr']}'
+        : '';
+    _minCtcCtrl.text = comp['min_ctc_inr'] != null
+        ? '${comp['min_ctc_inr']}'
+        : '';
+    _noticeDaysCtrl.text = comp['notice_period_days'] != null
+        ? '${comp['notice_period_days']}'
+        : '';
+    _servingNotice = '${comp['serving_notice'] ?? ''}';
+    _lastWorkingDayCtrl.text = '${comp['last_working_day'] ?? ''}';
+
+    // Experience & Role
+    _currentTitleCtrl.text = '${exp['current_title'] ?? ''}';
+    _currentCompanyCtrl.text = '${exp['current_company'] ?? ''}';
+    _experienceYearsCtrl.text = '${applicant['experience_years'] ?? ''}';
+    _headlineCtrl.text = '${applicant['headline'] ?? ''}';
+    _keywordsCtrl.text = _safeList(search['keywords'])
+        .map((e) => '$e')
+        .join(', ');
+    _skillsCtrl.text = _safeList(search['skills'])
+        .map((e) => '$e')
+        .join(', ');
+
+    // Contact & Location
+    _nameCtrl.text = '${applicant['name'] ?? ''}';
+    _emailCtrl.text = '${applicant['email'] ?? ''}';
+    _phoneCtrl.text = '${applicant['phone'] ?? ''}';
+    _cityCtrl.text = '${loc['city'] ?? applicant['current_location'] ?? ''}';
+    _stateCtrl.text = '${loc['state'] ?? ''}';
+    _countryCtrl.text = '${loc['country'] ?? ''}';
+    _postalCodeCtrl.text = '${loc['postal_code'] ?? ''}';
+    _willingToRelocate = '${applicant['willing_to_relocate'] ?? ''}';
+    _prefLocationsCtrl.text = _safeList(search['locations'])
+        .map((e) => '$e')
+        .join(', ');
+
+    // Education & Eligibility
+    _degreeCtrl.text = '${edu['degree'] ?? ''}';
+    _branchCtrl.text = '${edu['branch'] ?? ''}';
+    _universityCtrl.text = '${edu['university'] ?? ''}';
+    _gradYearCtrl.text = '${edu['graduation_year'] ?? ''}';
+    _gpaCtrl.text = '${edu['gpa'] ?? ''}';
+    _workAuth = '${applicant['work_authorization'] ?? ''}';
+    _sponsorship = '${applicant['requires_sponsorship'] ?? ''}';
+    _gender = '${applicant['gender'] ?? ''}';
+    _disability = '${applicant['disability'] ?? ''}';
+    _veteran = '${applicant['veteran'] ?? ''}';
+
+    // Links & Cover
+    _linkedinCtrl.text = '${applicant['linkedin'] ?? ''}';
+    _githubCtrl.text = '${applicant['github'] ?? ''}';
+    _portfolioCtrl.text = '${applicant['portfolio'] ?? ''}';
+    _coverNoteCtrl.text = '${applicant['cover_note'] ?? ''}';
+
+    final screening = _safeMap(_profile['screening']);
+    for (final entry in _screeningText.entries) {
+      final value = screening[entry.key];
+      entry.value.text = value is List
+          ? value.join(', ')
+          : (value?.toString() ?? '');
+    }
+    for (final key in _screeningBooleans.keys) {
+      final value =
+          screening[key] ??
+          (key == 'is_18_or_older' ? applicant['at_least_18'] : null);
+      _screeningChoices[key] = value == true
+          ? 'Yes'
+          : value == false
+          ? 'No'
+          : '';
+    }
+    _screeningChoices['work_mode'] = screening['work_mode']?.toString() ?? '';
+    _retiredSkillRows.addAll(_skillRows);
+    _skillRows.clear();
+    for (final entry in _safeMap(screening['skill_years']).entries) {
+      _skillRows.add((
+        TextEditingController(text: entry.key),
+        TextEditingController(text: entry.value.toString()),
+      ));
+    }
+    _initialFormProfile = _buildProfileJson();
+    _fieldErrors.clear();
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -181,119 +403,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       final client = requireClientFrom(ref);
       final p = await client.profile();
       if (!mounted) return;
-      _rawYaml = '${p['yaml'] ?? ''}';
-      _yamlCtrl.text = _rawYaml;
-      _profile = _safeMap(p['profile']);
-      _liveConfirmed =
-          _safeMap(_profile['safety'])['confirmed_by_user'] == true;
-      _autopilotSends =
-          _safeMap(_profile['safety'])['dry_run_default'] == false;
-
-      // Populate form controllers from profile dictionary safely
-      final applicant = _safeMap(_profile['applicant']);
-      final comp = _safeMap(_profile['compensation']);
-      final exp = _safeMap(_profile['experience']);
-      final search = _safeMap(_profile['search']);
-
-      Map<String, dynamic> loc = _safeMap(applicant['location']);
-      if (applicant['location'] is String &&
-          (applicant['location'] as String).trim().isNotEmpty) {
-        loc = {'city': (applicant['location'] as String).trim()};
-      }
-
-      Map<String, dynamic> edu = _safeMap(applicant['education']);
-      if (applicant['education'] is String &&
-          (applicant['education'] as String).trim().isNotEmpty) {
-        edu = {'degree': (applicant['education'] as String).trim()};
-      }
-
-      // Compensation
-      _currentCtcCtrl.text = comp['current_ctc_inr'] != null
-          ? '${comp['current_ctc_inr']}'
-          : '';
-      _expectedCtcCtrl.text = comp['expected_ctc_inr'] != null
-          ? '${comp['expected_ctc_inr']}'
-          : '';
-      _minCtcCtrl.text = comp['min_ctc_inr'] != null
-          ? '${comp['min_ctc_inr']}'
-          : '';
-      _noticeDaysCtrl.text = comp['notice_period_days'] != null
-          ? '${comp['notice_period_days']}'
-          : '';
-      _servingNotice = '${comp['serving_notice'] ?? ''}';
-      _lastWorkingDayCtrl.text = '${comp['last_working_day'] ?? ''}';
-
-      // Experience & Role
-      _currentTitleCtrl.text = '${exp['current_title'] ?? ''}';
-      _currentCompanyCtrl.text = '${exp['current_company'] ?? ''}';
-      _experienceYearsCtrl.text = '${applicant['experience_years'] ?? ''}';
-      _headlineCtrl.text = '${applicant['headline'] ?? ''}';
-      _keywordsCtrl.text = _safeList(search['keywords'])
-          .map((e) => '$e')
-          .join(', ');
-      _skillsCtrl.text = _safeList(search['skills'])
-          .map((e) => '$e')
-          .join(', ');
-
-      // Contact & Location
-      _nameCtrl.text = '${applicant['name'] ?? ''}';
-      _emailCtrl.text = '${applicant['email'] ?? ''}';
-      _phoneCtrl.text = '${applicant['phone'] ?? ''}';
-      _cityCtrl.text = '${loc['city'] ?? applicant['current_location'] ?? ''}';
-      _stateCtrl.text = '${loc['state'] ?? ''}';
-      _countryCtrl.text = '${loc['country'] ?? ''}';
-      _postalCodeCtrl.text = '${loc['postal_code'] ?? ''}';
-      _willingToRelocate = '${applicant['willing_to_relocate'] ?? ''}';
-      _prefLocationsCtrl.text = _safeList(search['locations'])
-          .map((e) => '$e')
-          .join(', ');
-
-      // Education & Eligibility
-      _degreeCtrl.text = '${edu['degree'] ?? ''}';
-      _branchCtrl.text = '${edu['branch'] ?? ''}';
-      _universityCtrl.text = '${edu['university'] ?? ''}';
-      _gradYearCtrl.text = '${edu['graduation_year'] ?? ''}';
-      _gpaCtrl.text = '${edu['gpa'] ?? ''}';
-      _workAuth = '${applicant['work_authorization'] ?? ''}';
-      _sponsorship = '${applicant['requires_sponsorship'] ?? ''}';
-      _gender = '${applicant['gender'] ?? ''}';
-      _disability = '${applicant['disability'] ?? ''}';
-      _veteran = '${applicant['veteran'] ?? ''}';
-
-      // Links & Cover
-      _linkedinCtrl.text = '${applicant['linkedin'] ?? ''}';
-      _githubCtrl.text = '${applicant['github'] ?? ''}';
-      _portfolioCtrl.text = '${applicant['portfolio'] ?? ''}';
-      _coverNoteCtrl.text = '${applicant['cover_note'] ?? ''}';
-
-      final screening = _safeMap(_profile['screening']);
-      for (final entry in _screeningText.entries) {
-        final value = screening[entry.key];
-        entry.value.text = value is List
-            ? value.join(', ')
-            : (value?.toString() ?? '');
-      }
-      for (final key in _screeningBooleans.keys) {
-        final value =
-            screening[key] ??
-            (key == 'is_18_or_older' ? applicant['at_least_18'] : null);
-        _screeningChoices[key] = value == true
-            ? 'Yes'
-            : value == false
-            ? 'No'
-            : '';
-      }
-      _screeningChoices['work_mode'] = screening['work_mode']?.toString() ?? '';
-      _retiredSkillRows.addAll(_skillRows);
-      _skillRows.clear();
-      for (final entry in _safeMap(screening['skill_years']).entries) {
-        _skillRows.add((
-          TextEditingController(text: entry.key),
-          TextEditingController(text: entry.value.toString()),
-        ));
-      }
-      _initialFormProfile = _buildProfileJson();
-      _fieldErrors.clear();
+      _applyLoadedProfile(p);
+      _reloadBeforeSave = false;
+      _unresolvedSafetyWrite = false;
       // Load QA items
       _loadQa();
     } catch (e) {
@@ -662,6 +774,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           title: const Text('Send real applications?'),
           content: Text(
             'Full Autopilot will send real applications $every, $limit. '
+            'This changes your shared default, so scheduled emails and '
+            'scheduled application alarms that use the default also become real. '
             'You can stop it any time with the Stop button on Home.',
           ),
           actions: [
@@ -683,23 +797,41 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
   Future<void> _saveForm() async {
     if (_saving || !_validateInputs()) return;
-    final patch = changedProfileFields(
-      _initialFormProfile,
-      _buildProfileJson(),
-    );
-    if (patch.isEmpty) {
-      setState(() {
-        _isError = false;
-        _msg = 'No profile changes to save.';
-      });
-      return;
-    }
     setState(() {
       _saving = true;
       _msg = null;
       _isError = false;
     });
+    var savingSafety = false;
     try {
+      var reloaded = false;
+      if (_reloadBeforeSave || _unresolvedSafetyWrite) {
+        final draft = _captureFormDraft();
+        final fresh = await requireClientFrom(ref).profile();
+        if (!mounted) return;
+        _applyLoadedProfile(fresh);
+        _restoreFormDraft(draft);
+        _reloadBeforeSave = false;
+        _unresolvedSafetyWrite = false;
+        reloaded = true;
+      }
+      final patch = changedProfileFields(
+        _initialFormProfile,
+        _buildProfileJson(),
+      );
+      if (patch.isEmpty) {
+        if (reloaded) {
+          ref.invalidate(statusProvider);
+          ref.invalidate(profileProvider);
+        }
+        if (!mounted) return;
+        setState(() {
+          _isError = false;
+          _msg = 'No profile changes to save.';
+        });
+        return;
+      }
+      savingSafety = patch.containsKey('safety');
       final response = await requireClientFrom(ref).patchProfile(patch);
       if (!mounted) return;
       final missing = response['missing_profile_fields'] as List? ?? const [];
@@ -714,10 +846,16 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             : 'Changes saved. Still needed: ${missing.join(', ')}';
       });
     } catch (error) {
+      _reloadBeforeSave = true;
+      if (savingSafety) {
+        _unresolvedSafetyWrite = true;
+      }
       if (mounted) {
         setState(() {
           _isError = true;
-          _msg = 'Save failed: $error';
+          _msg = _unresolvedSafetyWrite
+              ? 'Save failed (server safety setting may have changed): $error'
+              : 'Save failed: $error';
         });
       }
     } finally {
@@ -746,6 +884,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       ref.invalidate(statusProvider);
       await _load();
     } catch (e) {
+      _reloadBeforeSave = true;
+      _unresolvedSafetyWrite = true;
       if (!mounted) return;
       setState(() {
         _isError = true;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
@@ -126,7 +127,9 @@ void main() {
       expect(
         find.text(
           'Full Autopilot will send real applications every 2 hours, up to your '
-          'daily limit of 12. You can stop it any time with the Stop button on Home.',
+          'daily limit of 12. This changes your shared default, so scheduled '
+          'emails and scheduled application alarms that use the default also '
+          'become real. You can stop it any time with the Stop button on Home.',
         ),
         findsOneWidget,
       );
@@ -229,4 +232,100 @@ void main() {
     expect(find.text('Turn on sending'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'ambiguous safety save failure reloads profile so switching back to preview sends reversal',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var serverDryRunDefault = true;
+      var failNextPatch = true;
+      var failNextProfileGet = false;
+      var profileGets = 0;
+      final patches = <Map<String, dynamic>>[];
+
+      await tester.pumpWidget(
+        testApp(
+          const ProfileEditorScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.url.path.contains('form-questions')) {
+                return http.Response('{"questions":[]}', 200);
+              }
+              if (request.method == 'PATCH') {
+                final body = jsonDecode(request.body) as Map<String, dynamic>;
+                patches.add(body);
+                final safety = body['safety'] as Map<String, dynamic>?;
+                if (safety != null && safety.containsKey('dry_run_default')) {
+                  serverDryRunDefault = safety['dry_run_default'] == true;
+                }
+                if (failNextPatch) {
+                  failNextPatch = false;
+                  throw TimeoutException('Response lost after commit');
+                }
+                return http.Response('{"missing_profile_fields":[]}', 200);
+              }
+              profileGets++;
+              if (failNextProfileGet) {
+                failNextProfileGet = false;
+                throw http.ClientException('Temporary read failure');
+              }
+              return http.Response(
+                jsonEncode({
+                  'profile': _profile(
+                    confirmed: true,
+                    dryRunDefault: serverDryRunDefault,
+                  ),
+                  'yaml': '',
+                }),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(profileGets, 1);
+
+      // Enable live sending, save -> server commits false, then throws timeout.
+      await tester.tap(find.text(_sendsLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Turn on sending'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(serverDryRunDefault, isFalse);
+      expect(find.textContaining('Save failed'), findsOneWidget);
+
+      // Switch back to preview. Next save fails profile reload -> must NOT say
+      // "No profile changes to save."
+      await tester.tap(find.text(_sendsLabel));
+      await tester.pumpAndSettle();
+      expect(_sendsSwitch(tester).value, isFalse);
+      failNextProfileGet = true;
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('No profile changes to save.'), findsNothing);
+      expect(find.textContaining('Save failed'), findsOneWidget);
+      expect(serverDryRunDefault, isFalse);
+
+      // Try saving again: reload succeeds, sees server has false, sends true,
+      // then _load() refreshes the saved profile!
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(profileGets, 4);
+      expect(patches, [
+        {
+          'safety': {'dry_run_default': false},
+        },
+        {
+          'safety': {'dry_run_default': true},
+        },
+      ]);
+      expect(serverDryRunDefault, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

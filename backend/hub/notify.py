@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import urllib.request
+from urllib.parse import parse_qsl, urlsplit
 
 import core
 import keys
@@ -36,21 +37,40 @@ def telegram(profile: dict, text: str) -> bool:
         return False
 
 
+def ntfy_ready(profile: dict) -> bool:
+    n = profile.get("notifications") or {}
+    topic = str(n.get("ntfy_topic") or "").strip()
+    server = str(n.get("ntfy_server") or "https://ntfy.sh").rstrip("/")
+    return len(topic) >= 12 and topic.replace("-", "").replace("_", "").isalnum() and server.startswith("https://")
+
+
+ANSWER_PATH = "/api/v1/attention/answer"
+
+
+def _own_answer_link(url: str) -> bool:
+    """True only for an answer-page link on this deployment's own origin (attention.answer_link), never a job URL."""
+    import browser_access
+    origin = browser_access.public_origin()
+    if not origin or not url.isascii() or "," in url or ";" in url:
+        return False
+    u = urlsplit(url)
+    return (f"{u.scheme}://{u.netloc}" == origin and u.scheme == "https" and u.path == ANSWER_PATH and not u.fragment
+            and sorted(k for k, _ in parse_qsl(u.query, keep_blank_values=True)) == ["id", "k"])
+
+
 def ntfy(profile: dict, title: str, text: str, click: str = "") -> bool:
     """Phone push through ntfy (open source, https://ntfy.sh or a self-hosted server). Subscribe to the same topic in the
     ntfy app. The topic name is the only secret, so it must be long and random."""
+    if not ntfy_ready(profile):
+        return False
     n = profile.get("notifications") or {}
     topic = str(n.get("ntfy_topic") or "").strip()
-    if len(topic) < 12 or not topic.replace("-", "").replace("_", "").isalnum():
-        return False
     server = str(n.get("ntfy_server") or "https://ntfy.sh").rstrip("/")
-    if not server.startswith("https://"):
-        return False
     headers = {"Title": title.encode("ascii", "ignore").decode()[:200], "Priority": "high", "Tags": "raising_hand"}
     if click:
         headers["Click"] = click
-        # One "Answer now" button, only on "job bot needs you" links; job-match and email alerts keep their headers.
-        if "/api/v1/attention/" in click and click.isascii() and "," not in click and ";" not in click:
+        # One "Answer now" button, only on this server's own answer links; job-match and email alerts keep theirs.
+        if _own_answer_link(click):
             headers["Actions"] = f"view, Answer now, {click}, clear=true"
     req = urllib.request.Request(f"{server}/{topic}", data=text[:3000].encode(), headers=headers, method="POST")
     try:
@@ -60,11 +80,16 @@ def ntfy(profile: dict, title: str, text: str, click: str = "") -> bool:
         return False
 
 
-def push(profile: dict, title: str, text: str, url: str = "") -> bool:
-    """Every configured channel (ntfy, Telegram). True when at least one accepted the message."""
-    a = ntfy(profile, title, text, url)
-    b = telegram(profile, f"{title}\n{text}" + (f"\n{url}" if url else ""))
-    return a or b
+def push(profile: dict, title: str, text: str, url: str = "", skip: tuple = (), sent: dict | None = None) -> bool:
+    """Every configured channel (ntfy, Telegram) not in `skip`. True when at least one accepted the message.
+    sent, when given, gets {channel: accepted} for each configured channel that was tried (for per-channel retries)."""
+    a = ntfy(profile, title, text, url) if "ntfy" not in skip else None
+    b = telegram(profile, f"{title}\n{text}" + (f"\n{url}" if url else "")) if "telegram" not in skip else None
+    if sent is not None:
+        for name, ok, ready in (("ntfy", a, ntfy_ready), ("telegram", b, telegram_ready)):
+            if ok is not None and (ok or ready(profile)):
+                sent[name] = bool(ok)
+    return bool(a or b)
 
 
 def post_alert(profile: dict, v: dict, author: str, excerpt: str, emails: list, links: list) -> bool:

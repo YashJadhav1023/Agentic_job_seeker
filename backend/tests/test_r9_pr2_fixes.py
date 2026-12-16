@@ -46,7 +46,7 @@ def test_late_answer_after_the_grace_window_is_not_saved(client, sent):
     rid, _ = _question(sent, reason="Notice period (days)?")
     with attention._db() as c:
         c.execute("UPDATE attention SET expires=? WHERE id=?", (time.time() - attention.LATE_ANSWER_GRACE_SEC - 60, rid))
-    k = attention.sign(rid, attention.get(rid)["expires"])
+    k = attention.sign(rid, attention.get(rid)["expires"], "answer")
     r = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "30"})
     assert r.status_code == 200 and "nothing was changed" in r.text.lower()
     assert form_qa.all_questions() == []
@@ -56,7 +56,7 @@ def test_late_answer_inside_the_grace_window_is_still_saved(client, sent):
     rid, _ = _question(sent, reason="Notice period (days)?")
     with attention._db() as c:
         c.execute("UPDATE attention SET expires=? WHERE id=?", (time.time() - attention.LATE_ANSWER_GRACE_SEC + 600, rid))
-    k = attention.sign(rid, attention.get(rid)["expires"])
+    k = attention.sign(rid, attention.get(rid)["expires"], "answer")
     assert "saved" in client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "30"}).text.lower()
 
 

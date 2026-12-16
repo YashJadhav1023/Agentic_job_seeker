@@ -65,7 +65,7 @@ def _set_notifications(p: Path, n: dict) -> None:
 @pytest.fixture
 def sent(monkeypatch):
     calls = []
-    monkeypatch.setattr(notify, "push", lambda p, title, text, url="": calls.append((title, text, url)) or True)
+    monkeypatch.setattr(notify, "push", lambda p, title, text, url="", **_kw: calls.append((title, text, url)) or True)
     return calls
 
 
@@ -193,7 +193,7 @@ def _expire(rid) -> str:
     """Move the deadline into the past; -> the signed k a link for the row would now carry."""
     with attention._db() as c:
         c.execute("UPDATE attention SET expires=? WHERE id=?", (time.time() - 1, rid))
-    return attention.sign(rid, attention.get(rid)["expires"])
+    return attention.sign(rid, attention.get(rid)["expires"], "answer")
 
 
 def _question(sent, reason="Why do you want this job?", kind="question", job="SRE @ Acme"):
@@ -204,7 +204,7 @@ def _question(sent, reason="Why do you want this job?", kind="question", job="SR
 def test_question_push_contains_answer_link(sent):
     rid, (title, text, url) = _question(sent)
     assert url.startswith(f"https://jobs.example.com/api/v1/attention/answer?id={rid}&k=")
-    assert attention.link_ok(rid, url.split("k=")[1])
+    assert attention.link_ok(rid, url.split("k=")[1], "answer")
     assert "Type it in the app" in text
 
 
@@ -289,7 +289,7 @@ def test_answer_page_refuses_expired_get(client, sent):
 
 def test_answer_page_refuses_login_requests(client, sent):
     rid = attention.request("login", "Workday", "u", "r", profile=P)
-    k = attention.sign(rid, attention.get(rid)["expires"])
+    k = attention.sign(rid, attention.get(rid)["expires"], "browser")
     assert client.get(f"/api/v1/attention/answer?id={rid}&k={k}").status_code == 403
     assert client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "x"}).status_code == 403
     assert attention.get(rid)["status"] == "open"

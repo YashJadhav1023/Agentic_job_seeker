@@ -113,12 +113,12 @@ def test_refused_upload_stops_fast_with_linkedins_message(page, resume, monkeypa
     assert result["reason_code"] == "resume_not_selected"
     assert "Failed to upload resume" in result["reason"]
     assert core.kv_get("linkedin_resume_sha256") is None
-    # LinkedIn kept no copy, so a later try may upload again (once).
+    # An account-side refusal must block later uploads until the owner acts.
     page.evaluate("mode = 'ok'")
     result = {}
-    assert cb._linkedin_resume_step(page, resume, False, result) is True
-    assert result["resume_action"] == "uploaded"
-    assert page.evaluate("attempts") == 2 and page.evaluate("uploads") == 1
+    assert cb._linkedin_resume_step(page, resume, False, result) is False
+    assert result["reason_code"] == "resume_not_selected"
+    assert page.evaluate("attempts") == 1 and page.evaluate("uploads") == 0
 
 
 def test_slow_upload_is_still_verified(page, resume):

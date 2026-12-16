@@ -134,6 +134,9 @@ def message_page(title: str, text: str) -> str:
 
 
 def result_page(result: dict) -> str:
+    if result.get("invalid"):
+        return message_page("That answer does not fit", "The question needs a different kind of answer, for example "
+                            "a number. Go back and try again. Nothing was saved.")
     if result.get("closed"):
         return message_page("Thank you", "The bot got your answer and goes on. You can close this page.")
     if result.get("saved_for_next_time"):

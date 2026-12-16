@@ -199,7 +199,12 @@ def answer_or_remember(rid: int, value: str) -> dict:
                             (rid,)).rowcount
     if not claimed:
         return result
-    form_qa.remember(question, value, company)
+    try:
+        form_qa.remember(question, value, company)
+    except ValueError:  # e.g. a skill question that needs a number: give the claim back so the owner can retry
+        with _db() as c:
+            c.execute("UPDATE attention SET late_answered=0 WHERE id=?", (rid,))
+        return dict(result, invalid=True)
     return dict(result, saved_for_next_time=True)
 
 

@@ -60,6 +60,19 @@ def test_late_answer_inside_the_grace_window_is_still_saved(client, sent):
     assert "saved" in client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "30"}).text.lower()
 
 
+# ---------------------------------------------------------------- OpenQodex on PR2: a rejected late answer does not burn the one-time claim
+def test_invalid_late_answer_gets_a_message_and_keeps_the_claim(client, sent):
+    rid, _ = _question(sent, reason="How many years of experience do you have with Ansible?")
+    k = _expire(rid)
+    bad = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "lots"})
+    assert bad.status_code == 200 and "does not fit" in bad.text.lower()  # no 500
+    assert not attention.get(rid).get("late_answered")
+    assert form_qa.all_questions() == []
+    good = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "5"})
+    assert good.status_code == 200 and "saved" in good.text.lower()
+    assert attention.get(rid)["late_answered"] == 1
+
+
 # ---------------------------------------------------------------- V2-03: one answer length everywhere
 def test_answer_length_is_the_same_in_page_api_and_storage(client, sent):
     assert phone_alerts.MAX_ANSWER == attention.MAX_ANSWER == 200

@@ -141,16 +141,31 @@ def hub_status(_):
 
 def _write_job_automation_config(p, limit):
     import yaml
-    a, c, s = p["applicant"], p["compensation"], p["search"]
+    a, c, s = p.get("applicant") or {}, p.get("compensation") or {}, p.get("search") or {}
+    loc = _location(p)
+    edu = a.get("education") if isinstance(a.get("education"), dict) else {}
+    _s = lambda v: "" if v is None else str(v)
     cfg = {
         "keywords": s["keywords"],
         "filters": {"locations": [l.replace(" ", "-") for l in s["locations"]], "experience": s["experience_years_filter"],
                     "job_type": ["Full Time"]},
         "resume_path": a["resume_path"],
-        "applicant": {"name": a["name"], "email": a["email"], "phone": a["phone"],
-                      "expected_ctc": str(c["expected_ctc_inr"]), "current_ctc": str(c["current_ctc_inr"]),
-                      "notice_period": str(c["notice_period_days"]), "experience_years": a["experience_years"],
-                      "willing_to_relocate": a["willing_to_relocate"], "current_location": a["current_location"]},
+        "applicant": {
+            "name": _s(a.get("name")),
+            "email": _s(a.get("email")),
+            "phone": _s(a.get("phone")),
+            "expected_ctc": _s(c.get("expected_ctc_inr")),
+            "current_ctc": _s(c.get("current_ctc_inr")),
+            "min_ctc": _s(c.get("min_ctc_inr")),
+            "notice_period": _s(c.get("notice_period_days")),
+            "experience_years": _s(a.get("experience_years")),
+            "willing_to_relocate": _s(a.get("willing_to_relocate")),
+            "current_location": _s(a.get("current_location") or loc.get("city")),
+            "country": _s(loc.get("country")),
+            "work_authorization": _s(a.get("work_authorization")),
+            "requires_sponsorship": _s(a.get("requires_sponsorship")),
+            "education_level": _s(edu.get("highest_level") or edu.get("degree")),
+        },
         "screening_answers": {**(p.get("screening_answers") or {}), **(a.get("screening_answers") or {})},
         "cover_note": cover_note(p),
         "limits": {"max_per_platform": limit, "delay_between_jobs": p["limits"]["delay_between_jobs_sec"],

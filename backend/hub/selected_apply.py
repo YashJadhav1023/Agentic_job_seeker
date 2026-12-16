@@ -481,7 +481,9 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
         "AND (t.dry_run = 0 OR t.state = 'form_unconfirmed') "
         "WHERE j.id <> ? AND COALESCE(j.company, '') <> '' AND COALESCE(j.title, '') <> '' "
         "AND (j.status IN ('applied','form_unconfirmed','form_submitted') OR t.id IS NOT NULL) "
-        "ORDER BY t.id DESC, j.id DESC LIMIT 500",
+        # No row cap: an old application must still block a new copy of the same vacancy. The rows are only jobs
+        # with an application or an uncertain live attempt, so the set is small and compared in memory.
+        "ORDER BY t.id DESC, j.id DESC",
         (task_id, job_id),
     )
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}

@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import uuid
 
 import core
-from posting_identity import canonical_posting_url
+from posting_identity import canonical_posting_url, same_vacancy
 
 ACTIVE = ("queued", "running")
 REVIEW_STATES = ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed")
@@ -441,6 +441,59 @@ def _matching_history(db, job: dict, target: str) -> list[dict]:
         if canonical_posting_url(row["url"]) in urls]
 
 
+def _parse_task_result(raw: str | None) -> dict:
+    try:
+        result = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
+    """Refuse when another copy of the same vacancy already has an application or uncertain attempt."""
+    if not job.get("company") or not job.get("title"):
+        return None
+    if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
+        return None
+    job_id = job.get("id") or 0
+    rows = db.execute(
+        "SELECT j.id, j.company, j.title, j.location, j.description, j.status, "
+        "t.id AS task_id, t.state AS task_state, t.dry_run AS task_dry_run, t.result AS task_result "
+        "FROM jobs j "
+        "LEFT JOIN application_tasks t ON t.job_id = j.id "
+        "AND t.id <> ? AND t.state NOT IN ('queued','running','reviewed_not_submitted') "
+        "AND (t.dry_run = 0 OR t.state = 'form_unconfirmed') "
+        "WHERE j.id <> ? AND COALESCE(j.company, '') <> '' AND COALESCE(j.title, '') <> '' "
+        "AND (j.status IN ('applied','form_unconfirmed','form_submitted') OR t.id IS NOT NULL) "
+        "ORDER BY t.id DESC, j.id DESC LIMIT 500",
+        (task_id, job_id),
+    )
+    base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
+    for row in rows:
+        copy = dict(row)
+        if not same_vacancy(job, copy):
+            continue
+        result = _parse_task_result(copy.get("task_result"))
+        confirmed = copy["status"] == "applied" or copy["task_state"] in ("applied", "already_applied")
+        uncertain = (
+            copy["status"] in ("form_unconfirmed", "form_submitted")
+            or copy["task_state"] == "form_unconfirmed"
+            or result.get("submission_attempted") is True
+            or (copy["task_state"] == "needs_review" and result.get("submission_attempted") is not False)
+        )
+        if confirmed or uncertain:
+            extra = {"blocking_job_id": copy["id"]}
+            if copy.get("task_id"):
+                extra["blocking_task_id"] = copy["task_id"]
+            return {
+                **base,
+                **extra,
+                "status": "unresolved" if uncertain and not confirmed else "already_applied",
+                "reason": f"Another copy of this posting (job {copy['id']}) already has an application or an uncertain attempt.",
+            }
+    return None
+
+
 def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
     """Recheck durable evidence before reservation and immediately before execution."""
     history = _matching_history(db, job, target)
@@ -457,19 +510,14 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict |
     for row in observed:
         if row["dry_run"] and row["state"] != "form_unconfirmed":
             continue
-        try:
-            result = json.loads(row["result"] or "{}")
-        except (ValueError, TypeError):
-            result = {}
-        if not isinstance(result, dict):
-            result = {}
+        result = _parse_task_result(row["result"])
         if (row["state"] == "form_unconfirmed" or result.get("submission_attempted") is True
                 or (row["state"] == "needs_review" and result.get("submission_attempted") is not False)):
             return {**base, "status": "unresolved", "blocking_job_id": row["job_id"], "blocking_task_id": row["id"],
                     "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
     if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
         return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
-    return None
+    return _same_vacancy_guard(db, job, task_id=task_id)
 
 
 def active_task(db, job, target, *, task_id=0):

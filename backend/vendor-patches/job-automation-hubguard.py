@@ -72,7 +72,7 @@ _FILL_JS = r"""
   for (const el of document.querySelectorAll("input[type='text'], input[type='number'], input[type='tel'], input:not([type])")) {
     if (!visible(el) || el.disabled || el.readOnly || el.value) continue;
     const lab = labelOf(el);
-    const hit = rules.find(([keys]) => keys.some(k => lab.includes(k)));
+    const hit = rules.find(([keys, val]) => val && keys.some(k => lab.includes(k)));
     if (hit) { setVal(el, hit[1]); filled.push(lab.trim().slice(0, 40) || '(field)'); }
   }
   if (cover) {
@@ -81,7 +81,17 @@ _FILL_JS = r"""
   }
   for (const sel of document.querySelectorAll('select')) {
     if (!visible(sel) || sel.selectedIndex > 0) continue;
-    const opt = [...sel.options].find(o => selectPrefs.includes(o.text.trim().toLowerCase()));
+    const lab = labelOf(sel);
+    const hit = rules.find(([keys, val]) => val && keys.some(k => lab.includes(k)));
+    let opt = null;
+    if (hit) {
+      const target = hit[1].trim().toLowerCase();
+      const opts = [...sel.options].filter(o => o.value !== '' && !o.disabled);
+      opt = opts.find(o => o.text.trim().toLowerCase() === target)
+         || opts.find(o => target && o.text.trim().toLowerCase().includes(target));
+    } else if (selectPrefs.length) {
+      opt = [...sel.options].find(o => selectPrefs.includes(o.text.trim().toLowerCase()));
+    }
     if (opt) { setVal(sel, opt.value); filled.push('select: ' + opt.text.trim()); }
   }
   return filled;
@@ -89,12 +99,12 @@ _FILL_JS = r"""
 """
 
 
-async def fill_all(target, rules, cover=None,
-                   select_prefs=("yes", "immediately", "0", "india", "bachelor")):
-    """rules: [([keywords...], value), ...] - first keyword hit in the field's label/placeholder wins."""
+async def fill_all(target, rules, cover=None, select_prefs=()):
+    """rules: [([keywords...], value), ...] - first keyword hit with a non-empty value wins."""
     try:
-        filled = await target.evaluate(_FILL_JS, {"rules": [[list(k), str(v)] for k, v in rules],
-                                                 "cover": cover, "selectPrefs": list(select_prefs)})
+        clean_rules = [[list(k), "" if v is None else str(v).strip()] for k, v in rules]
+        clean_prefs = [str(p).strip().lower() for p in (select_prefs or ()) if str(p).strip()]
+        filled = await target.evaluate(_FILL_JS, {"rules": clean_rules, "cover": cover, "selectPrefs": clean_prefs})
         if filled:
             print(f"  ✍️  filled {len(filled)} fields at once: {', '.join(filled)}", flush=True)
         return filled

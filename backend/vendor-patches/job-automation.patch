@@ -10,7 +10,7 @@ index 37d5723..055b463 100644
  
  with open("config.yaml") as f:
      cfg = yaml.safe_load(f)
-@@ -30,60 +31,26 @@ async def handle_indeed_form(page):
+@@ -30,60 +31,32 @@ async def handle_indeed_form(page):
              await file_input.set_input_files(RESUME)
              await page.wait_for_timeout(1500)
  
@@ -62,13 +62,19 @@ index 37d5723..055b463 100644
 -                        break
 -            except:
 -                pass
-+        # Text fields, cover letter and dropdowns — all filled in one shot
++        # Text fields, cover letter and dropdowns — all filled in one shot from profile
 +        await fill_all(page, [
-+            (["phone", "mobile"], APPLICANT["phone"]),
-+            (["city", "location"], "Pune, Maharashtra"),
-+            (["salary", "ctc"], "500000"),
-+            (["experience", "year"], "0"),
-+            (["name"], APPLICANT["name"]),
++            (["phone", "mobile"], APPLICANT.get("phone", "")),
++            (["city", "location"], APPLICANT.get("current_location", "")),
++            (["current salary", "current ctc"], APPLICANT.get("current_ctc", "")),
++            (["min salary", "minimum salary", "min ctc", "minimum ctc"], APPLICANT.get("min_ctc", "")),
++            (["salary", "ctc"], APPLICANT.get("expected_ctc", "")),
++            (["notice"], APPLICANT.get("notice_period", "")),
++            (["experience", "year"], APPLICANT.get("experience_years", "")),
++            (["sponsor"], APPLICANT.get("requires_sponsorship", "")),
++            (["authoriz", "authoris"], APPLICANT.get("work_authorization", "")),
++            (["education", "degree"], APPLICANT.get("education_level", "")),
++            (["name"], APPLICANT.get("name", "")),
 +        ], cover=COVER)
  
      except Exception as e:
@@ -85,7 +91,7 @@ index 37d5723..055b463 100644
      job_url = f"https://in.indeed.com/viewjob?jk={job_id}"
  
      if already_applied(job_url):
-@@ -157,12 +124,10 @@ async def apply_to_job(page, job_id, title, company, location):
+@@ -157,12 +130,10 @@ async def apply_to_job(page, job_id, title, company, location):
  async def run(email=None):
      count = 0
      async with async_playwright() as p:
@@ -100,7 +106,7 @@ index 37d5723..055b463 100644
  
          # Indeed India — no login required for Easy Apply on many jobs
          # But pre-fill email if available
-@@ -232,6 +197,6 @@ async def run(email=None):
+@@ -232,6 +203,6 @@ async def run(email=None):
                      print(f"  ⚠️ Search error: {e}")
                      continue
  
@@ -196,7 +202,7 @@ index ffc5f2d..0a22ba3 100644
  
          # Click Apply button
          apply_btn = await page.query_selector("button#apply-button, a#apply-button, button.apply-button")
-@@ -50,43 +111,46 @@ async def apply_to_job(page, url, title, company, location):
+@@ -50,43 +111,49 @@ async def apply_to_job(page, url, title, company, location):
              print(f"  ❌ No apply button: {title}")
              return False
  
@@ -235,13 +241,16 @@ index ffc5f2d..0a22ba3 100644
 -        if submit:
 -            await submit.click()
 -            await page.wait_for_timeout(2000)
-+        # Some jobs show a "Chatbot" apply form — fill every field in one shot
++        # Some jobs show a "Chatbot" apply form — fill every field in one shot from profile
 +        await fill_all(page, [
-+            (["phone", "mobile"], APPLICANT["phone"]),
-+            (["salary", "ctc"], APPLICANT["expected_ctc"]),
-+            (["notice"], APPLICANT["notice_period"]),
-+            (["experience", "year"], APPLICANT["experience_years"]),
-+            (["name"], APPLICANT["name"]),
++            (["phone", "mobile"], APPLICANT.get("phone", "")),
++            (["current salary", "current ctc"], APPLICANT.get("current_ctc", "")),
++            (["min salary", "minimum salary", "min ctc", "minimum ctc"], APPLICANT.get("min_ctc", "")),
++            (["salary", "ctc"], APPLICANT.get("expected_ctc", "")),
++            (["notice"], APPLICANT.get("notice_period", "")),
++            (["experience", "year"], APPLICANT.get("experience_years", "")),
++            (["city", "location"], APPLICANT.get("current_location", "")),
++            (["name"], APPLICANT.get("name", "")),
 +        ])
 +
 +        async def _confirmed():
@@ -274,7 +283,7 @@ index ffc5f2d..0a22ba3 100644
          await delay()
          return True
  
-@@ -101,11 +165,11 @@ async def apply_to_job(page, url, title, company, location):
+@@ -101,11 +168,11 @@ async def apply_to_job(page, url, title, company, location):
  async def run(email, password):
      count = 0
      async with async_playwright() as p:

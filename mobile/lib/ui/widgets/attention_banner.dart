@@ -69,7 +69,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     }
   }
 
-  /// Sends an OTP or an answer to the waiting bot. The server accepts it only while the request is open.
+  /// Sends an OTP or a form answer; late form answers can be saved for next time.
   Future<void> _sendValue(int id, String value) async {
     final v = value.trim();
     if (v.isEmpty) return;
@@ -81,6 +81,8 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
       }
       if (!mounted) return;
       final closed = res.result is Map && res.result['closed'] == true;
+      final savedForNextTime =
+          res.result is Map && res.result['saved_for_next_time'] == true;
       ref.invalidate(attentionProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -88,7 +90,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
             content: Text(
               closed
                   ? 'Sent. The bot is continuing.'
-                  : 'This request has expired; the bot moved on.',
+                  : savedForNextTime
+                      ? 'Bot moved on, but your answer was saved for next time.'
+                      : 'This request has expired; the bot moved on.',
             ),
           ),
         );

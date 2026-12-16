@@ -185,6 +185,13 @@ class ApiClient {
     return res['ok'] == true;
   }
 
+  Future<bool> deleteFormQuestion(int id) async {
+    final res = (await _send(
+      () => _http.delete(_u('/api/v1/form-questions/$id'), headers: _headers),
+    )) as Map<String, dynamic>;
+    return res['deleted'] == true;
+  }
+
   /// Upload the resume. By default the server refreshes profile skills from it; [replaceSearch] also lets it pick
   /// the job titles to search, [syncNaukri] pushes it to the Naukri profile.
   Future<Map<String, dynamic>> uploadResume(
@@ -352,4 +359,26 @@ class ApiClient {
       body: jsonEncode({'value': value}),
     ),
   );
+
+  /// Needs-review inbox grouped by what the owner must do.
+  Future<Map<String, dynamic>> review() async =>
+      (await _send(() => _http.get(_u('/api/v1/review'), headers: _headers)))
+          as Map<String, dynamic>;
+
+  /// Run a batch or single action on needs-review jobs (`retry`, `skip`, `mark_applied`, `not_applied`).
+  Future<Map<String, dynamic>> reviewAction(
+    String action,
+    List<int> jobIds, {
+    bool? dryRun,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/review/actions'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'action': action,
+        'job_ids': jobIds,
+        'dry_run': ?dryRun,
+      }),
+    ),
+  )) as Map<String, dynamic>;
 }

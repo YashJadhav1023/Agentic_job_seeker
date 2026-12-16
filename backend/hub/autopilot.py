@@ -348,21 +348,36 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
     with core.db() as db:
         candidates = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE status='scored' ORDER BY score DESC,id DESC")]
     ids = []
+    held = []
     limit = max(0, min(100, int(c["apply_limits"].get(platform, 5))))
-    for job in candidates:
-        if len(ids) >= limit:
-            break
-        try:
-            chosen = selected_apply.route(job)
-        except ValueError:
-            continue
-        if chosen["application_method"] == platform:
-            with core.db() as db:
-                if selected_apply.retry_reason(db, platform, chosen["target_url"], dry):
-                    continue
+    with core.db() as db:
+        for job in candidates:
+            if len(ids) >= limit:
+                break
+            try:
+                chosen = selected_apply.route(job)
+            except ValueError:
+                continue
+            if chosen["application_method"] != platform:
+                continue
+            reason, _ = selected_apply.job_ineligible_reason(db, job, chosen, c, dry, profile=profile)
+            if reason:
+                hold_msg = selected_apply.hold_reason(db, platform, chosen["target_url"], dry, profile=profile, job=job)
+                if hold_msg:
+                    held.append({
+                        "job_id": job["id"],
+                        "title": job.get("title") or "",
+                        "company": job.get("company") or "",
+                        "platform": platform,
+                        "reason": hold_msg,
+                    })
+                continue
             ids.append(job["id"])
     if not ids:
-        return {"platform": platform, "skipped": "No ranked postings are ready for this platform."}
+        out = {"platform": platform, "skipped": "No ranked postings are ready for this platform."}
+        if held:
+            out["held_jobs"] = held
+        return out
     r = selected_apply.enqueue(profile, ids, dry)
     if "error" in r:
         return {"platform": platform, "error": r["error"]}
@@ -387,8 +402,11 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
                 or item.get("reason_code") in ("human_verification", "rate_limited", "access_denied")), "")
     if hit and not platform_blocked(platform):
         block_platform(platform, c["platform_cooldown_hours"], hit)
-    return {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],
-            "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}
+    out = {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],
+           "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}
+    if held:
+        out["held_jobs"] = held
+    return out
 
 
 # ---------------------------------------------------------------- company career-page application forms
@@ -888,6 +906,14 @@ def run(opts: dict) -> dict:
     if opts.get("email", True) and not stopped():
         log("phase: email")
         summary["email"] = email_phase(p, c, dry, job_ids or None)
+    held = []
+    seen_held = set()
+    for item in [h for phase in summary.get("platform_apply", []) for h in phase.get("held_jobs", [])] + selected_apply.held_jobs(profile=p, dry=dry):
+        key = (item.get("job_id"), item.get("platform"), item.get("target_url", ""))
+        if key not in seen_held:
+            seen_held.add(key)
+            held.append(item)
+    summary["held_jobs"] = held
     return summary
 
 
@@ -916,6 +942,7 @@ def outcome_summary(summary: dict) -> dict:
             x.get("state") == "cancelled" for x in outcomes),
         "previewed": int(career.get("dry_filled", 0)) + sum(
             x.get("status") in ("dry_filled", "preview_ready") for x in outcomes),
+        "held_jobs": summary.get("held_jobs") or [],
     }
 
 

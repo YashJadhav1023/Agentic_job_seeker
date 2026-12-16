@@ -158,7 +158,7 @@ def _skill_label(skill: str) -> str:
 
 
 def _decide(d: dict, F: dict, job: dict, ask):
-    """-> ('fill', text) | ('choose', index) | None. Same rules as the career forms (NO_LLM facts never guessed)."""
+    """-> ('fill', text, note) | ('choose', index, note) | None, using the shared guarded career decision."""
     from career_apply_decide import decide
     from career_apply_fields import SKILL_EXP_RX, norm
     skill = _skill_years(d["label"])
@@ -173,11 +173,11 @@ def _decide(d: dict, F: dict, job: dict, ask):
             qa[form_qa.answer_key(canon)] = saved  # decide() looks skill answers up by the shared skill key
         F = dict(F, qa=qa)
         d = dict(d, label=canon)
-    act, val, _ = decide(d, F, job, ask)
+    act, val, note = decide(d, F, job, ask)
     if act == "fill" and str(val or "").strip():
-        return ("fill", " ".join(str(val).split()))  # a newline is Enter in a chat box: it would send half an answer
+        return ("fill", " ".join(str(val).split()), note)  # a newline is Enter in a chat box: it would send half an answer
     if act in ("choose", "select") and val is not None:
-        return ("choose", int(val))
+        return ("choose", int(val), note)
     return None
 
 
@@ -252,7 +252,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
                   deadline: float | None = None, stop=None, before: str | None = None) -> dict:
     """Answer Naukri's screening-question drawer on `page`.
 
-    -> {"status", "reason", "answered", "questions", "planned", "evidence"}; status is one of
+    -> {"status", "reason", "answered", "questions", "planned", "answer_notes", "evidence"}; status is one of
        applied        a new success message appeared (evidence holds it)
        closed         the drawer closed after the answers, no success text (the caller decides: unconfirmed)
        requires_input a required question nothing can answer (questions lists it); recorded in form_qa
@@ -270,7 +270,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
     if deadline is not None:
         end = min(end, deadline)
     before = _body(page) if before is None else before
-    out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "evidence": ""}
+    out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "answer_notes": [], "evidence": ""}
     asked_user = 0
 
     def done(status, reason=""):
@@ -318,11 +318,12 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             return done("requires_input", "Naukri question not answerable: " + d["label"][:120])
         shown = decision[1] if decision[0] == "fill" else st["options"][decision[1]]
         out["planned"].append((d["label"], shown))
+        out["answer_notes"].append(decision[2])
         if dry:
             # Naukri may submit the application with any answer (the last one); a preview never sends one.
             return done("preview_ready", "Naukri questions found; preview stopped before answering")
         sig = _signature(st)
-        if not _put(page, st, decision):
+        if not _put(page, st, decision[:2]):
             return done("stalled", "could not enter the answer to: " + d["label"][:120])
         sent = "sent"
         if st["kind"] == "chip":

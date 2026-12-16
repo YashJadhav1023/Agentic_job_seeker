@@ -15,7 +15,7 @@ _SURFACE_HELPERS = r"""
     return true;
   };
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
-  const known = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[data-test-modal-id="easy-apply-modal"],.apply-form,#apply-form,.application-form,.application-modal,.apply-modal';
+  const known = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[data-test-modal-id="easy-apply-modal"],.apply-form,#apply-form,#application-form,.application-form,.application-modal,.apply-modal';
   const surfaces = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true],' + known)].filter(vis);
   const application = e => {
     if (!e || e === document) return false;

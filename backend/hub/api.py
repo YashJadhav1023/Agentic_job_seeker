@@ -46,6 +46,7 @@ import browser_access  # noqa: E402
 import core  # noqa: E402
 import keys  # noqa: E402
 import resume  # noqa: E402
+import review_inbox  # noqa: E402
 import scheduler  # noqa: E402
 import server  # noqa: E402
 
@@ -339,7 +340,8 @@ def create_app() -> FastAPI:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
         _validate_profile(data)
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
-        with PROFILE_EDIT_LOCK:
+        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
             target = _save_profile(data, None if is_json else raw)
         return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
 
@@ -358,7 +360,8 @@ def create_app() -> FastAPI:
                     _merge(orig[k], v)
                 else:
                     orig[k] = v
-        with PROFILE_EDIT_LOCK:
+        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
             p = core.load_profile()
             # The skill editor sends the entire map, including deletions. Other
             # profile objects retain the usual recursive PATCH semantics.
@@ -374,6 +377,25 @@ def create_app() -> FastAPI:
     def get_form_questions(all: bool = False):
         import form_qa
         return {"questions": form_qa.all_questions() if all else form_qa.pending()}
+
+    @app.delete("/api/v1/form-questions/{qid}", dependencies=auth)
+    def delete_form_question(qid: int):
+        import form_qa
+        if not 0 < qid <= 9223372036854775807:
+            raise HTTPException(422, "id must be a positive SQLite integer")
+        return {"deleted": form_qa.delete_question(qid)}
+
+    @app.get("/api/v1/review", dependencies=auth)
+    def get_review_inbox():
+        inbox_items = review_inbox.items()
+        return {"counts": review_inbox.counts(inbox_items), "items": inbox_items}
+
+    @app.post("/api/v1/review/actions", dependencies=auth)
+    def post_review_actions(body: dict = Body(...)):
+        try:
+            return review_inbox.act(body.get("action"), body.get("job_ids"), dry_run=body.get("dry_run"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/v1/form-questions/answer", dependencies=auth)
     def answer_form_question(body: dict = Body(...)):

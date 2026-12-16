@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart';
+import '../widgets/review_widgets.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 class JobsScreen extends ConsumerStatefulWidget {
@@ -106,10 +107,143 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     return {...job, 'application_state': 'queued', 'active_run_id': run};
   }
 
+  Future<void> _runReviewAction(
+    String action, {
+    bool askPreview = false,
+  }) async {
+    final jobs = _selected.values.toList();
+    final ids = jobs.map(jobId).whereType<int>().toList();
+    if (_busy || ids.isEmpty) return;
+    bool? preview;
+    if (askPreview) {
+      preview = await reviewApplications(context, jobs);
+      if (!mounted || preview == null) return;
+    }
+    setState(() => _busy = true);
+    try {
+      final result = await requireClientFrom(
+        ref,
+      ).reviewAction(action, ids, dryRun: preview);
+      if (!mounted) return;
+      setState(_selected.clear);
+      ref.invalidate(reviewProvider);
+      ref.invalidate(attentionProvider);
+      ref.invalidate(runsProvider);
+      ref.invalidate(queueProvider);
+      showReviewActionFeedback(context, result);
+    } catch (error) {
+      if (mounted) showLaunchError(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _buildReviewBody(AsyncValue<Map<String, dynamic>> reviewResult) {
+    return AsyncBody<Map<String, dynamic>>(
+      value: reviewResult,
+      onRetry: () {
+        ref.invalidate(reviewProvider);
+        if (ref.read(clientProvider) == null) context.go('/settings');
+      },
+      data: (data) {
+        final items = (data['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((j) => j.cast<String, dynamic>())
+            .toList();
+        final counts = (data['counts'] as Map? ?? const {});
+        final query = _search.text.trim().toLowerCase();
+        final visible = items
+            .where(
+              (job) =>
+                  query.isEmpty ||
+                  ['title', 'company', 'reason', 'detail', 'platform'].any(
+                    (key) => jobText(job, key).toLowerCase().contains(query),
+                  ),
+            )
+            .toList();
+        final grouped = <String, List<Map<String, dynamic>>>{};
+        for (final item in visible) {
+          final need = jobText(item, 'need', 'error');
+          grouped.putIfAbsent(need, () => []).add(item);
+        }
+        final orderedNeeds = [
+          ...reviewNeedOrder.where(grouped.containsKey),
+          ...grouped.keys.where((k) => !reviewNeedOrder.contains(k)),
+        ];
+
+        return RefreshIndicator(
+          onRefresh: () async {
+            await ref.refresh(reviewProvider.future).then<void>((_) {});
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            children: [
+              const AttentionBanner(),
+              if (visible.isEmpty)
+                EmptyState(
+                  icon: Icons.task_alt_rounded,
+                  title: query.isNotEmpty
+                      ? 'No matches on this page'
+                      : 'No applications need review here',
+                  message: query.isNotEmpty
+                      ? 'Try another keyword or clear the filter.'
+                      : 'Any sign-in requests or missing answers will appear here.',
+                  action: query.isNotEmpty
+                      ? OutlinedButton(
+                          onPressed: () => setState(_search.clear),
+                          child: const Text('Clear filter'),
+                        )
+                      : FilledButton.icon(
+                          onPressed: () => context.go('/search'),
+                          icon: const Icon(Icons.search_rounded),
+                          label: const Text('Discover jobs'),
+                        ),
+                ),
+              for (final need in orderedNeeds) ...[
+                Builder(
+                  builder: (context) {
+                    final groupItems = grouped[need]!;
+                    final count = query.isEmpty && counts[need] is num
+                        ? (counts[need] as num).toInt()
+                        : groupItems.length;
+                    return SectionHeader(
+                      title: '${reviewNeedLabel(need)} ($count)',
+                      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+                    );
+                  },
+                ),
+                for (final job in grouped[need]!)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: JobCard(
+                      job: job,
+                      selected: _selected.containsKey(jobId(job)),
+                      busy: _busy,
+                      onSelect: (selected) => setState(() {
+                        final id = jobId(job);
+                        if (id == null) return;
+                        if (selected) {
+                          _selected[id] = job;
+                        } else {
+                          _selected.remove(id);
+                        }
+                      }),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filter = _filter;
-    final result = ref.watch(jobsProvider(filter));
+    final result = widget.reviewOnly ? null : ref.watch(jobsProvider(filter));
+    final reviewResult = widget.reviewOnly ? ref.watch(reviewProvider) : null;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -124,7 +258,9 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
           IconButton(
             tooltip: 'Refresh applications',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(jobsProvider(filter)),
+            onPressed: () => widget.reviewOnly
+                ? ref.invalidate(reviewProvider)
+                : ref.invalidate(jobsProvider(filter)),
           ),
         ],
       ),
@@ -167,9 +303,10 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                       ),
                       onChanged: (_) => setState(() {}),
                     ),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: const Text('Filters'),
+                    if (!widget.reviewOnly)
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Filters'),
                       subtitle: _status == null && !_strongMatch
                           ? null
                           : Text(
@@ -240,8 +377,10 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
               ),
             ),
           ],
-          body: AsyncBody<Map<String, dynamic>>(
-            value: result,
+          body: widget.reviewOnly
+              ? _buildReviewBody(reviewResult!)
+              : AsyncBody<Map<String, dynamic>>(
+                  value: result!,
             onRetry: () {
               ref.invalidate(jobsProvider(filter));
               if (ref.read(clientProvider) == null) context.go('/settings');
@@ -426,21 +565,61 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                                 : () => setState(_selected.clear),
                             child: const Text('Clear'),
                           ),
-                          FilledButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () => _review(_selected.values.toList()),
-                            icon: _busy
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.fact_check_outlined),
-                            label: const Text('Review selected'),
-                          ),
+                          if (widget.reviewOnly) ...[
+                            if (canRetryReviewSelection(_selected.values))
+                              FilledButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _runReviewAction(
+                                          'retry',
+                                          askPreview: true,
+                                        ),
+                                icon: _busy
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh_rounded),
+                                label: const Text('Retry'),
+                              ),
+                            if (canMarkNotSentSelection(_selected.values))
+                              FilledButton.tonal(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _runReviewAction('not_applied'),
+                                child: const Text('Not sent'),
+                              ),
+                            OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _runReviewAction('mark_applied'),
+                              child: const Text('Mark applied'),
+                            ),
+                            OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _runReviewAction('skip'),
+                              child: const Text('Skip'),
+                            ),
+                          ] else
+                            FilledButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _review(_selected.values.toList()),
+                              icon: _busy
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.fact_check_outlined),
+                              label: const Text('Review selected'),
+                            ),
                         ],
                       ),
                     ],

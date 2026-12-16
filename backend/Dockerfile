@@ -47,10 +47,13 @@ COPY . .
 RUN ./scripts/fetch_vendored.sh
 
 RUN useradd --create-home --uid 1000 jobhub \
-    && mkdir -p /app/data /app/runs /app/.secrets /app/.profiles \
+    && mkdir -p /app/data /app/runs /app/.secrets /app/.profiles /app/.fastembed \
     && chmod 700 /app/.secrets \
     && chown -R jobhub:jobhub /app
 USER jobhub
+
+ENV JOBHUB_FASTEMBED_CACHE=/app/.fastembed
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-en-v1.5', cache_dir='/app/.fastembed')"
 
 # Optional: kiro-cli for LLM post analysis (profile llm.provider: kiro + KIRO_API_KEY in deploy/.env).
 # Build with --build-arg INSTALL_KIRO=1 (docker compose: JOBHUB_INSTALL_KIRO=1 in deploy/.env).

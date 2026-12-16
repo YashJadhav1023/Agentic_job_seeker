@@ -176,7 +176,8 @@ def write_profile(profile: dict) -> None:
     target = core.PROFILE_PATH
     if target.name == "profile.example.yaml":  # never overwrite the template
         target = target.with_name("profile.yaml")
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(yaml.safe_dump(profile, sort_keys=False, allow_unicode=True))
-    tmp.replace(target)
-    core.PROFILE_PATH = target
+    with core.profile_lock(target):
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(yaml.safe_dump(profile, sort_keys=False, allow_unicode=True))
+        tmp.replace(target)
+        core.PROFILE_PATH = target

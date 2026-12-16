@@ -293,9 +293,9 @@ def test_user_reply_to_a_skill_question_is_saved_under_the_shared_skill_key(F):
     d = _text_field(TERRAFORM_Q)
     assert nq._decide(d, F, JOB, ask=None) is None  # Terraform is not in the resume facts or saved answers
     assert nq._ask_user(d, F, JOB, AskUser("4")) == "4"
-    assert nq._decide(d, F, JOB, ask=None) == ("fill", "4")  # the answer just given is used at once
+    assert nq._decide(d, F, JOB, ask=None) == ("fill", "4", "skill_years")  # the answer just given is used at once
     other = {**JOB, "company": "Other Co"}
-    assert nq._decide(d, dict(F, qa=form_qa.answers("Other Co")), other, ask=None) == ("fill", "4")  # and for the next job
+    assert nq._decide(d, dict(F, qa=form_qa.answers("Other Co")), other, ask=None) == ("fill", "4", "skill_years")  # and for the next job
 
 
 def test_non_numeric_reply_to_a_skill_question_is_not_saved_and_does_not_raise(F):
@@ -310,7 +310,7 @@ def test_reply_to_a_compound_skill_question_is_used_at_once(F):
     d = _text_field("How many years of experience do you have in Spring Boot and Microservices?")
     assert nq._decide(d, F, JOB, ask=None) is None
     assert nq._ask_user(d, F, JOB, AskUser("3")) == "3"
-    assert nq._decide(d, F, JOB, ask=None) == ("fill", "3")
+    assert nq._decide(d, F, JOB, ask=None) == ("fill", "3", "saved answer")
 
 
 def test_skill_question_with_range_options_is_asked_as_a_number(F):
@@ -319,4 +319,4 @@ def test_skill_question_with_range_options_is_asked_as_a_number(F):
     ask_user = AskUser("2")
     assert nq._ask_user(d, F, JOB, ask_user) == "2"
     assert ask_user.asked[0][1] == []  # a plain number, like the career forms ask it
-    assert nq._decide(d, F, JOB, ask=None) == ("choose", 1)  # 2 years is in the 1-3 range
+    assert nq._decide(d, F, JOB, ask=None) == ("choose", 1, "skill_years")  # 2 years is in the 1-3 range

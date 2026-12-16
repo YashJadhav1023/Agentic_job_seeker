@@ -1,0 +1,283 @@
+"""Needs-review inbox: group stalled application attempts by owner action and apply bulk decisions."""
+from __future__ import annotations
+
+import json
+
+import career_apply
+import core
+import form_qa
+import selected_apply
+
+NEED_ORDER = ("answer", "check_sent", "company_site", "human_check", "sign_in", "error")
+_NEED_RANK = {name: idx for idx, name in enumerate(NEED_ORDER)}
+_ANSWER_CODES = {"ats_unanswered", "input_required", "unresolved", "naukri_question", "answer_pending", "requires_input"}
+
+_PLAIN_REASONS = {
+    "external_route_unresolved": "The job link goes to another site the bot could not open.",
+    "external_route": "The job link goes to another site that needs a quick look.",
+    "company_site_manual": "This company's site needs you to apply yourself.",
+    "route_unverified": "The bot could not confirm this is the real application page.",
+    "unverified_redirect": "The bot could not confirm this is the real application page.",
+    "unsupported_control": "The form uses a control the bot cannot fill yet.",
+    "captcha": "The site wants to check that you are human.",
+    "human_verification": "The site wants to check that you are human.",
+    "unconfirmed": "The bot pressed Submit but saw no confirmation.",
+    "submission_unconfirmed": "The bot pressed Submit but saw no confirmation.",
+    "form_unconfirmed": "The bot pressed Submit but saw no confirmation.",
+    "resume_not_selected": "The bot could not attach your resume on this form.",
+    "account_required": "This company's site asks you to create an account or sign in.",
+    "login_required": "Your sign-in for this site has expired; sign in again from the app.",
+    "login_expired": "Your sign-in for this site has expired; sign in again from the app.",
+    "login": "Your sign-in for this site has expired; sign in again from the app.",
+    "posting_unavailable": "This job posting is no longer available on the site.",
+    "access_denied": "The site blocked the bot from opening this page.",
+    "restricted": "The site blocked the bot from opening this page.",
+    "rate_limited": "The site asked the bot to slow down; try again later.",
+    "navigation_failed": "The bot could not load this job page.",
+    "http_error": "The bot could not load this job page.",
+    "browser_action_error": "The browser ran into an error while filling this form.",
+    "unstable_form": "The form kept changing while the bot was filling it.",
+    "step_stuck": "The bot got stuck trying to move to the next step of the form.",
+    "job_timeout": "The application took too long and timed out before finishing.",
+    "manual_review": "This application needs you to review and finish it yourself.",
+    "no_form": "The bot could not find an application form on this page.",
+    "failed": "Something went wrong while the bot tried to apply.",
+    "error": "Something went wrong while the bot tried to apply.",
+}
+
+
+def _parse_result(raw: str | None) -> dict:
+    try:
+        parsed = json.loads(raw or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _need_for(state: str, result: dict) -> str:
+    if state == "login_required":
+        return "sign_in"
+    if result.get("status") == "captcha":
+        return "human_check"
+    if result.get("status") == "unresolved" or result.get("reason_code") in (
+        "ats_unanswered", "input_required", "resume_not_selected"
+    ):
+        return "answer"
+    if state == "form_unconfirmed" or result.get("status") == "unconfirmed":
+        return "check_sent"
+    if result.get("status") == "no_form":
+        return "company_site"
+    return "error"
+
+
+def _answer_count(questions: list[dict], detail: str) -> int:
+    """Known number of missing answers, or 0 when the bot did not say which questions blocked it."""
+    if questions:
+        return len(questions)
+    if ":" in detail:
+        listed = [part.strip() for part in detail.split(":", 1)[1].split(";") if part.strip()]
+        if listed:
+            return len(listed)
+    return 0
+
+
+def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) -> str:
+    code = str(result.get("reason_code") or "").strip()
+    status = str(result.get("status") or "").strip()
+    if code in _ANSWER_CODES or (not code and status in _ANSWER_CODES):
+        n = _answer_count(questions, detail)
+        if not n:
+            return "The bot needs your answers to finish this form."
+        return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
+    for key in (code, status, state):
+        if key in _PLAIN_REASONS:
+            return _PLAIN_REASONS[key]
+    return "Something went wrong while the bot tried to apply."
+
+
+def _questions_for(pending_rows: list[dict], company: str, detail: str) -> list[dict]:
+    company_key = form_qa.key(company)
+    detail_key = form_qa.key(detail)
+    matched = []
+    for q in pending_rows:
+        scope = q.get("scope") or ""
+        if scope:
+            if not company_key or (scope != company_key and form_qa.key(q.get("company") or "") != company_key):
+                continue
+        else:
+            q_key = form_qa.key(q.get("question") or "")
+            if len(q_key) < 3 or q_key not in detail_key:
+                continue
+        matched.append({
+            "id": q["id"],
+            "question": q["question"],
+            "options": q.get("options") or [],
+            "answer": q.get("answer") or None,
+        })
+    return matched
+
+
+def items() -> list[dict]:
+    """Return the latest reviewable application attempt per job, sorted by need then newest first."""
+    placeholders = ",".join("?" for _ in selected_apply.REVIEW_STATES)
+    with core.db() as db:
+        rows = db.execute(
+            "SELECT t.*, j.title, j.company, j.url, j.apply_url, j.reason AS job_reason "
+            "FROM application_tasks t "
+            "JOIN jobs j ON j.id = t.job_id "
+            "WHERE t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
+            f"AND t.state IN ({placeholders})",
+            selected_apply.REVIEW_STATES,
+        ).fetchall()
+    if not rows:
+        return []
+    pending_rows = form_qa.pending()
+    out = []
+    for row in rows:
+        result = _parse_result(row["result"])
+        detail = str(result.get("reason") or row["job_reason"] or "")
+        questions = _questions_for(pending_rows, row["company"] or "", detail)
+        need = _need_for(row["state"], result)
+        out.append({
+            "job_id": row["job_id"],
+            "task_id": row["id"],
+            "title": row["title"] or "",
+            "company": row["company"] or "",
+            "platform": row["method"],
+            "url": row["url"] or "",
+            "apply_url": row["apply_url"] or None,
+            "need": need,
+            "reason": _plain_reason(row["state"], result, questions, detail),
+            "detail": detail,
+            "questions": questions,
+            "screenshot": result.get("screenshot") or None,
+            "updated_at": row["updated_at"],
+        })
+    out.sort(key=lambda item: (item["updated_at"], item["task_id"]), reverse=True)
+    out.sort(key=lambda item: _NEED_RANK[item["need"]])
+    return out
+
+
+def counts(inbox_items: list[dict] | None = None) -> dict[str, int]:
+    """Return item counts keyed by every need category."""
+    rows = items() if inbox_items is None else inbox_items
+    out = {k: 0 for k in NEED_ORDER}
+    for row in rows:
+        need = row.get("need")
+        if need in out:
+            out[need] += 1
+    return out
+
+
+def _close_review_tasks(db, job_id: int, new_state: str, now: str) -> None:
+    placeholders = ",".join("?" for _ in selected_apply.REVIEW_STATES)
+    db.execute(
+        f"UPDATE application_tasks SET state=?, updated_at=? WHERE job_id=? AND state IN ({placeholders})",
+        (new_state, now, job_id, *selected_apply.REVIEW_STATES),
+    )
+
+
+def _platform_for(job: dict, task: dict | None) -> str:
+    if task and task.get("method") in ("career", "linkedin", "naukri"):
+        return task["method"]
+    try:
+        return selected_apply.route(job)["application_method"]
+    except ValueError:
+        return "career"
+
+
+def act(action: str, job_ids, dry_run: bool | None = None) -> dict:
+    """Apply an owner review action (retry, skip, mark_applied, not_applied) to up to 100 job IDs."""
+    if action not in ("retry", "skip", "mark_applied", "not_applied"):
+        raise ValueError("action must be retry, skip, mark_applied, or not_applied")
+    ids = selected_apply.job_ids(job_ids)
+    placeholders = ",".join("?" for _ in ids)
+    with core.db() as db:
+        jobs = {r["id"]: dict(r) for r in db.execute(f"SELECT * FROM jobs WHERE id IN ({placeholders})", ids)}
+        tasks = {
+            r["job_id"]: dict(r)
+            for r in db.execute(
+                f"SELECT * FROM application_tasks WHERE job_id IN ({placeholders}) "
+                "AND id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id)",
+                ids,
+            )
+        }
+
+    done: list[int] = []
+    skipped: list[dict] = []
+    known_ids: list[int] = []
+    for jid in ids:
+        if jid not in jobs:
+            skipped.append({"job_id": jid, "reason": "unknown job"})
+        else:
+            known_ids.append(jid)
+
+    if action == "skip":
+        now = core.now_iso()
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for jid in known_ids:
+                db.execute("UPDATE jobs SET status='skip', reason=?, updated_at=? WHERE id=?",
+                           ("Skipped by owner in review inbox", now, jid))
+                _close_review_tasks(db, jid, "cancelled", now)
+                done.append(jid)
+        return {"done": done, "skipped": skipped, "run_id": None}
+
+    if action == "mark_applied":
+        for jid in known_ids:
+            job = jobs[jid]
+            if job.get("status") == "applied":
+                skipped.append({"job_id": jid, "reason": "already applied"})
+                continue
+            platform = _platform_for(job, tasks.get(jid))
+            career_apply.record(
+                job,
+                {"status": "applied", "submission_confirmed": True, "reason": "Marked applied by owner in review inbox"},
+                dry=False,
+                platform=platform,
+            )
+            now = core.now_iso()
+            with core.db() as db:
+                _close_review_tasks(db, jid, "applied", now)
+            done.append(jid)
+        return {"done": done, "skipped": skipped, "run_id": None}
+
+    if action == "not_applied":
+        for jid in known_ids:
+            task = tasks.get(jid)
+            if not task or _need_for(task["state"], _parse_result(task["result"])) != "check_sent":
+                skipped.append({"job_id": jid, "reason": "only check_sent jobs can be marked not_applied"})
+                continue
+            try:
+                selected_apply.review(jid, task["id"], "not_submitted")
+                done.append(jid)
+            except ValueError as exc:
+                skipped.append({"job_id": jid, "reason": str(exc)})
+        return {"done": done, "skipped": skipped, "run_id": None}
+
+    # action == "retry"
+    profile = core.load_profile()
+    dry = selected_apply.dry_mode(dry_run, profile)
+    retry_ids: list[int] = []
+    for jid in known_ids:
+        task = tasks.get(jid)
+        is_check_sent = bool(task and _need_for(task["state"], _parse_result(task["result"])) == "check_sent")
+        if is_check_sent or jobs[jid].get("status") == "form_unconfirmed":
+            skipped.append({"job_id": jid, "reason": "uncertain submission; confirm not_applied before retrying"})
+            continue
+        retry_ids.append(jid)
+    if not retry_ids:
+        return {"done": [], "skipped": skipped, "run_id": None}
+
+    res = selected_apply.enqueue(profile, retry_ids, dry)
+    if "routes" in res:
+        done = [r["job_id"] for r in res["routes"]]
+        skipped.extend(res.get("skipped", []))
+        return {"done": done, "skipped": skipped, "run_id": res.get("run_id")}
+    if res.get("skipped"):
+        skipped.extend(res["skipped"])
+    else:
+        reason = str(res.get("error") or "retry failed")
+        for jid in retry_ids:
+            skipped.append({"job_id": jid, "reason": reason})
+    return {"done": [], "skipped": skipped, "run_id": None}

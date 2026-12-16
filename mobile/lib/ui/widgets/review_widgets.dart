@@ -1,0 +1,371 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../state/providers.dart';
+import 'common.dart';
+import 'job_widgets.dart';
+
+final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+  (ref) => requireClient(ref).review(),
+);
+
+const reviewNeedOrder = <String>[
+  'answer',
+  'check_sent',
+  'company_site',
+  'human_check',
+  'sign_in',
+  'error',
+];
+
+String reviewNeedLabel(String need) => switch (need) {
+  'answer' => 'Answer questions',
+  'check_sent' => 'Check if it was sent',
+  'company_site' => 'Apply on company site',
+  'human_check' => 'Human check',
+  'sign_in' => 'Sign in',
+  'error' => 'Errors',
+  _ => need.replaceAll('_', ' '),
+};
+
+bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
+    jobs.isNotEmpty && jobs.every((j) => j['need'] != 'check_sent');
+
+bool canMarkNotSentSelection(Iterable<Map<String, dynamic>> jobs) =>
+    jobs.isNotEmpty && jobs.every((j) => j['need'] == 'check_sent');
+
+String formatReviewActionResult(Map<String, dynamic> result) {
+  final done = (result['done'] as List? ?? const []).length;
+  final skipped = (result['skipped'] as List? ?? const [])
+      .whereType<Map>()
+      .toList();
+  if (skipped.isEmpty) return '$done done';
+  final reasons = skipped
+      .map((item) => item['reason']?.toString().trim() ?? '')
+      .where((r) => r.isNotEmpty)
+      .toSet()
+      .join(', ');
+  final skippedText = reasons.isEmpty
+      ? '${skipped.length} skipped'
+      : '${skipped.length} skipped: $reasons';
+  return '$done done, $skippedText';
+}
+
+void showReviewActionFeedback(
+  BuildContext context,
+  Map<String, dynamic> result,
+) {
+  final runId = result['run_id']?.toString().trim() ?? '';
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(formatReviewActionResult(result)),
+      action: runId.isNotEmpty
+          ? SnackBarAction(
+              label: 'View progress',
+              onPressed: () {
+                if (context.mounted) {
+                  context.push('/runs/${Uri.encodeComponent(runId)}');
+                }
+              },
+            )
+          : null,
+    ),
+  );
+}
+
+class ReviewWhatsNeededSection extends ConsumerStatefulWidget {
+  const ReviewWhatsNeededSection({
+    super.key,
+    required this.job,
+    required this.onActionDone,
+  });
+
+  final Map<String, dynamic> job;
+  final VoidCallback onActionDone;
+
+  @override
+  ConsumerState<ReviewWhatsNeededSection> createState() =>
+      _ReviewWhatsNeededSectionState();
+}
+
+class _ReviewWhatsNeededSectionState
+    extends ConsumerState<ReviewWhatsNeededSection> {
+  final Map<int, TextEditingController> _controllers = {};
+  final Map<int, String> _chipAnswers = {};
+  bool _busy = false;
+
+  List<Map<String, dynamic>> get _questions =>
+      (widget.job['questions'] as List? ?? const [])
+          .whereType<Map>()
+          .map((q) => q.cast<String, dynamic>())
+          .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    for (final q in _questions) {
+      final id = int.tryParse('${q['id'] ?? ''}');
+      if (id == null) continue;
+      final options = (q['options'] as List? ?? const [])
+          .map((o) => '$o')
+          .where((o) => o.isNotEmpty)
+          .toList();
+      final existing = q['answer']?.toString() ?? '';
+      if (options.isNotEmpty) {
+        if (existing.isNotEmpty) _chipAnswers[id] = existing;
+      } else {
+        _controllers[id] = TextEditingController(text: existing);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _runAction(String action, {bool saveAnswers = false}) async {
+    final id = jobId(widget.job);
+    if (_busy || id == null) return;
+    bool? preview;
+    if (action == 'retry') {
+      // Same choice as the list's Retry: preview or a live application.
+      preview = await reviewApplications(context, [widget.job]);
+      if (!mounted || preview == null) return;
+    }
+    setState(() => _busy = true);
+    try {
+      final client = ref.read(clientProvider);
+      if (client == null) {
+        throw Exception('Server not configured - open Settings');
+      }
+      if (saveAnswers) {
+        for (final q in _questions) {
+          final qId = int.tryParse('${q['id'] ?? ''}');
+          if (qId == null) continue;
+          final answer =
+              (_chipAnswers[qId] ?? _controllers[qId]?.text ?? '').trim();
+          if (answer.isNotEmpty) {
+            await client.answerFormQuestion(qId, answer);
+          }
+        }
+      }
+      final result = await client.reviewAction(action, [id], dryRun: preview);
+      if (!mounted) return;
+      ref.invalidate(reviewProvider);
+      ref.invalidate(attentionProvider);
+      ref.invalidate(runsProvider);
+      ref.invalidate(queueProvider);
+      showReviewActionFeedback(context, result);
+      widget.onActionDone();
+    } catch (error) {
+      if (mounted) showLaunchError(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget? _buildScreenshot(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    if (value.startsWith('data:image/')) {
+      final comma = value.indexOf(',');
+      if (comma != -1) {
+        try {
+          final bytes = base64Decode(value.substring(comma + 1));
+          return _screenshotBox(
+            Image.memory(
+              Uint8List.fromList(bytes),
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const Text('Screenshot unavailable'),
+            ),
+          );
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+    final client = ref.read(clientProvider);
+    final url = value.startsWith('http://') || value.startsWith('https://')
+        ? value
+        : client == null
+        ? ''
+        : '${client.baseUrl}/${value.replaceFirst(RegExp(r'^/+'), '')}';
+    if (url.isEmpty) return null;
+    return _screenshotBox(
+      Image.network(
+        url,
+        headers: client == null
+            ? null
+            : {'Authorization': 'Bearer ${client.token}'},
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Text('Screenshot unavailable'),
+      ),
+    );
+  }
+
+  Widget _screenshotBox(Widget child) => ClipRRect(
+    borderRadius: BorderRadius.circular(12),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 220),
+      child: child,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final need = jobText(widget.job, 'need');
+    final reason = jobText(widget.job, 'reason');
+    final detail = jobText(widget.job, 'detail');
+    final screenshot = widget.job['screenshot']?.toString() ?? '';
+    final applyUrl = jobText(
+      widget.job,
+      'apply_url',
+      jobText(widget.job, 'url'),
+    );
+    final questions = _questions;
+    final screenshotWidget = _buildScreenshot(screenshot);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text("What's needed", style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (reason.isNotEmpty) ...[
+          InfoNotice(message: reason, attention: true),
+          const SizedBox(height: 16),
+        ],
+        if (need == 'answer' && questions.isNotEmpty) ...[
+          for (final q in questions) ...[
+            Builder(
+              builder: (context) {
+                final qId = int.tryParse('${q['id'] ?? ''}');
+                final questionText = '${q['question'] ?? 'Question'}';
+                final options = (q['options'] as List? ?? const [])
+                    .map((o) => '$o')
+                    .where((o) => o.isNotEmpty)
+                    .toList();
+                if (options.isNotEmpty && qId != null) {
+                  final selected = _chipAnswers[qId];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          questionText,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final option in options)
+                              ChoiceChip(
+                                label: Text(option),
+                                selected: selected == option,
+                                onSelected: _busy
+                                    ? null
+                                    : (isSelected) => setState(() {
+                                        if (isSelected) {
+                                          _chipAnswers[qId] = option;
+                                        } else {
+                                          _chipAnswers.remove(qId);
+                                        }
+                                      }),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: TextField(
+                    controller: qId != null ? _controllers[qId] : null,
+                    enabled: !_busy,
+                    decoration: InputDecoration(labelText: questionText),
+                  ),
+                );
+              },
+            ),
+          ],
+          Text(
+            'Saved for every later form that asks the same thing.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _runAction('retry', saveAnswers: true),
+            icon: const Icon(Icons.save_outlined),
+            label: const Text('Save and retry'),
+          ),
+          const SizedBox(height: 12),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (need == 'check_sent')
+              FilledButton.tonal(
+                onPressed: _busy ? null : () => _runAction('not_applied'),
+                child: const Text('Not sent'),
+              )
+            else if (need != 'answer' || questions.isEmpty)
+              FilledButton.tonal(
+                onPressed: _busy ? null : () => _runAction('retry'),
+                child: const Text('Retry'),
+              ),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => openJobPosting(context, applyUrl),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: const Text('Apply myself'),
+            ),
+            OutlinedButton(
+              onPressed: _busy ? null : () => _runAction('mark_applied'),
+              child: const Text('Mark applied'),
+            ),
+            OutlinedButton(
+              onPressed: _busy ? null : () => _runAction('skip'),
+              child: const Text('Skip job'),
+            ),
+          ],
+        ),
+        if (detail.isNotEmpty || screenshotWidget != null) ...[
+          const SizedBox(height: 12),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Details'),
+            childrenPadding: const EdgeInsets.only(bottom: 12),
+            children: [
+              if (detail.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    detail,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              if (detail.isNotEmpty && screenshotWidget != null)
+                const SizedBox(height: 12),
+              ?screenshotWidget,
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}

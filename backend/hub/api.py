@@ -221,7 +221,8 @@ def create_app() -> FastAPI:
         ok, reason = scheduler.health_status()
         if not ok:
             return JSONResponse({"ok": False, "reason": reason}, status_code=503)
-        return {"ok": True, "version": API_VERSION, "tools": len(server.TOOLS)}
+        commit = (os.environ.get("JOBHUB_GIT_SHA") or "").strip()[:12] or "unknown"
+        return {"ok": True, "version": API_VERSION, "tools": len(server.TOOLS), "commit": commit}
 
     @app.get("/api/v1/tools", dependencies=auth)
     def tools():

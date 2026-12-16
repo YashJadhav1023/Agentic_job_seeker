@@ -7,6 +7,7 @@ services:
       context: ../backend
       args:
         INSTALL_KIRO: "${JOBHUB_INSTALL_KIRO:-0}"   # 1 = include kiro-cli for LLM post analysis (needs KIRO_API_KEY in .env)
+        GIT_SHA: "${JOBHUB_GIT_SHA:-unknown}"
     image: agentic-job-seeker:latest
     restart: unless-stopped
     env_file: .env

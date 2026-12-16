@@ -18,7 +18,6 @@ FIELDS = """
 """
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Requires shared runner application-root integration")
 def test_lever_application_control_scope(browser, F, tmp_path):
     html = (FIXTURES / "r8_lever_submit.html").read_text(encoding="utf-8")
     # Synthetic sibling section and decoy link model a competing application root.
@@ -40,7 +39,6 @@ document.querySelector('a[href="/unrelated"]').addEventListener('click', () => f
     assert events == ["submitted"] and res["submission_confirmed"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Requires shared runner's bounded navigation wait")
 def test_lever_delayed_submit(browser, F, tmp_path):
     html = (FIXTURES / "r8_lever_submit.html").read_text(encoding="utf-8")
     # Synthetic delayed rendering after a field is filled; the captured button is unchanged.
@@ -63,6 +61,30 @@ submit.addEventListener('click', () => fetch('/__event/submitted'));
     res, events = run(browser, F, tmp_path, LEVER, {LEVER + "/apply": html}, dry=True)
     assert not events and not res["submission_attempted"]
     assert res["status"] == "dry_filled", res["reason"]
+
+
+def test_lever_captcha_stops_and_asks_owner(browser, F, tmp_path):
+    html = (FIXTURES / "r8_lever_submit.html").read_text(encoding="utf-8")
+    html = html.replace(
+        '<button id="btn-submit"',
+        FIELDS + '<div class="h-captcha" style="width:300px;height:78px"></div><button id="btn-submit"',
+    )
+    html = '<title>DevOps Engineer</title><h1>DevOps Engineer</h1>' + html
+    html += """
+<script>
+document.getElementById('btn-submit').addEventListener('click', () => fetch('/__event/submitted'));
+</script>
+"""
+    asked = []
+
+    def ask_owner(page, kind, reason):
+        asked.append((kind, reason))
+        return False
+
+    res, events = run(browser, F, tmp_path, LEVER, {LEVER + "/apply": html}, dry=False, human=ask_owner)
+    assert res["status"] == "captcha"
+    assert asked and asked[0][0] == "human_check"
+    assert not events and not res["submission_attempted"] and not res["submission_confirmed"]
 
 
 def test_workable_phone_diagnostics(browser, caplog):

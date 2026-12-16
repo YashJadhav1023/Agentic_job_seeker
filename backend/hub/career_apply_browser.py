@@ -132,7 +132,7 @@ def _nav_kind(b, platform="career", kind=None):
     if _button_match(b, NEXT_RX) or (platform == "linkedin" and _button_match(b, LI_NEXT_RX)):
         return "next"
     if b["tag"] != "a" and (_button_match(b, SUBMIT_RX) or (platform == "linkedin" and _button_match(b, LI_SUBMIT_RX))):
-        if kind == "greenhouse" and not b.get("form"):
+        if kind in ("greenhouse", "lever") and not b.get("form"):
             return None
         return "submit"
     return None
@@ -1207,7 +1207,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             submit = next((x for x in submit_controls if not x["disabled"]), None)
             # Asynchronous upload/validation may keep navigation disabled briefly.
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
-            while ((next_controls and not nxt) or (not next_controls and submit_controls and not submit)) and time.monotonic() < deadline:
+            # Lever may also render its submit control slightly after fields are filled.
+            while ((next_controls and not nxt) or (not next_controls and submit_controls and not submit)
+                   or (kind == "lever" and not next_controls and not submit)) and time.monotonic() < deadline:
                 if _blocked(page, res):
                     return res
                 page.wait_for_timeout(250)

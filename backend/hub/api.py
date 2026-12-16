@@ -375,6 +375,13 @@ def create_app() -> FastAPI:
         import form_qa
         return {"questions": form_qa.all_questions() if all else form_qa.pending()}
 
+    @app.delete("/api/v1/form-questions/{qid}", dependencies=auth)
+    def delete_form_question(qid: int):
+        import form_qa
+        if not 0 < qid <= 9223372036854775807:
+            raise HTTPException(422, "id must be a positive SQLite integer")
+        return {"deleted": form_qa.delete_question(qid)}
+
     @app.post("/api/v1/form-questions/answer", dependencies=auth)
     def answer_form_question(body: dict = Body(...)):
         import form_qa

@@ -6,6 +6,7 @@ the company that asked them. Legacy answers are migrated without discarding thei
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import core
@@ -18,7 +19,7 @@ _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
 _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
                          r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
                          r"certif|declare|confirm|background|criminal|disclos|conflict|non.?compete", re.I)
-_CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|your|please (?:enter|provide)) )?(?:"
+_CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|please (?:enter|provide)) )?(?:your )?(?:"
                             r"(?:first|last|full|given|family) name|name|e ?mail(?: address)?|phone(?: number)?|"
                             r"mobile(?: number)?|(?:linkedin|github|portfolio)(?: (?:profile|url|link))?|"
                             r"notice period|(?:current|expected|desired) (?:ctc|salary)|"
@@ -26,6 +27,117 @@ _CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|your|please (?:enter|provi
                             r"(?:highest )?(?:education|qualification|degree)|university|college|graduation year|"
                             r"year of (?:passing|graduation)|(?:c?gpa)|(?:current )?(?:city|location)|"
                             r"state|country|postal code|skills)(?:\b|$)", re.I)
+_SENSITIVE_INTENTS = {"work_auth", "sponsorship", "adult", "prev_employee", "consent", "marketing",
+                      "current_ctc", "expected_ctc", "min_ctc", "demographic", "nationality"}
+_SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]ation)|right to work|"
+                        r"authori[sz]\w*|citizen\w*|eligib\w*|consent\w*|agree\w*|acknowledg\w*|"
+                        r"gdpr|privacy|policy|terms|certif\w*|decl\w*|background|criminal|disclos\w*|"
+                        r"conflict|non.?compete|salary|salaries|ctc|compensation|pay|wage\w*|remuneration|"
+                        r"previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)|"
+                        r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18)\b", re.I)
+
+
+def is_sensitive(question: str, intent_name: str = "") -> bool:
+    from career_apply_fields import CONSENT_RX, DECLINE_RX, DEMOGRAPHIC_RX, GENDER_RX, intent
+    inferred = intent({"kind": "text", "label": question})
+    return bool(intent_name in _SENSITIVE_INTENTS or inferred in _SENSITIVE_INTENTS or
+                _SENSITIVE.search(question) or CONSENT_RX.search(question) or GENDER_RX.search(question) or
+                DEMOGRAPHIC_RX.search(question) or DECLINE_RX.search(question))
+
+
+def is_semantic_eligible(question: str, intent_name: str = "") -> bool:
+    return bool(question and not is_sensitive(question, intent_name) and not _CONTEXTUAL.search(question))
+
+
+def guards_pass(query: str, candidate_question: str, query_scope: str, candidate_scope: str) -> bool:
+    from career_apply_decide import _authorization_countries, _UNSUPPORTED_AUTH_COUNTRY_RX, fold
+    from profile_promote import language_names
+
+    def countries(question):
+        return _authorization_countries(question) | set(_UNSUPPORTED_AUTH_COUNTRY_RX.findall(fold(question)))
+
+    if (query_scope != candidate_scope or query_scope == "__unknown_company__" or
+            not is_semantic_eligible(query) or not is_semantic_eligible(candidate_question) or
+            countries(query) != countries(candidate_question) or
+            language_names(query) != language_names(candidate_question)):
+        return False
+    qs, cs = skill_question(query), skill_question(candidate_question)
+    if qs != cs:
+        return False
+    numeric = r"\d+(?:\.\d+)?"
+    if re.findall(numeric, query) != re.findall(numeric, candidate_question):
+        return False
+    # Unparsed experience thresholds or compound skills have no safe canonical skill entity.
+    if not qs and any(re.search(r"\b(?:years?|yrs?|months?)\b", q, re.I) for q in (query, candidate_question)):
+        return key(query) == key(candidate_question)
+    # If a language question names no recognized language, do not equate two unknown languages.
+    if not language_names(query) and any(re.search(r"\b(?:language|proficiency|fluency)\b", q, re.I)
+                                          for q in (query, candidate_question)):
+        return key(query) == key(candidate_question)
+    return True
+
+
+def _smart_profile():
+    profile = core.load_profile()
+    if not isinstance(profile, dict) or not profile:
+        return None
+    settings = profile.get("smart_answers") or {}
+    return profile if settings.get("enabled", True) else None
+
+
+def _index_answer(qkey: str, question: str, answer: str, scope: str) -> None:
+    if not is_semantic_eligible(question) or scope == "__unknown_company__":
+        return
+    try:
+        profile = _smart_profile()
+        if profile is not None:
+            import smart_memory
+            smart_memory.index_answer(qkey, question, answer, scope, profile=profile)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not index saved form answer")
+
+
+def semantic_match(question: str, company: str = "", options: list | None = None,
+                   kind: str = "text", intent_name: str = "") -> tuple[str, str] | None:
+    from career_apply_decide import explicit_bool, match_option
+
+    if not is_semantic_eligible(question, intent_name):
+        return None
+    scope = scope_for(question, company)
+    if scope == "__unknown_company__":
+        return None
+    try:
+        profile = _smart_profile()
+        if profile is None:
+            return None
+        with _db() as c:
+            # The index is optional and may be stale. SQLite is the authority for answer, scope and deletion.
+            rows = {r["qkey"]: r for r in c.execute(
+                "SELECT qkey,question,answer,scope FROM form_qa WHERE scope=? AND answer IS NOT NULL AND answer<>''",
+                (scope,))}
+        if not rows:
+            return None
+        import smart_memory
+        score = float((profile.get("smart_answers") or {}).get("min_score", .86))
+        hits = smart_memory.search_similar(question, company_scope=scope, min_score=score, profile=profile)
+        opts = [o if isinstance(o, dict) else {"text": str(o)} for o in (options or [])]
+        for hit in hits:
+            if hit.get("score", 0) < score:
+                continue
+            row = rows.get((hit.get("metadata") or {}).get("qkey"))
+            if not row or not guards_pass(question, row["question"], scope, row["scope"]):
+                continue
+            answer = row["answer"]
+            if skill_question(question) and number(answer, 50) is None:
+                continue
+            if kind == "checkbox" and explicit_bool(answer) is None:
+                continue
+            if opts and match_option(opts, answer) is None:
+                continue
+            return answer, row["question"]
+    except Exception:
+        logging.getLogger(__name__).warning("Could not search saved form answers")
+    return None
 
 
 def key(question: str) -> str:
@@ -130,15 +242,45 @@ def all_questions() -> list:
     return [dict(r, options=json.loads(r["options"] or "[]")) for r in rows]
 
 
+def delete_question(qid: int) -> bool:
+    """Remove a saved or pending question, then discard its optional search index entry."""
+    with _db() as c:
+        if not c.in_transaction:
+            c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT qkey FROM form_qa WHERE id=?", (qid,)).fetchone()
+        if row is None:
+            return False
+        c.execute("DELETE FROM form_qa WHERE id=?", (qid,))
+    try:
+        import smart_memory
+        smart_memory.remove_answer(row["qkey"], profile=core.load_profile())
+    except Exception:
+        logging.getLogger(__name__).warning("Could not remove saved form answer from search index")
+    return True
+
+
 def save_answer(qid: int, answer: str) -> bool:
     answer = str(answer or "").strip()[:1000]
     if not answer:
         raise ValueError("answer is empty")
     with _db() as c:
-        row = c.execute("SELECT question FROM form_qa WHERE id=?", (qid,)).fetchone()
+        row = c.execute("SELECT qkey,question,scope FROM form_qa WHERE id=?", (qid,)).fetchone()
         if row and skill_question(row["question"]) and number(answer, 50) is None:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
-        return bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
+        saved = bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
+    if saved:
+        _promote_answer(row["question"], answer)
+        _index_answer(row["qkey"], row["question"], answer, row["scope"])
+    return saved
+
+
+def _promote_answer(question: str, answer: str) -> None:
+    # The explicit SQLite answer remains saved even if the optional profile update fails.
+    try:
+        from profile_promote import promote_to_profile
+        promote_to_profile(question, answer)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not promote saved form answer to profile")
 
 
 def remember(question: str, answer: str, company: str = "") -> None:
@@ -156,3 +298,5 @@ def remember(question: str, answer: str, company: str = "") -> None:
         if not c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
             c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope) VALUES(?,?,?,?,?,?,?,?)",
                       (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope))
+    _promote_answer(question, answer)
+    _index_answer(k, question, answer, scope)

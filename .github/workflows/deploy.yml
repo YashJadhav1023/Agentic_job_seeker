@@ -4,9 +4,9 @@ name: Deploy
 # rebuild the containers. Uses repository secrets NIRVANA_HOST, NIRVANA_USER and NIRVANA_SSH_KEY (private key of the
 # VM's deploy key), and NIRVANA_API_KEY to open port 22 for this run's address only. Skips cleanly when the secrets
 # are not set yet.
-# Only jobhub is built here, with the build cache cleared before and after it.
-# Only after the health check passes, every image no container uses (old builds) is removed, so a failed deploy
-# still has the previous images to roll back to.
+# Only jobhub is built here. Before building, any existing :latest image is tagged :previous.
+# Only after the health check passes are unused images and the build cache pruned; if the health check fails,
+# jobhub is rolled back to :previous (if present), waited on for /health, and the job fails.
 
 on:
   workflow_run:
@@ -89,7 +89,9 @@ jobs:
           git fetch --depth 1 origin "$SHA"
           git checkout --force "$SHA"
           cd deploy
-          docker builder prune -af
+          if docker image inspect agentic-job-seeker:latest >/dev/null 2>&1; then
+            docker tag agentic-job-seeker:latest agentic-job-seeker:previous
+          fi
           docker compose build jobhub
           # CI/build can take long enough for a scheduled job to start.
           # Check the running container again immediately before replacing it.
@@ -109,17 +111,28 @@ jobs:
           PY
           fi
           docker compose up -d --no-deps jobhub
-          docker builder prune -af
-          docker image prune -f
           docker compose up -d --remove-orphans
           [ "$OLDC" = "$(sha256sum Caddyfile | cut -d' ' -f1)" ] || docker compose up -d --force-recreate --no-deps caddy
           for i in $(seq 1 30); do
             if docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health; then
-              docker image prune -af; docker system df; exit 0
+              docker builder prune -af
+              docker image prune -af
+              docker system df
+              exit 0
             fi
             sleep 5
           done
           docker compose logs --tail 80 jobhub
+          if docker image inspect agentic-job-seeker:previous >/dev/null 2>&1; then
+            docker tag agentic-job-seeker:previous agentic-job-seeker:latest
+            docker compose up -d --no-deps jobhub
+            for i in $(seq 1 30); do
+              if docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health; then
+                break
+              fi
+              sleep 5
+            done
+          fi
           exit 1
           REMOTE
 

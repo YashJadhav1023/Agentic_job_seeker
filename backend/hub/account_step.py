@@ -215,6 +215,9 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
 
     ask_value(kind, site, url, reason) -> str|None (attention.ask_value); wait_mail(host, since) -> {"code","link"}."""
     import career_apply as ca
+    if (ca.ROOT / "data" / "STOP").exists():  # an employer account cannot be undone: never create one after STOP
+        log("  account step skipped: STOP is on, no account is created or signed in")
+        return "skipped"
     if dry or not host or ca.BOARD_RX.search(host):
         return "skipped"
     if _blockers(page)["challenge"]:

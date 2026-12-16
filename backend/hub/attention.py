@@ -253,9 +253,23 @@ def notify_pending(now=time.time) -> int:
     return sum(1 for rid in ids if _notify(rid, now=lambda: t))
 
 
-def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time) -> bool:
-    """Block until `cleared()` is True (-> True, request done) or the request expires / is skipped (-> False)."""
+def _stopped(rid: int, stop) -> bool:
+    """True when the STOP switch is on: the open request is closed as expired so the app stops asking."""
+    try:
+        on = bool(stop and stop())
+    except Exception:  # noqa: BLE001 - a broken check must not end a wait
+        on = False
+    if on:
+        resolve(rid, "expired")
+    return on
+
+
+def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> bool:
+    """Block until `cleared()` is True (-> True, request done) or the request expires / is skipped (-> False).
+    stop() -> True (the STOP switch) ends the wait within one poll (-> False)."""
     while True:
+        if _stopped(rid, stop):
+            return False
         r = get(rid)
         if not r or r["status"] in ("skipped", "expired"):
             return False
@@ -273,9 +287,12 @@ def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time) 
         sleep(poll)
 
 
-def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time) -> str | None:
-    """Block until the user answers in the app (-> the value) or skips / the request expires (-> None)."""
+def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> str | None:
+    """Block until the user answers in the app (-> the value) or skips / the request expires (-> None).
+    stop() -> True (the STOP switch) ends the wait within one poll (-> None)."""
     while True:
+        if _stopped(rid, stop):
+            return None
         r = get(rid)
         if not r or r["status"] in ("skipped", "expired"):
             return None
@@ -292,22 +309,22 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time) -> 
 
 
 def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-              sleep=time.sleep) -> str | None:
+              sleep=time.sleep, stop=None) -> str | None:
     """Ask the user to type something in the app (kind otp | question). Works without the remote browser."""
     if not cfg(profile).get("enabled"):
         return None
     rid = request(kind, site, url, reason, job, profile)
-    return wait_value(rid, sleep=sleep)
+    return wait_value(rid, sleep=sleep, stop=stop)
 
 
 def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str = "", log=print,
-                 profile: dict | None = None, sleep=time.sleep) -> bool:
+                 profile: dict | None = None, sleep=time.sleep, stop=None) -> bool:
     """One call for the bots. False at once when human help is not available here."""
     if not available(profile):
         return False
     rid = request(kind, site, url, reason, job, profile)
     log(f"  🙋 waiting for you ({kind} on {site}); notification sent, request #{rid}")
-    ok = wait(rid, cleared, sleep=sleep)
+    ok = wait(rid, cleared, sleep=sleep, stop=stop)
     log(f"  {'✅ you finished it, continuing' if ok else '⌛ no help in time, skipping'} (request #{rid})")
     return ok
 

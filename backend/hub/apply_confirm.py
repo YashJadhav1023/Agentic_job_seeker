@@ -152,6 +152,11 @@ def _confirm(c: dict, mail: dict) -> bool:
               "confirmation_at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds"),
               "confirmation_ref": hashlib.sha256(mail["message_id"].encode()).hexdigest()[:12] if mail["message_id"] else "",
               "reason": "Confirmed by the employer's application email."}
+    # A mail confirmation never makes an assisted attempt hands-free. Rows written before the owner_help fix in
+    # career_apply.run_batch still say owner_help False after an interrupted assisted retry; its reason marks them.
+    # shortcut: the reason text is the only marker on those old rows; drop this once they are past the report window.
+    if c["result"].get("owner_help") is True or c["result"].get("reason") == career_apply.ASSISTED_INTERRUPTED:
+        result["owner_help"] = True
     with core.db() as db:
         changed = db.execute("UPDATE application_tasks SET state='applied',result=?,updated_at=? WHERE id=? AND state=?",
                              (json.dumps(result), core.now_iso(), c["task_id"], c["state"])).rowcount

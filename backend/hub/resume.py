@@ -31,9 +31,27 @@ def _safe_name(name: str) -> str:
     return stem[:60] + ".pdf"
 
 
+def safe_resume_path(raw: str | Path | None, *, allow_empty: bool = False) -> Path | None:
+    """Resolve applicant.resume_path and ensure it is a .pdf inside core.ROOT / 'data'."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if allow_empty:
+            return None
+        raise ValueError("applicant.resume_path is not set")
+    if not isinstance(raw, (str, Path)):
+        raise ValueError("applicant.resume_path must be a .pdf path inside data/")
+    data_dir = (core.ROOT / "data").resolve()
+    try:
+        resolved = Path(raw).resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError("applicant.resume_path must be a .pdf path inside data/") from exc
+    if resolved == data_dir or not resolved.is_relative_to(data_dir) or resolved.suffix.lower() != ".pdf":
+        raise ValueError("applicant.resume_path must be a .pdf path inside data/")
+    return resolved
+
+
 def save_upload(profile: dict, data: bytes, filename: str) -> dict:
     import composer
-    dest = Path(profile["applicant"]["resume_path"])
+    dest = safe_resume_path((profile.get("applicant") or {}).get("resume_path"))
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".upload")
     tmp.write_bytes(data)

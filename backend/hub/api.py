@@ -89,6 +89,10 @@ def _validate_profile(data: dict) -> None:
     error = screening_answers.validate(data)
     if error:
         raise HTTPException(422, error)
+    try:
+        resume.safe_resume_path(data["applicant"].get("resume_path"), allow_empty=True)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
@@ -440,8 +444,11 @@ def create_app() -> FastAPI:
     @app.get("/api/v1/resume/file", dependencies=auth)
     def get_resume_file():
         p = core.load_profile()
-        f = Path(p["applicant"]["resume_path"])
-        if not f.exists():
+        try:
+            f = resume.safe_resume_path((p.get("applicant") or {}).get("resume_path"), allow_empty=True)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if f is None or not f.exists():
             raise HTTPException(404, "no resume uploaded")
         return FileResponse(f, media_type="application/pdf", filename=resume.attachment_name(p))
 
@@ -488,7 +495,11 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         p = core.load_profile()
-        out = {"saved": p["applicant"]["resume_path"], "bytes": len(data),
+        try:
+            dest = resume.safe_resume_path((p.get("applicant") or {}).get("resume_path"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        out = {"saved": str(dest), "bytes": len(data),
                "resume": await run_in_threadpool(resume.save_upload, p, data, file.filename or "resume.pdf")}
         replace_search = replace_search or bool((p.get("search") or {}).get("auto_from_resume"))
         if update_profile and out["resume"].get("readable"):

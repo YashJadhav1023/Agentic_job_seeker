@@ -31,7 +31,7 @@ def test_image_only_pdf_has_no_numeric_match():
 
 def test_saved_and_temporary_upload_are_read_only(client, tmp_profile, tmp_path):
     saved = pdf("Python", "Docker")
-    (tmp_path / "resume.pdf").write_bytes(saved)
+    (tmp_path / "data" / "resume.pdf").write_bytes(saved)
     profile_before = tmp_profile.read_bytes()
     out = client.post("/api/v1/resume/ats", headers=H, data={"keywords": "python, docker"})
     assert out.status_code == 200, out.text
@@ -42,7 +42,7 @@ def test_saved_and_temporary_upload_are_read_only(client, tmp_profile, tmp_path)
     assert out.status_code == 200, out.text
     assert out.json()["source"] == "upload"
     assert out.json()["keyword_coverage_pct"] == 50
-    assert (tmp_path / "resume.pdf").read_bytes() == saved
+    assert (tmp_path / "data" / "resume.pdf").read_bytes() == saved
     assert tmp_profile.read_bytes() == profile_before
 
 
@@ -92,7 +92,7 @@ def test_invalid_replacement_preserves_bytes_metadata_history(client, tmp_profil
         r = client.post("/api/v1/resume?sync_naukri=true", headers=H,
                         files={"file": ("bad.pdf", bad, "application/pdf")})
         assert r.status_code == 422, r.text
-        assert (tmp_path / "resume.pdf").read_bytes() == saved
+        assert (tmp_path / "data" / "resume.pdf").read_bytes() == saved
         assert core.kv_get("resume:meta") == meta
         assert {f.name: f.read_bytes() for f in (tmp_path / "data/resumes").glob("*.pdf")} == history
     sync.assert_not_called()

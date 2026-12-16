@@ -171,31 +171,100 @@ def get_job_cards(driver):
 
 
 # ─── Smart Answer Engine ──────────────────────────────────────
+def _clean_answer(val):
+    if val is None:
+        return ""
+    s = str(val).strip()
+    return s
+
+
+def _legal_answer(question_text, personal, work_auth):
+    """Work authorization, visa and sponsorship answers come from the hub's shared country-aware rules
+    (career_apply_decide), fed with the profile values in this config. Anything they cannot prove stays empty."""
+    try:
+        import os
+        import sys
+        hub = os.environ.get("JOBHUB_HUB_DIR") or str(Path(__file__).resolve().parents[2] / "hub")
+        if hub not in sys.path:
+            sys.path.insert(0, hub)
+        from career_apply_decide import decide_question
+        from career_apply_fields import facts
+    except Exception:  # noqa: BLE001 - without the shared rules, a legal question is never guessed
+        return ""
+    profile = {"applicant": {
+        "work_authorization": _clean_answer(work_auth.get("authorized_to_work")),
+        "requires_sponsorship": _clean_answer(work_auth.get("require_sponsorship")),
+        "location": {"city": _clean_answer(personal.get("city")), "country": _clean_answer(personal.get("country"))},
+    }}
+    try:
+        return _clean_answer(decide_question(question_text, ["Yes", "No"], facts(profile)))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def find_answer(question_text):
     """
-    Question text ke keywords dekh ke config.SAVED_ANSWERS se answer dhundhta hai.
+    Answer questions strictly from profile-derived config values.
+    Unknown or missing facts stay unanswered (""), never guessed.
     """
-    q = question_text.lower().strip()
-    for keyword, answer in config.SAVED_ANSWERS.items():
+    q = (question_text or "").lower().strip()
+    if not q:
+        return ""
+
+    for keyword, answer in (getattr(config, "SAVED_ANSWERS", {}) or {}).items():
         if keyword.lower() in q:
-            return str(answer)
+            cleaned = _clean_answer(answer)
+            if cleaned:
+                return cleaned
 
-    # Default fallbacks (job-hub patch: use the real profile values, never invented numbers)
+    personal = getattr(config, "PERSONAL", {}) or {}
+    work_auth = getattr(config, "WORK_AUTH", {}) or {}
+    edu = getattr(config, "EDUCATION", {}) or {}
+    exp = getattr(config, "EXPERIENCE", {}) or {}
+
+    if any(w in q for w in ["sponsor", "visa", "authorized", "authorised", "authorization", "authorisation",
+                            "legally", "eligible to work", "work permit", "right to work"]):
+        return _legal_answer(question_text, personal, work_auth)
+    if "relocat" in q:
+        return _clean_answer(work_auth.get("willing_to_relocate"))
+    if "remote" in q:
+        return _clean_answer(work_auth.get("remote_work"))
     if any(w in q for w in ["salary", "ctc", "compensation", "pay"]):
-        return str(config.EXPERIENCE.get("expected_salary") or "")
+        if any(w in q for w in ["current", "present"]):
+            return _clean_answer(exp.get("current_salary"))
+        if any(w in q for w in ["min", "minimum"]):
+            return _clean_answer(exp.get("min_salary"))
+        return _clean_answer(exp.get("expected_salary"))
     if any(w in q for w in ["notice", "join", "start", "available"]):
-        return "0" if any(w in q for w in ["day", "week", "month"]) else "Immediately"
+        return _clean_answer(work_auth.get("notice_period"))
     if any(w in q for w in ["year", "experience", "how long", "how many"]):
-        return str(config.EXPERIENCE.get("total_years", "0"))
-    if any(w in q for w in ["yes", "no", "are you", "do you", "have you", "can you"]):
-        return "Yes"
+        return _clean_answer(exp.get("total_years"))
+    if any(w in q for w in ["city", "location", "reside", "based in", "where do you live"]):
+        return _clean_answer(personal.get("city") or personal.get("location"))
+    if "degree" in q:
+        return _clean_answer(edu.get("degree") or edu.get("highest_level"))
+    if any(w in q for w in ["university", "college", "school"]):
+        return _clean_answer(edu.get("university"))
+    if any(w in q for w in ["graduation", "graduat"]):
+        return _clean_answer(edu.get("graduation_year"))
+    if any(w in q for w in ["gpa", "cgpa", "grade"]):
+        return _clean_answer(edu.get("gpa"))
+    if any(w in q for w in ["education", "qualification", "highest level"]):
+        return _clean_answer(edu.get("highest_level") or edu.get("degree"))
+    if any(w in q for w in ["phone", "mobile"]):
+        return _clean_answer(personal.get("phone"))
+    if "email" in q:
+        return _clean_answer(personal.get("email"))
 
-    log.warning(f"⚠️  Unknown question: {question_text[:60]}... → defaulting to 'Yes'")
-    return "Yes"
+    log.warning(f"⚠️  Unknown question: {question_text[:60]}... → leaving unanswered")
+    return ""
 
 
 # ─── Fill Form Fields ─────────────────────────────────────────
 def fill_field(field, answer):
+    ans = _clean_answer(answer)
+    if not ans:
+        return
     tag = field.tag_name.lower()
     field_type = field.get_attribute("type") or ""
 
@@ -203,28 +272,35 @@ def fill_field(field, answer):
         if tag == "select":
             sel = Select(field)
             try:
-                sel.select_by_visible_text(answer)
+                sel.select_by_visible_text(ans)
             except Exception:
                 # Partial match try karo
                 for opt in sel.options:
-                    if answer.lower() in opt.text.lower():
+                    if ans.lower() in opt.text.lower():
                         sel.select_by_visible_text(opt.text)
                         break
 
-        elif field_type in ["radio", "checkbox"]:
-            if not field.is_selected():
+        elif field_type == "checkbox":
+            if ans.lower() in ("yes", "true", "1") and not field.is_selected():
                 try:
-                    # In LinkedIn, the input is often hidden and the label needs to be clicked
                     parent_label = field.find_element(By.XPATH, "./following-sibling::label")
                     parent_label.click()
                 except Exception:
-                    # Fallback to direct clicking
                     field.click()
+
+        elif field_type == "radio":
+            if not field.is_selected():
+                try:
+                    parent_label = field.find_element(By.XPATH, "./following-sibling::label")
+                    if ans.lower() in (parent_label.text or "").lower():
+                        parent_label.click()
+                except Exception:
+                    pass
 
         elif tag in ["input", "textarea"]:
             if field_type not in ["file", "submit", "button"]:
                 field.clear()
-                human_type(field, answer)
+                human_type(field, ans)
 
     except (ElementNotInteractableException, StaleElementReferenceException) as e:
         log.debug(f"Field fill error: {e}")
@@ -259,7 +335,9 @@ const labelText = (el) => {
   return ((l && l.innerText) || el.value || '').trim().toLowerCase();
 };
 blocks.forEach((b, i) => {
-  const ans = String(answers[i] ?? ''); const a = ans.toLowerCase();
+  const ans = String(answers[i] ?? '').trim();
+  if (!ans) return;
+  const a = ans.toLowerCase();
   const sel = b.querySelector('select');
   if (sel) {
     if (sel.selectedIndex > 0) return;
@@ -272,12 +350,17 @@ blocks.forEach((b, i) => {
   if (radios.length) {
     if (radios.some(r => r.checked)) return;
     const yn = /^\d+$/.test(a) ? (Number(a) > 0 ? 'yes' : 'no') : a;
-    const r = radios.find(r => labelText(r) === yn) || radios.find(r => labelText(r).includes(yn)) || radios[0];
+    const r = radios.find(r => labelText(r) === yn) || radios.find(r => labelText(r).includes(yn));
+    if (!r) return;
     const l = (r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`)) || r.nextElementSibling;
     (l || r).click(); n++;
     return;
   }
-  b.querySelectorAll("input[type='checkbox']").forEach(c => { if (!c.checked) { c.click(); n++; } });
+  b.querySelectorAll("input[type='checkbox']").forEach(c => {
+    if (!c.checked && (a === 'yes' || a === 'true' || (a !== 'no' && a !== 'false' && (labelText(c) === a || labelText(c).includes(a))))) {
+      c.click(); n++;
+    }
+  });
   b.querySelectorAll("input:not([type='file']):not([type='submit']):not([type='button']):not([type='radio']):not([type='checkbox']):not([type='hidden']), textarea")
    .forEach(f => { if (!f.value && !f.disabled && !f.readOnly) { setVal(f, ans); n++; } });
 });
@@ -296,6 +379,27 @@ def close_extra_tabs(driver):
             except Exception:
                 pass
         driver.switch_to.window(main)
+
+
+def report_for_review(job_title, unanswered_questions):
+    log.warning(f"⚠️  Needs review ({job_title}): unanswered questions {unanswered_questions}")
+    try:
+        import sqlite3 as _sqlite3
+        _db = Path(__file__).resolve().parents[2] / "data" / "hub.db"
+        if _db.exists():
+            title, _, company = job_title.partition(" @ ")
+            _c = _sqlite3.connect(_db)
+            _c.execute(
+                "INSERT OR IGNORE INTO applications(platform, title, company, location, url, status, at) VALUES(?,?,?,?,?,?,?)",
+                ("linkedin", title or job_title, company or "Unknown Company",
+                 (getattr(config, "SEARCH", {}) or {}).get("location", "India"),
+                 f"linkedin://review/{(company or 'unknown').lower()}/{(title or job_title).lower()}",
+                 "needs_review", datetime.now().isoformat()),
+            )
+            _c.commit()
+            _c.close()
+    except Exception:
+        pass
 
 
 # ─── Handle Easy Apply Modal ──────────────────────────────────
@@ -327,14 +431,28 @@ def handle_easy_apply_modal(driver, job_title):
             pass
 
         # ── Fill All Visible Fields (job-hub patch: all at once, no per-key typing) ──
+        unanswered = []
         try:
             labels = driver.execute_script(_LABELS_JS, _BLOCK_SEL) or []
             answers = [find_answer(t or "") for t in labels]
+            unanswered = [t.strip() for t, a in zip(labels, answers) if (t or "").strip() and not str(a).strip()]
             filled = driver.execute_script(_FILL_JS, _BLOCK_SEL, answers) or 0
             if filled:
                 log.info(f"✍️  Filled {filled} fields at once")
         except Exception as e:
             log.debug(f"Form fill error: {e}")
+
+        if unanswered:
+            report_for_review(job_title, unanswered)
+            try:
+                close_btn = driver.find_element(
+                    By.CSS_SELECTOR,
+                    "button[aria-label='Dismiss'], button[aria-label='Cancel']"
+                )
+                close_btn.click()
+            except Exception:
+                pass
+            return False
 
         # ── Next / Submit Button ───────────────────────────
         # "Submit application" button dhundho

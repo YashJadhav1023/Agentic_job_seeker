@@ -28,7 +28,9 @@ ACTIVE = ("queued", "running")
 REVIEW_STATES = ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed")
 OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
             "no_form": "needs_review", "unconfirmed": "form_unconfirmed", "error": "failed",
-            "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled"}
+            "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled",
+            "manual": "needs_review"}
+NAUKRI_PREVIEW_REASON = "Naukri blocks the bot's browser. Open the job and apply yourself."
 
 
 class JobTimedOut(BaseException):
@@ -180,12 +182,18 @@ def hold_reason(db, method: str, target: str, dry: bool, *, profile: dict | None
     return f"Held for missing information ({detail}); update profile or answer the question to retry."
 
 
-def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: dict | None = None):
+def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: dict | None = None,
+                 fresh_preview: bool = False):
+    # R-41: the owner's fresh_preview skips only the preview cooldown of a dry run. Closed postings, holds,
+    # uncertain submissions and platform cooldowns are checked elsewhere or below and still apply.
+    fresh = bool(fresh_preview) and bool(dry)
     row = db.execute("SELECT value FROM kv WHERE key=?", (_retry_key(method, target, dry),)).fetchone()
     if row:
         try:
             data = json.loads(row[0])
-            if datetime.fromisoformat(data["until"]) > datetime.now(timezone.utc):
+            if fresh and data.get("status") in PREVIEW_COOLDOWN_STATUSES:
+                pass
+            elif datetime.fromisoformat(data["until"]) > datetime.now(timezone.utc):
                 return f"Application route on cooldown ({data['status']}); retry after {data['until']}."
         except (ValueError, TypeError, KeyError):
             pass
@@ -199,7 +207,7 @@ def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: d
     if rows:
         try:
             result = json.loads(rows["result"] or "{}")
-            hours = cooldown_hours(result, dry)
+            hours = 0 if fresh and result.get("status") in PREVIEW_COOLDOWN_STATUSES else cooldown_hours(result, dry)
             if hours and datetime.fromisoformat(rows["updated_at"]).astimezone(timezone.utc) + timedelta(hours=hours) > datetime.now(timezone.utc):
                 return "Application route on cooldown after its recent outcome."
         except (ValueError, TypeError, KeyError):
@@ -207,13 +215,19 @@ def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: d
     return ""
 
 
+PREVIEW_COOLDOWN_STATUSES = ("captcha", "login", "restricted", "no_form", "unresolved", "requires_input",
+                             "dry_filled", "preview_ready", "error")
+
+
 def cooldown_hours(result, dry):
     status = result.get("status")
     if status == "closed":
         return 24 * 7
+    if status == "manual" and result.get("reason_code") == "apply_yourself":
+        return 24 * 7  # X-01: listed once for the owner; the next runs fill the slots with other Naukri jobs
     if status == "error" and result.get("submission_attempted") is False:
         return 1
-    if dry and status in ("captcha", "login", "restricted", "no_form", "unresolved", "requires_input", "dry_filled", "preview_ready", "error"):
+    if dry and status in PREVIEW_COOLDOWN_STATUSES:
         return 24
     if status == "no_form" and result.get("submission_attempted") is False:
         return 24
@@ -313,7 +327,8 @@ def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[d
     return out
 
 
-def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None) -> tuple[str, dict]:
+def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None,
+                          fresh_preview: bool = False) -> tuple[str, dict]:
     import autopilot
     active = active_task(db, job, chosen["target_url"])
     if active:
@@ -329,7 +344,8 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
         return "This company is excluded by your preferences.", {"application_method": chosen["application_method"]}
     if chosen["application_method"] in ("linkedin", "naukri") and autopilot.platform_blocked(chosen["application_method"]):
         return "This platform is on cooldown; retry after it becomes available.", {"application_method": chosen["application_method"]}
-    retry = retry_reason(db, chosen["application_method"], chosen["target_url"], dry, profile=profile, job=job)
+    retry = retry_reason(db, chosen["application_method"], chosen["target_url"], dry, profile=profile, job=job,
+                         fresh_preview=fresh_preview)
     if retry:
         return retry, {"application_method": chosen["application_method"]}
     return "", {}
@@ -599,10 +615,13 @@ def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> Non
                             core.now_iso(), task["job_id"]))
 
 
-def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
+def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = False) -> dict:
     import autopilot
     ids = job_ids(ids)
     dry = dry_mode(dry, profile)
+    if type(fresh_preview) is not bool:
+        raise ValueError("fresh_preview must be true or false")
+    fresh = fresh_preview and dry  # R-41: owner re-test of a preview; never affects a live run
     if autopilot.stopped():
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not Path((profile.get("applicant") or {}).get("resume_path") or "__missing_resume__").is_file():
@@ -635,7 +654,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
             except ValueError as exc:
                 skipped.append({"job_id": jid, "reason": str(exc)})
                 continue
-            reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile)
+            reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile, fresh_preview=fresh)
             if reason:
                 skipped.append({"job_id": jid, "reason": reason, **extra})
                 continue
@@ -658,6 +677,8 @@ def enqueue(profile: dict, ids: list[int], dry: bool) -> dict:
     if not routes:
         return {"error": "None of the selected jobs is ready for a new application run.", "jobs": 0, "skipped": skipped}
     params = {"task_id": task_id}
+    if fresh:
+        params["fresh_preview"] = True
     env = {"PYTHONUNBUFFERED": "1", "DISPLAY": os.environ.get("DISPLAY", ":0")}
     try:
         response = core.spawn("applications-selected", [core.PY, str(core.ROOT / "hub" / "selected_apply.py"), json.dumps(params)],
@@ -837,6 +858,28 @@ class BrowserExecutor:
         return result
 
 
+def _naukri_preview_employer_route(db, task: dict, job: dict, config: dict, career_started: int, dry: bool) -> str:
+    """X-01: a Naukri preview never opens a browser on Naukri. If this same job now has a verified employer link that
+    route() accepts, move the task to the employer (career) path and return its URL; otherwise return ""."""
+    import autopilot
+    current = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+    if not current or not config.get("career_apply", True) or career_started >= int(config["career_apply_max_per_run"]):
+        return ""
+    try:
+        chosen = route(dict(current))
+    except ValueError:
+        return ""
+    target = chosen["target_url"]
+    if (chosen["application_method"] != "career" or autopilot.stopped()
+            or active_task(db, job, target, task_id=task["id"])
+            or _submission_guard(db, {**dict(current), "board_url": job["board_url"]}, target, task_id=task["id"])
+            or retry_reason(db, "career", target, dry)):
+        return ""
+    db.execute("UPDATE application_tasks SET method='career',target_url=?,updated_at=? WHERE id=?",
+               (target, core.now_iso(), task["id"]))
+    return target
+
+
 def _within(ends: float, fn, *args):
     remaining = ends - time.monotonic()
     if remaining <= 0:
@@ -845,7 +888,8 @@ def _within(ends: float, fn, *args):
         return fn(*args)
 
 
-def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, session_ok=None) -> dict:
+def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, session_ok=None,
+        fresh_preview: bool = False) -> dict:
     import autopilot
     import career_apply
     if not re.fullmatch(r"[0-9a-f]{32}", task_id or ""):
@@ -870,7 +914,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     # Check each platform's saved sign-in once, before any browser of this run starts.
     signed_in = {}
     if session_ok is not None and not autopilot.stopped():
-        for method in sorted({t["method"] for t in tasks if t["state"] == "queued"} & {"linkedin", "naukri"}):
+        # A Naukri preview never opens Naukri (X-01), so it needs no sign-in check either.
+        for method in sorted({t["method"] for t in tasks if t["state"] == "queued"
+                              and not (t["method"] == "naukri" and t["dry_run"])} & {"linkedin", "naukri"}):
             try:
                 signed_in[method] = bool(session_ok(method, profile))
             except Exception:  # noqa: BLE001 - an unchecked session is handled by the per-job cookie check
@@ -878,6 +924,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     try:
         for task in tasks:
             dry = bool(task["dry_run"])
+            queued_method = task["method"]
             with core.db() as db:
                 claimed = db.execute("UPDATE application_tasks SET state='running',run_id=CASE WHEN run_id='' THEN ? ELSE run_id END,updated_at=? WHERE id=? AND state='queued'",
                                      (os.environ.get("JOBHUB_RUN_ID", ""), core.now_iso(), task["id"])).rowcount
@@ -909,7 +956,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = (_submission_guard(db, dict(current), task["target_url"], task_id=task["id"])
                               if current else {"status": "error", "reason": "The selected job was removed."})
                     if result is None:
-                        reason = retry_reason(db, task["method"], task["target_url"], dry, profile=profile, job=job)
+                        reason = retry_reason(db, task["method"], task["target_url"], dry, profile=profile, job=job,
+                                              fresh_preview=fresh_preview is True and dry)
                         if reason:
                             result = {"status": "cancelled", "reason": reason, "submission_attempted": False}
             if result is None and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
@@ -929,6 +977,22 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             result = {"status": "cancelled", "reason": "Career application cap reached.", "submission_attempted": False}
                         else:
                             native_started += 1
+                    if result is None and task["method"] == "naukri" and dry:
+                        # X-01: Naukri answers the bot's browser with "Access Denied". A preview never opens it,
+                        # never sets the platform cooldown, and leaves the other Naukri tasks running.
+                        with core.db() as db:
+                            target = _naukri_preview_employer_route(db, task, job, config, career_started, dry)
+                        if target:
+                            task["method"], task["target_url"] = "career", target
+                            job = {**job, "url": target}
+                            career_started += 1
+                            result = _within(ends, execute, job, "career", dry)
+                            if isinstance(result, dict):
+                                result["fallback_from"] = "naukri"
+                        else:
+                            result = {"status": "manual", "reason_code": "apply_yourself", "reason": NAUKRI_PREVIEW_REASON,
+                                      "job_url": job.get("board_url") or task["target_url"], "filled": 0,
+                                      "submission_attempted": False, "submission_confirmed": False}
                     if result is None:
                         result = _within(ends, execute, job, task["method"], dry)
                     if not isinstance(result, dict) or not result.get("status"):
@@ -1029,6 +1093,11 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
             with core.db() as db:
                 db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?",
                            (state, json.dumps(result), core.now_iso(), task["id"]))
+                if job and queued_method == "linkedin" and (
+                        result.get("fallback_from") == "linkedin"
+                        or result.get("reason_code") in ("external_route", "company_site_manual", "route_unverified")):
+                    # R-10: this LinkedIn posting sends applicants to an employer site; later Easy Apply slots skip it.
+                    db.execute("UPDATE jobs SET apply_type='external' WHERE id=?", (task["job_id"],))
                 if not dry:
                     db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
                                (task["previous_status"], core.now_iso(), task["job_id"]))
@@ -1043,4 +1112,4 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
 
 if __name__ == "__main__":
     params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
-    print("SUMMARY " + json.dumps(run(params.get("task_id", ""))), flush=True)
+    print("SUMMARY " + json.dumps(run(params.get("task_id", ""), fresh_preview=params.get("fresh_preview") is True)), flush=True)

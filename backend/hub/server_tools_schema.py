@@ -231,7 +231,9 @@ TOOLS = {
                       "Uses your saved platform session and confirmed profile; asks for missing required answers. "
                       "DRY-RUN previews forms without submitting. Live runs enforce daily caps and require submission evidence.",
                       _s("", job_ids={"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "integer", "minimum": 1}},
-                         dry_run={"type": "boolean"})),
+                         dry_run={"type": "boolean"},
+                         fresh_preview={"type": "boolean", "default": False,
+                                        "description": "Preview again today even if this job was previewed in the last 24 hours. Previews only."})),
     "alarm_list": ("Alarms: clock times at which the server runs tasks by itself (find HR emails, send emails, bulk email, LinkedIn "
                    "apply, Naukri apply, post scan, global search, autopilot), with next and last run.", _s("")),
     "alarm_set": ("Create or change an alarm (like a phone alarm). time HH:MM 24h server-local; days empty = every day; tasks any of "

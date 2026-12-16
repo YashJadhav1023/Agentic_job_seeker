@@ -81,8 +81,8 @@ def _smart_profile():
     profile = core.load_profile()
     if not isinstance(profile, dict) or not profile:
         return None
-    settings = profile.get("smart_answers") or {}
-    return profile if settings.get("enabled", True) else None
+    import smart_memory
+    return profile if smart_memory.is_enabled(profile) else None
 
 
 def _index_answer(qkey: str, question: str, answer: str, scope: str) -> None:

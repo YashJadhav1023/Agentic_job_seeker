@@ -134,6 +134,7 @@ def launch_visible(p):
 
 
 NEEDS_WINDOW = ("captcha", "login")  # results the user can clear only in a visible browser
+ASSISTED_INTERRUPTED = "Assisted application interrupted; review before retrying."  # also read by apply_confirm
 
 
 def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), launch_fn=launch, visible_fn=launch_visible,
@@ -274,9 +275,10 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                         results[i] = one(shared, j, make_human(profile, j))
                     except Exception as e:  # noqa: BLE001 - the first-pass result stands
                         emit(f"visible retry failed for {j.get('id')}: {type(e).__name__}")
+                        # The owner was being helped in the visible window: never keep the headless owner_help False.
                         results[i] = {**results[i], "status": "unconfirmed",
-                                      "submission_attempted": True, "submission_confirmed": False,
-                                      "reason": "Assisted application interrupted; review before retrying."}
+                                      "submission_attempted": True, "submission_confirmed": False, "owner_help": True,
+                                      "reason": ASSISTED_INTERRUPTED}
                     finally:
                         try:
                             while shared is not None and len(shared.pages) > 1:

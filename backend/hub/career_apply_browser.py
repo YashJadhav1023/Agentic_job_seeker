@@ -18,6 +18,7 @@ from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS
 
 CONFIRMATION_WAIT_MS = 12000
 STEP_WAIT_MS = 3000
+STEP_RECHECK_MS = 5000  # LinkedIn only: one more wait for a slow step before step_stuck; Next is never pressed again
 RESUME_UPLOAD_WAIT_MS = 20000  # LinkedIn can take several seconds to list a new upload; a refusal toast ends it early
 # Wording of an upload-refusal toast in the UI languages the step navigation supports.
 UPLOAD_FAILED_RX = re.compile(r"fail|error|try again|could ?n.?t|unable|not supported|too large|limit|"
@@ -622,6 +623,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     if check_title and scope is not None and not is_form_host(page.url) and not title_matches(job.get("title", ""), _body_text(page)):
         res.update(status="no_form", reason="the form does not mention the selected job title")
         return page, None, []
+    if check_title and scope is not None and platform == "linkedin":
+        why = _posting_mismatch(page, job, _body_text(page))
+        if why:
+            res.update(status="no_form", reason_code="posting_mismatch", reason=why)
+            return page, None, []
     if ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
         res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
         return page, None, []
@@ -641,6 +647,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             return page, None, []
         if not (is_form_host(page.url) or is_form_host(job.get("url", ""))) and not title_matches(job.get("title", ""), body):
             res.update(status="no_form", reason="the page does not mention the job title (wrong or removed page)")
+            return page, None, []
+        why = _posting_mismatch(page, job, body) if platform == "linkedin" else ""
+        if why:
+            res.update(status="no_form", reason_code="posting_mismatch", reason=why)
             return page, None, []
     while scope is None and hops < 2:  # a job description page: go through its Apply button
         if _blocked(page, res):
@@ -1315,6 +1325,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             _click_button(scope, nxt)
             settle(page, 4000, 800)
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
+            rechecked = False
             while True:
                 if _route_changed(job, res, page):
                     return res
@@ -1340,12 +1351,25 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         step += 1
                         replans = 0
                         break
-                if time.monotonic() >= deadline and platform == "linkedin" and sc2 is not None:
+                if time.monotonic() >= deadline and platform == "linkedin" and sc2 is not None and not rechecked:
+                    # A slow LinkedIn step: watch once more for it to change. Next is not pressed again.
+                    rechecked = True
+                    deadline = time.monotonic() + STEP_RECHECK_MS / 1000
+                elif time.monotonic() >= deadline and platform == "linkedin" and sc2 is not None:
                     # The same step is still shown after one press (Next is never pressed again): stop with what the
                     # step says instead of waiting for the task timeout. A press that left the step in place sent nothing.
                     errors = _linkedin_alerts(sc2) + _field_errors(sc2)
                     res["submission_attempted"] = prior_attempt
-                    # Retain validation state without field names, answers, screenshots or document URLs.
+                    stuck = _stuck_diagnostics(sc2)
+                    shot_dir.mkdir(parents=True, exist_ok=True)
+                    # File name from ids only: no name, company or title of the job or the applicant.
+                    shot = shot_dir / f"step-stuck-{digits(job.get('id')) or 'job'}-step{step + 1}-{int(time.time())}.png"
+                    try:
+                        page.screenshot(path=str(shot), full_page=True)
+                        res["screenshot"] = str(shot)
+                    except Exception:  # noqa: BLE001 - evidence only
+                        pass
+                    # Retain validation state without field names, answers or document URLs.
                     res["step_diagnostics"] = {
                         "step": step + 1,
                         "resume_action": res.get("resume_action", ""),
@@ -1354,6 +1378,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                       "required": bool(d.get("required")), "disabled": bool(d.get("disabled")),
                                       "invalid": bool(d.get("invalid"))} for d in desc2[:60]],
                         "errors": len(errors),
+                        "uncollected_required": int(stuck.get("missed") or 0),
+                        "inline_errors": str(stuck.get("inline") or "")[:200],
                     }
                     res.update(status="unresolved", reason_code="step_stuck",
                                reason="Next/Review did not advance the application"
@@ -1386,6 +1412,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 pass
 
 
+def _stop_requested() -> bool:
+    """The STOP switch, for owner waits (attention.wait / wait_value end within one poll)."""
+    return (ROOT / "data" / "STOP").exists()
+
+
 def make_account(profile: dict, F: dict, job: dict):
     """account() for apply_one: sign up / sign in on the career site by itself (account_step.py). The phone/email code
     is read from Gmail, or asked in the app; the job label goes into that request."""
@@ -1397,7 +1428,7 @@ def make_account(profile: dict, F: dict, job: dict):
 
     def ask_account(kind, site, url, reason):
         account.owner_help = True
-        return attention.ask_value(kind, site, url, reason, job=label, profile=profile)
+        return attention.ask_value(kind, site, url, reason, job=label, profile=profile, stop=_stop_requested)
 
     def account(page):
         return account_step.run(
@@ -1408,7 +1439,8 @@ def make_account(profile: dict, F: dict, job: dict):
     # the mail does not arrive. Read-only mail access, as for the account step.
     account.wait_mail = lambda host, since: verify_mail.wait_for(profile, host, since)
     account.ask_code = lambda host, url: attention.ask_value("otp", host, url, f"Enter the security code {host} emailed you "
-                                                             "for this application", job=label, profile=profile)
+                                                             "for this application", job=label, profile=profile,
+                                                             stop=_stop_requested)
     return account
 
 
@@ -1422,7 +1454,8 @@ def make_user_asker(profile: dict, job: dict):
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
         job["_awaiting_answer"] = question
-        answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile)
+        answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile,
+                                      stop=_stop_requested)
         job.pop("_awaiting_answer", None)
         return answer
     return ask_user
@@ -1445,7 +1478,8 @@ def make_human(profile: dict, job: dict):
                 return not b["challenge"]
             return not b["password"] and not LOGIN_WALL_RX.search(b["body"])
         return attention.ask_and_wait(kind, site, page.url, reason, cleared, job=f"{job.get('title')} @ {job.get('company')}",
-                                      profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)))
+                                      profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)),
+                                      stop=_stop_requested)
     return human
 
 
@@ -1481,6 +1515,62 @@ def _linkedin_alerts(scope) -> list[str]:
         return scope.evaluate(LINKEDIN_ALERTS_JS) or []
     except Exception:  # noqa: BLE001 - only used to explain a stop
         return []
+
+
+# step_stuck evidence: visible required controls the last _collect did not tag (data-ajs), and the visible text of
+# LinkedIn inline errors / live regions. Element text only: input values are not part of innerText.
+from career_apply_js import _SURFACE_HELPERS  # noqa: E402
+STUCK_DIAGNOSTICS_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  const missed = [...root.querySelectorAll('[aria-required=true],[required]')]
+    .filter(e => vis(e) && !e.hasAttribute('data-ajs') && !e.querySelector('[data-ajs]')).length;
+  const inline = [...document.querySelectorAll('.artdeco-inline-feedback,[role=alert],[aria-live]')]
+    .filter(e => vis(e) && !e.querySelector('input,select,textarea')).map(txt).filter(Boolean);
+  return {missed, inline: [...new Set(inline)].join('; ').slice(0, 200)};
+}"""
+
+
+def _stuck_diagnostics(scope) -> dict:
+    try:
+        return scope.evaluate(STUCK_DIAGNOSTICS_JS) or {}
+    except Exception:  # noqa: BLE001 - only used to explain a stop
+        return {}
+
+
+LINKEDIN_JOB_PATH_RX = re.compile(r"/jobs/view/(?:[^/?#]*-)?(\d+)(?:[/?#]|$)")
+LINKEDIN_JOB_QUERY_RX = re.compile(r"(?:^|&)currentJobId=(\d+)(?:&|$)")
+
+
+def _linkedin_job_id(url) -> str:
+    """The numeric LinkedIn job id in a linkedin.com job URL (/jobs/view/<id>, /jobs/view/<slug>-<id>, currentJobId)."""
+    try:
+        u = urlparse(url or "")
+    except (TypeError, ValueError):
+        return ""
+    if not LINKEDIN_UNWRAP_HOST_RX.search((u.hostname or "").rstrip(".")):
+        return ""
+    m = LINKEDIN_JOB_PATH_RX.search(u.path) or LINKEDIN_JOB_QUERY_RX.search(u.query)
+    return m.group(1) if m else ""
+
+
+def _posting_mismatch(page, job: dict, body: str) -> str:
+    """LinkedIn: why this page is not the selected posting ("" = it is). Company as _external_route checks it; the
+    numeric job id of job["url"] against page.url and the canonical link."""
+    # Only linkedin.com pages, where every live LinkedIn posting is shown (offline fixtures on other hosts are not).
+    if not LINKEDIN_UNWRAP_HOST_RX.search((urlparse(page.url).hostname or "").rstrip(".")):
+        return ""
+    if job.get("company") and not title_matches(job["company"], body, need=1.0):
+        return "the page names a different company than the selected job"
+    want = _linkedin_job_id(job.get("url", ""))
+    if not want:
+        return ""
+    try:
+        canonical = page.evaluate("() => document.querySelector('link[rel=canonical]')?.href || ''")
+    except Exception:  # noqa: BLE001
+        canonical = ""
+    if any(got and got != want for got in (_linkedin_job_id(page.url), _linkedin_job_id(canonical))):
+        return "the page shows a different LinkedIn job than the selected one"
+    return ""
 
 
 def _step_signature(scope, descs=None, buttons=None):

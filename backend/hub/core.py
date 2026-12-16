@@ -24,6 +24,88 @@ if str(ROOT / "hub") not in sys.path:
 
 
 # ---------------------------------------------------------------- profile
+_PROFILE_LOCKS_GUARD = threading.Lock()
+_PROFILE_LOCKS: dict[Path, threading.RLock] = {}
+_PROFILE_LOCK_STATE = threading.local()
+
+
+def _profile_thread_lock(lock_path: Path) -> threading.RLock:
+    with _PROFILE_LOCKS_GUARD:
+        lock = _PROFILE_LOCKS.get(lock_path)
+        if lock is None:
+            lock = threading.RLock()
+            _PROFILE_LOCKS[lock_path] = lock
+        return lock
+
+
+def _os_lock_fd(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _os_unlock_fd(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def profile_lock(path: Path | str | None = None, timeout: float = 10.0):
+    """Cross-process and cross-thread re-entrant lock for profile.yaml read-modify-write."""
+    target = Path(path) if path is not None else Path(os.environ.get("JOBHUB_PROFILE") or PROFILE_PATH)
+    lock_path = target.with_name(target.name + ".lock").resolve()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    tlock = _profile_thread_lock(lock_path)
+    depths: dict[Path, int] = getattr(_PROFILE_LOCK_STATE, "depths", None)
+    if depths is None:
+        depths = {}
+        _PROFILE_LOCK_STATE.depths = depths
+
+    with tlock:
+        depth = depths.get(lock_path, 0)
+        if depth > 0:
+            depths[lock_path] = depth + 1
+            try:
+                yield lock_path
+            finally:
+                depths[lock_path] -= 1
+            return
+
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            deadline = time.monotonic() + max(0.0, float(timeout))
+            while True:
+                try:
+                    _os_lock_fd(fd)
+                    break
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            f"Timed out after {timeout}s waiting for profile lock: {lock_path}"
+                        ) from exc
+                    time.sleep(0.02)
+            depths[lock_path] = 1
+            try:
+                yield lock_path
+            finally:
+                depths.pop(lock_path, None)
+                try:
+                    _os_unlock_fd(fd)
+                except OSError:
+                    pass
+        finally:
+            os.close(fd)
+
+
 def load_profile() -> dict:
     import yaml
     return yaml.safe_load(PROFILE_PATH.read_text(encoding="utf-8"))

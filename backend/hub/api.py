@@ -340,7 +340,8 @@ def create_app() -> FastAPI:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
         _validate_profile(data)
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
-        with PROFILE_EDIT_LOCK:
+        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
             target = _save_profile(data, None if is_json else raw)
         return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
 
@@ -359,7 +360,8 @@ def create_app() -> FastAPI:
                     _merge(orig[k], v)
                 else:
                     orig[k] = v
-        with PROFILE_EDIT_LOCK:
+        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
             p = core.load_profile()
             # The skill editor sends the entire map, including deletions. Other
             # profile objects retain the usual recursive PATCH semantics.

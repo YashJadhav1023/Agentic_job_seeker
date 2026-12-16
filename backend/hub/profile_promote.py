@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import os
 import re
+import tempfile
 from threading import RLock
 
 import core
@@ -111,68 +113,69 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
         path = _owner_profile_path()
         if path is None:
             return None
-        try:
-            source = _read_profile(path) if profile is None else profile
-        except (OSError, ValueError):
-            return None
-        if not isinstance(source, dict):
-            return None
-        p = deepcopy(source)
-        try:
-            applicant = _section(p, "applicant")
-            compensation = _section(p, "compensation")
-            screening = _section(p, "screening")
-            if auth:
-                country, value = auth
-                old = applicant.get("work_authorization")
-                # Legacy prose/booleans may contain rights not represented by this one answer.
-                if old not in (None, "") and not isinstance(old, dict):
-                    return None
-                auth_map = dict(old or {})
-                for name in list(auth_map):
-                    if _authorization_countries(name, profile=True) == {country.casefold()}:
-                        del auth_map[name]
-                auth_map[country] = value
-                applicant["work_authorization"] = auth_map
-                changes = {"applicant.work_authorization": auth_map}
-            elif language:
-                old = screening.get("languages")
-                if old is not None and not isinstance(old, list):
-                    return None
-                languages = list(old or [])
-                name = language.split(" (", 1)[0].casefold()
-                for i, entry in enumerate(languages):
-                    if re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)[0].casefold() == name:
-                        languages[i] = language
-                        break
-                else:
-                    languages.append(language)
-                screening["languages"] = languages
-                changes = {"screening.languages": languages}
-            elif notice is not None:
-                compensation["notice_period_days"] = screening["notice_period_days"] = notice
-                changes = {"compensation.notice_period_days": notice, "screening.notice_period_days": notice}
-            elif relocate is not None:
-                screening["willing_to_relocate"] = relocate
-                changes = {"screening.willing_to_relocate": relocate}
-                if "willing_to_relocate" in applicant:
-                    applicant["willing_to_relocate"] = relocate
-                    changes["applicant.willing_to_relocate"] = relocate
-            else:
-                name, years = skill
-                skills = _section(screening, "skill_years")
-                for key in list(skills):
-                    if screening_answers.skill_key(key) == name:
-                        del skills[key]
-                skills[name] = years
-                changes = {"screening.skill_years": dict(skills)}
-            if screening_answers.validate(p):
+        with core.profile_lock(path):
+            try:
+                source = _read_profile(path) if profile is None else profile
+            except (OSError, ValueError):
                 return None
-        except (ValueError, TypeError):
-            return None
-        if p != source:
-            _write_profile(path, p)
-        return changes
+            if not isinstance(source, dict):
+                return None
+            p = deepcopy(source)
+            try:
+                applicant = _section(p, "applicant")
+                compensation = _section(p, "compensation")
+                screening = _section(p, "screening")
+                if auth:
+                    country, value = auth
+                    old = applicant.get("work_authorization")
+                    # Legacy prose/booleans may contain rights not represented by this one answer.
+                    if old not in (None, "") and not isinstance(old, dict):
+                        return None
+                    auth_map = dict(old or {})
+                    for name in list(auth_map):
+                        if _authorization_countries(name, profile=True) == {country.casefold()}:
+                            del auth_map[name]
+                    auth_map[country] = value
+                    applicant["work_authorization"] = auth_map
+                    changes = {"applicant.work_authorization": auth_map}
+                elif language:
+                    old = screening.get("languages")
+                    if old is not None and not isinstance(old, list):
+                        return None
+                    languages = list(old or [])
+                    name = language.split(" (", 1)[0].casefold()
+                    for i, entry in enumerate(languages):
+                        if re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)[0].casefold() == name:
+                            languages[i] = language
+                            break
+                    else:
+                        languages.append(language)
+                    screening["languages"] = languages
+                    changes = {"screening.languages": languages}
+                elif notice is not None:
+                    compensation["notice_period_days"] = screening["notice_period_days"] = notice
+                    changes = {"compensation.notice_period_days": notice, "screening.notice_period_days": notice}
+                elif relocate is not None:
+                    screening["willing_to_relocate"] = relocate
+                    changes = {"screening.willing_to_relocate": relocate}
+                    if "willing_to_relocate" in applicant:
+                        applicant["willing_to_relocate"] = relocate
+                        changes["applicant.willing_to_relocate"] = relocate
+                else:
+                    name, years = skill
+                    skills = _section(screening, "skill_years")
+                    for key in list(skills):
+                        if screening_answers.skill_key(key) == name:
+                            del skills[key]
+                    skills[name] = years
+                    changes = {"screening.skill_years": dict(skills)}
+                if screening_answers.validate(p):
+                    return None
+            except (ValueError, TypeError):
+                return None
+            if p != source:
+                _write_profile(path, p)
+            return changes
 
 
 def _owner_profile_path():
@@ -191,6 +194,20 @@ def _read_profile(path) -> dict:
 def _write_profile(path, profile: dict) -> None:
     """Atomic write back to the same file; core.PROFILE_PATH is left as it is."""
     import yaml
-    tmp = path.with_suffix(".promote.tmp")
-    tmp.write_text(yaml.safe_dump(profile, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    tmp.replace(path)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix=path.name + ".", suffix=".tmp", dir=path.parent, delete=False
+        ) as out:
+            tmp_path = out.name
+            out.write(yaml.safe_dump(profile, sort_keys=False, allow_unicode=True))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass

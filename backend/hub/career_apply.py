@@ -194,7 +194,8 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 return False
             if selected_apply.retry_reason(db, "career", j["url"], dry):
                 return False
-            if not selected_apply.career_cap_available(profile, db, dry):
+            # An assisted retry reuses its own running task: that reservation is not another lane's (L10).
+            if not selected_apply.career_cap_available(profile, db, dry, exclude_task_id=tid):
                 return False
             if not tid:
                 now = core.now_iso()

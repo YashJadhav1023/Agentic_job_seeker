@@ -334,6 +334,10 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
     active = active_task(db, job, chosen["target_url"])
     if active:
         return "An application run is already active for this job.", {"active_run_id": active["run_id"]}
+    copy = None if dry else _active_vacancy_copy(db, job)
+    if copy:
+        return (f"Another copy of this vacancy (job {copy['id']}) already has an application run in progress.",
+                {"active_run_id": copy["run_id"], "blocking_job_id": copy["id"], "blocking_task_id": copy["task_id"]})
     guarded = _submission_guard(db, job, chosen["target_url"])
     if guarded:
         extra = {"application_method": chosen["application_method"],
@@ -513,6 +517,21 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
     return None
 
 
+def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0) -> dict | None:
+    """L2: a live task in progress for another job row of the same vacancy (as _same_vacancy_guard matches it): any
+    running one, and a queued one created before task `earlier_than` (0: every queued one). The earlier task wins."""
+    if not job.get("company") or not job.get("title"):
+        return None
+    if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
+        return None
+    rows = db.execute(
+        "SELECT t.id AS task_id, t.run_id, t.state, j.id, j.company, j.title, j.location, j.description "
+        "FROM application_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.dry_run=0 AND t.id<>? AND t.job_id<>? "
+        "AND (t.state='running' OR (t.state='queued' AND (?=0 OR t.id<?))) ORDER BY t.id",
+        (task_id, job.get("id") or 0, earlier_than, earlier_than))
+    return next((dict(row) for row in rows if same_vacancy(job, dict(row))), None)
+
+
 def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
     """Recheck durable evidence before reservation and immediately before execution."""
     history = _matching_history(db, job, target)
@@ -617,36 +636,58 @@ def _cap_guard(timeout: float = 10.0):
             _CAP_LOCK.release()
 
 
-def _other_running_live_tasks(db, *, exclude_run_id: str = "", exclude_batch_id: str = "", method: str = "") -> int:
-    clauses = ["state='running'", "dry_run=0"]
-    params: list = []
+def _uncertain_sql(method: str, day: str) -> tuple[str, list]:
+    """Live submissions of today with an unknown outcome (L5): an unconfirmed application, and a live task a stopped
+    run interrupted mid-application (reconcile() marks it needs_review). They hold their slot until resolved."""
+    return ("(SELECT COUNT(*) FROM applications WHERE status='unconfirmed' AND (?='' OR platform=?) "
+            "AND julianday(at)>=julianday(?)) + "
+            "(SELECT COUNT(*) FROM application_tasks t WHERE t.dry_run=0 AND t.state='needs_review' AND (?='' OR t.method=?) "
+            "AND CASE WHEN json_valid(t.result) THEN json_extract(t.result,'$.status') END='needs_review' "
+            "AND julianday(t.updated_at)>=julianday(?) "
+            "AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.url=t.target_url))",
+            [method, method, day, method, method, day])
+
+
+def _uncertain_today(db) -> int:
+    sql, params = _uncertain_sql("", core.start_of_today_iso())
+    return db.execute("SELECT " + sql, params).fetchone()[0]
+
+
+def _cap_usage(db, *, exclude_run_id: str = "", exclude_batch_id: str = "", exclude_task_id: int = 0) -> tuple[int, int]:
+    """-> (total, career) slots used today, read in ONE statement (L1): two separate reads miss a lane that records its
+    application and leaves 'running' in between. Counts confirmed applications, uncertain live submissions (L5) and
+    the running live tasks of other runs (their reservations); the caller's own run, batch or task is excluded."""
+    day = core.start_of_today_iso()
+    running = "state='running' AND dry_run=0"
+    excl: list = []
     if exclude_run_id:
-        clauses.append("run_id<>?")
-        params.append(exclude_run_id)
+        running += " AND run_id<>?"
+        excl.append(exclude_run_id)
     elif exclude_batch_id:
-        clauses.append("batch_id<>?")
-        params.append(exclude_batch_id)
-    if method:
-        clauses.append("method=?")
-        params.append(method)
-    return db.execute(f"SELECT COUNT(*) FROM application_tasks WHERE {' AND '.join(clauses)}", params).fetchone()[0]
+        running += " AND batch_id<>?"
+        excl.append(exclude_batch_id)
+    if exclude_task_id:
+        running += " AND id<>?"
+        excl.append(exclude_task_id)
+    parts, params = [], []
+    for method in ("", "career"):
+        uncertain, u_params = _uncertain_sql(method, day)
+        parts.append("(SELECT COUNT(*) FROM applications WHERE status='applied' AND (?='' OR platform=?) "
+                     "AND julianday(at)>=julianday(?)) + " + uncertain +
+                     f" + (SELECT COUNT(*) FROM application_tasks WHERE {running} AND (?='' OR method=?))")
+        params += [method, method, day] + u_params + excl + [method, method]
+    total, career = db.execute("SELECT " + ", ".join(parts), params).fetchone()
+    return total, career
 
 
-def career_cap_available(profile, db, dry, *, exclude_run_id: str = "", exclude_batch_id: str = ""):
+def career_cap_available(profile, db, dry, *, exclude_run_id: str = "", exclude_batch_id: str = "",
+                         exclude_task_id: int = 0):
     if dry:
         return True
     import autopilot
     limits = profile.get("limits") or {}
-    total = (
-        db.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
-                   (core.start_of_today_iso(),)).fetchone()[0]
-        + _other_running_live_tasks(db, exclude_run_id=exclude_run_id, exclude_batch_id=exclude_batch_id)
-    )
-    career = (
-        db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND julianday(at)>=julianday(?)",
-                   (core.start_of_today_iso(),)).fetchone()[0]
-        + _other_running_live_tasks(db, exclude_run_id=exclude_run_id, exclude_batch_id=exclude_batch_id, method="career")
-    )
+    total, career = _cap_usage(db, exclude_run_id=exclude_run_id, exclude_batch_id=exclude_batch_id,
+                               exclude_task_id=exclude_task_id)
     return (total < int(limits.get("max_applies_per_day_total", 20))
             and career < int(autopilot.cfg(profile)["career_apply_max_per_day"]))
 
@@ -713,7 +754,12 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
     reconcile()
     config = autopilot.cfg(profile)
     limits = profile.get("limits") or {}
-    remaining = 100 if dry else max(0, int(limits.get("max_applies_per_day_total", 20)) - core.applied_today())
+    if dry:
+        remaining = 100
+    else:
+        with core.db() as db:
+            uncertain = _uncertain_today(db)
+        remaining = max(0, int(limits.get("max_applies_per_day_total", 20)) - core.applied_today() - uncertain)
     per_platform = max(0, int(limits.get("max_applies_per_run_per_platform", 5)))
     method_limits = {"career": max(0, int(config.get("career_apply_max_per_run", 3))),
                      "linkedin": per_platform, "naukri": per_platform}
@@ -776,6 +822,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         params = {"task_id": batch_id, "lane": lane}  # every batch, so its company fallback has its own profile
         if fresh:
             params["fresh_preview"] = True
+        if lane == "board" and counts["career"]:
+            # L12: career_apply_max_per_run is the selection's budget; the company lanes already hold these slots.
+            params["career_reserved"] = counts["career"]
         spawn_args = {"task_id": batch_id, "lane": lane, "job_ids": [r["job_id"] for r in l_routes], "dry_run": dry}
         try:
             lane_resp = core.spawn(
@@ -794,6 +843,10 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 db.execute("UPDATE application_tasks SET state='failed',result=?,updated_at=? WHERE batch_id=?",
                            (json.dumps({"status": "error", "reason": "The application worker could not start."}),
                             core.now_iso(), batch_id))
+            # C1: this lane did not start; every one of its jobs is reported, none counts as started.
+            skipped.extend({"job_id": chosen["job_id"], "application_method": chosen["application_method"],
+                            "reason": "The application worker could not start; nothing was sent. Retry this job."}
+                           for chosen in l_routes)
             continue
         with core.db() as db:
             db.execute("UPDATE application_tasks SET run_id=? WHERE batch_id=?", (lane_resp["run_id"], batch_id))
@@ -805,6 +858,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
     final_routes = routes if len(started) == len(active_lanes) else [r for r in routes if r["job_id"] in started_job_ids]
     response = dict(first_resp)
     response.update(task_id=first_batch_id, jobs=len(final_routes), routes=final_routes, skipped=skipped, dry_run=dry,
+                    # C2: each accepted job -> the run id of its own lane (run_id stays the first lane's).
+                    job_run_ids={str(r["job_id"]): lane_resp["run_id"]
+                                 for _, _, l_routes, lane_resp in started for r in l_routes},
                     note=("Previewing the selected application forms; nothing will be submitted." if dry else
                           "Applying only to the selected postings. Items needing your input will appear in Review."))
     if multi_lane:
@@ -1019,11 +1075,14 @@ def _within(ends: float, fn, *args):
 
 
 def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, session_ok=None,
-        fresh_preview: bool = False, lane: str = "") -> dict:
+        fresh_preview: bool = False, lane: str = "", career_reserved: int = 0) -> dict:
+    """career_reserved: career slots of this selection's run budget that its company lanes hold (L12)."""
     import autopilot
     import career_apply
     if not re.fullmatch(r"[0-9a-f]{32}", task_id or ""):
         raise ValueError("Invalid application task ID")
+    if type(career_reserved) is not int or career_reserved < 0:
+        raise ValueError("career_reserved must be a non-negative integer")
     profile = profile or core.load_profile()
     with core.db() as db:
         tasks = [dict(r) for r in db.execute("SELECT * FROM application_tasks WHERE batch_id=? ORDER BY method,id", (task_id,))]
@@ -1034,7 +1093,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     config = autopilot.cfg(profile)
     # Reserve every native career task in this batch before granting fallback
     # slots. A failed or interrupted browser attempt still consumes a slot.
-    career_started = sum(task["method"] == "career" for task in tasks)
+    career_started = sum(task["method"] == "career" for task in tasks) + career_reserved
     native_started = 0
     last_attempt = None
     limit = job_time_limit_sec(profile)
@@ -1055,11 +1114,34 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
         for task in tasks:
             dry = bool(task["dry_run"])
             queued_method = task["method"]
+            duplicate = None
             with core.db() as db:
-                claimed = db.execute("UPDATE application_tasks SET state='running',run_id=CASE WHEN run_id='' THEN ? ELSE run_id END,updated_at=? WHERE id=? AND state='queued'",
-                                     (os.environ.get("JOBHUB_RUN_ID", ""), core.now_iso(), task["id"])).rowcount
+                db.execute("BEGIN IMMEDIATE")
                 row = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+                if row and not dry:
+                    # L2: another copy of this vacancy runs in another lane, or was queued first: never two submissions.
+                    duplicate = _active_vacancy_copy(db, dict(row), task_id=task["id"], earlier_than=task["id"])
+                if duplicate:
+                    result = {"status": "cancelled", "submission_attempted": False, "submission_confirmed": False,
+                              "blocking_job_id": duplicate["id"], "blocking_task_id": duplicate["task_id"],
+                              "reason": f"Another copy of this vacancy (job {duplicate['id']}) is being applied to; "
+                                        "this copy was skipped as a duplicate.",
+                              "job_id": task["job_id"], "application_method": task["method"], "dry_run": dry,
+                              "state": "cancelled"}
+                    claimed = db.execute("UPDATE application_tasks SET state='cancelled',result=?,updated_at=? WHERE id=? AND state='queued'",
+                                         (json.dumps(result), core.now_iso(), task["id"])).rowcount
+                    if claimed:
+                        db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
+                                   (task["previous_status"], core.now_iso(), task["job_id"]))
+                else:
+                    claimed = db.execute("UPDATE application_tasks SET state='running',run_id=CASE WHEN run_id='' THEN ? ELSE run_id END,updated_at=? WHERE id=? AND state='queued'",
+                                         (os.environ.get("JOBHUB_RUN_ID", ""), core.now_iso(), task["id"])).rowcount
             if not claimed:
+                continue
+            if duplicate:
+                summary["cancelled"] += 1
+                summary["results"].append(result)
+                emit("RESULT " + json.dumps(result), flush=True)
                 continue
             job = {**dict(row), "board_url": row["url"], "url": task["target_url"]} if row else None
             result = None
@@ -1080,12 +1162,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 else:
                     max_total = int((profile.get("limits") or {}).get("max_applies_per_day_total", 20))
                     with _cap_guard():
-                        applied = core.applied_today()
+                        core.sync_applications()
                         with core.db() as db:
-                            other_running = _other_running_live_tasks(
-                                db, exclude_run_id=this_run_id, exclude_batch_id=task_id,
-                            )
-                            if applied + other_running >= max_total:
+                            used, _ = _cap_usage(db, exclude_run_id=this_run_id, exclude_batch_id=task_id)
+                            if used >= max_total:
                                 db.execute(
                                     "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
                                     (core.now_iso(), task["id"]),
@@ -1181,7 +1261,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     guard = _submission_guard(db, {**dict(current), "board_url": job["board_url"]}, target, task_id=task["id"]) if current else True
                                     retry = retry_reason(db, "career", target, dry)
                                     if (not active and not guard and not retry and not autopilot.stopped()
-                                            and career_cap_available(profile, db, dry)
+                                            and career_cap_available(profile, db, dry, exclude_run_id=this_run_id,
+                                                                     exclude_batch_id=task_id)
                                             and (dry or core.real_actions_allowed(profile)[0])):
                                         db.execute("UPDATE application_tasks SET method='career',target_url=?,updated_at=? WHERE id=?",
                                                    (target, core.now_iso(), task["id"]))
@@ -1198,18 +1279,15 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     job = {**job, "url": target}
                                     career_started += 1
                                     with _cap_guard():
-                                        applied = 0 if dry else core.applied_today()
+                                        if not dry:
+                                            core.sync_applications()
                                         with core.db() as db:
+                                            # One read covers the total and the career cap (L1).
                                             can_apply = career_cap_available(
                                                 profile, db, dry,
                                                 exclude_run_id=this_run_id, exclude_batch_id=task_id,
                                             )
                                             if not dry:
-                                                other_running = _other_running_live_tasks(
-                                                    db, exclude_run_id=this_run_id, exclude_batch_id=task_id,
-                                                )
-                                                if applied + other_running >= int((profile.get("limits") or {}).get("max_applies_per_day_total", 20)):
-                                                    can_apply = False
                                                 if not can_apply:
                                                     db.execute(
                                                         "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
@@ -1286,4 +1364,5 @@ if __name__ == "__main__":
     params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
     print("SUMMARY " + json.dumps(run(params.get("task_id", ""),
                                       fresh_preview=params.get("fresh_preview") is True,
-                                      lane=params.get("lane") or "")), flush=True)
+                                      lane=params.get("lane") or "",
+                                      career_reserved=params.get("career_reserved") or 0)), flush=True)

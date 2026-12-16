@@ -74,6 +74,13 @@ def _add_job(url, *, source="career", title="Software Engineer", company="Exampl
         ).lastrowid
 
 
+def _add_applied_today(n, *, platform="linkedin"):
+    with core.db() as db:
+        for i in range(n):
+            db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,'applied',?)",
+                       (platform, "Eng", "Co", "IN", f"https://www.linkedin.com/jobs/view/past-{i}", core.now_iso()))
+
+
 def _tasks():
     with core.db() as db:
         return [dict(r) for r in db.execute("SELECT * FROM application_tasks ORDER BY id")]
@@ -387,7 +394,9 @@ def test_enqueue_mixed_selection_splits_into_three_lanes(candidate):
     for s in spawned:
         assert s["kind"] == "applications-selected"
         params = json.loads(s["argv"][2])
-        assert params == {"task_id": s["args"]["task_id"], "lane": s["args"]["lane"]}
+        # R9b L12: the board lane learns how much of the selection's career budget the company lanes hold.
+        extra = {"career_reserved": 3} if s["args"]["lane"] == "board" else {}
+        assert params == {"task_id": s["args"]["task_id"], "lane": s["args"]["lane"], **extra}
 
     # Response shape: first lane is board.
     assert res["run_id"] == spawned[0]["run_id"]
@@ -425,7 +434,8 @@ def test_enqueue_single_lane_matches_legacy_shape_and_params(candidate, dry):
     # directory that no other lane uses for its company-site fallback.
     assert list(params.keys()) == ["task_id", "lane"] and params["lane"] == "board"
     assert s["args"]["lane"] == "board"
-    assert set(res.keys()) == {"run_id", "dry_run", "task_id", "jobs", "routes", "skipped", "note"}
+    assert set(res.keys()) == {"run_id", "dry_run", "task_id", "jobs", "routes", "skipped", "note", "job_run_ids"}
+    assert res["job_run_ids"] == {str(jid): s["run_id"]}  # R9b C2
     assert "lanes" not in res and "run_ids" not in res
     assert res["run_id"] == s["run_id"]
     assert res["task_id"] == params["task_id"]
@@ -555,7 +565,7 @@ def test_browser_executor_uses_separate_profile_dir_for_career_2(candidate, tmp_
 @pytest.mark.parametrize("second_kind", ["career", "linkedin"])
 def test_concurrent_lanes_enforce_daily_total_cap(candidate, monkeypatch, second_kind):
     candidate["limits"]["max_applies_per_day_total"] = 5
-    monkeypatch.setattr(core, "applied_today", lambda: 4)
+    _add_applied_today(4)  # R9b L1: the live cap check reads the applications table in the same statement
     monkeypatch.setattr(career_apply, "record", lambda *a, **kw: None)
 
     j1 = _add_job("https://careers.example.com/jobs/81", source="career")
@@ -608,6 +618,7 @@ def test_concurrent_split_career_lanes_enforce_daily_total_cap(candidate, monkey
     t1, t2 = queued["lanes"][0]["task_id"], queued["lanes"][1]["task_id"]
 
     applied = 4
+    _add_applied_today(4)  # R9b L1: the live cap check reads the applications table itself
     barrier = threading.Barrier(2)
     real_allowed = core.real_actions_allowed
 
@@ -746,6 +757,7 @@ def test_two_claims_before_cap_check_still_lets_exactly_one_proceed(candidate, m
     queued = selected_apply.enqueue(candidate, [j1, j2], False)
     t1, t2 = queued["lanes"][0]["task_id"], queued["lanes"][1]["task_id"]
     applied = 4
+    _add_applied_today(4)  # R9b L1: the live cap check reads the applications table itself
 
     barrier = threading.Barrier(2)
     real_allowed = core.real_actions_allowed

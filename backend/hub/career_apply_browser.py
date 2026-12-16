@@ -1434,10 +1434,11 @@ def make_account(profile: dict, F: dict, job: dict):
         return account_step.run(
             page, F, (urlparse(page.url).hostname or ""), False,
             ask_value=ask_account,
-            wait_mail=lambda host, since: verify_mail.wait_for(profile, host, since))
+            wait_mail=lambda host, since: verify_mail.wait_for(profile, host, since, company=job.get("company", "")))
     # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if
-    # the mail does not arrive. Read-only mail access, as for the account step.
-    account.wait_mail = lambda host, since: verify_mail.wait_for(profile, host, since)
+    # the mail does not arrive. Read-only mail access, as for the account step. The employer binds the mail to this
+    # application when two lanes wait on one recruiting platform (L9).
+    account.wait_mail = lambda host, since: verify_mail.wait_for(profile, host, since, company=job.get("company", ""))
     account.ask_code = lambda host, url: attention.ask_value("otp", host, url, f"Enter the security code {host} emailed you "
                                                              "for this application", job=label, profile=profile,
                                                              stop=_stop_requested)

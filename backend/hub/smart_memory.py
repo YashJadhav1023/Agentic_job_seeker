@@ -9,13 +9,15 @@ from typing import Any
 
 import core
 
+IMPORT_ERROR = ""
 try:
     from fastembed import TextEmbedding
     from qdrant_client import QdrantClient
     from qdrant_client.models import Distance, PointStruct, VectorParams
     AVAILABLE = True
-except ImportError:
+except ImportError as _exc:
     AVAILABLE = False
+    IMPORT_ERROR = str(_exc)  # reported once by get_memory, so a broken install is not silent
 
 
 log = logging.getLogger(__name__)
@@ -87,7 +89,11 @@ def is_enabled(profile: dict | None = None) -> bool:
 def get_memory(profile: dict | None = None) -> tuple | None:
     """Return (client, embedder) or None if disabled/unavailable."""
     global _client, _client_dir, _embedder, _embedder_model, _embedder_cache
-    if not AVAILABLE or not is_enabled(profile):
+    if not is_enabled(profile):
+        return None
+    if not AVAILABLE:
+        _warn_once(("import", IMPORT_ERROR), "Smart answers disabled: could not import fastembed or qdrant_client (%s)",
+                   IMPORT_ERROR or "unknown error")
         return None
 
     prof = profile or {}

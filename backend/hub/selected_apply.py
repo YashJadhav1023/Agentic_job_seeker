@@ -30,7 +30,7 @@ OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha"
             "no_form": "needs_review", "unconfirmed": "form_unconfirmed", "error": "failed",
             "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled",
             "manual": "needs_review"}
-NAUKRI_PREVIEW_REASON = "Naukri blocks the bot's browser. Open the job and apply yourself."
+NAUKRI_PREVIEW_REASON = "Naukri did not open this job for the bot. Open it and apply yourself."
 
 
 class JobTimedOut(BaseException):
@@ -833,10 +833,11 @@ class BrowserExecutor:
                 self.playwright = sync_playwright().start()
             profile_dir = core.ROOT / ".profiles" / method
             profile_dir.mkdir(parents=True, exist_ok=True)
+            headless = (not os.environ.get("DISPLAY")) if method == "naukri" else not (attention.available(self.profile) and not dry)
             try:
                 self.context = self.playwright.chromium.launch_persistent_context(
                     str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
-                    headless=not (attention.available(self.profile) and not dry),
+                    headless=headless,
                     viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
                     args=["--password-store=basic"])
             except Exception as exc:
@@ -978,8 +979,6 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                         else:
                             native_started += 1
                     if result is None and task["method"] == "naukri" and dry:
-                        # X-01: Naukri answers the bot's browser with "Access Denied". A preview never opens it,
-                        # never sets the platform cooldown, and leaves the other Naukri tasks running.
                         with core.db() as db:
                             target = _naukri_preview_employer_route(db, task, job, config, career_started, dry)
                         if target:
@@ -989,16 +988,24 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             result = _within(ends, execute, job, "career", dry)
                             if isinstance(result, dict):
                                 result["fallback_from"] = "naukri"
-                        else:
-                            result = {"status": "manual", "reason_code": "apply_yourself", "reason": NAUKRI_PREVIEW_REASON,
-                                      "job_url": job.get("board_url") or task["target_url"], "filled": 0,
-                                      "submission_attempted": False, "submission_confirmed": False}
                     if result is None:
                         result = _within(ends, execute, job, task["method"], dry)
                     if not isinstance(result, dict) or not result.get("status"):
                         raise ValueError("The form runner returned an invalid result")
-                    if task["method"] in ("linkedin", "naukri"):
-                        if result.get("status") in ("captcha", "restricted", "login") or result.get("reason_code") in ("human_verification", "rate_limited", "access_denied"):
+                    # Same test as before this round: a captcha, restriction, rate limit, refusal or expired sign-in pauses
+                    # the platform. LinkedIn behaves exactly as before.
+                    _blocked = (result.get("status") in ("captcha", "restricted", "login")
+                                or result.get("reason_code") in ("human_verification", "rate_limited", "access_denied"))
+                    # Naukri refused or challenged the bot (not an expired sign-in, which keeps its own result).
+                    _refused = (result.get("status") in ("captcha", "restricted")
+                                or result.get("reason_code") in ("human_verification", "rate_limited", "access_denied"))
+                    if task["method"] == "naukri" and dry and _refused:
+                        # A preview that Naukri refuses is listed for the owner and never pauses real runs.
+                        result = {"status": "manual", "reason_code": "apply_yourself", "reason": NAUKRI_PREVIEW_REASON,
+                                  "job_url": job.get("board_url") or task["target_url"], "filled": 0,
+                                  "submission_attempted": False, "submission_confirmed": False}
+                    elif task["method"] in ("linkedin", "naukri"):
+                        if _blocked:
                             autopilot.block_platform(task["method"], min(48, max(1, float(config["platform_cooldown_hours"]))),
                                                      str(result.get("reason") or result["status"]))
                         if (result.get("status") == "no_form" and result.get("reason_code") == "external_route"

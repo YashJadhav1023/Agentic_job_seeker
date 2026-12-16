@@ -17,7 +17,8 @@ NAUKRI_2 = "https://www.naukri.com/job-listings-engineer-example-456"
 LINKEDIN = "https://www.linkedin.com/jobs/view/123456789"
 LINKEDIN_2 = "https://www.linkedin.com/jobs/view/223456789"
 GREENHOUSE = "https://boards.greenhouse.io/example/jobs/123"
-NAUKRI_MANUAL_REASON = "Naukri blocks the bot's browser. Open the job and apply yourself."
+NAUKRI_MANUAL_REASON = "Naukri did not open this job for the bot. Open it and apply yourself."
+_REAL_PLATFORM_BLOCKED = autopilot.platform_blocked
 
 
 @pytest.fixture
@@ -83,29 +84,93 @@ def platform_rows():
         return [dict(r) for r in db.execute("SELECT * FROM platform_state")]
 
 
-# ---------------------------------------------------------------- 1. Naukri previews (X-01)
-def test_naukri_preview_never_opens_a_browser_and_asks_owner_to_apply(candidate, monkeypatch):
-    jid = add_job(NAUKRI, source="naukri")
-    monkeypatch.setattr(autopilot, "block_platform", lambda *a: pytest.fail("a preview must never set a platform cooldown"))
-    queued = selected_apply.enqueue(candidate, [jid], True)
-    out = selected_apply.run(queued["task_id"], profile=candidate, execute=no_browser, emit=quiet,
-                             session_ok=no_session_check)
-    task = tasks()[0]
-    result = json.loads(task["result"])
-    assert result["status"] == "manual" and result["reason_code"] == "apply_yourself"
-    assert result["reason"] == NAUKRI_MANUAL_REASON
-    assert result["job_url"] == NAUKRI
-    assert result["submission_attempted"] is False and result["submission_confirmed"] is False
-    assert task["state"] == "needs_review" and task["method"] == "naukri"
-    assert out["cancelled"] == 0 and out["needs_review"] == 1
+# ---------------------------------------------------------------- 1. Naukri previews (WN1)
+def _run_executor_launch(candidate, tmp_path, monkeypatch, method, dry, display):
+    from types import SimpleNamespace
+    import attention
+    import browser_runtime
+    import career_apply
+    import composer
+    import form_qa
+    import login_helper
+
+    captured = []
+    fake_context = SimpleNamespace(
+        set_default_timeout=lambda *a: None,
+        set_default_navigation_timeout=lambda *a: None,
+        close=lambda: None,
+        cookies=lambda *a: [],
+    )
+
+    def fake_launch(*args, **kwargs):
+        captured.append(kwargs)
+        return fake_context
+
+    if display is None:
+        monkeypatch.delenv("DISPLAY", raising=False)
+    else:
+        monkeypatch.setenv("DISPLAY", display)
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    monkeypatch.setattr(login_helper, "has_cookie", lambda *a: True)
+    monkeypatch.setattr(browser_runtime, "executable", lambda *a: "fixture-browser")
+    monkeypatch.setattr(attention, "available", lambda *a: bool(display))
+    monkeypatch.setattr(composer, "resume_text", lambda path: "")
+    monkeypatch.setattr(career_apply, "facts", lambda *a: {})
+    monkeypatch.setattr(form_qa, "answers", lambda **kw: {})
+    monkeypatch.setattr(career_apply, "tailored_cover", lambda *a: "")
+    monkeypatch.setattr(career_apply, "make_asker", lambda *a: None)
+    monkeypatch.setattr(career_apply, "apply_one", lambda *a, **kw: {"status": "preview_ready", "submission_attempted": False})
+
+    executor = selected_apply.BrowserExecutor(candidate)
+    executor.playwright = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=fake_launch))
+    executor({"id": 1, "url": NAUKRI if method == "naukri" else LINKEDIN}, method, dry)
+    return captured[0]["headless"]
+
+
+def test_executor_launch_headless_for_naukri_and_linkedin_previews(candidate, tmp_path, monkeypatch):
+    assert _run_executor_launch(candidate, tmp_path, monkeypatch, "naukri", True, ":99") is False
+    assert _run_executor_launch(candidate, tmp_path, monkeypatch, "naukri", True, "") is True
+    assert _run_executor_launch(candidate, tmp_path, monkeypatch, "naukri", True, None) is True
+    assert _run_executor_launch(candidate, tmp_path, monkeypatch, "linkedin", True, ":99") is True
+
+
+def test_naukri_preview_access_denied_becomes_apply_yourself_without_cooldown_and_batch_continues(candidate):
+    ids = [add_job(NAUKRI, source="naukri"), add_job(NAUKRI_2, source="naukri")]
+    queued = selected_apply.enqueue(candidate, ids, True)
+    calls = []
+
+    def execute(job, method, dry):
+        calls.append((job["url"], method, dry))
+        if job["url"] == NAUKRI:
+            return {"status": "error", "reason_code": "access_denied", "reason": "Site denied access",
+                    "submission_attempted": False, "submission_confirmed": False}
+        return {"status": "preview_ready", "reason": "Naukri Apply may submit immediately; preview stopped before that action",
+                "submission_attempted": False, "submission_confirmed": False}
+
+    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=quiet, session_ok=no_session_check)
+    assert calls == [(NAUKRI, "naukri", True), (NAUKRI_2, "naukri", True)]
+    first, second = tasks()
+    first_result = json.loads(first["result"])
+    assert first_result["status"] == "manual" and first_result["reason_code"] == "apply_yourself"
+    assert first_result["reason"] == NAUKRI_MANUAL_REASON
+    assert first_result["job_url"] == NAUKRI
+    assert first_result["submission_attempted"] is False and first_result["submission_confirmed"] is False
+    assert first["state"] == "needs_review" and first["method"] == "naukri"
+    assert second["state"] == "previewed"
+    assert out["cancelled"] == 0 and out["needs_review"] == 1 and out["previewed"] == 1
     assert platform_rows() == []
 
 
-def test_naukri_preview_batch_does_not_cancel_the_other_naukri_tasks(candidate, monkeypatch):
-    ids = [add_job(NAUKRI, source="naukri"), add_job(NAUKRI_2, source="naukri")]
-    queued = selected_apply.enqueue(candidate, ids, True)
-    selected_apply.run(queued["task_id"], profile=candidate, execute=no_browser, emit=quiet, session_ok=no_session_check)
-    assert [json.loads(t["result"])["reason_code"] for t in tasks()] == ["apply_yourself", "apply_yourself"]
+def test_naukri_preview_ready_ends_as_previewed(candidate):
+    jid = add_job(NAUKRI, source="naukri")
+    queued = selected_apply.enqueue(candidate, [jid], True)
+    out = selected_apply.run(
+        queued["task_id"], profile=candidate, emit=quiet, session_ok=no_session_check,
+        execute=lambda *a: {"status": "preview_ready", "reason": "Naukri Apply may submit immediately; preview stopped before that action",
+                            "submission_attempted": False, "submission_confirmed": False})
+    task = tasks()[0]
+    assert task["state"] == "previewed"
+    assert out["previewed"] == 1
     assert platform_rows() == []
 
 
@@ -129,21 +194,25 @@ def test_naukri_preview_uses_the_verified_employer_link_for_the_same_job(candida
     assert json.loads(task["result"])["fallback_from"] == "naukri"
 
 
-def test_live_naukri_task_keeps_todays_browser_and_cooldown_behavior(candidate, monkeypatch):
-    jid = add_job(NAUKRI, source="naukri")
-    seen = []
-    monkeypatch.setattr(autopilot, "block_platform", lambda *a: seen.append(a))
-    queued = selected_apply.enqueue(candidate, [jid], False)
+def test_live_naukri_task_access_denied_blocks_platform_and_cancels_remaining_tasks(candidate, monkeypatch):
+    monkeypatch.setattr(autopilot, "platform_blocked", _REAL_PLATFORM_BLOCKED)
+    ids = [add_job(NAUKRI, source="naukri"), add_job(NAUKRI_2, source="naukri")]
+    queued = selected_apply.enqueue(candidate, ids, False)
     calls = []
 
     def execute(job, method, dry):
-        calls.append(method)
+        calls.append((job["url"], method, dry))
         return {"status": "error", "reason_code": "access_denied", "reason": "Site denied access",
                 "submission_attempted": False, "submission_confirmed": False}
 
-    selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=quiet)
-    assert calls == ["naukri"]
-    assert seen and seen[0][0] == "naukri"
+    out = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=quiet)
+    assert calls == [(NAUKRI, "naukri", False)]
+    rows = platform_rows()
+    assert len(rows) == 1 and rows[0]["platform"] == "naukri"
+    first, second = tasks()
+    assert first["state"] == "retryable"
+    assert second["state"] == "cancelled"
+    assert out["cancelled"] == 1
 
 
 def test_autopilot_naukri_preview_skips_sign_in_check_and_never_sets_cooldown(candidate, monkeypatch):
@@ -169,7 +238,10 @@ def add_task(job_id, state, result, method="career"):
 def test_review_inbox_lists_naukri_preview_under_apply_yourself_with_link(candidate):
     jid = add_job(NAUKRI, source="naukri")
     queued = selected_apply.enqueue(candidate, [jid], True)
-    selected_apply.run(queued["task_id"], profile=candidate, execute=no_browser, emit=quiet, session_ok=no_session_check)
+    selected_apply.run(
+        queued["task_id"], profile=candidate, emit=quiet, session_ok=no_session_check,
+        execute=lambda *a: {"status": "error", "reason_code": "access_denied", "reason": "Site denied access",
+                            "submission_attempted": False, "submission_confirmed": False})
     [item] = review_inbox.items()
     assert item["need"] == "company_site"
     assert item["reason"] == NAUKRI_MANUAL_REASON
@@ -329,3 +401,85 @@ def test_apply_yourself_outcome_is_not_queued_again_for_a_week(tmp_path, monkeyp
         reason = selected_apply.retry_reason(db, "naukri", url, True)
         fresh = selected_apply.retry_reason(db, "naukri", url, True, fresh_preview=True)
     assert "cooldown" in reason and "cooldown" in fresh  # fresh_preview only skips the 24-hour preview cooldown
+
+
+# ---------------------------------------------------------------- 4. What the Naukri change must NOT change (Kiro review of WN1)
+def test_naukri_preview_with_expired_sign_in_stays_a_login_result_not_apply_yourself(candidate, monkeypatch):
+    """An expired sign-in is not 'Naukri refused the bot': the owner must be told to sign in again."""
+    monkeypatch.setattr(autopilot, "platform_blocked", _REAL_PLATFORM_BLOCKED)
+    queued = selected_apply.enqueue(candidate, [add_job(NAUKRI, source="naukri")], True)
+    selected_apply.run(queued["task_id"], profile=candidate, emit=quiet, session_ok=lambda *a: True,
+                       execute=lambda *a: {"status": "login", "reason": "needs an account / login",
+                                           "submission_attempted": False, "submission_confirmed": False})
+    result = json.loads(tasks()[0]["result"])
+    assert result["status"] == "login" and result.get("reason_code") != "apply_yourself"
+    assert tasks()[0]["state"] == "login_required"
+    assert [r["platform"] for r in platform_rows()] == ["naukri"]  # unchanged: a missing sign-in still pauses the platform
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_linkedin_captcha_still_pauses_linkedin_for_previews_and_live_runs(candidate, monkeypatch, dry):
+    """The Naukri fix must leave LinkedIn alone: a challenge in either mode still pauses LinkedIn for the day."""
+    monkeypatch.setattr(autopilot, "platform_blocked", _REAL_PLATFORM_BLOCKED)
+    queued = selected_apply.enqueue(candidate, [add_job(LINKEDIN)], dry)
+    selected_apply.run(queued["task_id"], profile=candidate, emit=quiet, session_ok=lambda *a: True,
+                       execute=lambda *a: {"status": "captcha", "reason_code": "human_verification",
+                                           "reason": "CAPTCHA / human verification on the page",
+                                           "submission_attempted": False, "submission_confirmed": False})
+    assert [r["platform"] for r in platform_rows()] == ["linkedin"]
+
+
+@pytest.mark.parametrize("platform,display,expect_headless", [
+    ("naukri", ":99", False),   # Naukri answers a headless browser with "Access Denied"
+    ("naukri", "", True),       # no display: nothing visible can be opened
+    ("linkedin", ":99", True),  # LinkedIn stays as before
+])
+def test_session_check_opens_naukri_visible_like_real_runs(monkeypatch, tmp_path, platform, display, expect_headless):
+    from types import SimpleNamespace
+    import browser_runtime
+    import playwright.sync_api
+
+    seen = []
+
+    class Page:
+        url = "https://www.naukri.com/mnjuser/homepage"
+
+        def goto(self, *a, **kw):
+            return SimpleNamespace(status=200)
+
+        def wait_for_timeout(self, ms):
+            pass
+
+        def title(self):
+            return "Naukri"
+
+    class Ctx:
+        pages = []
+
+        def new_page(self):
+            return Page()
+
+        def close(self):
+            pass
+
+    class Pw:
+        def __init__(self):
+            self.chromium = self
+
+        def launch_persistent_context(self, *a, **kw):
+            seen.append(kw["headless"])
+            return Ctx()
+
+    class Manager:
+        def __enter__(self):
+            return Pw()
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", lambda: Manager())
+    monkeypatch.setattr(browser_runtime, "executable", lambda p: "fixture-browser")
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    monkeypatch.setenv("DISPLAY", display)
+    session_check._open_page(platform, "https://example.test/")
+    assert seen == [expect_headless]

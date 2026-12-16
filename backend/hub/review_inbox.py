@@ -25,7 +25,7 @@ _PLAIN_REASONS = {
     "submission_unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "form_unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "resume_not_selected": "The bot could not confirm your resume on LinkedIn. Check the resume saved in your LinkedIn account, then retry.",
-    "apply_yourself": "Naukri blocks the bot's browser. Open the job and apply yourself.",
+    "apply_yourself": "Naukri did not open this job for the bot. Open it and apply yourself.",
     "account_required": "This company's site asks you to create an account or sign in.",
     "login_required": "Your sign-in for this site has expired; sign in again from the app.",
     "login_expired": "Your sign-in for this site has expired; sign in again from the app.",

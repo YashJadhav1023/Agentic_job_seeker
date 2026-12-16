@@ -29,7 +29,7 @@ def skill_question(question):
     if canonical:
         return skill_key(canonical[1])
     patterns = (
-        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical )?experience(?: do you have)? (?:with|in|using|on|of working with) (.+)",
+        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical )?experience(?: do you have)? (?:with|in|using|on|(?:of )?working (?:with|on)) (.+)",
         r"(?:how many )?(?:years?|yrs?)(?: of)? (.+?) (?:work )?experience(?: do you have)?",
         r"(?:your )?experience (?:with|in|using|on) (.+?) \((?:in )?years?\)",
         r"(?:your )?experience (?:with|in|using|on) (.+?) (?:in )?years?",
@@ -45,6 +45,34 @@ def skill_question(question):
             return None
         return skill_key(skill)
     return None
+
+
+def skill_threshold(label):
+    """Return an explicit comparison and a single normalized skill, or None for ordinary questions."""
+    text = re.sub(r"\s+", " ", str(label or "").lower()).strip().rstrip("?*. ")
+    match = re.fullmatch(
+        r"do you have (?:(at least|a minimum of|more than|over) )?(\d{1,2}(?:\.\d{1,2})?)(\+)? "
+        r"(?:years?|yrs?)(?: of)? (?:work )?experience (?:working )?(?:in|on|with|using) (.+)", text)
+    if not match or (not match[1] and not match[3]):
+        return None
+    skill = skill_question("Years of experience with " + match[4])
+    return skill, float(match[2]), match[1] in ("over", "more than")
+
+
+def verified_skill_years(facts, skill):
+    """Use a saved number or a single explicit resume line. Never derive years from a job title or date range."""
+    if not skill:
+        return None
+    for source, key in ((facts.get("skill_years"), skill), (facts.get("qa"), "skill experience years:" + skill)):
+        if source and key in source:
+            return number(source[key], 50)
+    found = set()
+    for line in str(facts.get("resume_text") or "")[:24000].splitlines():
+        match = re.fullmatch(r"\s*(?:[-•*]\s*)?([a-z0-9.+#/_ -]{1,60}?)\s*[:–—-]\s*"
+                             r"(\d{1,2}(?:\.\d{1,2})?)\s*(?:years?|yrs?)\.?\s*", line, re.I)
+        if match and skill_key(match[1]) == skill:
+            found.add(number(match[2], 50))
+    return found.pop() if len(found) == 1 else None
 
 
 def number(value, maximum):

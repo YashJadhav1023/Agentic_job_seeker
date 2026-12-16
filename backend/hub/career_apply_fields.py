@@ -203,7 +203,7 @@ def has_calling_code_autocomplete(d: dict) -> bool:
     return str(d.get("autocomplete") or "").lower().split()[-1:] == ["tel-country-code"]
 
 
-SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (with|in|using|on|of working with)\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
+SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (?:do you have )?(with|in|using|on|(?:of )?working (?:with|on))\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
 NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expected_ctc", "current_ctc", "notice", "grad_year",
           "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch",

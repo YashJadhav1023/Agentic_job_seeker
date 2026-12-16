@@ -1012,8 +1012,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     kind = ats.detect(job.get("url", "")) if platform == "career" else None
     if kind:
         res["ats"] = kind
+    res.update(owner_help=False, model_answered=False)
+
+    def track_help(fn):
+        if fn is None:
+            return None
+
+        def tracked(*args, **kwargs):
+            res["owner_help"] = True
+            return fn(*args, **kwargs)
+        return tracked
+
+    human, ask_user = track_help(human), track_help(ask_user)
     code_source = wait_mail or getattr(account, "wait_mail", None)
-    ask_code = getattr(account, "ask_code", None)
+    ask_code = track_help(getattr(account, "ask_code", None))
     page = None
     asked = set()
     opened_pages = set()
@@ -1333,6 +1345,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     # step says instead of waiting for the task timeout. A press that left the step in place sent nothing.
                     errors = _linkedin_alerts(sc2) + _field_errors(sc2)
                     res["submission_attempted"] = prior_attempt
+                    # Retain validation state without field names, answers, screenshots or document URLs.
+                    res["step_diagnostics"] = {
+                        "step": step + 1,
+                        "resume_action": res.get("resume_action", ""),
+                        "controls": [{"kind": d.get("kind") if d.get("kind") in
+                                      ("text", "textarea", "radio", "select", "checkbox", "file") else "other",
+                                      "required": bool(d.get("required")), "disabled": bool(d.get("disabled")),
+                                      "invalid": bool(d.get("invalid"))} for d in desc2[:60]],
+                        "errors": len(errors),
+                    }
                     res.update(status="unresolved", reason_code="step_stuck",
                                reason="Next/Review did not advance the application"
                                + (": " + "; ".join(dict.fromkeys(errors))[:250] if errors else ""))
@@ -1352,6 +1374,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                    reason=("submission may have been sent; " if res["submission_attempted"] else "") + f"browser action failed ({code})")
         return res
     finally:
+        if getattr(account, "owner_help", False):
+            res["owner_help"] = True
+        res["model_answered"] = getattr(ask, "answered", False) is True
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
             res["status"] = "unconfirmed"
         for p in list(opened_pages):
@@ -1370,10 +1395,14 @@ def make_account(profile: dict, F: dict, job: dict):
     from urllib.parse import urlparse
     label = " @ ".join(x for x in (job.get("title", ""), job.get("company", "")) if x)
 
+    def ask_account(kind, site, url, reason):
+        account.owner_help = True
+        return attention.ask_value(kind, site, url, reason, job=label, profile=profile)
+
     def account(page):
         return account_step.run(
             page, F, (urlparse(page.url).hostname or ""), False,
-            ask_value=lambda kind, site, url, reason: attention.ask_value(kind, site, url, reason, job=label, profile=profile),
+            ask_value=ask_account,
             wait_mail=lambda host, since: verify_mail.wait_for(profile, host, since))
     # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if
     # the mail does not arrive. Read-only mail access, as for the account step.

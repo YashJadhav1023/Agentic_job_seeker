@@ -61,6 +61,10 @@ def guards_pass(query: str, candidate_question: str, query_scope: str, candidate
             countries(query) != countries(candidate_question) or
             language_names(query) != language_names(candidate_question)):
         return False
+    # Similar embeddings for opposite meanings must never authorize reuse.
+    polarity = r"\b(?:not|no|never|without|except|avoid|dislike|refuse|cannot)\b|n['’]t\b"
+    if any(re.search(polarity, s, re.I) for s in (query, candidate_question)):
+        return key(query) == key(candidate_question)
     qs, cs = skill_question(query), skill_question(candidate_question)
     if qs != cs:
         return False

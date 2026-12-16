@@ -922,6 +922,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                         if guard and isinstance(guard, dict):
                                             result = {**result, **guard}
                                 if target:
+                                    initial_result = result
                                     original_method = task["method"]
                                     task["method"], task["target_url"] = "career", target
                                     job = {**job, "url": target}
@@ -937,6 +938,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     if not isinstance(result, dict) or not result.get("status"):
                                         raise ValueError("The employer form runner returned an invalid result")
                                     result["fallback_from"] = original_method
+                                    if initial_result.get("owner_help") is not False:
+                                        result["owner_help"] = initial_result.get("owner_help") or result.get("owner_help") or None
+                                    if initial_result.get("model_answered") is True:
+                                        result["model_answered"] = True
                             if not target:
                                 result.setdefault("fallback_reason", "Employer link was not verified or route is not eligible.")
                                 if result.get("reason_code") == "external_route":

@@ -279,7 +279,7 @@ def start_of_today_iso() -> str:
 
 def sent_today() -> int:
     with db() as c:
-        return c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND sent_at>=?",
+        return c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
                          (start_of_today_iso(),)).fetchone()[0]
 
 
@@ -332,7 +332,7 @@ def applied_today() -> int:
     """Count today's applications across the hub tracker and the vendored bot DB."""
     sync_applications()
     with db() as c:
-        return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND at>=?",
+        return c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
                          (start_of_today_iso(),)).fetchone()[0]
 
 
@@ -499,7 +499,7 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
     clear_stale_browser_locks()
     log = RUNS / f"{rid}.log"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY",
-                                                         "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "SYSTEMROOT", "WINDIR",
+                                                         "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "TZ", "SYSTEMROOT", "WINDIR",
                                                          "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT", "COMSPEC",
                                                          "KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN")
            or k.startswith(("JOBHUB_", "PLAYWRIGHT_"))}

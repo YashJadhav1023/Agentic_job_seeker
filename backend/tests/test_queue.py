@@ -17,6 +17,7 @@ def _spawn(kind):
 def _fake_running(monkeypatch, running: set):
     """Pretend the runs whose ids are in `running` are still executing; everything else has finished."""
     real = core.run_status
+    real_exit = core._has_exit_file
 
     def fake(rid, tail=1):
         r = real(rid, tail)
@@ -27,7 +28,13 @@ def _fake_running(monkeypatch, running: set):
         r["running"] = rid in running
         return r
 
+    def fake_exit(log_path):
+        # The "running" runs of these tests are real `python -c pass` children that already exited and left an
+        # exit file; the fixture pretends they are still executing, so the exit-file shortcut must not hide them.
+        return False if Path(str(log_path)).stem in running else real_exit(log_path)
+
     monkeypatch.setattr(core, "run_status", fake)
+    monkeypatch.setattr(core, "_has_exit_file", fake_exit)
 
 
 def test_default_limit_is_six():

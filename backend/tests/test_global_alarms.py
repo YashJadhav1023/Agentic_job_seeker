@@ -392,6 +392,7 @@ def test_queue_endpoint_and_runs_list_show_waiting_runs(client, monkeypatch):
     import sys as _s
     running = set()
     real = core.run_status
+    real_exit = core._has_exit_file
 
     def fake(rid, tail=1):
         r = real(rid, tail)
@@ -399,7 +400,12 @@ def test_queue_endpoint_and_runs_list_show_waiting_runs(client, monkeypatch):
             r["running"] = rid in running
         return r
 
+    def fake_exit(log_path):
+        # These runs are real `python -c pass` children that already exited; the test pretends they still run.
+        return False if Path(str(log_path)).stem in running else real_exit(log_path)
+
     monkeypatch.setattr(core, "run_status", fake)
+    monkeypatch.setattr(core, "_has_exit_file", fake_exit)
     for k in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad"):
         running.add(core.spawn(k, [_s.executable, "-c", "pass"], core.ROOT, {}, True, {})["run_id"])
     waiting = core.spawn("hr-mumbai", [_s.executable, "-c", "pass"], core.ROOT, {}, True, {})

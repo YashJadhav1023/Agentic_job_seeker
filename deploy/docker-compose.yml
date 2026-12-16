@@ -1,6 +1,12 @@
 # Cloud VM stack: Caddy (automatic HTTPS) -> Agentic Job Seeker API. Run from this folder:
 #   ./setup.sh                    # first time: writes .env with random token/passwords
 #   docker compose up -d --build
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   jobhub:
     build:
@@ -30,6 +36,7 @@ services:
     deploy:
       resources:
         limits: {memory: 3g}
+    logging: *default-logging
 
   # WhatsApp gateway: the upstream Evolution Go image + its PostgreSQL. Started only with COMPOSE_PROFILES=whatsapp
   # (an SSM env parameter). Not published to the internet: the app reaches it on the compose network and you reach
@@ -93,6 +100,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    logging: *default-logging
 
   ollama:
     image: ollama/ollama:latest
@@ -103,6 +111,7 @@ services:
     deploy:
       resources:
         limits: {memory: 800m}
+    logging: *default-logging
 
 volumes:
   jobhub-data:

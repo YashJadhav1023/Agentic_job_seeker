@@ -599,7 +599,8 @@ def _dispatch_queue_locked() -> list:
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
         if registered:
             continue
-        if stopped and not bool(r["dry_run"]):
+        # STOP may be written while this pass runs: read it again for every live run, right before it can start.
+        if not bool(r["dry_run"]) and (stopped or autopilot.stopped()):
             RUNS.mkdir(parents=True, exist_ok=True)
             log = RUNS / f"{r['id']}.log"
             log.write_text("Applications are paused\n")

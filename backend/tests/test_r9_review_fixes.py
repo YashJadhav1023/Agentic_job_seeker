@@ -54,3 +54,37 @@ def test_sync_resume_refuses_a_path_outside_data_and_starts_no_run(tmp_profile, 
     monkeypatch.setattr(core, "spawn", lambda *a, **k: pytest.fail("a run must not start for an unsafe resume path"))
     out = server.sync_resume({"dry_run": True})
     assert "inside data" in out["error"]
+
+
+# ---------------------------------------------------------------- Codex finding: the vacancy guard looked at 500 rows only
+def test_vacancy_guard_finds_an_old_copy_beyond_the_newest_500_rows():
+    from test_r9_dupes import _guard_for, add_job
+    old = add_job("https://in.indeed.com/viewjob?jk=old", source="indeed", company="Acme Corp", title="Backend Engineer",
+                  location="Bengaluru, India", status="applied")
+    for i in range(520):  # newer, unrelated applications push the old copy past a 500-row window
+        add_job(f"https://example.invalid/other/{i}", source="indeed", company=f"Other Co {i}", title=f"Role {i}",
+                location="Pune, India", status="applied")
+    new = add_job("https://www.linkedin.com/jobs/view/new", source="linkedin", company="Acme Corp", title="Backend Engineer",
+                  location="Bengaluru, India")
+    out = _guard_for(new)
+    assert out is not None and out["blocking_job_id"] == old
+
+
+# ---------------------------------------------------------------- Codex finding: STOP written while a dispatch pass is running
+def test_dispatch_rechecks_stop_right_before_it_launches_a_live_run(monkeypatch):
+    import autopilot
+    calls = {"n": 0}
+
+    def stop_appears_during_the_pass():
+        calls["n"] += 1
+        return calls["n"] > 1  # False for the snapshot taken at the start of the pass, True afterwards
+
+    launched = []
+    monkeypatch.setattr(core, "_launch", lambda *a, **k: launched.append(a))
+    monkeypatch.setattr(autopilot, "stopped", stop_appears_during_the_pass)
+    out = core.spawn("apply-linkedin", [sys.executable, "-c", "pass"], core.ROOT, {}, False, {})
+    assert launched == []  # no live run starts after STOP
+    with core.db() as c:
+        log = c.execute("SELECT log FROM runs WHERE id=?", (out["run_id"],)).fetchone()["log"]
+    assert "paused" in Path(log).read_text().lower()
+    assert Path(str(log) + ".cancel").exists()

@@ -4,7 +4,7 @@ name: Deploy
 # rebuild the containers. Uses repository secrets NIRVANA_HOST, NIRVANA_USER and NIRVANA_SSH_KEY (private key of the
 # VM's deploy key), and NIRVANA_API_KEY to open port 22 for this run's address only. Skips cleanly when the secrets
 # are not set yet.
-# Only jobhub is built here. Before building, any existing :latest image is tagged :previous.
+# Only jobhub is built here. Before building, the image of the running jobhub container (else :latest) is tagged :previous.
 # Only after the health check passes are unused images and the build cache pruned; if the health check fails,
 # jobhub is rolled back to :previous (if present), waited on for /health, and the job fails.
 
@@ -89,7 +89,12 @@ jobs:
           git fetch --depth 1 origin "$SHA"
           git checkout --force "$SHA"
           cd deploy
-          if docker image inspect agentic-job-seeker:latest >/dev/null 2>&1; then
+          # :previous must be the image that serves traffic now. :latest can differ from it: a deploy that was
+          # deferred after its build leaves a built but never started :latest behind.
+          RUN_IMG=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q jobhub 2>/dev/null | head -n1)" 2>/dev/null || true)
+          if [ -n "$RUN_IMG" ] && docker image inspect "$RUN_IMG" >/dev/null 2>&1; then
+            docker tag "$RUN_IMG" agentic-job-seeker:previous
+          elif docker image inspect agentic-job-seeker:latest >/dev/null 2>&1; then
             docker tag agentic-job-seeker:latest agentic-job-seeker:previous
           fi
           export JOBHUB_GIT_SHA="$SHA"

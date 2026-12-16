@@ -46,6 +46,7 @@ import browser_access  # noqa: E402
 import core  # noqa: E402
 import keys  # noqa: E402
 import resume  # noqa: E402
+import review_inbox  # noqa: E402
 import scheduler  # noqa: E402
 import server  # noqa: E402
 
@@ -374,6 +375,18 @@ def create_app() -> FastAPI:
     def get_form_questions(all: bool = False):
         import form_qa
         return {"questions": form_qa.all_questions() if all else form_qa.pending()}
+
+    @app.get("/api/v1/review", dependencies=auth)
+    def get_review_inbox():
+        inbox_items = review_inbox.items()
+        return {"counts": review_inbox.counts(inbox_items), "items": inbox_items}
+
+    @app.post("/api/v1/review/actions", dependencies=auth)
+    def post_review_actions(body: dict = Body(...)):
+        try:
+            return review_inbox.act(body.get("action"), body.get("job_ids"), dry_run=body.get("dry_run"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/v1/form-questions/answer", dependencies=auth)
     def answer_form_question(body: dict = Body(...)):

@@ -586,3 +586,71 @@ def test_job_automation_patch_applies_cleanly(tmp_path):
     assert res.returncode == 0, f"git apply --check failed: {res.stderr}"
     res2 = subprocess.run(["git", "apply", str(PATCH_PATH)], cwd=repo, capture_output=True, text=True)
     assert res2.returncode == 0, f"git apply failed: {res2.stderr}"
+
+
+def test_per_country_work_auth_resolves_for_job_automation_and_stays_dict_for_linkedin(monkeypatch, tmp_path):
+    import core
+    import server
+    import server_apply
+
+    tools_dir = tmp_path / "tools"
+    (tools_dir / "job-automation").mkdir(parents=True)
+    (tools_dir / "multi-platform-job-apply-bot").mkdir(parents=True)
+    monkeypatch.setattr(core, "TOOLS", tools_dir)
+
+    work_auth = {"India": "Yes", "Japan": "No"}
+    sponsorship = {"India": "No", "Japan": "Yes"}
+
+    # Residence India -> job-automation gets "Yes" for work_authorization, "No" for requires_sponsorship, no dict strings anywhere
+    profile_in = _distinctive_profile(tmp_path)
+    profile_in["applicant"]["location"] = {"city": "Pune", "state": "Maharashtra", "country": "India"}
+    profile_in["applicant"]["work_authorization"] = work_auth
+    profile_in["applicant"]["requires_sponsorship"] = sponsorship
+    monkeypatch.setattr(core, "load_profile", lambda: profile_in)
+
+    def _assert_no_dict_strings(obj):
+        if isinstance(obj, dict):
+            for v in obj.values():
+                _assert_no_dict_strings(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                _assert_no_dict_strings(v)
+        else:
+            s = str(obj)
+            assert "{" not in s and "'Japan'" not in s
+
+    server._write_job_automation_config(profile_in, limit=5)
+    ja_text_in = (tools_dir / "job-automation" / "config.yaml").read_text()
+    ja_cfg_in = yaml.safe_load(ja_text_in)
+    assert ja_cfg_in["applicant"]["work_authorization"] == "Yes"
+    assert ja_cfg_in["applicant"]["requires_sponsorship"] == "No"
+    assert "'Japan'" not in ja_text_in
+    _assert_no_dict_strings(ja_cfg_in)
+
+    # Residence Canada -> job-automation gets "" for unknown country
+    profile_ca = _distinctive_profile(tmp_path)
+    profile_ca["applicant"]["location"] = {"city": "Toronto", "state": "ON", "country": "Canada"}
+    profile_ca["applicant"]["work_authorization"] = work_auth
+    profile_ca["applicant"]["requires_sponsorship"] = sponsorship
+    server._write_job_automation_config(profile_ca, limit=5)
+    ja_text_ca = (tools_dir / "job-automation" / "config.yaml").read_text()
+    ja_cfg_ca = yaml.safe_load(ja_text_ca)
+    assert ja_cfg_ca["applicant"]["work_authorization"] == ""
+    assert ja_cfg_ca["applicant"]["requires_sponsorship"] == ""
+    assert "'Japan'" not in ja_text_ca
+    _assert_no_dict_strings(ja_cfg_ca)
+
+    # LinkedIn config keeps dict literal and _legal_answer / find_answer decides per country
+    monkeypatch.setattr(core, "load_profile", lambda: profile_in)
+    server_apply.prepare_linkedin({}, limit=5)
+    li_cfg_text = (tools_dir / "multi-platform-job-apply-bot" / "config.py").read_text()
+    ns = {}
+    exec(li_cfg_text, ns)
+    assert ns["WORK_AUTH"]["authorized_to_work"] == work_auth
+    assert ns["WORK_AUTH"]["require_sponsorship"] == sponsorship
+
+    bot = _load_linkedin_bot(monkeypatch, ns)
+    assert bot.find_answer("Are you authorized to work in Japan?") == "No"
+    assert bot.find_answer("Are you authorized to work in India?") == "Yes"
+    assert bot.find_answer("Are you authorized to work in the United States?") != "Yes"
+

@@ -172,7 +172,7 @@ def get_job_cards(driver):
 
 # ─── Smart Answer Engine ──────────────────────────────────────
 def _clean_answer(val):
-    if val is None:
+    if val is None or isinstance(val, dict):
         return ""
     s = str(val).strip()
     return s
@@ -191,9 +191,11 @@ def _legal_answer(question_text, personal, work_auth):
         from career_apply_fields import facts
     except Exception:  # noqa: BLE001 - without the shared rules, a legal question is never guessed
         return ""
+    auth = work_auth.get("authorized_to_work")
+    sponsorship = work_auth.get("require_sponsorship")
     profile = {"applicant": {
-        "work_authorization": _clean_answer(work_auth.get("authorized_to_work")),
-        "requires_sponsorship": _clean_answer(work_auth.get("require_sponsorship")),
+        "work_authorization": auth if isinstance(auth, dict) else _clean_answer(auth),
+        "requires_sponsorship": sponsorship if isinstance(sponsorship, dict) else _clean_answer(sponsorship),
         "location": {"city": _clean_answer(personal.get("city")), "country": _clean_answer(personal.get("country"))},
     }}
     try:

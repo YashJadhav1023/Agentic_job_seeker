@@ -56,7 +56,25 @@ def prepare_linkedin(_, limit=None):
     loc = _location(p)
     edu = a.get("education") if isinstance(a.get("education"), dict) else {}
     screening = {**(p.get("screening_answers") or {}), **(a.get("screening_answers") or {})}
-    _s = lambda v: "" if v is None else str(v)
+    country = ("" if loc.get("country") is None else str(loc.get("country"))).strip()
+
+    def _s(v):
+        if v is None:
+            return ""
+        if isinstance(v, dict):
+            if not country:
+                return ""
+            val = v.get(country)
+            if val is None:
+                cf = country.casefold()
+                val = next((v2 for k, v2 in v.items() if str(k).strip().casefold() == cf), None)
+            return "" if val is None or isinstance(val, (dict, list)) else str(val)
+        return str(v)
+
+    def _dict_or_str(v):
+        if isinstance(v, dict):
+            return {str(k): _s(val) for k, val in v.items()}
+        return _s(v)
     yrs = float(re.findall(r"\d+(?:\.\d+)?", str(a.get("experience_years") or "0"))[0]) if re.findall(r"\d", str(a.get("experience_years") or "0")) else 0
     levels = ["Internship", "Entry Level", "Associate"] if yrs < 2 else ["Associate", "Mid-Senior Level"] if yrs < 8 else ["Mid-Senior Level", "Director"]
     note = cover_note(p)
@@ -77,7 +95,7 @@ COMPANY_BLOCKLIST = {p.get("autopilot", {}).get("company_blocklist", [])!r}
 CONCURRENT_TABS = False
 
 MAX_CONCURRENT_JOBS = 1
-WORK_AUTH = {{"authorized_to_work": {_s(a.get("work_authorization"))!r}, "require_sponsorship": {_s(a.get("requires_sponsorship"))!r}, "notice_period": {_s(c.get("notice_period_days"))!r},
+WORK_AUTH = {{"authorized_to_work": {_dict_or_str(a.get("work_authorization"))!r}, "require_sponsorship": {_dict_or_str(a.get("requires_sponsorship"))!r}, "notice_period": {_s(c.get("notice_period_days"))!r},
   "willing_to_relocate": {_s(a.get("willing_to_relocate"))!r}, "remote_work": {_s(a.get("remote_work"))!r}, "us_timezone": {_s(a.get("us_timezone"))!r}}}
 EDUCATION = {{"highest_level": {_s(edu.get("highest_level"))!r}, "degree": {_s(edu.get("degree"))!r},
   "university": {_s(edu.get("university"))!r}, "graduation_year": {_s(edu.get("graduation_year"))!r}, "gpa": {_s(edu.get("gpa"))!r}}}

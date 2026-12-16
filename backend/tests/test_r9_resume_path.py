@@ -151,3 +151,22 @@ def test_traversal_absolute_secret_and_symlink_refused(client, tmp_profile, tmp_
     r_get = client.get("/api/v1/resume/file", headers=H)
     assert r_get.status_code == 422
     assert b"SECRET-VALUE" not in r_get.content
+
+
+def test_old_outside_path_does_not_block_unrelated_edits_but_is_never_served(client, tmp_profile, tmp_path):
+    """An older profile may hold a resume path outside data/. Editing other fields still works; the resume routes
+    still refuse that path, and changing it to another outside path is still refused."""
+    secret = tmp_path / "secrets" / "token.pdf"
+    secret.write_bytes(b"%PDF-1.4 not a resume")
+    data = yaml.safe_load(tmp_profile.read_text(encoding="utf-8"))
+    data["applicant"]["resume_path"] = str(secret)
+    tmp_profile.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    r = client.patch("/api/v1/profile", headers=H, json={"applicant": {"name": "Updated Candidate"}})
+    assert r.status_code == 200, r.text
+    assert core.load_profile()["applicant"]["name"] == "Updated Candidate"
+    assert client.get("/api/v1/resume/file", headers=H).status_code == 422
+
+    r = client.patch("/api/v1/profile", headers=H, json={"applicant": {"resume_path": str(tmp_path / "other.pdf")}})
+    assert r.status_code == 422
+    assert core.load_profile()["applicant"]["resume_path"] == str(secret)

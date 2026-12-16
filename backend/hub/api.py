@@ -61,8 +61,13 @@ PROFILE_REQUIRED = ("applicant", "compensation", "search", "limits", "hr_outreac
 PROFILE_EDIT_LOCK = threading.RLock()
 
 
-def _validate_profile(data: dict) -> None:
-    """Validate saved facts without replacing unknown optional values with guesses."""
+_RESUME_UNCHECKED = object()
+
+
+def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
+    """Validate saved facts without replacing unknown optional values with guesses.
+    A new or changed applicant.resume_path must be a PDF inside data/; an unchanged stored one is checked again
+    by the resume routes before any read or write, so an old value does not block unrelated profile edits."""
     if not isinstance(data, dict) or any(not isinstance(data.get(k), dict) for k in PROFILE_REQUIRED):
         raise HTTPException(422, f"profile sections must be objects: {', '.join(PROFILE_REQUIRED)}")
     for name in ("confirmed_by_user", "dry_run_default"):
@@ -89,10 +94,19 @@ def _validate_profile(data: dict) -> None:
     error = screening_answers.validate(data)
     if error:
         raise HTTPException(422, error)
+    new_path = data["applicant"].get("resume_path")
+    if stored_resume_path is _RESUME_UNCHECKED or new_path != stored_resume_path:
+        try:
+            resume.safe_resume_path(new_path, allow_empty=True)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+def _stored_resume_path():
     try:
-        resume.safe_resume_path(data["applicant"].get("resume_path"), allow_empty=True)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        return (core.load_profile().get("applicant") or {}).get("resume_path")
+    except Exception:  # noqa: BLE001 - no saved profile yet: every path is new and gets checked
+        return _RESUME_UNCHECKED
 
 
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
@@ -345,7 +359,7 @@ def create_app() -> FastAPI:
             data = yaml.safe_load(raw.decode("utf-8"))
         except (yaml.YAMLError, UnicodeDecodeError) as e:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
-        _validate_profile(data)
+        _validate_profile(data, _stored_resume_path())
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
         lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
         with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
@@ -370,13 +384,14 @@ def create_app() -> FastAPI:
         lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
         with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
             p = core.load_profile()
+            stored_resume = (p.get("applicant") or {}).get("resume_path")
             # The skill editor sends the entire map, including deletions. Other
             # profile objects retain the usual recursive PATCH semantics.
             if isinstance(patch_data.get("screening"), dict) and "skill_years" in patch_data["screening"]:
                 if isinstance(p.get("screening"), dict):
                     p["screening"].pop("skill_years", None)
             _merge(p, patch_data)
-            _validate_profile(p)
+            _validate_profile(p, stored_resume)
             target = _save_profile(p)
         return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(p)}
 

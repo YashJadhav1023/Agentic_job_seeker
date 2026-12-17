@@ -556,10 +556,10 @@ def reserve_redirect(job: dict, dest: str) -> dict | None:
     with core.db() as db:
         db.execute("BEGIN IMMEDIATE")
         if not task_id and job_id is not None:
-            start = canonical_posting_url(job.get("url") or "") or (job.get("url") or "")
+            # career_apply.run_batch passes no _task_id and stores the raw URL: find this job's active task by job.
             own = db.execute(
-                "SELECT id FROM application_tasks WHERE job_id=? AND state IN ('queued','running') AND target_url=?",
-                (job_id, start),
+                "SELECT id FROM application_tasks WHERE job_id=? AND state IN ('queued','running') ORDER BY id DESC LIMIT 1",
+                (job_id,),
             ).fetchone()
             if own:
                 task_id = own["id"]
@@ -1158,7 +1158,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                              other_url, other_status, now),
                         )
                 if not dry and result.get("status") in ("unresolved", "requires_input") and result.get("submission_attempted") is not True:
-                    remember_route(task["method"], task["target_url"], dry, result, profile=profile,
+                    # The hold stays on the URL the task was queued with (job["url"]), where the next enqueue looks.
+                    remember_route(task["method"], job["url"], dry, result, profile=profile,
                                    company=job.get("company", ""), job_id=task["job_id"])
                     summary["held_jobs"].append({
                         "job_id": task["job_id"],

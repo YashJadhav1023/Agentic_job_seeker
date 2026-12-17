@@ -183,6 +183,58 @@ def test_p1_unconfirmed_redirect_attempt_holds_one_uncertain_record(F, monkeypat
     assert guard["status"] == "unresolved"
 
 
+def test_p1_hold_after_a_redirect_stays_on_the_queued_url(F, monkeypatch):
+    # OpenQodex v9 #1: a redirected form that stops on missing information is held once, under the URL the task was
+    # queued with, because the next enqueue looks the hold up by that URL.
+    import autopilot
+    from posting_identity import canonical_posting_url
+    profile = {
+        **PROFILE,
+        "safety": {"dry_run_default": False, "confirmed_by_user": True},
+        "limits": {"max_applies_per_day_total": 10, "max_applies_per_run_per_platform": 5},
+        "autopilot": {"career_apply_max_per_run": 5, "career_apply_max_per_day": 10},
+    }
+    profile["applicant"] = {**PROFILE["applicant"], "resume_path": F["resume_path"]}
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": True, "state": "running"})
+    monkeypatch.setattr(core, "spawn", lambda *a, **kw: {"run_id": "sel-p1h", "dry_run": False})
+    start = "https://careers.acme.example/jobs/devops-1"
+    target = "https://job-boards.greenhouse.io/acme/jobs/123"
+    jid = _add_job(start)
+
+    def execute(job, method, dry):
+        assert selected_apply.reserve_redirect(job, target) is None
+        return {"status": "unresolved", "submission_attempted": False, "submission_confirmed": False, "filled": 2,
+                "verified_url": target, "reason": "Required question not in the profile: Expected salary"}
+
+    q = selected_apply.enqueue(profile, [jid], False)
+    selected_apply.run(q["task_id"], profile=profile, execute=execute, emit=lambda *a, **k: None)
+    held = selected_apply.held_jobs(profile=profile)
+    assert [(h["job_id"], h["target_url"]) for h in held] == [(jid, canonical_posting_url(start))]
+    with core.db() as db:
+        assert selected_apply.hold_reason(db, "career", start, False, profile=profile)
+
+
+def test_p1_reserve_finds_its_own_run_batch_task_by_job():
+    # OpenQodex v9 #2: career_apply.run_batch stores the raw posting URL on its task and passes no _task_id; the
+    # reservation must still find that task instead of reading it as another active run.
+    from posting_identity import canonical_posting_url
+    raw = "https://careers.acme.example/jobs/devops-1?utm_source=newsletter"
+    assert canonical_posting_url(raw) != raw
+    target = "https://job-boards.greenhouse.io/acme/jobs/123"
+    jid = _add_job(raw)
+    now = core.now_iso()
+    with core.db() as db:
+        tid = db.execute(
+            "INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,"
+            "created_at,updated_at) VALUES('b1',?,'r1','career',?,0,'running','scored',?,?)", (jid, raw, now, now)).lastrowid
+    assert selected_apply.reserve_redirect({"id": jid, "url": raw}, target) is None
+    with core.db() as db:
+        assert db.execute("SELECT target_url FROM application_tasks WHERE id=?", (tid,)).fetchone()[0] == \
+            canonical_posting_url(target)
+
+
 # ---------------------------------------------------------------- P2: exact tenant & exact title verification
 
 @pytest.mark.parametrize("target", [

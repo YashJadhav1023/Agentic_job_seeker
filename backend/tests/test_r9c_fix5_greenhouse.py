@@ -329,6 +329,22 @@ def test_p9_single_city_contradicting_profile_state_or_country_is_refused():
                                    is_city=True, region="Illinois", country="United States") == 0
 
 
+@pytest.mark.parametrize("option,city,region,country,picked", [
+    ("Los Angeles, CA", "Los Angeles", "California", "United States", 0),
+    ("Indianapolis, IN", "Indianapolis", "Indiana", "United States", 0),
+    ("Atlanta, GA", "Atlanta", "Georgia", "United States", 0),
+    ("Pune, MH", "Pune", "Maharashtra", "India", 0),
+    ("Chennai, TN", "Chennai", "Tamil Nadu", "India", 0),
+    ("Mumbai, IN", "Mumbai", "Maharashtra", "India", 0),
+    ("Austin, TX", "Austin", "California", "United States", None),
+    ("Pune, MH", "Pune", "Karnataka", "India", None),
+])
+def test_p9_state_code_of_the_profile_country_is_a_state_not_a_country(option, city, region, country, picked):
+    # OpenQodex v9 #3: 'CA', 'IN', 'GA', 'MH' and 'TN' are also country codes. In the profile's own country they name a
+    # state, and that state must agree with the profile state.
+    assert gh.pick_combobox_option([option], city, is_city=True, region=region, country=country) == picked
+
+
 def test_p9_school_matching_refuses_superset_names_and_accepts_equiv_or_alias():
     assert gh.pick_combobox_option(["State University of New York"], "University of York") is None
     assert gh.pick_combobox_option(["York University"], "University of York") is None

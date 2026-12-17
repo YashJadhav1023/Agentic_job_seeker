@@ -164,6 +164,14 @@ def _state_matches(opt_state: str, profile_state: str) -> bool:
     return (len(a) == 2) != (len(b) == 2)
 
 
+def _state_code_name(code: str, country: str) -> str:
+    """The state a two-letter code names in the profile's country ('CA' in the US is California), or ''."""
+    from career_resolve import _US_STATES
+    from posting_identity import _STATE_ABBR
+    table = {"US": _US_STATES, "IN": _STATE_ABBR}.get(_locale_country(country) or "", {})
+    return table.get(code.lower(), "") if len(code) == 2 else ""
+
+
 def _city_matches_components(raw: str, region: str, country: str) -> bool:
     parts = [p.strip() for p in raw.split(",") if p.strip()]
     rest = parts[1:]
@@ -176,6 +184,10 @@ def _city_matches_components(raw: str, region: str, country: str) -> bool:
             return False
         return True
     p1 = rest[0]
+    state_name = _state_code_name(p1, country) if country else ""
+    if state_name:
+        # 'Los Angeles, CA' or 'Pune, MH': a state code of the profile's own country, not a country code.
+        return not region or _fold_alnum(region) in (_fold_alnum(state_name), p1.lower())
     p1_iso = _locale_country(p1)
     state_ok = bool(region and _state_matches(p1, region))
     country_ok = bool(country and _country_matches(p1, country))

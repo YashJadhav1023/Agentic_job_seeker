@@ -42,7 +42,7 @@ def job_time_limit_sec(profile: dict) -> float:
 
 
 def clear_job_marks(job: dict | None) -> None:
-    for key in ("_awaiting_answer", "_apply_progress"):
+    for key in ("_awaiting_answer", "_apply_progress", "_task_id"):
         (job or {}).pop(key, None)
 
 
@@ -520,7 +520,7 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict |
         "SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,j.url,j.apply_url FROM application_tasks t "
         "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? "
         "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC",
-        (task_id,)) if row["job_id"] == job["id"] or urls.intersection(_posting_urls(dict(row), row["target_url"]))]
+        (task_id,)) if row["job_id"] == job.get("id") or urls.intersection(_posting_urls(dict(row), row["target_url"]))]
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     if (job.get("status") == "applied" or any(row["status"] in ("applied", "already_applied") for row in history)
             or any(row["state"] in ("applied", "already_applied") for row in observed)):
@@ -543,7 +543,47 @@ def active_task(db, job, target, *, task_id=0):
     return next((dict(row) for row in db.execute(
         "SELECT t.id,t.job_id,t.run_id,t.target_url,j.url,j.apply_url FROM application_tasks t "
         "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? AND t.state IN ('queued','running')", (task_id,))
-        if row["job_id"] == job["id"] or urls.intersection(_posting_urls(dict(row), row["target_url"]))), None)
+        if row["job_id"] == job.get("id") or urls.intersection(_posting_urls(dict(row), row["target_url"]))), None)
+
+
+def reserve_redirect(job: dict, dest: str) -> dict | None:
+    """Recheck duplicate/active state for a verified redirect destination and reserve it transactionally."""
+    target = canonical_posting_url(dest) or dest
+    if not target:
+        return None
+    task_id = int(job.get("_task_id") or 0)
+    job_id = job.get("id")
+    with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not task_id and job_id is not None:
+            start = canonical_posting_url(job.get("url") or "") or (job.get("url") or "")
+            own = db.execute(
+                "SELECT id FROM application_tasks WHERE job_id=? AND state IN ('queued','running') AND target_url=?",
+                (job_id, start),
+            ).fetchone()
+            if own:
+                task_id = own["id"]
+        current = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone() if job_id is not None else None
+        check_job = {**job, **(dict(current) if current else {})}
+        active = active_task(db, check_job, target, task_id=task_id)
+        if active:
+            return {
+                "submission_attempted": False,
+                "submission_confirmed": False,
+                "filled": 0,
+                "status": "cancelled",
+                "reason_code": "active_task",
+                "blocking_job_id": active["job_id"],
+                "blocking_task_id": active["id"],
+                "reason": f"Another application run (job #{active['job_id']}) is already active for this destination.",
+            }
+        guard = _submission_guard(db, check_job, target, task_id=task_id)
+        if guard:
+            return guard
+        if task_id:
+            db.execute("UPDATE application_tasks SET target_url=?,updated_at=? WHERE id=?",
+                       (target, core.now_iso(), task_id))
+    return None
 
 
 def normalize_outcome(result, dry):
@@ -934,7 +974,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 row = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
             if not claimed:
                 continue
-            job = {**dict(row), "board_url": row["url"], "url": task["target_url"]} if row else None
+            job = {**dict(row), "board_url": row["url"], "url": task["target_url"], "_task_id": task["id"]} if row else None
             result = None
             if executor is not None and last_attempt is not None:
                 delay = max(0, min(300, float((profile.get("limits") or {}).get("delay_between_jobs_sec") or 0)))
@@ -1083,12 +1123,37 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 finally:
                     last_attempt = time.monotonic()
             clear_job_marks(job)
+            verified_url = canonical_posting_url(result.get("verified_url") or "") if isinstance(result, dict) else ""
+            with core.db() as db:
+                row_target = db.execute("SELECT target_url FROM application_tasks WHERE id=?", (task["id"],)).fetchone()
+                if row_target and row_target["target_url"]:
+                    task["target_url"] = row_target["target_url"]
+            if (verified_url and isinstance(result, dict) and result.get("reason_code") != "active_task"
+                    and result.get("status") in ("applied", "already_applied", "unconfirmed")):
+                task["target_url"] = verified_url
             result = review_reason(normalize_outcome(result, dry), task["method"], task["target_url"])
             result.update(job_id=task["job_id"], application_method=task["method"], dry_run=dry)
             state = result_state(result)
             result["state"] = state
             if job:
-                career_apply.record(job, result, dry, platform=task["method"])
+                record_dest = bool(verified_url and verified_url != canonical_posting_url(job["url"])
+                                   and result.get("status") in ("applied", "already_applied", "unconfirmed"))
+                record_job = {**job, "url": verified_url} if (record_dest and result.get("status") != "already_applied") else job
+                career_apply.record(record_job, result, dry, platform=task["method"])
+                if not dry and record_dest:
+                    other_url = job["url"] if result.get("status") != "already_applied" else verified_url
+                    other_status = "already_applied" if result["status"] == "applied" else result["status"]
+                    now = core.now_iso()
+                    with core.db() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        db.execute(
+                            "INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?) "
+                            "ON CONFLICT(url) DO UPDATE SET status=excluded.status,"
+                            "at=excluded.at,platform=excluded.platform "
+                            "WHERE applications.status NOT IN ('applied','already_applied')",
+                            (task["method"], job.get("title", ""), job.get("company", ""), job.get("location", ""),
+                             other_url, other_status, now),
+                        )
                 if not dry and result.get("status") in ("unresolved", "requires_input") and result.get("submission_attempted") is not True:
                     remember_route(task["method"], task["target_url"], dry, result, profile=profile,
                                    company=job.get("company", ""), job_id=task["job_id"])
@@ -1100,8 +1165,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                         "reason": result.get("reason") or "",
                     })
             with core.db() as db:
-                db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?",
-                           (state, json.dumps(result), core.now_iso(), task["id"]))
+                db.execute("UPDATE application_tasks SET target_url=?,state=?,result=?,updated_at=? WHERE id=?",
+                           (task["target_url"], state, json.dumps(result), core.now_iso(), task["id"]))
                 if job and queued_method == "linkedin" and (
                         result.get("fallback_from") == "linkedin"
                         or result.get("reason_code") in ("external_route", "company_site_manual", "route_unverified")):

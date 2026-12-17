@@ -197,7 +197,9 @@ def _route_changed(job, res, page, scope=None, after_click=False):
 
     def allowed_ats(url: str) -> bool:
         import ats
+        import ats_preflight
         import career_resolve
+        from urllib.parse import parse_qs, unquote
         try:
             src, dst = urlparse(origin), urlparse(url)
         except (TypeError, ValueError):
@@ -206,28 +208,113 @@ def _route_changed(job, res, page, scope=None, after_click=False):
             return False
         if dst.port not in (None, 443 if dst.scheme == "https" else 80):
             return False
-        return bool(ats.detect(url)) and career_resolve.owned_by(url, job.get("company") or "")
+        kind = ats.detect(url)
+        company = (job.get("company") or "").strip()
+        if not kind or not company:
+            return False
+        host = (dst.hostname or "").lower().rstrip(".")
+        parts = [unquote(s).lower() for s in dst.path.split("/") if s]
+        legal_rx = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
+        if kind == "workday":
+            company_words = [w for w in re.findall(r"[a-z0-9]+", company.lower()) if not legal_rx.fullmatch(w)]
+            significant = [w for w in company_words
+                           if len(w) >= 3 and w.isalpha() and w not in career_resolve.WORKDAY_GENERIC_COMPANY_WORDS]
+            if not significant:
+                return False
+            wd_match = ats_preflight.WORKDAY_HOST_RX.fullmatch(host)
+            if wd_match:
+                tenant = wd_match[1].lower()
+                if parts and re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", parts[0]):
+                    parts = parts[1:]
+                if not parts:
+                    return False
+                site = parts[0]
+            elif ats_preflight.WORKDAY_SITE_HOST_RX.fullmatch(host):
+                if parts and re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", parts[0]):
+                    parts = parts[1:]
+                if len(parts) < 3 or parts[0] != "recruiting":
+                    return False
+                tenant, site = parts[1], parts[2]
+            else:
+                return False
+            joined_company = "".join(company_words)
+            joined_sig = "".join(significant)
+            company_word_set = set(company_words)
+            sig_set = set(significant)
+            for label in (tenant, site):
+                tokens = [t for t in re.split(r"[_.0-9-]+", label) if t]
+                token_set = set(tokens)
+                alnum = re.sub(r"[^a-z0-9]", "", label)
+                alnum_no_suffix = re.sub(r"(?:careers?|jobs?|external|software)$", "", alnum)
+                if joined_company in (alnum, alnum_no_suffix) or joined_sig in (alnum, alnum_no_suffix):
+                    return True
+                non_generic = {t for t in token_set if len(t) > 2 and t not in career_resolve.WORKDAY_GENERIC_COMPANY_WORDS}
+                if sig_set.issubset(token_set) and non_generic.issubset(company_word_set):
+                    return True
+            return False
+        if not parts:
+            return False
+        slug = parts[0]
+        if kind == "greenhouse" and slug == "embed":
+            slug = (parse_qs(dst.query).get("for") or [""])[0].lower()
+        board_slug = re.sub(r"[^a-z0-9]", "", slug)
+        company_slug = re.sub(r"[^a-z0-9]", "", legal_rx.sub(" ", company.lower()))
+        full_slug = re.sub(r"[^a-z0-9]", "", company.lower())
+        return bool(board_slug) and board_slug in {x for x in (company_slug, full_slug) if x}
+
+    def exact_title_shown(title: str, scope_obj) -> bool:
+        want = " ".join(title.casefold().split())
+        if not want:
+            return False
+        try:
+            body = (_body_text(scope_obj) if scope_obj is page
+                    else scope_obj.evaluate("() => document.body ? document.body.innerText : ''")) or ""
+        except Exception:  # noqa: BLE001
+            body = ""
+        if any(" ".join(line.casefold().split()) == want for line in body.splitlines()):
+            return True
+        try:
+            doc_title = (scope_obj.title() if scope_obj is page
+                         else scope_obj.evaluate("() => document.title || ''")) or ""
+        except Exception:  # noqa: BLE001
+            doc_title = ""
+        return any(" ".join(seg.casefold().split()) == want
+                   for seg in re.split(r"\s+(?:-|–|—|\||@|::)\s+", doc_title))
 
     if res.get("application_method", "career") == "career" and not res.get("submission_attempted") and not after_click:
         title = (job.get("title") or "").strip()
-        try:
-            page_title = page.title() or ""
-        except Exception:  # noqa: BLE001
-            page_title = ""
         blockers = _blockers(page)
+        cross_scope = scope is not None and not scope_ok and not _same_application_origin(page.url, scope.url)
         if (title and not blockers["challenge"] and not blockers.get("denied")
                 and not _login_required(page, blockers)
-                and title_matches(title, f"{page_title}\n{_body_text(page)}")):
+                and exact_title_shown(title, page)
+                and (not cross_scope or exact_title_shown(title, scope))):
             urls_ok = (page_ok or allowed_ats(page.url)) and (
                 scope is None or scope_ok or _same_application_origin(page.url, scope.url) or allowed_ats(scope.url)
             )
             if urls_ok:
+                import ats
+                from posting_identity import canonical_posting_url
+                import selected_apply
                 if not page_ok:
-                    import ats
+                    dest = canonical_posting_url(page.url) or page.url
+                    blocked = selected_apply.reserve_redirect(job, dest)
+                    if blocked:
+                        res["verified_url"] = dest
+                        res.update(blocked)
+                        return True
                     job["_verified_origin"] = page.url
                     res["ats"] = ats.detect(page.url)  # the verified ATS page gets that site's adapter (apply_one reads it)
-                if scope is not None and not scope_ok and not _same_application_origin(page.url, scope.url):
+                    res["verified_url"] = dest
+                if cross_scope:
+                    dest_scope = canonical_posting_url(scope.url) or scope.url
+                    blocked = selected_apply.reserve_redirect(job, dest_scope)
+                    if blocked:
+                        res["verified_url"] = dest_scope
+                        res.update(blocked)
+                        return True
                     job["_verified_scope"] = scope.url
+                    res["verified_url"] = dest_scope
                 return False
     res.update(status="unconfirmed" if res["submission_attempted"] else "no_form",
                reason_code="unverified_redirect", reason="Application moved to an unverified destination; manual review required")
@@ -1381,7 +1468,17 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             active_submits = [x for x in submit_controls if not x["disabled"]]
             if not nxt and len(active_submits) > 1:
-                in_form = [x for x in active_submits if x.get("form")]
+                try:
+                    owned_ids = set(scope.evaluate("""(ids) => {
+                        const formOf = e => e && (e.form || e.closest('form'));
+                        const forms = [...document.querySelectorAll('[data-ajs]')].map(formOf);
+                        if (!forms.length || forms.some(f => !f) || new Set(forms).size !== 1) return [];
+                        const owner = forms[0];
+                        return ids.filter(id => formOf(document.querySelector('[data-ajsb="' + id + '"]')) === owner);
+                    }""", [x["i"] for x in active_submits]) or [])
+                except Exception:  # noqa: BLE001
+                    owned_ids = set()
+                in_form = [x for x in active_submits if x["i"] in owned_ids]
                 if len(in_form) == 1:
                     submit = in_form[0]
                     active_submits = in_form

@@ -171,3 +171,17 @@ def test_greenhouse_city_with_two_same_name_options_is_settled_by_the_profile_st
     assert gh.pick_combobox_option(opts, "Hyderabad", is_city=True) is None  # no state: still a tie
     assert gh.pick_combobox_option(opts, "Hyderabad", is_city=True, region="Punjab") is None
     assert gh._match_profile_option("city", opts, {"city": "Hyderabad", "state": "Telangana"}) == 1
+
+
+# ---------------------------------------------------------------- 7: "minimum expected salary" asks for the floor
+@pytest.mark.parametrize(("label", "expected"), [
+    ("What is your minimum expected salary?", "min_ctc"),
+    ("Minimum expected CTC", "min_ctc"),
+    ("Expected minimum salary (INR)", "min_ctc"),
+    ("What is your expected CTC?", "expected_ctc"),
+    ("What is your current CTC?", "current_ctc"),
+])
+def test_minimum_expected_salary_is_the_minimum(label, expected):
+    d = {"kind": "text", "type": "text", "label": label, "name": "", "id": "", "autocomplete": "", "required": True,
+         "value": "", "checked": False, "options": [], "maxlength": 0, "role": "", "i": "e1"}
+    assert caf.intent(d) == expected

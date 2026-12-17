@@ -279,9 +279,10 @@ RULES = [
     ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell|" + PHONE_CODE_RX.pattern)),
     ("current_company", re.compile(r"current (company|employer|organi[sz]ation)|present (company|employer)|employer name|company name")),
     ("current_title", re.compile(r"current (job )?(title|role|position|designation)|present (title|role|designation)|job title|designation")),
+    # before expected_ctc: "minimum expected salary" asks for the floor, not the expectation
+    ("min_ctc", re.compile(r"min(?:imum)?\.?\s+(?:\w+\s+){0,2}(?:ctc|salary|compensation|pay)|lowest (?:ctc|salary|compensation|pay)")),
     ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
     ("current_ctc", re.compile(r"current (\w+ ){0,2}(ctc|salary|compensation|pay)|present (ctc|salary)|last drawn|current annual")),
-    ("min_ctc", re.compile(r"min(?:imum)?\.?\s+(?:\w+\s+){0,2}(?:ctc|salary|compensation|pay)|lowest (?:ctc|salary|compensation|pay)")),
     ("notice", re.compile(r"notice|how soon|earliest (start|join)|availability to (start|join)|when can you (start|join)")),
     ("years", re.compile(r"(total|overall|relevant|years of|how many years).*(experience|exp)|experience.*(years|yrs)|\byears of exp")),
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),

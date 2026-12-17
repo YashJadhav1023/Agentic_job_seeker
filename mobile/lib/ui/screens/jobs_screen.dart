@@ -12,15 +12,24 @@ import '../widgets/job_widgets.dart';
 import '../widgets/review_widgets.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
-class JobsScreen extends ConsumerStatefulWidget {
+class JobsScreen extends StatelessWidget {
   const JobsScreen({super.key, this.reviewOnly = false});
   final bool reviewOnly;
 
   @override
-  ConsumerState<JobsScreen> createState() => _JobsScreenState();
+  Widget build(BuildContext context) =>
+      ScaffoldMessenger(child: _JobsView(reviewOnly: reviewOnly));
 }
 
-class _JobsScreenState extends ConsumerState<JobsScreen> {
+class _JobsView extends ConsumerStatefulWidget {
+  const _JobsView({required this.reviewOnly});
+  final bool reviewOnly;
+
+  @override
+  ConsumerState<_JobsView> createState() => _JobsViewState();
+}
+
+class _JobsViewState extends ConsumerState<_JobsView> {
   final _search = TextEditingController();
   String? _status;
   bool _strongMatch = false;

@@ -184,10 +184,11 @@ def _city_matches_components(raw: str, region: str, country: str) -> bool:
             return False
         return True
     p1 = rest[0]
-    state_name = _state_code_name(p1, country) if country else ""
+    state_name = _state_code_name(p1, country) if country and region else ""
     if state_name:
-        # 'Los Angeles, CA' or 'Pune, MH': a state code of the profile's own country, not a country code.
-        return not region or _fold_alnum(region) in (_fold_alnum(state_name), p1.lower())
+        # 'Los Angeles, CA' or 'Pune, MH': a state code of the profile's own country, not a country code. With no
+        # profile state the code cannot be told from a country (CA is also Canada), so the rules below apply.
+        return _fold_alnum(region) in (_fold_alnum(state_name), p1.lower())
     p1_iso = _locale_country(p1)
     state_ok = bool(region and _state_matches(p1, region))
     country_ok = bool(country and _country_matches(p1, country))

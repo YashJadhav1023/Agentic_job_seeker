@@ -338,6 +338,10 @@ def test_p9_single_city_contradicting_profile_state_or_country_is_refused():
     ("Mumbai, IN", "Mumbai", "Maharashtra", "India", 0),
     ("Austin, TX", "Austin", "California", "United States", None),
     ("Pune, MH", "Pune", "Karnataka", "India", None),
+    # OpenQodex v10: with no profile state, a code that is also a country (CA Canada, DE Germany) stays refused.
+    ("Toronto, CA", "Toronto", "", "United States", None),
+    ("Berlin, DE", "Berlin", "", "United States", None),
+    ("Austin, TX", "Austin", "", "United States", 0),
 ])
 def test_p9_state_code_of_the_profile_country_is_a_state_not_a_country(option, city, region, country, picked):
     # OpenQodex v9 #3: 'CA', 'IN', 'GA', 'MH' and 'TN' are also country codes. In the profile's own country they name a

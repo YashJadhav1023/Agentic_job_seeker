@@ -195,15 +195,17 @@ def run_one(profile, jid, execute, dry=False):
     ("Vodafone", "https://jobs.vodafone.com/careers/job/563018690000001"),
     ("Infosys", "https://career.infosys.com/jobdesc?jobReferenceCode=INFSYS-EXTERNAL-000001"),
 ])
-def test_company_site_stays_manual(candidate, monkeypatch, company, link):
+def test_company_site_goes_to_the_career_lane(candidate, monkeypatch, company, link):
     monkeypatch.setattr(career_resolve.requests, "get", lambda *a, **kw: pytest.fail("no lookup for a company site"))
     seen = []
     def execute(job, method, dry):
-        seen.append(method)
-        return linkedin_external(link)
+        seen.append((method, job["url"]))
+        if method == "linkedin":
+            return linkedin_external(link)
+        return {"status": "applied", "submission_attempted": True, "submission_confirmed": True}
     state, result = run_one(candidate, add_job(company=company), execute)
-    assert seen == ["linkedin"] and state == "needs_review"
-    assert result["reason_code"] == "company_site_manual" and link in result["reason"]
+    assert seen == [("linkedin", "https://www.linkedin.com/jobs/view/123456789"), ("career", link)]
+    assert state == "applied" and result["fallback_from"] == "linkedin"
 
 
 @pytest.mark.parametrize("verify", [lambda job, url: "", lambda job, url: (_ for _ in ()).throw(RuntimeError("lookup"))])

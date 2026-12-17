@@ -128,8 +128,8 @@ void main() {
       },
     };
     expect(runNeedsReview(run), isFalse);
-    expect(runOutcomeText(run), contains('1 technical errors'));
-    expect(runOutcomeText(run), contains('1 closed postings'));
+    expect(runOutcomeText(run), contains('1 technical error'));
+    expect(runOutcomeText(run), contains('1 closed posting'));
     expect(
       runNeedsReview({
         'application_outcomes': [

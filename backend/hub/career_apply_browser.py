@@ -381,10 +381,20 @@ def _popup_apply_url(ctx, page, candidates):
             popup.wait_for_timeout(250)
         return _employer_url(url, page.url)
     finally:
-        try:
-            popup.close()
-        except Exception:  # noqa: BLE001
-            pass
+        _close_page(popup)
+
+
+def _close_page(page) -> None:
+    """Close a tab without waiting for Chromium to confirm it (microsoft/playwright#42366): a close that arrives while the
+    tab switches documents (a redirect, or the browser's error page after a network error) can be acknowledged and never
+    done, and a plain page.close() then waits forever (CI hung on this, Dec 2026). run_before_unload=True does not wait;
+    a leave-page prompt is accepted (the bot is done with the tab) and any other dialog dismissed. Closing the context
+    later ends any tab that is still open."""
+    try:
+        page.on("dialog", lambda d: d.accept() if d.type == "beforeunload" else d.dismiss())
+        page.close(run_before_unload=True)
+    except Exception:  # noqa: BLE001 - an already closed tab is fine
+        pass
 
 
 def _navigation_error(exc):
@@ -1406,10 +1416,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
             res["status"] = "unconfirmed"
         for p in list(opened_pages):
-            try:
-                p.close()
-            except Exception:  # noqa: BLE001
-                pass
+            _close_page(p)
 
 
 def _stop_requested() -> bool:

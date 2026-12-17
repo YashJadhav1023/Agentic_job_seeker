@@ -135,6 +135,9 @@ def career_apply(a):
     env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
     r = core.spawn("career-apply", [core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)], core.ROOT, env, bool(dry),
                    params)
+    if r.get("not_started"):
+        r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+        return r
     r["note"] = "DRY-RUN: forms are filled and screenshotted, nothing is submitted." if dry else "LIVE: submits application forms."
     return r
 
@@ -167,6 +170,9 @@ def autopilot_run(a):
     r = core.spawn(kind, [core.PY, str(core.ROOT / "hub" / "autopilot.py"), json.dumps(opts)], core.ROOT, env, dry, opts)
     r["dry_run"] = dry
     r["origin"] = opts["origin"]
+    if r.get("not_started"):
+        r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+        return r
     r["note"] = ("DRY-RUN: discovers + scores for real, drafts emails, sends/applies nothing." if dry else
                  "LIVE: will email real contacts and run the apply bots within caps. Stop with autopilot_stop(on=true) or cancel_run.")
     return r
@@ -230,6 +236,13 @@ def autopilot_stop(a):
     if a["on"]:
         autopilot.STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
         autopilot.STOP_FILE.write_text(core.now_iso())
+        try:
+            # A dispatch pass that read STOP before it was written registers its process inside this lock, so after
+            # the lock the sweep below sees that run; a later pass reads STOP and does not start live work.
+            with core._dispatcher_guard(30):
+                pass
+        except TimeoutError:
+            pass  # sweep anyway; the bots also check STOP right before each submission
         cancelled = []
         for rid in core.running_runs():
             st = core.run_status(rid, 0)
@@ -256,7 +269,5 @@ def resume_to_profile(a):
     if not a.get("apply", False):
         return {"suggestion": sugg, "applied": False,
                 "note": "Preview only. Call again with apply=true (and replace_search=true to also replace search keywords)."}
-    changed = resume.apply_suggestion(p, sugg, replace_search=a.get("replace_search", False))
-    if changed:
-        resume.write_profile(p)
+    changed = resume.update_profile(sugg, replace_search=a.get("replace_search", False))
     return {"applied": True, "changed": changed, "via": sugg.get("via"), "llm_error": sugg.get("llm_error")}

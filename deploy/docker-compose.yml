@@ -27,7 +27,7 @@ services:
       - jobhub-runs:/app/runs          # background run logs
       - jobhub-secrets:/app/.secrets   # gmail_app_password (0600)
       - jobhub-profiles:/app/.profiles # saved LinkedIn/Naukri/Indeed browser sessions
-    shm_size: "1gb"                    # Chromium crashes with the 64 MB default
+    shm_size: "2gb"                    # Chromium crashes with the 64 MB default
     ulimits:
       nofile:
         soft: 65536
@@ -35,7 +35,7 @@ services:
     expose: ["8000", "6080"]           # internal only; Caddy is the single public entrypoint
     deploy:
       resources:
-        limits: {memory: 3g}
+        limits: {memory: 4608m}
     logging: *default-logging
 
   # WhatsApp gateway: the upstream Evolution Go image + its PostgreSQL. Started only with COMPOSE_PROFILES=whatsapp

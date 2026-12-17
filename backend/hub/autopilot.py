@@ -332,7 +332,7 @@ def high_match_alert(profile: dict, j: dict, sc: float, matched: list) -> bool:
         import notify
         return bool(notify.push(profile, f"Strong match {int(sc)}%: {j.get('title')} @ {j.get('company')}",
                                 f"{j.get('location') or ''} | Skills: {', '.join(matched[:4])}. Auto-apply will process this role.",
-                                j.get("apply_url") or j.get("url") or ""))
+                                j.get("apply_url") or j.get("url") or "", answer_action=False))
     except Exception:  # noqa: BLE001
         return False
 

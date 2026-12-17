@@ -207,11 +207,14 @@ def apply_jobs(a):
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
-    remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today()
+    cap, remaining = 0, 100
     if not dry:
         ok, why = core.live_apply_allowed(p)
         if not ok:
             return {"error": "real applications blocked: " + why, "hint": "run with dry_run=true to preview"}
+        cap = core.apply_limits(p)[0]
+        with core.db() as db:
+            remaining = cap - selected_apply._used_today(db)
         if remaining <= 0:
             return {"error": "daily application cap reached"}
     limit = max(1, min(a.get("limit", p["limits"]["max_applies_per_run_per_platform"]),
@@ -230,15 +233,21 @@ def apply_jobs(a):
            "JOBHUB_PROFILES": str(core.ROOT / ".profiles"), "JOBHUB_LINKEDIN_PROFILE": str(core.ROOT / ".profiles" / "linkedin"),
            "DISPLAY": os.environ.get("DISPLAY", ":0"),
            "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers"),
-           "JOBHUB_CHROME": chrome}
+           "JOBHUB_CHROME": chrome,
+           # the dispatcher recounts today's applications when a queued run starts; the bot checks STOP and the cap
+           # again right before each submission
+           "JOBHUB_DAILY_CAP": str(cap), "JOBHUB_STOP_FILE": str(autopilot.STOP_FILE)}
     if platform == "linkedin":
         prepare_linkedin({}, limit=limit)
         argv, cwd = [core.PY, str(core.ROOT / "hub" / "linkedin_runner.py")], core.ROOT
     else:
         _write_job_automation_config(p, limit)
         argv, cwd = [core.PY, "main.py", "--platform", platform], core.TOOLS / "job-automation"
-    r = core.spawn("apply-" + platform, argv, cwd, env, dry, {"platform": platform, "limit": limit})
+    r = core.spawn("apply-" + platform, argv, cwd, env, dry, {"platform": platform, "limit": limit, "dry_run": dry})
     r["headless"] = headless
+    if r.get("not_started"):  # N19: cancelled or refused at dispatch; no bot ran
+        r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+        return r
     r["note"] = (("Runs hidden in the background; if the saved session has expired the run stops - call login_platform. "
                   if headless else "A visible Chrome window opens (captchas/OTP: complete them yourself). ")
                  + ("DRY-RUN: nothing is submitted." if dry else f"LIVE: up to {limit} applications."))
@@ -416,6 +425,7 @@ def handle(req):
 
 
 def main():
+    core.start_queue_dispatcher()  # N11: this server has no API scheduler; queued runs must still start
     for line in sys.stdin:
         line = line.strip()
         if not line:

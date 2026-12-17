@@ -8,6 +8,16 @@ Measured with Chromium 156 (17 Dec 2026, r9\\work\\navtrace\\close_probe*.py):
 - Once the error page has loaded (about 0.1 s), a close with run_before_unload=True ends the tab in about 0.02 s.
 So after a failed load the bot waits (bounded) for the error page to load, and tabs close with run_before_unload=True
 plus a bounded wait for the close event: nothing can wait forever.
+
+Measured again with Chromium 156 and Playwright 1.64.1 after CI failed on ERR_CONNECTION_RESET (17 Dec 2026):
+- The error page reloads the posting 1 s after it commits and again 5 s later (Chromium's NetErrorAutoReloader);
+  after a move to about:blank it does not.
+- page.goto reports a failed load about 15 ms before its error page commits. On the retry the tab still showed the
+  first error page, so the wait for a chrome-error URL returned at once and the close could reach Chromium before the
+  retry's error page committed: Page.close then fails ("Not attached to an active page"), Playwright ignores that, and
+  the tab stays open (5 of 30 runs with this PC's CPU fully busy; 18 of 18 when the retry's error page is made to
+  commit late, as in the late_error_page test below).
+So the bot moves a failed load's error page to about:blank before it pauses, retries or closes the tab.
 """
 from unittest.mock import Mock
 
@@ -94,6 +104,10 @@ class _FailingLoadPage:
         self.frames = [self.main_frame]
 
     def goto(self, url, wait_until=None, timeout=None):
+        if url == "about:blank":
+            self.calls.append(("blank", wait_until, timeout))
+            self.url = url
+            return None
         self.calls.append(("goto",))
         raise RuntimeError(f"Page.goto: net::{self.error} at {url}")
 
@@ -114,12 +128,74 @@ def test_a_failed_load_waits_for_the_error_page_after_each_attempt(monkeypatch, 
     page = _FailingLoadPage(error)
     res = {}
     assert cb._navigate_initial(page, "https://jobs.example.test/apply/1", res) is False
-    assert [c[0] for c in page.calls].count("goto") == gotos
-    for i, c in enumerate(page.calls):
-        if c[0] == "goto":
-            settle = page.calls[i + 1]
-            assert settle[0] == "settle" and "chrome-error" in settle[1] and settle[2] == "load" and 0 < settle[3] <= 5000
+    # after each failed load: wait for its error page, then leave it for about:blank before a pause, retry or return
+    steps = ["goto", "settle", "blank", "pause"] * (gotos - 1) + ["goto", "settle", "blank"]
+    assert [c[0] for c in page.calls] == steps
+    for c in page.calls:
+        if c[0] == "settle":
+            assert "chrome-error" in c[1] and c[2] == "load" and 0 < c[3] <= 5000
+        if c[0] == "blank":
+            assert 0 < c[2] <= 5000
     assert res["network_error"] == error
+
+
+class _LateErrorPage:
+    """A tab whose loads fail the way Chromium 156 with Playwright 1.64 reports them (measured 17 Dec 2026): page.goto
+    raises before the error page commits; until it commits, the tab keeps the previous URL, so a wait for an URL that
+    already matches returns at once; and a close sent before that commit is dropped (Page.close answers "Not attached
+    to an active page", which Playwright ignores)."""
+
+    def __init__(self):
+        self.url = "about:blank"
+        self.committing = self.closed = False
+        self.requests = 0
+        self.main_frame = object()
+        self.frames = [self.main_frame]
+
+    def _commit(self):
+        if self.committing:
+            self.committing, self.url = False, "chrome-error://chromewebdata/"
+
+    def goto(self, url, wait_until=None, timeout=None):
+        self._commit()
+        if url == "about:blank":
+            self.url = url
+            return None
+        self.requests += 1
+        self.committing = True
+        raise RuntimeError(f"Page.goto: net::ERR_CONNECTION_RESET at {url}")
+
+    def wait_for_url(self, url, wait_until=None, timeout=None):
+        if not url.search(self.url):  # an URL that already matches: Playwright only waits for that page's load state
+            self._commit()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, *a):
+        return {"challenge": False, "denied": False, "password": False, "body": ""}
+
+    def on(self, event, handler):
+        pass
+
+    def is_closed(self):
+        return self.closed
+
+    def close(self, **kw):
+        self.closed = not self.committing
+
+    def wait_for_event(self, event, timeout=None):
+        self._commit()  # the error page commits meanwhile; the dropped close is not redone
+        raise TimeoutError(f'Timeout {timeout}ms exceeded while waiting for event "{event}"')
+
+
+def test_a_retried_load_closes_its_tab_although_its_error_page_commits_after_the_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(cb, "ROOT", tmp_path)
+    page = _LateErrorPage()
+    res = {}
+    assert cb._navigate_initial(page, "https://jobs.example.test/apply/1", res) is False
+    cb._close_page(page)
+    assert res["navigation_attempts"] == page.requests == 2 and page.closed
 
 
 @pytest.fixture
@@ -173,3 +249,46 @@ def test_a_failed_posting_is_not_requested_again_and_its_error_tab_closes(browse
         ctx.close()
     assert res["network_error"] == code, res
     assert left == 0 and len(seen) == res["navigation_attempts"]
+
+
+BUSY_JS = "ms => { setTimeout(() => { const end = performance.now() + ms; while (performance.now() < end); }, 0) }"
+
+
+@pytest.mark.parametrize("host", ["late_error_page", "slow_retry_pause"])
+def test_a_retried_posting_is_requested_only_by_the_bot_and_its_tab_closes(browser, F, tmp_path, monkeypatch, host):
+    """The CI failures of 17 Dec 2026, forced on a fast PC, with the network error that is retried once.
+    late_error_page: the retry's error page commits late (the tab's renderer is busy for 0.6 s as the retry starts, as
+      on a slow host) and the bot's check of the error page answers without a page round trip. Chromium answers
+      page.goto's failed load when the error page starts to commit, so the next close lands inside that commit and is
+      dropped (Page.close: "Not attached to an active page").
+    slow_retry_pause: the retry comes more than 1 s after the first error page committed (a busy host); Chromium
+      reloads an error page by itself 1 s after its commit."""
+    from playwright.sync_api import Page
+    monkeypatch.setattr(cb, "ROOT", tmp_path)
+    pause = Page.wait_for_timeout
+    if host == "late_error_page":
+        def pause_then_busy(self, ms):
+            pause(self, ms)
+            if ms == 500:  # the retry pause
+                self.evaluate(BUSY_JS, 600)
+        monkeypatch.setattr(Page, "wait_for_timeout", pause_then_busy)
+        monkeypatch.setattr(cb, "_blocked", lambda page, res: False)  # a browser error page is never a block
+    else:
+        monkeypatch.setattr(Page, "wait_for_timeout", lambda self, ms: pause(self, 2500 if ms == 500 else ms))
+    ctx = browser.new_context()
+    url = "http://127.0.0.1:9/job.html"
+    seen = []
+
+    def route(r):
+        seen.append(r.request.url)
+        r.abort("connectionreset")
+
+    ctx.route(url, route)
+    try:
+        res = cb.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
+                           shot_dir=tmp_path / "shots", step_pause_ms=20)
+        left = len(ctx.pages)
+    finally:
+        ctx.close()
+    assert res["network_error"] == "ERR_CONNECTION_RESET" and res["navigation_attempts"] == 2, res
+    assert (left, len(seen)) == (0, 2)

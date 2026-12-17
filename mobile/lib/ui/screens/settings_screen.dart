@@ -7,6 +7,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'phone_alerts_screen.dart';
 import 'resume_ats_screen.dart';
 import 'tool_run_screen.dart';
 
@@ -845,6 +846,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               child: Column(
                 children: [
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: const Icon(
+                      Icons.notifications_active_rounded,
+                      color: AppTheme.primaryLight,
+                    ),
+                    title: const Text(
+                      'Phone alerts',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Pop-ups on this phone when the bot has a question',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppTheme.textMuted,
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PhoneAlertsScreen(),
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
                   _SettingsTile(
                     enabled: connected,
                     leading: Icon(

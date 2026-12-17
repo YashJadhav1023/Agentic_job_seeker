@@ -1,0 +1,240 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../theme.dart';
+import 'tool_run_screen.dart' show requireClientFrom;
+
+Future<bool> _launch(Uri u) =>
+    launchUrl(u, mode: LaunchMode.externalApplication);
+
+/// Phone alerts: the free open-source ntfy app and Telegram, so bot questions pop up on the phone.
+class PhoneAlertsScreen extends ConsumerStatefulWidget {
+  const PhoneAlertsScreen({super.key, this.openUrl = _launch});
+
+  /// Opens a link outside the app (url_launcher); replaced in tests.
+  final Future<bool> Function(Uri) openUrl;
+
+  @override
+  ConsumerState<PhoneAlertsScreen> createState() => _PhoneAlertsScreenState();
+}
+
+class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
+  Map<String, dynamic>? _status;
+  String? _error;
+  bool _busy = false;
+  Map<String, dynamic>?
+  _setup; // shown as the two-step card when the ntfy app did not open
+  String? _testMsg;
+  String? _testChannels;
+  bool _testOk = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await requireClientFrom(ref).notificationStatus();
+      if (!mounted) return;
+      setState(() {
+        _status = s;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not read alert status: $e');
+    }
+  }
+
+  bool _on(String channel) =>
+      (_status?[channel] as Map?)?['configured'] == true;
+
+  Future<void> _setUp() async {
+    setState(() {
+      _busy = true;
+      _setup = null;
+    });
+    try {
+      final r = await requireClientFrom(ref).setupNtfy();
+      var opened = false;
+      try {
+        opened = await widget.openUrl(Uri.parse('${r['subscribe_url']}'));
+      } catch (_) {
+        opened = false;
+      }
+      if (!mounted) return;
+      setState(() => _setup = opened ? null : r);
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Setup failed: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _word(String channel, bool sent) {
+    if (sent) return 'sent';
+    if (_on(channel)) return 'failed';
+    return channel == 'telegram' ? 'not linked' : 'not set up';
+  }
+
+  Future<void> _test() async {
+    setState(() {
+      _busy = true;
+      _testMsg = null;
+      _testChannels = null;
+    });
+    try {
+      final r = await requireClientFrom(ref).testNotification();
+      final ch = (r['channels'] as Map?) ?? const {};
+      if (!mounted) return;
+      setState(() {
+        _testOk = r['sent'] == true;
+        _testMsg = _testOk
+            ? 'Sent. Check your phone.'
+            : '${r['message'] ?? 'The alert could not be sent.'}';
+        _testChannels =
+            'ntfy: ${_word('ntfy', ch['ntfy'] == true)}, '
+            'Telegram: ${_word('telegram', ch['telegram'] == true)}';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _testOk = false;
+          _testMsg = 'Test failed: $e';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _row(IconData icon, String text, bool on) => ListTile(
+    leading: Icon(icon, color: on ? AppTheme.successLight : AppTheme.textMuted),
+    title: Text(text),
+  );
+
+  Widget _setupCard(Map<String, dynamic> r) {
+    final topic = '${r['topic']}';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '1. Install the free open-source app ntfy.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton(
+                  onPressed: () =>
+                      widget.openUrl(Uri.parse('${r['install_url']}')),
+                  child: const Text('Google Play'),
+                ),
+                OutlinedButton(
+                  onPressed: () =>
+                      widget.openUrl(Uri.parse('${r['fdroid_url']}')),
+                  child: const Text('F-Droid'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              '2. Open ntfy, tap +, choose Subscribe to topic, paste this topic.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: SelectableText(topic)),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: topic));
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Topic copied.')),
+                    );
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  label: const Text('Copy'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final setup = _setup;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Phone alerts')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text(
+            'Get a pop-up on this phone when the bot has a question.',
+            style: TextStyle(color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          if (_error != null)
+            Text(_error!, style: const TextStyle(color: AppTheme.errorLight)),
+          if (_status != null) ...[
+            _row(
+              Icons.notifications_active_rounded,
+              _on('ntfy') ? 'ntfy app alerts: on' : 'ntfy app alerts: off',
+              _on('ntfy'),
+            ),
+            _row(
+              Icons.send_rounded,
+              _on('telegram') ? 'Telegram alerts: on' : 'Telegram alerts: off',
+              _on('telegram'),
+            ),
+          ],
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _busy ? null : _setUp,
+            icon: const Icon(Icons.phone_android_rounded),
+            label: const Text('Set up alerts on this phone'),
+          ),
+          if (setup != null) ...[const SizedBox(height: 12), _setupCard(setup)],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _test,
+            icon: const Icon(Icons.campaign_rounded),
+            label: const Text('Send test alert'),
+          ),
+          if (_testMsg != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _testMsg!,
+              style: TextStyle(
+                color: _testOk ? AppTheme.successLight : AppTheme.errorLight,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          if (_testChannels != null) ...[
+            const SizedBox(height: 4),
+            Text(_testChannels!),
+          ],
+          const SizedBox(height: 16),
+          const Text(
+            'Telegram alerts also work if a Telegram chat is linked. '
+            'Both send the same question at the same time.',
+            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}

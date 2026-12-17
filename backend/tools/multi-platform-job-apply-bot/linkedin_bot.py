@@ -376,11 +376,17 @@ def close_extra_tabs(driver):
         driver.switch_to.window(main)
 
 
+def _hub_db():
+    """job-hub patch: the hub database, the same path for every read and write of this run (N5)."""
+    import os
+    return Path(os.getenv("JOBHUB_DB") or (Path(__file__).resolve().parents[2] / "data" / "hub.db"))
+
+
 def report_for_review(job_title, unanswered_questions):
     log.warning(f"⚠️  Needs review ({job_title}): unanswered questions {unanswered_questions}")
     try:
         import sqlite3 as _sqlite3
-        _db = Path(__file__).resolve().parents[2] / "data" / "hub.db"
+        _db = _hub_db()
         if _db.exists():
             title, _, company = job_title.partition(" @ ")
             _c = _sqlite3.connect(_db)
@@ -395,6 +401,117 @@ def report_for_review(job_title, unanswered_questions):
             _c.close()
     except Exception:
         pass
+
+
+# job-hub patch: the hub's last checks before a real submission. Set when one fails; the run then ends.
+_HALT = ""
+_SUBMITTED = 0  # submissions this run attempted, bounded by JOBHUB_APPLY_REMAINING (N5)
+
+
+def _halt(why):
+    global _HALT
+    _HALT = why
+
+
+def _hub_submit_block():
+    """'' when a submission may go ahead, else why not: the hub's STOP switch is on, this run used the allowance the
+    dispatcher gave it (JOBHUB_APPLY_REMAINING), or today's applications (counted now, so runs that finished
+    meanwhile are included) already reached JOBHUB_DAILY_CAP."""
+    import os
+    import sqlite3
+    root = Path(__file__).resolve().parents[2]
+    if Path(os.getenv("JOBHUB_STOP_FILE") or (root / "data" / "STOP")).exists():
+        return "STOP is on"
+    allowance = os.getenv("JOBHUB_APPLY_REMAINING")
+    if allowance:
+        try:
+            if _SUBMITTED >= int(allowance):
+                return "this run's application allowance is used up"
+        except ValueError:
+            return "this run's application allowance could not be read"
+    cap = os.getenv("JOBHUB_DAILY_CAP")
+    if not cap:
+        return ""
+    try:
+        import sys
+        hub = os.environ.get("JOBHUB_HUB_DIR") or str(root / "hub")
+        if hub not in sys.path:
+            sys.path.insert(0, hub)
+        from selected_apply import _uncertain_sql  # the hub's own rule for an uncertain live submission (N4, N16)
+        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        uncertain, params = _uncertain_sql("", start)
+        c = sqlite3.connect(str(_hub_db()), timeout=10)
+        try:
+            # The hub's count (selected_apply._cap_usage) in ONE statement: applied applications, uncertain live
+            # submissions (unconfirmed, a stopped run's needs_review attempt, a reviewed attempt that keeps its slot)
+            # and a live task still marked running (a dead worker's attempt nobody reconciled yet).
+            n = c.execute("SELECT (SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)) + "
+                          + uncertain + " + (SELECT COUNT(*) FROM application_tasks WHERE state='running' AND dry_run=0)",
+                          [start] + params).fetchone()[0]
+        finally:
+            c.close()
+        if n >= int(cap):
+            return "daily application cap reached"
+    except Exception:  # noqa: BLE001 - an unreadable count never allows a submission
+        return "the daily application count could not be read"
+    return ""
+
+
+def _allowance_used_up():
+    """True when the dispatcher's allowance (JOBHUB_APPLY_REMAINING) is set and reached; False if unset or unreadable."""
+    import os
+    allowance = os.getenv("JOBHUB_APPLY_REMAINING")
+    if not allowance:
+        return False
+    try:
+        return _SUBMITTED >= int(allowance)
+    except ValueError:
+        return False
+
+
+def _ledger_url(job_title):
+    title, _, company = job_title.rpartition(" @ ")  # job_title is "<title> @ <company>" (apply_to_job)
+    if not title:
+        title, company = job_title, "Unknown Company"
+    return title, company, f"linkedin://applied/{company.lower()}/{title.lower()}"
+
+
+def _reserve_submission(job_title):
+    """job-hub patch (N5): record the submission as 'unconfirmed' in the hub DB BEFORE clicking Submit, so the next
+    count already includes it. -> (url, '') when reserved, (None, why) when the job must not be submitted."""
+    import sqlite3
+    title, company, url = _ledger_url(job_title)
+    try:
+        c = sqlite3.connect(str(_hub_db()), timeout=10)
+        try:
+            with c:
+                cur = c.execute("INSERT OR IGNORE INTO applications(platform, title, company, location, url, status, at) "
+                                "VALUES(?,?,?,?,?,?,?)",
+                                ("linkedin", title, company, (getattr(config, "SEARCH", {}) or {}).get("location", "India"),
+                                 url, "unconfirmed", datetime.now().astimezone().isoformat()))
+        finally:
+            c.close()
+    except Exception as exc:  # noqa: BLE001
+        return None, f"the submission could not be recorded ({type(exc).__name__})"
+    if not cur.rowcount:
+        return None, ""  # an application for this job is already recorded: never send it again
+    return url, ""
+
+
+def _confirm_submission(url):
+    """True when the reserved row became 'applied'. On False it stays 'unconfirmed' and keeps holding its slot."""
+    import sqlite3
+    try:
+        c = sqlite3.connect(str(_hub_db()), timeout=10)
+        try:
+            with c:
+                n = c.execute("UPDATE applications SET status='applied' WHERE url=? AND status='unconfirmed'",
+                              (url,)).rowcount
+        finally:
+            c.close()
+        return n == 1
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # ─── Handle Easy Apply Modal ──────────────────────────────────
@@ -456,9 +573,34 @@ def handle_easy_apply_modal(driver, job_title):
                 By.CSS_SELECTOR,
                 "button[aria-label='Submit application']"
             )
+            import os
+            global _SUBMITTED
+            blocked = _hub_submit_block()
+            url = None
+            if not blocked and os.getenv("JOBHUB_DAILY_CAP"):  # started by the hub: the ledger is mandatory
+                url, blocked = _reserve_submission(job_title)
+                if url is None and not blocked:
+                    log.info(f"⏭️  Already recorded, not submitting again: {job_title}")
+                    try:
+                        driver.find_element(By.CSS_SELECTOR, "button[aria-label='Dismiss'], button[aria-label='Cancel']").click()
+                    except Exception:
+                        pass
+                    return False
+            if blocked:
+                _halt(blocked)
+                log.warning(f"⛔ Not submitting ({blocked}): {job_title}")
+                try:
+                    driver.find_element(By.CSS_SELECTOR, "button[aria-label='Dismiss'], button[aria-label='Cancel']").click()
+                except Exception:
+                    pass
+                return False
+            _SUBMITTED += 1
             submit_btn.click()
             sleep(2, 3)
             log.info(f"✅ APPLIED: {job_title}")
+            if url and not _confirm_submission(url):
+                _halt("the submission outcome could not be recorded")
+                log.warning(f"⛔ {_HALT}; it stays unconfirmed: {job_title}")
             return True
         except NoSuchElementException:
             pass
@@ -579,8 +721,9 @@ def apply_to_job(driver, job_card, applied_titles):
         if success:
             applied_titles.add(full_title)
             try:
-                _db = Path(__file__).resolve().parents[2] / "data" / "hub.db"
-                if _db.exists():
+                # A hub-started run (JOBHUB_DAILY_CAP set) already recorded it before the click (N5).
+                _db = _hub_db()
+                if _db.exists() and not _os.getenv("JOBHUB_DAILY_CAP"):
                     _c = _sqlite3.connect(_db)
                     _c.execute("INSERT OR IGNORE INTO applications(platform, title, company, location, url, status, at) VALUES(?,?,?,?,?,?,?)",
                                ("linkedin", job_title, company, config.SEARCH.get("location", "India"), f"linkedin://applied/{company.lower()}/{job_title.lower()}", "applied", datetime.now().isoformat()))
@@ -649,6 +792,8 @@ def run_linkedin_bot():
                     break
 
                 for i in range(len(cards)):
+                    if _HALT or _allowance_used_up():
+                        break
                     try:
                         # job-hub patch: re-locate the card each time; LinkedIn re-renders the list after every click
                         fresh = driver.find_elements(By.CSS_SELECTOR, ".job-card-container, .jobs-search-results__list-item")
@@ -664,6 +809,13 @@ def run_linkedin_bot():
                         log.error(f"Card {i} error: {e}")
                         continue
 
+                if _HALT:
+                    log.info(f"⛔ Stopping the run: {_HALT}")
+                    break
+                if _allowance_used_up():
+                    log.info("Reached this run's application allowance; stopping cleanly.")
+                    break
+
                 # Next page
                 try:
                     next_btn = driver.find_element(
@@ -677,6 +829,8 @@ def run_linkedin_bot():
                     log.info("Reached end of pagination for this keyword.")
                     break
 
+            if _HALT or _allowance_used_up():
+                break
             # Keyword ke beech delay
             sleep(5, 10)
 
@@ -687,6 +841,8 @@ def run_linkedin_bot():
         save_log(applied_titles)
         log.info(f"🏁 Session complete — Total applied: {total_applied}")
         driver.quit()
+    if _HALT:  # job-hub patch (N16): a refused submission ends the run as failed, never as a normal success
+        raise SystemExit(f"Run stopped: {_HALT}")
 
 
 if __name__ == "__main__":

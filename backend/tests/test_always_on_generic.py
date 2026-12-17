@@ -219,7 +219,9 @@ def test_up_to_four_parallel_runs(monkeypatch):
     # The `python -c pass` children exit at once and leave an exit file; the test pretends they still run, so the
     # exit-file shortcut (a finished run is never "running") must not hide them.
     monkeypatch.setattr(core, "_has_exit_file", lambda log_path: False)
-    kinds = ["apply-linkedin", "apply-naukri", "career", "hr-pune"]
+    # Four runs that may overlap: apply-linkedin and apply-naukri share the single board slot, so the second apply
+    # run here is apply-indeed (its own site profile). Two apply runs is also the most APPLY_SLOTS allows.
+    kinds = ["apply-linkedin", "apply-indeed", "career", "hr-pune"]
     for k in kinds:
         assert "run_id" in core.spawn(k, [sys.executable, "-c", "pass"], core.ROOT, {}, True, {}), k
     fifth = core.spawn("verify", [sys.executable, "-c", "pass"], core.ROOT, {}, True, {})

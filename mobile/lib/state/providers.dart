@@ -98,6 +98,11 @@ final runDetailProvider = FutureProvider.family<Map<String, dynamic>, String>(
   (ref, runId) => requireClient(ref).run(runId, tail: 500),
 );
 
+/// The saved profile (GET /api/v1/profile); the task screen reads safety.dry_run_default from it.
+final profileProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+  (ref) async => requireClient(ref).profile(),
+);
+
 /// Filters for the Jobs tab.
 class JobFilter {
   const JobFilter({

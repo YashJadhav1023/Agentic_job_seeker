@@ -209,7 +209,7 @@ def test_server_missing_profile_values_write_empty_never_none_or_defaults(monkey
 
 
 def test_job_automation_patch_has_no_fixed_indeed_values():
-    patch_text = PATCH_PATH.read_text()
+    patch_text = PATCH_PATH.read_text(encoding="utf-8")  # the patch holds UTF-8 emoji; Windows defaults to cp1252
     indeed_section = patch_text.split("diff --git a/platforms/naukri.py")[0]
     added_lines = [ln[1:] for ln in indeed_section.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
     added = "\n".join(added_lines)

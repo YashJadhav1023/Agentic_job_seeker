@@ -94,7 +94,7 @@ def test_guard_waits_for_another_process_holding_a_new_lock_file():
 @pytest.mark.parametrize(("kinds", "limit", "launched"), [
     (["fixture-a", "fixture-b", "fixture-c"], 6, 3),
     (["fixture-a", "fixture-b", "fixture-c"], 1, 1),
-    (["apply-naukri", "login-naukri", "apply-linkedin"], 6, 2),
+    (["apply-naukri", "login-naukri", "apply-indeed"], 6, 2),
 ])
 def test_competing_dispatchers_respect_single_launch_capacity_and_profiles(kinds, limit, launched):
     _enqueue(kinds)

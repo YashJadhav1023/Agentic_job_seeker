@@ -260,15 +260,16 @@ def test_search_results_tool_reads_file_and_refreshes_status(prof, monkeypatch):
 
 # ---------------------------------------------------------------- apply to picked jobs
 def test_apply_to_jobs_is_dry_run_by_default_and_queues_a_run(prof, monkeypatch):
-    got = {}
+    spawns = []
     for n in (3, 4):
         autopilot.save_job({"source": "career", "url": f"https://careers.example.com/jobs/{n}", "company": "Example", "title": "Engineer"})
     with core.db() as db:
         ids = [row[0] for row in db.execute("SELECT id FROM jobs ORDER BY id")]
-    monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, dry, args: got.update(kind=kind, argv=argv, dry=dry, args=args) or {"run_id": "r"})
+    monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, dry, args: spawns.append(dict(kind=kind, argv=argv, dry=dry, args=args)) or {"run_id": f"r-{len(spawns)}"})
     r = server.apply_to_jobs({"job_ids": ids})
-    assert r["run_id"] == "r" and got["dry"] is True and got["kind"] == "applications-selected"
-    assert got["args"]["job_ids"] == ids and "selected_apply.py" in got["argv"][1]
+    assert r["run_id"] == "r-1" and r["jobs"] == 2
+    assert all(s["dry"] is True and s["kind"] == "applications-selected" and "selected_apply.py" in s["argv"][1] for s in spawns)
+    assert [s["args"]["job_ids"] for s in spawns] == [[ids[0]], [ids[1]]]
     assert {route["application_method"] for route in r["routes"]} == {"career"}
 
 

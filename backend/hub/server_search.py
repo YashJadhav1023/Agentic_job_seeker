@@ -22,7 +22,17 @@ def global_search(a):
     if "locations" in opts:
         opts["locations"] = [str(l).strip()[:60] for l in opts["locations"] if str(l).strip()][:25]
     env = {"PYTHONUNBUFFERED": "1"}
-    r = core.spawn("search-global", [core.PY, str(core.ROOT / "hub" / "globalsearch.py"), json.dumps(opts)], core.ROOT, env, True, opts)
+    dry = True  # discovery alone never submits anything
+    if a.get("auto_apply"):
+        import selected_apply
+        try:
+            dry = selected_apply.dry_mode(opts.get("dry_run"), core.load_profile())
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if dry:
+            opts["dry_run"] = True  # registered as a preview, so its applications stay previews
+        env["JOBHUB_DEFER_DISPATCH"] = "1"  # its application runs must outlive this short search process
+    r = core.spawn("search-global", [core.PY, str(core.ROOT / "hub" / "globalsearch.py"), json.dumps(opts)], core.ROOT, env, dry, opts)
     r["note"] = ("Searching all boards. Open the results with search_results(run_id) when the run is finished."
                  + (" The good matches are then applied to (dry-run unless you turned that off)." if a.get("auto_apply") else ""))
     return r
@@ -85,6 +95,8 @@ def scan_hiring_posts(a):
             return {"error": "live auto-apply blocked: " + why, "hint": "run with dry_run=true to preview"}
     opts["dry_run"] = dry
     env["JOBHUB_POST_OPTS"] = json.dumps(opts)
+    if a.get("auto_apply"):
+        env["JOBHUB_DEFER_DISPATCH"] = "1"  # its application runs must outlive this scan process
     r = core.spawn("posts", [core.PY, str(core.ROOT / "hub" / "post_scanner.py")], core.ROOT, env, dry,
                    {"queries": a.get("queries", "default"), **opts})
     r["note"] = ("Scanning hiring posts in bulk" + (" and applying to matches" + (" (DRY-RUN)" if dry else " (LIVE)")

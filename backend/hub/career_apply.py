@@ -190,9 +190,14 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 return False
             if selected_apply.active_task(db, dict(current), j["url"], task_id=tid):
                 return False
+            # N3: a live task in progress for another copy of this vacancy (a selected lane) goes first; an assisted
+            # retry's own task is excluded.
+            if not dry and selected_apply._active_vacancy_copy(db, dict(current), task_id=tid):
+                return False
             if selected_apply.retry_reason(db, "career", j["url"], dry):
                 return False
-            if not selected_apply.career_cap_available(profile, db, dry):
+            # An assisted retry reuses its own running task: that reservation is not another lane's (L10).
+            if not selected_apply.career_cap_available(profile, db, dry, exclude_task_id=tid):
                 return False
             if not tid:
                 now = core.now_iso()
@@ -278,9 +283,12 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                                       "submission_attempted": True, "submission_confirmed": False, "owner_help": True,
                                       "reason": ASSISTED_INTERRUPTED}
                     finally:
+                        # N17: bounded close of each extra tab, over a snapshot: a plain close can wait forever on a
+                        # tab switching documents, and a tab whose close was lost is never picked again.
+                        from career_apply_browser import _close_page
                         try:
-                            while shared is not None and len(shared.pages) > 1:
-                                shared.pages[-1].close()
+                            for extra in list(shared.pages)[1:] if shared is not None else []:
+                                _close_page(extra)
                         except Exception:  # noqa: BLE001
                             pass
                 complete(j, results[i])

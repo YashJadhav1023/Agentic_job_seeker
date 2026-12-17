@@ -21,7 +21,7 @@ def test_send_fails_once_then_succeeds_delivers_exactly_once(monkeypatch):
     attempts = []
     delivered = []
 
-    def fake_push(p, title, text, url=""):
+    def fake_push(p, title, text, url="", **_kw):
         ok = next(outcomes)
         attempts.append((title, ok))
         if ok:
@@ -58,7 +58,7 @@ def test_send_fails_once_then_succeeds_delivers_exactly_once(monkeypatch):
 def test_send_keeps_failing_bounded_retries_and_stops_at_expiry(monkeypatch):
     calls = []
 
-    def always_fail(p, title, text, url=""):
+    def always_fail(p, title, text, url="", **_kw):
         if len(calls) % 2 == 1:
             raise RuntimeError("network down")
         calls.append(title)
@@ -100,7 +100,7 @@ def test_send_keeps_failing_bounded_retries_and_stops_at_expiry(monkeypatch):
 
 def test_delivered_request_is_never_sent_again(monkeypatch):
     calls = []
-    monkeypatch.setattr(notify, "push", lambda p, title, text, url="": calls.append(title) or True)
+    monkeypatch.setattr(notify, "push", lambda p, title, text, url="", **_kw: calls.append(title) or True)
     monkeypatch.setattr(attention.core, "load_profile", lambda: P)
 
     rid = attention.request("otp", "Workday", "u", "Enter code", profile=P)
@@ -116,7 +116,7 @@ def test_delivered_request_is_never_sent_again(monkeypatch):
 
 def test_answered_or_expired_request_is_never_alerted(monkeypatch):
     calls = []
-    monkeypatch.setattr(notify, "push", lambda p, title, text, url="": calls.append(title) or True)
+    monkeypatch.setattr(notify, "push", lambda p, title, text, url="", **_kw: calls.append(title) or True)
     monkeypatch.setattr(attention.core, "load_profile", lambda: P)
 
     # Create requests without token so request() does not alert immediately.
@@ -138,7 +138,7 @@ def test_answered_or_expired_request_is_never_alerted(monkeypatch):
 
 
 def test_old_database_schema_migrates_cleanly(monkeypatch):
-    monkeypatch.setattr(notify, "push", lambda p, title, text, url="": True)
+    monkeypatch.setattr(notify, "push", lambda p, title, text, url="", **_kw: True)
     with attention.core.db() as c:
         c.execute("DROP TABLE IF EXISTS attention")
         c.execute(
@@ -161,7 +161,7 @@ def test_sending_state_prevents_concurrent_duplicate_alert(monkeypatch):
     seen_states = []
     concurrent_results = []
 
-    def fake_push(p, title, text, url=""):
+    def fake_push(p, title, text, url="", **_kw):
         row = attention.get(rid)
         seen_states.append(row["notify_state"])
         # Simulate a concurrent server sweep while send is in flight.

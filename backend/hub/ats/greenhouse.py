@@ -133,7 +133,12 @@ def _has_value(loc) -> bool:
 
 def _matches_selected(loc, pick: str) -> bool:
     sel = _selected_value(loc)
-    return bool(sel) and (sel == pick or _fold_alnum(sel) == _fold_alnum(pick))
+    if not sel:
+        return False
+    if sel == pick or _fold_alnum(sel) == _fold_alnum(pick):
+        return True
+    handled, idx = match_locale_option([{"text": sel, "placeholder": False}], pick)
+    return handled and idx == 0
 
 
 def _fold_alnum(s: str) -> str:

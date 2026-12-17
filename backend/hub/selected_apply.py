@@ -1073,7 +1073,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     if (parsed and parsed.scheme == "https" and parsed.port in (None, 443)
                                             and career_apply.is_company_page(clean)
                                             and not career_resolve.ATS_HOST_RX.search(parsed.hostname or "")
-                                            and career_resolve.owned_by(clean, job.get("company", ""))):
+                                            and career_resolve.owned_registrable_domain(clean, job.get("company", ""))):
                                         target = clean
                                         resolve_note = "company careers page advertised by the posting"
                             if target and not autopilot.stopped():
@@ -1122,7 +1122,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     # A company's own careers site (not a public ATS) stays manual by the owner's decision.
                                     link = result.get("external_url", "")
                                     manual = (not career_resolve.ATS_HOST_RX.search(urlsplit(link).hostname or "")
-                                              and career_resolve.owned_by(link, job.get("company", "")))
+                                              and career_resolve.owned_registrable_domain(link, job.get("company", "")))
                                     result["reason_code"] = "company_site_manual" if manual else "route_unverified"
                                     result["reason"] = ("Apply on the company website yourself: " if manual
                                                         else result["fallback_reason"] + " Review it: ") + link

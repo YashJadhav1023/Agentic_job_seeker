@@ -191,6 +191,9 @@ BUTTONS_JS = r"""() => {
     el.setAttribute('data-ajsb', 'b' + (++n));
     out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
       type: el.type || '', form: !!el.form, id:el.id || '',
+      data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
+                  'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
+        .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
       portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message'),
       // LinkedIn Easy Apply's own navigation attributes, independent of the UI language
       li: el.matches('[data-easy-apply-next-button],[data-live-test-easy-apply-next-button]') ? 'next'

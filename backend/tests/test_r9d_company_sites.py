@@ -80,7 +80,7 @@ def _naukri_apply(browser, F, tmp_path, html, pages=None, *, job=None, dry=True)
     return res, seen, left
 
 
-def _naukri_external_route(browser, html, pages=None, *, job=None):
+def _naukri_external_route(browser, html, pages=None, *, job=None, dry=True):
     """Run cb._external_route directly on a synthetic Naukri page -> (url, external_urls, open_pages)."""
     pages = pages or {}
     seen = []
@@ -102,7 +102,10 @@ def _naukri_external_route(browser, html, pages=None, *, job=None):
         page = ctx.new_page()
         page.goto(NAUKRI_URL, wait_until="domcontentloaded")
         target = {"id": 9002, "url": NAUKRI_URL, "title": "DevOps Engineer", "company": "Acme", **(job or {})}
-        out = cb._external_route(page, target, cb._buttons(page), ctx=ctx, platform="naukri")
+        kwargs = {"ctx": ctx, "platform": "naukri"}
+        if not dry:
+            kwargs["dry"] = False
+        out = cb._external_route(page, target, cb._buttons(page), **kwargs)
         page.close()
         left = len(ctx.pages)
     finally:
@@ -246,6 +249,64 @@ def test_naukri_owned_company_site_dry_run_stays_dry_in_career_lane(candidate, m
         assert db.execute("SELECT count(*) FROM applications").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("company,link", [
+    ("Acme", "https://acme.othercorp.example/jobs/123"),
+    ("Acme", "https://acme.othercorp.com/jobs/123"),
+    ("Acme", "https://acme.othercorp.co.in/jobs/123"),
+    ("Acme", "https://careers.acme-othercorp.com/jobs/123"),
+    ("Acme", "https://othercorp-acme.com/jobs/123"),
+    ("Acme", "https://acme.github.io/jobs/123"),
+    ("Software Corp", "https://software.com/jobs/123"),
+])
+def test_subdomain_or_hyphen_part_of_other_domain_is_refused(candidate, monkeypatch, company, link):
+    monkeypatch.setattr(career_resolve.requests, "get", lambda *a, **kw: pytest.fail("no lookup for unowned domain"))
+    jid = add_job(
+        f"https://www.naukri.com/job-listings-sre-{len(link)}-9010",
+        source="naukri",
+        title="Site Reliability Engineer",
+        company=company,
+    )
+    seen = []
+
+    def execute(job, method, dry):
+        seen.append(method)
+        return linkedin_external(link)
+
+    state, result = run_one(candidate, jid, execute, dry=False)
+    assert seen == ["naukri"]
+    assert state == "needs_review"
+    assert result["reason_code"] == "route_unverified"
+
+
+@pytest.mark.parametrize("company,link", [
+    ("Acme", "https://acme.com/jobs/123"),
+    ("Acme", "https://careers.acme.co.in/jobs/123"),
+    ("Acme", "https://jobs.acme.co.uk/jobs/123"),
+    ("Acme", "https://careers.acme.com.au/jobs/123"),
+    ("Acme", "https://careers.acmecorp.com/jobs/123"),
+])
+def test_registrable_company_domain_including_two_part_suffix_accepted(candidate, monkeypatch, company, link):
+    monkeypatch.setattr(career_resolve.requests, "get", lambda *a, **kw: pytest.fail("no lookup for owned company site"))
+    jid = add_job(
+        f"https://www.naukri.com/job-listings-sre-{link.rsplit('/', 1)[-1]}-{abs(hash(link)) % 10000}",
+        source="naukri",
+        title="Site Reliability Engineer",
+        company=company,
+    )
+    seen = []
+
+    def execute(job, method, dry):
+        seen.append((job["url"], method, dry))
+        if method == "naukri":
+            return linkedin_external(link)
+        return {"status": "applied", "submission_attempted": True, "submission_confirmed": True}
+
+    state, result = run_one(candidate, jid, execute, dry=False)
+    assert seen == [(seen[0][0], "naukri", False), (link, "career", False)]
+    assert state == "applied"
+    assert result["fallback_from"] == "naukri"
+
+
 # ---------------------------------------------------------------- Item 2: Naukri "Apply on company site" popup URL
 
 def test_naukri_company_site_button_reads_popup_url_and_closes_tab(browser, F, tmp_path):
@@ -254,7 +315,7 @@ def test_naukri_company_site_button_reads_popup_url_and_closes_tab(browser, F, t
         f"<button onclick=\"window.open('{EMPLOYER_URL}')\">Apply on company site</button>"
     )
     pages = {"https://careers.acme.com/jobs/": EMPLOYER_PAGE, "https://careers.acme.com/touched": ""}
-    res, seen, left = _naukri_apply(browser, F, tmp_path, html, pages=pages)
+    res, seen, left = _naukri_apply(browser, F, tmp_path, html, pages=pages, dry=False)
     assert res["status"] == "no_form"
     assert res["reason_code"] == "external_route"
     assert res["external_url"] == EMPLOYER_URL
@@ -263,6 +324,102 @@ def test_naukri_company_site_button_reads_popup_url_and_closes_tab(browser, F, t
     assert res["submission_confirmed"] is False
     assert not [u for u in seen if u.endswith("/touched")]
     assert left == 0
+
+
+def test_naukri_preview_never_clicks_unverified_external_button(browser, F, tmp_path):
+    html = (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        f"<button onclick=\"fetch('https://www.naukri.com/naukri-submit'); window.open('{EMPLOYER_URL}')\">"
+        "Apply on company site</button>"
+    )
+    pages = {"https://careers.acme.com/jobs/": EMPLOYER_PAGE, "https://www.naukri.com/naukri-submit": "ok"}
+    res, seen, left = _naukri_apply(browser, F, tmp_path, html, pages=pages, dry=True)
+    assert res["status"] == "no_form"
+    assert not res.get("external_url")
+    assert res["submission_attempted"] is False
+    assert res["submission_confirmed"] is False
+    assert not seen
+    assert left == 0
+
+
+@pytest.mark.parametrize("control", [
+    f"<a href='{EMPLOYER_URL}'>Apply on company site</a>",
+    f"<button data-apply-url='{EMPLOYER_URL}' onclick=\"fetch('https://www.naukri.com/naukri-submit')\">Apply on company site</button>",
+    f"<button data-url='{EMPLOYER_URL}' onclick=\"fetch('https://www.naukri.com/naukri-submit')\">Apply on company site</button>",
+])
+def test_naukri_preview_reads_passive_href_or_data_attr_without_clicking(browser, F, tmp_path, control):
+    html = f"<h1>DevOps Engineer</h1><p>Acme</p>{control}"
+    res, seen, left = _naukri_apply(browser, F, tmp_path, html, dry=True)
+    assert res["status"] == "no_form"
+    assert res["reason_code"] == "external_route"
+    assert res["external_url"] == EMPLOYER_URL
+    assert res["external_evidence"] == "explicit_apply_link"
+    assert res["submission_attempted"] is False
+    assert res["submission_confirmed"] is False
+    assert not seen
+    assert left == 0
+
+
+@pytest.mark.parametrize("html,pages", [
+    (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        "<button onclick=\"fetch('https://www.naukri.com/applied'); "
+        "document.body.insertAdjacentHTML('beforeend', '<p>Successfully applied</p>')\">"
+        "Apply on company site</button>",
+        {"https://www.naukri.com/applied": "ok"},
+    ),
+    (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        "<button onclick=\"fetch('https://www.naukri.com/applied')\">Apply on company site</button>",
+        {"https://www.naukri.com/applied": "ok"},
+    ),
+    (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        "<button onclick=\"window.open('https://in.indeed.com/viewjob?jk=1')\">Apply on company site</button>",
+        {"https://in.indeed.com/": EMPLOYER_PAGE},
+    ),
+    (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        "<button onclick=\"window.open('https://www.naukri.com/applied')\">Apply on company site</button>",
+        {"https://www.naukri.com/applied": "<p>You have successfully applied</p>"},
+    ),
+    (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        f"<button onclick=\"fetch('https://www.naukri.com/applied'); "
+        "document.body.insertAdjacentHTML('beforeend', '<p>Successfully applied</p>'); "
+        f"window.open('{EMPLOYER_URL}')\">Apply on company site</button>",
+        {"https://www.naukri.com/applied": "ok", "https://careers.acme.com/jobs/": EMPLOYER_PAGE},
+    ),
+])
+def test_naukri_live_external_click_that_could_submit_records_unconfirmed(browser, F, tmp_path, html, pages):
+    res, _, left = _naukri_apply(browser, F, tmp_path, html, pages=pages, dry=False)
+    assert res["status"] == "unconfirmed"
+    assert res["submission_attempted"] is True
+    assert res["submission_confirmed"] is False
+    assert not res.get("external_url")
+    assert left == 0
+
+
+def test_naukri_unsafe_data_url_or_form_submit_external_control_never_clicked(browser, F, tmp_path):
+    for html in (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        "<button data-url='https://in.indeed.com/viewjob?jk=1' "
+        f"onclick=\"fetch('https://www.naukri.com/naukri-submit'); window.open('{EMPLOYER_URL}')\">"
+        "Apply on company site</button>",
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        "<form action='https://www.naukri.com/naukri-submit' method='post'>"
+        "<button type='submit'>Apply on company site</button></form>",
+    ):
+        res, seen, left = _naukri_apply(
+            browser, F, tmp_path, html,
+            pages={"https://careers.acme.com/jobs/": EMPLOYER_PAGE, "https://www.naukri.com/naukri-submit": "ok"},
+            dry=False,
+        )
+        assert res["status"] == "no_form"
+        assert res["submission_attempted"] is False
+        assert not res.get("external_url")
+        assert not seen
+        assert left == 0
 
 
 @pytest.mark.parametrize("html,pages", [

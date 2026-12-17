@@ -546,7 +546,7 @@ def active_task(db, job, target, *, task_id=0):
         if row["job_id"] == job.get("id") or urls.intersection(_posting_urls(dict(row), row["target_url"]))), None)
 
 
-def reserve_redirect(job: dict, dest: str) -> dict | None:
+def reserve_redirect(job: dict, dest: str, *, dry: bool = True) -> dict | None:
     """Recheck duplicate/active state for a verified redirect destination and reserve it transactionally."""
     target = canonical_posting_url(dest) or dest
     if not target:
@@ -580,6 +580,11 @@ def reserve_redirect(job: dict, dest: str) -> dict | None:
         guard = _submission_guard(db, check_job, target, task_id=task_id)
         if guard:
             return guard
+        # A live move to a destination whose own route is on cooldown or held stops like a queued task would.
+        cooling = "" if dry else retry_reason(db, "career", target, False, job=check_job)
+        if cooling:
+            return {"submission_attempted": False, "submission_confirmed": False, "filled": 0,
+                    "status": "cancelled", "reason": cooling}
         if task_id:
             db.execute("UPDATE application_tasks SET target_url=?,updated_at=? WHERE id=?",
                        (target, core.now_iso(), task_id))

@@ -298,7 +298,7 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                 import selected_apply
                 if not page_ok:
                     dest = canonical_posting_url(page.url) or page.url
-                    blocked = selected_apply.reserve_redirect(job, dest)
+                    blocked = selected_apply.reserve_redirect(job, dest, dry=bool(res.get("dry_run")))
                     if blocked:
                         res["verified_url"] = dest
                         res.update(blocked)
@@ -308,7 +308,7 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                     res["verified_url"] = dest
                 if cross_scope:
                     dest_scope = canonical_posting_url(scope.url) or scope.url
-                    blocked = selected_apply.reserve_redirect(job, dest_scope)
+                    blocked = selected_apply.reserve_redirect(job, dest_scope, dry=bool(res.get("dry_run")))
                     if blocked:
                         res["verified_url"] = dest_scope
                         res.update(blocked)
@@ -365,6 +365,34 @@ def _passive_external_urls(button, source):
     if not raw:
         return None
     return {_employer_url(_unwrap_linkedin_redirect(val), source) for val in raw}
+
+
+APPLY_PATH_SUFFIX_RX = re.compile(r"/(?:apply|application)/?$", re.I)
+
+
+def _apply_link(page, job, buttons):
+    """Career lane: the one employer destination this page's Apply controls declare (href / data-* URL), read from
+    markup only; nothing is clicked. -> (url, detail), detail in: ats | not_ats | none | undeclared_control |
+    ambiguous | title_mismatch. The URL loses its fragment and a trailing /apply or /application, so the bot lands
+    on the job page, where the exact-title check and the ATS adapter start."""
+    import ats
+    if not job.get("title") or not title_matches(job["title"], _body_text(page), need=1.0):
+        return "", "title_mismatch"
+    controls = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))
+                and not (b.get("form") and b.get("type") == "submit")]
+    if not controls:
+        return "", "none"
+    declared = [_passive_external_urls(b, page.url) for b in controls]
+    if any(d is None for d in declared):
+        return "", "undeclared_control"  # a control that names no destination is never clicked to find one
+    urls = set().union(*declared)
+    if "" in urls:
+        return "", "ambiguous"  # an unsafe, job-board or LinkedIn destination among them
+    urls = {APPLY_PATH_SUFFIX_RX.sub("", u.split("#", 1)[0]) for u in urls}
+    if len(urls) != 1:
+        return "", "ambiguous"
+    url = next(iter(urls))
+    return url, ("ats" if ats.detect(url) else "not_ats")
 
 
 def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True):
@@ -864,6 +892,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             return page, None, []
         scope, descs = _find_form(page)
     hops = 0
+    link_hop = False
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
@@ -890,6 +919,26 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if ats_clicked:
                 res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             buttons = _buttons(page)
+            if (platform == "career" and not link_hop and not res["submission_attempted"] and not ats_clicked
+                    and not res.get("ats")):
+                link, detail = _apply_link(page, job, buttons)
+                res["apply_link_detail"] = detail
+                if link:
+                    res["apply_link"] = link
+                if detail == "ats":
+                    link_hop = True
+                    if not _navigate_initial(page, link, res):  # STOP checked first; one GET, never a click
+                        return page, None, []
+                    settle(page)
+                    _wait_render(page, job.get("title", ""))  # Workday renders the job after a shell
+                    if _route_changed(job, res, page):  # the redirect rules: own ATS, exact title, no wall, reserve
+                        return page, None, []
+                    res["apply_link_detail"] = "followed"
+                    _dismiss_cookies(page)
+                    if _blocked(page, res):
+                        return page, None, []
+                    scope, descs = _find_form(page)
+                    continue  # not an Apply action: Workday still needs both hops (Apply, then Apply Manually)
             external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")))
                         if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
@@ -901,6 +950,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             elif platform in ("linkedin", "naukri") and any(_button_match(x, APPLY_RX) and not x["disabled"] for x in buttons):
                 res.update(status="no_form", reason_code="external_route_unresolved" if platform == "linkedin" else "unsupported_control",
                            reason=f"no supported {platform.title()} Apply control; external destination not verified")
+            elif res.get("apply_link_detail") == "not_ats":
+                apply_link = res.get("apply_link", "")
+                host = (urlparse(apply_link).hostname or "").lower()
+                res.update(
+                    status="no_form",
+                    reason=f"The company page sends applicants to {host}, which the bot cannot check; apply there yourself: {apply_link}",
+                )
             elif any(_button_match(x, APPLY_RX) for x in buttons):
                 res.update(status="no_form", reason="application control is disabled or requires manual review")
             else:

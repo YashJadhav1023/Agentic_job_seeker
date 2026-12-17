@@ -85,7 +85,6 @@ jobs:
           set -eu
           SHA="$1"
           cd /opt/ajs
-          OLDC=$(sha256sum deploy/Caddyfile | cut -d' ' -f1)
           git fetch --depth 1 origin "$SHA"
           git checkout --force "$SHA"
           cd deploy
@@ -118,7 +117,7 @@ jobs:
           fi
           docker compose up -d --no-deps jobhub
           docker compose up -d --remove-orphans
-          [ "$OLDC" = "$(sha256sum Caddyfile | cut -d' ' -f1)" ] || docker compose up -d --force-recreate --no-deps caddy
+          docker compose up -d --force-recreate --no-deps caddy
           for i in $(seq 1 30); do
             if docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health; then
               docker builder prune -af

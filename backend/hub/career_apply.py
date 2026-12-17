@@ -116,8 +116,7 @@ def launch(p, headless: bool = True):
         except Exception:
             pass  # Fall back to local Chromium launch
     import browser_runtime
-    return p.chromium.launch(headless=headless, args=["--disable-blink-features=AutomationControlled"],
-                             executable_path=browser_runtime.executable(p))
+    return p.chromium.launch(headless=headless, executable_path=browser_runtime.executable(p))
 
 
 def launch_visible(p):
@@ -125,7 +124,6 @@ def launch_visible(p):
     import browser_runtime
     (ROOT / ".profiles" / "career").mkdir(parents=True, exist_ok=True)
     sc = p.chromium.launch_persistent_context(str(ROOT / ".profiles" / "career"), headless=False,
-                                              args=["--disable-blink-features=AutomationControlled"],
                                               viewport={"width": 1280, "height": 860}, locale="en-IN",
                                               executable_path=browser_runtime.executable(p))
     if not sc.pages:
@@ -181,8 +179,8 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         # helper also supports callers passing in-memory postings.
         if type(j.get("id")) is not int:
             return True
-        if not dry and (not core.real_actions_allowed(profile)[0] or
-                        core.applied_today() >= int(profile["limits"]["max_applies_per_day_total"])):
+        if not dry and (not core.live_apply_allowed(profile)[0] or
+                        core.applied_today() >= core.apply_limits(profile)[0]):
             return False
         with core.db() as db:
             db.execute("BEGIN IMMEDIATE")

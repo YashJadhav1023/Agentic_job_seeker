@@ -49,7 +49,7 @@ def main(params):
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
                 str(ROOT / ".profiles" / "naukri"), headless=True, channel="chromium", user_agent=ua,
-                args=["--disable-blink-features=AutomationControlled"], viewport={"width": 1280, "height": 800})
+                viewport={"width": 1280, "height": 800})
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         for kw, loc in params["queries"]:
             if found >= max_total:

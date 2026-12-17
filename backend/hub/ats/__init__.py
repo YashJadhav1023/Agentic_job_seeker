@@ -15,8 +15,9 @@ import importlib
 import re
 from urllib.parse import urlparse
 
+from ats_preflight import is_workday_host
+
 HOSTS = [
-    ("workday", re.compile(r"^(?:[a-z0-9-]+\.)*myworkdayjobs\.com$|^wd\d+\.myworkdaysite\.com$")),
     ("greenhouse", re.compile(r"^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$")),
     ("lever", re.compile(r"^jobs(?:\.eu)?\.lever\.co$")),
     ("ashby", re.compile(r"^jobs\.ashbyhq\.com$")),
@@ -35,6 +36,8 @@ def detect(url: str) -> str | None:
     host = (u.hostname or "").lower().rstrip(".")
     if u.scheme not in ("http", "https") or not host or u.username or u.password:
         return None
+    if is_workday_host(host):
+        return "workday"
     return next((name for name, rx in HOSTS if rx.match(host)), None)
 
 

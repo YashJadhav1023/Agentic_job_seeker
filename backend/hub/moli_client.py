@@ -50,8 +50,7 @@ def get_storage_state_path(platform: str) -> Path | None:
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
                 str(profile_dir),
-                headless=True,
-                args=["--disable-blink-features=AutomationControlled"]
+                headless=True
             )
             ctx.storage_state(path=str(state_file))
             ctx.close()

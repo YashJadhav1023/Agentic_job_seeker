@@ -22,7 +22,7 @@ _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|positi
 _CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|please (?:enter|provide)) )?(?:your )?(?:"
                             r"(?:first|last|full|given|family) name|name|e ?mail(?: address)?|phone(?: number)?|"
                             r"mobile(?: number)?|(?:linkedin|github|portfolio)(?: (?:profile|url|link))?|"
-                            r"notice period|(?:current|expected|desired) (?:ctc|salary)|"
+                            r"notice period|"
                             r"(?:total |overall |relevant )?experience|years of experience|"
                             r"(?:highest )?(?:education|qualification|degree)|university|college|graduation year|"
                             r"year of (?:passing|graduation)|(?:c?gpa)|(?:current )?(?:city|location)|"
@@ -186,12 +186,15 @@ def _db():
 
 def answers(company: str = "") -> dict:
     """Answers permitted for this company; omitting company returns stable candidate facts only."""
+    from career_apply_fields import SALARY_INTENTS, intent
     company_scope = key(company)
     with _db() as c:
-        rows = c.execute("SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+        rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                          "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope", (company_scope, company_scope))
+        # A salary amount is reused only for the employer it was given to, never as a global fact.
         return {answer_key(r["question"]): r["answer"] for r in rows
-                if not skill_question(r["question"]) or number(r["answer"], 50) is not None}
+                if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
+                and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
 
 
 def claim_skill_question(question: str, company: str = "") -> bool:
@@ -255,7 +258,7 @@ def delete_question(qid: int) -> bool:
             return False
         c.execute("DELETE FROM form_qa WHERE id=?", (qid,))
     if row["answer"]:
-        _demote_answer(row["question"], row["answer"])
+        _demote_answer(row["question"], row["answer"], row["qkey"])
     try:
         import smart_memory
         smart_memory.remove_answer(row["qkey"], profile=core.load_profile())
@@ -274,31 +277,31 @@ def save_answer(qid: int, answer: str) -> bool:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
         saved = bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
     if saved:
-        _replace_promoted(row["question"], row["answer"], answer)
+        _replace_promoted(row["question"], row["answer"], answer, row["qkey"])
         _index_answer(row["qkey"], row["question"], answer, row["scope"])
     return saved
 
 
-def _replace_promoted(question: str, old: str | None, new: str) -> None:
+def _replace_promoted(question: str, old: str | None, new: str, qkey: str) -> None:
     """Promote the new answer; if it cannot be promoted, the old answer's promoted value must not stay in force."""
-    if _promote_answer(question, new) is None and old and old != new:
-        _demote_answer(question, old)
+    if _promote_answer(question, new, qkey) is None and old and old != new:
+        _demote_answer(question, old, qkey)
 
 
-def _promote_answer(question: str, answer: str):
+def _promote_answer(question: str, answer: str, qkey: str):
     # The explicit SQLite answer remains saved even if the optional profile update fails.
     try:
         from profile_promote import promote_to_profile
-        return promote_to_profile(question, answer)
+        return promote_to_profile(question, answer, qkey=qkey)  # the stored key keeps employers apart
     except Exception:
         logging.getLogger(__name__).warning("Could not promote saved form answer to profile")
     return None
 
 
-def _demote_answer(question: str, answer: str) -> None:
+def _demote_answer(question: str, answer: str, qkey: str) -> None:
     try:
         from profile_promote import demote
-        demote(question, answer)
+        demote(question, answer, qkey)
     except Exception:
         logging.getLogger(__name__).warning("Could not remove promoted form answer from profile")
 
@@ -319,5 +322,5 @@ def remember(question: str, answer: str, company: str = "") -> None:
         if not c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
             c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope) VALUES(?,?,?,?,?,?,?,?)",
                       (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope))
-    _replace_promoted(question, old["answer"] if old else None, answer)
+    _replace_promoted(question, old["answer"] if old else None, answer, k)
     _index_answer(k, question, answer, scope)

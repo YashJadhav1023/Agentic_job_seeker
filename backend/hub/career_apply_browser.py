@@ -184,9 +184,139 @@ def _same_application_origin(source, target):
         return False
 
 
-def _route_changed(job, res, page, scope=None):
-    if _same_application_origin(job["url"], page.url) and (scope is None or _same_application_origin(job["url"], scope.url)):
+def _route_changed(job, res, page, scope=None, after_click=False):
+    """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
+    accepted before any submission, but never right after a click a live run counts as a possible submission
+    (after_click: an Apply click on a non-ATS page, a Next click): the live run refuses that move, so a preview must
+    refuse it too and never report a form ready that the live run would stop on."""
+    origin = job.get("_verified_origin") or job["url"]
+    scope_origin = job.get("_verified_scope") or origin
+    page_ok = _same_application_origin(origin, page.url)
+    scope_ok = scope is None or _same_application_origin(origin, scope.url) or _same_application_origin(scope_origin, scope.url)
+    if page_ok and scope_ok:
         return False
+
+    def allowed_ats(url: str) -> bool:
+        import ats
+        import ats_preflight
+        import career_resolve
+        from urllib.parse import parse_qs, unquote
+        try:
+            src, dst = urlparse(origin), urlparse(url)
+        except (TypeError, ValueError):
+            return False
+        if src.scheme == "https" and dst.scheme != "https":
+            return False
+        if dst.port not in (None, 443 if dst.scheme == "https" else 80):
+            return False
+        kind = ats.detect(url)
+        company = (job.get("company") or "").strip()
+        if not kind or not company:
+            return False
+        host = (dst.hostname or "").lower().rstrip(".")
+        parts = [unquote(s).lower() for s in dst.path.split("/") if s]
+        legal_rx = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
+        if kind == "workday":
+            company_words = [w for w in re.findall(r"[a-z0-9]+", company.lower()) if not legal_rx.fullmatch(w)]
+            significant = [w for w in company_words
+                           if len(w) >= 3 and w.isalpha() and w not in career_resolve.WORKDAY_GENERIC_COMPANY_WORDS]
+            if not significant:
+                return False
+            wd_match = ats_preflight.WORKDAY_HOST_RX.fullmatch(host)
+            if wd_match:
+                tenant = wd_match[1].lower()
+                if parts and re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", parts[0]):
+                    parts = parts[1:]
+                if not parts:
+                    return False
+                site = parts[0]
+            elif ats_preflight.WORKDAY_SITE_HOST_RX.fullmatch(host):
+                if parts and re.fullmatch(r"[a-z]{2,3}-[a-z]{2}", parts[0]):
+                    parts = parts[1:]
+                if len(parts) < 3 or parts[0] != "recruiting":
+                    return False
+                tenant, site = parts[1], parts[2]
+            else:
+                return False
+            joined_company = "".join(company_words)
+            joined_sig = "".join(significant)
+            company_word_set = set(company_words)
+            sig_set = set(significant)
+            for label in (tenant, site):
+                tokens = [t for t in re.split(r"[_.0-9-]+", label) if t]
+                token_set = set(tokens)
+                alnum = re.sub(r"[^a-z0-9]", "", label)
+                alnum_no_suffix = re.sub(r"(?:careers?|jobs?|external|software)$", "", alnum)
+                if joined_company in (alnum, alnum_no_suffix) or joined_sig in (alnum, alnum_no_suffix):
+                    return True
+                non_generic = {t for t in token_set if len(t) > 2 and t not in career_resolve.WORKDAY_GENERIC_COMPANY_WORDS}
+                if sig_set.issubset(token_set) and non_generic.issubset(company_word_set):
+                    return True
+            return False
+        if not parts:
+            return False
+        slug = parts[0]
+        if kind == "greenhouse" and slug == "embed":
+            slug = (parse_qs(dst.query).get("for") or [""])[0].lower()
+        board_slug = re.sub(r"[^a-z0-9]", "", slug)
+        company_slug = re.sub(r"[^a-z0-9]", "", legal_rx.sub(" ", company.lower()))
+        full_slug = re.sub(r"[^a-z0-9]", "", company.lower())
+        return bool(board_slug) and board_slug in {x for x in (company_slug, full_slug) if x}
+
+    def exact_title_shown(title: str, scope_obj) -> bool:
+        want = " ".join(title.casefold().split())
+        if not want:
+            return False
+        try:
+            body = (_body_text(scope_obj) if scope_obj is page
+                    else scope_obj.evaluate("() => document.body ? document.body.innerText : ''")) or ""
+        except Exception:  # noqa: BLE001
+            body = ""
+        if any(" ".join(line.casefold().split()) == want for line in body.splitlines()):
+            return True
+        try:
+            doc_title = (scope_obj.title() if scope_obj is page
+                         else scope_obj.evaluate("() => document.title || ''")) or ""
+        except Exception:  # noqa: BLE001
+            doc_title = ""
+        return any(" ".join(seg.casefold().split()) == want
+                   for seg in re.split(r"\s+(?:-|–|—|\||@|::)\s+", doc_title))
+
+    if res.get("application_method", "career") == "career" and not res.get("submission_attempted") and not after_click:
+        title = (job.get("title") or "").strip()
+        blockers = _blockers(page)
+        cross_scope = scope is not None and not scope_ok and not _same_application_origin(page.url, scope.url)
+        if (title and not blockers["challenge"] and not blockers.get("denied")
+                and not _login_required(page, blockers)
+                and exact_title_shown(title, page)
+                and (not cross_scope or exact_title_shown(title, scope))):
+            urls_ok = (page_ok or allowed_ats(page.url)) and (
+                scope is None or scope_ok or _same_application_origin(page.url, scope.url) or allowed_ats(scope.url)
+            )
+            if urls_ok:
+                import ats
+                from posting_identity import canonical_posting_url
+                import selected_apply
+                if not page_ok:
+                    dest = canonical_posting_url(page.url) or page.url
+                    blocked = selected_apply.reserve_redirect(job, dest)
+                    if blocked:
+                        res["verified_url"] = dest
+                        res.update(blocked)
+                        return True
+                    job["_verified_origin"] = page.url
+                    res["ats"] = ats.detect(page.url)  # the verified ATS page gets that site's adapter (apply_one reads it)
+                    res["verified_url"] = dest
+                if cross_scope:
+                    dest_scope = canonical_posting_url(scope.url) or scope.url
+                    blocked = selected_apply.reserve_redirect(job, dest_scope)
+                    if blocked:
+                        res["verified_url"] = dest_scope
+                        res.update(blocked)
+                        return True
+                    job["_verified_scope"] = scope.url
+                    res["verified_url"] = dest_scope
+                return False
     res.update(status="unconfirmed" if res["submission_attempted"] else "no_form",
                reason_code="unverified_redirect", reason="Application moved to an unverified destination; manual review required")
     return True
@@ -686,6 +816,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
+    entry_click = False  # an Apply click on a non-ATS page: the form may not move to another site after it
     if scope is None and check_title:
         body = _blockers(page)["body"]
         if CLOSED_RX.search(body):
@@ -743,6 +874,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return page, None, []
+        entry_click = entry_click or not res.get("ats")
         if not res.get("dry_run") and not res.get("ats"):
             # An Apply handler may submit rather than open a form. If its outcome
             # is unclear, never retry it or hand off to a different route.
@@ -758,7 +890,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if nxt is not page:
             page = nxt
         settle(page)
-        if _route_changed(job, res, page):
+        if _route_changed(job, res, page, after_click=entry_click):
             return page, None, []
         _dismiss_cookies(page)
         if _blocked(page, res):
@@ -840,7 +972,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if scope is None and page.url == entry_url:
                 break
         if scope is not None and not one_click and res["submission_attempted"]:
-            if _route_changed(job, res, page, scope):
+            if _route_changed(job, res, page, scope, after_click=entry_click):
                 return page, None, []
             # A distinct, trusted application form appeared: the entry action
             # opened that form rather than providing submission evidence.
@@ -850,7 +982,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if ats_clicked:
                 res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             res.update(status="no_form", reason="no application form found")
-    elif _route_changed(job, res, page, scope):
+    elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
     return page, scope, descs
 
@@ -913,6 +1045,27 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return fail()
         digest = hashlib.sha256(data).hexdigest()
         res["resume_filename"] = name
+        def norm(x):
+            return re.sub(r"[\s_-]+", "_", Path(x.strip()).name.casefold())
+
+        def owner_resume_names():
+            """(names proven to be the current file, names of the current path, names of older uploads)."""
+            proven, path_names, older = set(), set(), set()
+            raw_name = Path(F.get("resume_path") or "").name
+            if raw_name and raw_name.casefold() != "resume.pdf":
+                path_names.add(norm(raw_name))
+            resume_meta = core.kv_get("resume:meta") or {}
+            # The uploaded name proves content only while the stored upload is this exact file.
+            if resume_meta.get("original_filename") and resume_meta.get("sha256") == digest:
+                proven.add(norm(resume_meta["original_filename"]))
+            resumes_dir = ROOT / "data" / "resumes"
+            if resumes_dir.is_dir():
+                for item in resumes_dir.glob("*.pdf"):
+                    older.update(norm(x) for x in (item.name, re.sub(r"^\d{8}-\d{6}_", "", item.name)) if x.strip())
+            return proven, path_names, older - proven - path_names
+
+        attempted_upload = False
+        remember = True
         candidates = match(info, name)
         if state:
             # A replan or pre-navigation check must never upload again.
@@ -995,8 +1148,11 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     else:
                         core.kv_set("linkedin_resume_card", pending_meta)
                         loc(info["files"][0]).set_input_files(str(path), timeout=5000)
+                attempted_upload = True
                 deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
                 refused_at = None
+                action = "uploaded"
+                expected_name = name
                 while True:
                     current = read()
                     fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
@@ -1010,27 +1166,44 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
                     refused_at = (refused_at or time.monotonic()) if refused else None
                     if refused and time.monotonic() - refused_at >= 3:
+                        cards = (current or {}).get("cards") or []
+                        proven, path_names, older = owner_resume_names()
+                        named = [(c, norm(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
+                        hits = [c for c, n in named if n in proven or n in path_names]
+                        # A card named like an older upload may be the current one too, so it makes the pick unclear.
+                        if len(hits) == 1 and not any(n in older for _, n in named):
+                            hit = hits[0]
+                            hit_key = identity(hit)
+                            if hit_key and sum(identity(c) == hit_key for c in cards) == 1:
+                                select(hit)  # the matched card itself: a numeric document value is not a position
+                                action = "selected_existing"
+                                target_key = hit_key
+                                expected_name = hit["name"]
+                                # Only a name proven to be this file may link the file's digest to the card.
+                                remember = norm(hit["name"]) in proven
+                                break
                         core.kv_set("linkedin_resume_card", meta)
                         core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
                         return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
                     if time.monotonic() >= deadline:
                         return fail()
                     scope.wait_for_timeout(250)
-                action = "uploaded"
-                expected_name = name
         current = read()
         verified = match(current, expected_name, target_key) if current else []
         if len(verified) != 1 or not verified[0]["selected"]:
             return fail()
         if sum(c["selected"] for c in current["cards"]) != 1:
             return fail()
-        core.kv_set("linkedin_resume_card", {"sha256": digest, "name": verified[0]["name"],
-                                              "value": verified[0]["value"]})
-        core.kv_set("linkedin_resume_sha256", digest)
+        if remember:
+            core.kv_set("linkedin_resume_card", {"sha256": digest, "name": verified[0]["name"],
+                                                  "value": verified[0]["value"]})
+            core.kv_set("linkedin_resume_sha256", digest)
+        else:  # the refused upload's pending record must not outlive it
+            core.kv_set("linkedin_resume_card", meta)
         core.kv_set("linkedin_resume_upload_blocked", "")
         if state is not None:
             state.update(sha256=digest, name=verified[0]["name"], identity=identity(verified[0]))
-        if action == "uploaded":  # LinkedIn's upload toast covers the footer and would intercept the Next click
+        if attempted_upload:  # LinkedIn's upload/refusal toast covers the footer and would intercept the Next click
             try:
                 scope.evaluate("() => document.querySelectorAll('section:has([data-testid=toasts-title]) [role=alert] button')"
                                ".forEach(b => b.click())")
@@ -1157,6 +1330,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if _route_changed(job, res, page, scope):
                 return res
+            kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
             if b["challenge"]:
                 if hand_over("human_check", "CAPTCHA on the form"):
@@ -1182,8 +1356,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     continue
                 res.update(status="login", reason="the form asks to create an account / log in")
                 return res
+            job_ctx = job
+            if kind and not job.get("page_text"):
+                job_ctx = dict(job, page_text=_body_text(page))  # ATS dropdowns share the page-text salary context
             if kind:
-                unanswered = ats.prepare(kind, scope, F, job, ask)
+                unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
                     try:
                         import form_qa
@@ -1201,10 +1378,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             descs = _collect(scope)
             plan, bad, missing = [], [], []
             preview_upload = False
+            if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
+                job_ctx = dict(job, page_text=_body_text(page))  # a salary question without a unit reads the page for an India/INR signal
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
                     continue
-                act, val, note = decide(d, F, job, ask)
+                act, val, note = decide(d, F, job_ctx, ask)
                 if platform == "linkedin" and act == "upload":
                     if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
                         res.update(status="unresolved", reason_code="resume_not_selected",
@@ -1221,7 +1400,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 elif act != "skip":
                     plan.append((d, act, val))
             if bad:
-                if ask_user is not None and _ask_missing(missing, F, job, ask_user, budget):
+                if ask_user is not None and _ask_missing(missing, F, job_ctx, ask_user, budget):
                     continue  # the user answered in the app: plan this step again with the answers
                 try:
                     import form_qa
@@ -1311,7 +1490,23 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason_code="resume_not_selected",
                            reason="Current resume selection could not be verified before advancing")
                 return res
-            if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and sum(not x["disabled"] for x in submit_controls) > 1):
+            active_submits = [x for x in submit_controls if not x["disabled"]]
+            if not nxt and len(active_submits) > 1:
+                try:
+                    owned_ids = set(scope.evaluate("""(ids) => {
+                        const formOf = e => e && (e.form || e.closest('form'));
+                        const forms = [...document.querySelectorAll('[data-ajs]')].map(formOf);
+                        if (!forms.length || forms.some(f => !f) || new Set(forms).size !== 1) return [];
+                        const owner = forms[0];
+                        return ids.filter(id => formOf(document.querySelector('[data-ajsb="' + id + '"]')) === owner);
+                    }""", [x["i"] for x in active_submits]) or [])
+                except Exception:  # noqa: BLE001
+                    owned_ids = set()
+                in_form = [x for x in active_submits if x["i"] in owned_ids]
+                if len(in_form) == 1:
+                    submit = in_form[0]
+                    active_submits = in_form
+            if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and len(active_submits) > 1):
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
@@ -1387,7 +1582,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
             rechecked = False
             while True:
-                if _route_changed(job, res, page):
+                if _route_changed(job, res, page, after_click=True):  # a live run counts this Next as a possible submit
                     return res
                 if _blocked(page, res):
                     if res["status"] == "captcha" and hand_over("human_check", res["reason"]):
@@ -1405,7 +1600,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             res.update(status="unresolved", reason="application returned to a previously visited step; stopped to avoid repeated clicks")
                             return res
                         scope = sc2
-                        if _route_changed(job, res, page, scope):
+                        if _route_changed(job, res, page, scope, after_click=True):
                             return res
                         res["submission_attempted"] = prior_attempt
                         step += 1

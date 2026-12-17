@@ -1,0 +1,520 @@
+"""Greenhouse React-Select combobox and native <select> tests (offline fixtures via ctx.route).
+
+Covers: exact match (case/punctuation-insensitive), single contains-all-words match, city 'City, ST, Country'
+style match, tie -> unanswered, no match -> unanswered, never picking Other/Not listed unless profile says Other,
+never typing when profile value is absent, 300ms async delayed options, native <select> variant, and dry-run never
+submitting.
+"""
+import json
+from pathlib import Path
+
+import pytest
+
+import ats
+import career_apply as ca
+import career_apply_browser as cb
+import core
+import notify
+from conftest import launch_chromium
+
+
+GH_URL = "https://job-boards.greenhouse.io/acme/jobs/9001"
+
+SYNTHETIC_PROFILE = {
+    "applicant": {
+        "name": "Jordan Lee",
+        "email": "jordan.lee@example.invalid",
+        "phone": "+13125550199",
+        "experience_years": "3",
+        "work_authorization": "Yes",
+        "requires_sponsorship": "No",
+        "at_least_18": True,
+        "willing_to_relocate": "Yes",
+        "headline": "Platform Engineer",
+        "linkedin": "https://linkedin.com/in/jordan-lee-test",
+        "location": {"city": "Chicago", "state": "Illinois", "country": "United States", "postal_code": "60601"},
+        "education": {
+            "highest_level": "Bachelor's",
+            "degree": "B.S. Computer Science",
+            "university": "University of Illinois Urbana-Champaign",
+            "graduation_year": "2023",
+        },
+    },
+    "experience": {"current_company": "Northwind Labs", "current_title": "Platform Engineer"},
+    "compensation": {"expected_ctc_inr": 0, "current_ctc_inr": 0, "notice_period_days": 30},
+    "screening": {"nationality": "American"},
+    "search": {"skills": ["Python", "Kubernetes"]},
+}
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    monkeypatch.setattr(ca, "ROOT", tmp_path)
+    monkeypatch.setattr(cb, "ROOT", tmp_path)
+    monkeypatch.setattr(cb, "CONFIRMATION_WAIT_MS", 1200)
+    monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
+    monkeypatch.setattr(core, "load_profile", lambda: SYNTHETIC_PROFILE)
+    monkeypatch.setattr(notify, "telegram", lambda *a, **k: False)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    yield from launch_chromium()
+
+
+def make_facts(tmp_path, **overrides):
+    pdf = tmp_path / "resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 synthetic")
+    p = {
+        "applicant": {
+            **SYNTHETIC_PROFILE["applicant"],
+            "location": dict(SYNTHETIC_PROFILE["applicant"]["location"]),
+            "education": dict(SYNTHETIC_PROFILE["applicant"]["education"]),
+            "resume_path": str(pdf),
+        },
+        "experience": dict(SYNTHETIC_PROFILE["experience"]),
+        "compensation": dict(SYNTHETIC_PROFILE["compensation"]),
+        "screening": dict(SYNTHETIC_PROFILE["screening"]),
+        "search": dict(SYNTHETIC_PROFILE["search"]),
+    }
+    for k, v in overrides.items():
+        if k in ("city", "state", "country"):
+            p["applicant"]["location"][k] = v
+        elif k in ("university", "degree", "highest_level"):
+            p["applicant"]["education"][k] = v
+        elif k in ("nationality",):
+            p["screening"][k] = v
+        else:
+            p["applicant"][k] = v
+    return ca.facts(p, "Built Python and Kubernetes systems at Northwind Labs.")
+
+
+def gh_react_select_page(fields: list[dict], delay_ms: int = 300, emotion_classes: bool = False) -> str:
+    """Build a synthetic Greenhouse React-Select page.
+
+    Each field dict: {id, label, options, required (default True), async_only (default True)}.
+    Supports click on [role=option] AND Enter on highlighted option, 300ms async population, and
+    records typed queries in window.__typed[id] and picked values in window.__picked[id].
+    """
+    ctrl_cls = "css-13cymwt-control" if emotion_classes else "select__control"
+    val_cls = "css-1dimb5e-singleValue" if emotion_classes else "select__single-value"
+    val_wrap_cls = "css-hlgwow-valueContainer" if emotion_classes else "select__value-container"
+    inp_wrap_cls = "css-19bb58m-inputContainer" if emotion_classes else "select__input-container"
+
+    blocks = []
+    options_map = {}
+    async_map = {}
+    required_ids = []
+    for f in fields:
+        fid = f["id"]
+        req = f.get("required", True)
+        if req:
+            required_ids.append(fid)
+        options_map[fid] = f["options"]
+        async_map[fid] = f.get("async_only", True)
+        star = "*" if req else ""
+        aria_req = ' aria-required="true"' if req else ""
+        blocks.append(
+            f'<div class="field">'
+            f'<label for="{fid}">{f["label"]}{star}</label>'
+            f'<div class="{ctrl_cls}" data-field="{fid}">'
+            f'<div class="{val_wrap_cls}">'
+            f'<div id="{fid}-val" class="val-slot"></div>'
+            f'<div class="{inp_wrap_cls}">'
+            f'<input id="{fid}" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false"{aria_req} '
+            f'onfocus="openField(this, false)" onclick="openField(this, false)" oninput="onType(this)" onkeydown="onKey(event, this)">'
+            f'</div></div></div></div>'
+        )
+
+    return f"""<!doctype html><html><head><title>Platform Engineer at Acme</title></head><body>
+<h1>Platform Engineer</h1><p>Acme</p>
+<div id="app">
+<form id="application" onsubmit="event.preventDefault()">
+  <div><label for="first_name">First Name*</label><input id="first_name" required></div>
+  <div><label for="last_name">Last Name*</label><input id="last_name" required></div>
+  <div><label for="email">Email*</label><input id="email" type="email" required></div>
+  <div><label for="resume">Resume/CV*</label><input id="resume" type="file" required></div>
+  {"".join(blocks)}
+  <button type="button" onclick="doSubmit()">Submit application</button>
+</form></div>
+<script>
+const OPTS = {json.dumps(options_map)};
+const ASYNC_ONLY = {json.dumps(async_map)};
+const REQ = {json.dumps(required_ids)};
+const DELAY = {int(delay_ms)};
+const VAL_CLS = {json.dumps(val_cls)};
+window.__typed = {{}};
+window.__picked = {{}};
+let timers = {{}}, activeIdx = -1;
+
+function closeLists() {{
+  document.querySelectorAll('.rs-menu').forEach(e => e.remove());
+  document.querySelectorAll('input[role=combobox]').forEach(e => e.setAttribute('aria-expanded', 'false'));
+  activeIdx = -1;
+}}
+document.addEventListener('keydown', e => {{ if (e.key === 'Escape') closeLists(); }});
+
+function pickOption(inp, text) {{
+  window.__picked[inp.id] = text;
+  document.getElementById(inp.id + '-val').innerHTML = '<div class="' + VAL_CLS + '">' + text + '</div>';
+  inp.value = '';
+  closeLists();
+}}
+
+function renderList(inp, items) {{
+  closeLists();
+  inp.setAttribute('aria-expanded', 'true');
+  const box = document.createElement('div');
+  box.className = 'rs-menu';
+  box.setAttribute('role', 'listbox');
+  if (!items.length) {{
+    const msg = document.createElement('div');
+    msg.className = 'rs-empty';
+    msg.textContent = 'No options';
+    box.appendChild(msg);
+  }} else {{
+    items.forEach((t, idx) => {{
+      const o = document.createElement('div');
+      o.setAttribute('role', 'option');
+      o.id = inp.id + '-opt-' + idx;
+      o.textContent = t;
+      o.onmousedown = e => e.preventDefault();
+      o.onclick = () => pickOption(inp, t);
+      box.appendChild(o);
+    }});
+  }}
+  inp.closest('[data-field]').after(box);
+}}
+
+function scheduleRender(inp, query) {{
+  clearTimeout(timers[inp.id]);
+  const all = OPTS[inp.id] || [];
+  const q = (query || '').trim().toLowerCase();
+  const filtered = q ? all.filter(o => o.toLowerCase().includes(q)) : all;
+  if (DELAY > 0 && q) {{
+    // Show a transient Loading indicator (not role=option) while fetching async results.
+    closeLists();
+    const loading = document.createElement('div');
+    loading.className = 'rs-menu rs-loading';
+    loading.textContent = 'Loading...';
+    inp.closest('[data-field]').after(loading);
+    timers[inp.id] = setTimeout(() => renderList(inp, filtered), DELAY);
+  }} else if (!ASYNC_ONLY[inp.id] || q) {{
+    renderList(inp, filtered);
+  }} else {{
+    closeLists();
+  }}
+}}
+
+function openField(inp, fromType) {{
+  if (!fromType && ASYNC_ONLY[inp.id] && !inp.value) {{ closeLists(); return; }}
+  scheduleRender(inp, inp.value);
+}}
+
+function onType(inp) {{
+  window.__typed[inp.id] = (window.__typed[inp.id] || []).concat([inp.value]);
+  scheduleRender(inp, inp.value);
+}}
+
+function onKey(e, inp) {{
+  const opts = [...document.querySelectorAll('.rs-menu [role=option]')];
+  if (e.key === 'ArrowDown' && opts.length) {{
+    e.preventDefault();
+    activeIdx = (activeIdx + 1) % opts.length;
+    opts.forEach((o, i) => o.setAttribute('aria-selected', i === activeIdx ? 'true' : 'false'));
+  }} else if (e.key === 'Enter' && opts.length) {{
+    e.preventDefault();
+    const target = activeIdx >= 0 ? opts[activeIdx] : opts[0];
+    pickOption(inp, target.textContent);
+  }}
+}}
+
+function doSubmit() {{
+  const ok = document.getElementById('first_name').value === 'Jordan'
+    && document.getElementById('last_name').value === 'Lee'
+    && document.getElementById('email').value
+    && document.getElementById('resume').files.length
+    && REQ.every(id => !!window.__picked[id]);
+  if (!ok) {{ fetch('/__event/rejected'); return; }}
+  fetch('/__event/submitted');
+  document.getElementById('app').innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';
+}}
+</script></body></html>"""
+
+
+def gh_native_select_page(fields: list[dict]) -> str:
+    """Greenhouse form variant using plain native <select> elements."""
+    blocks = []
+    required_ids = []
+    for f in fields:
+        fid = f["id"]
+        req = f.get("required", True)
+        if req:
+            required_ids.append(fid)
+        star = "*" if req else ""
+        req_attr = " required" if req else ""
+        opts_html = '<option value="">Select...</option>' + "".join(
+            f'<option value="{o}">{o}</option>' for o in f["options"]
+        )
+        blocks.append(f'<div><label for="{fid}">{f["label"]}{star}</label><select id="{fid}"{req_attr}>{opts_html}</select></div>')
+    return f"""<!doctype html><html><head><title>Platform Engineer at Acme</title></head><body>
+<h1>Platform Engineer</h1><p>Acme</p>
+<div id="app">
+<form id="application" onsubmit="event.preventDefault()">
+  <div><label for="first_name">First Name*</label><input id="first_name" required></div>
+  <div><label for="last_name">Last Name*</label><input id="last_name" required></div>
+  <div><label for="email">Email*</label><input id="email" type="email" required></div>
+  <div><label for="resume">Resume/CV*</label><input id="resume" type="file" required></div>
+  {"".join(blocks)}
+  <button type="button" onclick="doSubmit()">Submit application</button>
+</form></div>
+<script>
+const REQ = {json.dumps(required_ids)};
+function doSubmit() {{
+  const ok = document.getElementById('first_name').value === 'Jordan'
+    && document.getElementById('last_name').value === 'Lee'
+    && document.getElementById('email').value
+    && document.getElementById('resume').files.length
+    && REQ.every(id => !!document.getElementById(id).value);
+  if (!ok) {{ fetch('/__event/rejected'); return; }}
+  fetch('/__event/submitted');
+  document.getElementById('app').innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';
+}}
+</script></body></html>"""
+
+
+def run_gh(browser, F, tmp_path, html, dry=False):
+    events = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    ctx.set_default_timeout(8000)
+
+    def route(r):
+        u = r.request.url
+        if "/__event/" in u:
+            events.append(u.rsplit("/__event/", 1)[1])
+            return r.fulfill(status=204, body="")
+        if u.startswith(GH_URL):
+            return r.fulfill(status=200, content_type="text/html", body=html)
+        return r.abort()
+
+    ctx.route("**/*", route)
+    kept = {}
+    orig = ctx.new_page
+
+    def keep():
+        kept["p"] = orig()
+        kept["p"].close = lambda: None
+        return kept["p"]
+
+    ctx.new_page = keep
+    try:
+        res = ca.apply_one(
+            ctx,
+            {"id": 452, "url": GH_URL, "title": "Platform Engineer", "company": "Acme"},
+            F,
+            dry,
+            shot_dir=tmp_path / "shots",
+            step_pause_ms=50,
+        )
+        picked = kept["p"].evaluate("window.__picked || {}") if "p" in kept else {}
+        typed = kept["p"].evaluate("window.__typed || {}") if "p" in kept else {}
+    finally:
+        ctx.close()
+    return res, events, picked, typed
+
+
+def test_greenhouse_exact_match_ignoring_case_and_punctuation(browser, tmp_path):
+    F = make_facts(tmp_path, university="St. Mary's College", country="United States")
+    html = gh_react_select_page([
+        {"id": "rs-country", "label": "Country", "options": ["Canada", "United States", "United Kingdom"], "async_only": True},
+        {"id": "rs-school", "label": "School", "options": ["Other", "st marys college", "MIT"], "async_only": True},
+    ])
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["rs-country"] == "United States"
+    assert picked["rs-school"] == "st marys college"
+
+
+def test_greenhouse_contains_all_words_match_and_delayed_options(browser, tmp_path):
+    F = make_facts(tmp_path, university="University of Illinois Urbana-Champaign")
+    html = gh_react_select_page([
+        {
+            "id": "rs-school",
+            "label": "School",
+            "options": [
+                "Other",
+                "Not listed",
+                "Stanford University",
+                "The University of Illinois at Urbana-Champaign",
+                "University of Chicago",
+            ],
+            "async_only": True,
+        },
+    ], delay_ms=350, emotion_classes=True)
+    res, events, picked, typed = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["rs-school"] == "The University of Illinois at Urbana-Champaign"
+    assert typed.get("rs-school")
+
+
+def test_greenhouse_city_chicago_comma_match(browser, tmp_path):
+    F = make_facts(tmp_path, city="Chicago")
+    html = gh_react_select_page([
+        {
+            "id": "rs-city",
+            "label": "Location (City)",
+            "options": [
+                "North Chicago, IL, United States",
+                "Chicago Heights, IL, United States",
+                "Chicago, IL, United States",
+            ],
+            "async_only": True,
+        },
+    ], delay_ms=300)
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert picked["rs-city"] == "Chicago, IL, United States"
+
+
+def test_greenhouse_several_equal_matches_stay_unanswered(browser, tmp_path):
+    F = make_facts(tmp_path, university="Springfield", city="Springfield")
+    html = gh_react_select_page([
+        {
+            "id": "rs-school",
+            "label": "School",
+            "options": ["Springfield College", "Springfield University", "Other"],
+            "async_only": True,
+        },
+        {
+            "id": "rs-city",
+            "label": "Location (City)",
+            "options": ["Springfield, IL, United States", "Springfield, MA, United States"],
+            "async_only": True,
+        },
+    ])
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", res
+    assert "School*" in res["reason"] and "Location (City)*" in res["reason"]
+    assert picked == {} and not events and res["submission_attempted"] is False
+
+
+def test_greenhouse_no_match_stays_unanswered_and_never_picks_other(browser, tmp_path):
+    F = make_facts(tmp_path, university="Unknown Institute of Tech")
+    html = gh_react_select_page([
+        {
+            "id": "rs-school",
+            "label": "School",
+            "options": ["MIT", "Stanford University", "Other", "Not listed"],
+            "async_only": False,
+        },
+    ])
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", res
+    assert "School*" in res["reason"]
+    assert picked == {} and not events and res["submission_attempted"] is False
+
+
+def test_greenhouse_missing_profile_value_never_types_anything(browser, tmp_path):
+    F = make_facts(tmp_path, university="")
+    html = gh_react_select_page([
+        {
+            "id": "rs-school",
+            "label": "School",
+            "options": ["MIT", "Other"],
+            "async_only": True,
+        },
+    ])
+    res, events, picked, typed = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", res
+    assert not typed.get("rs-school"), typed
+    assert picked == {} and not events
+
+
+def test_greenhouse_native_select_variant(browser, tmp_path):
+    F = make_facts(tmp_path, city="Chicago", university="University of Illinois Urbana-Champaign")
+    html = gh_native_select_page([
+        {"id": "country", "label": "Country", "options": ["Canada", "United States"]},
+        {"id": "city", "label": "Location (City)", "options": ["New York, NY, United States", "Chicago, IL, United States"]},
+        {"id": "school", "label": "School", "options": ["Stanford University", "The University of Illinois at Urbana-Champaign", "Other"]},
+        {"id": "sponsorship", "label": "Do you require sponsorship to work in the United States?", "options": ["Yes", "No"]},
+    ])
+    res, events, _, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], res
+    assert events == ["submitted"]
+
+
+def test_greenhouse_native_select_tie_stays_unanswered(browser, tmp_path):
+    F = make_facts(tmp_path, city="Chicago")
+    html = gh_native_select_page([
+        {"id": "city", "label": "Location (City)", "options": ["Chicago, IL, United States", "Chicago, IN, United States"]},
+    ])
+    res, events, _, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", res
+    assert not events and res["submission_attempted"] is False
+
+
+def test_greenhouse_dry_run_fills_comboboxes_and_never_submits(browser, tmp_path):
+    F = make_facts(tmp_path, city="Chicago", university="University of Illinois Urbana-Champaign")
+    html = gh_react_select_page([
+        {"id": "rs-country", "label": "Country", "options": ["Canada", "United States"]},
+        {"id": "rs-residence", "label": "Country of residence", "options": ["Canada", "United States"]},
+        {"id": "rs-phone-code", "label": "Phone country code", "options": ["Canada (+1)", "United States (+1)", "India (+91)"]},
+        {"id": "rs-nationality", "label": "Please indicate your nationality:", "options": ["American", "Canadian"]},
+        {"id": "rs-city", "label": "Location (City)", "options": ["Chicago, IL, United States", "North Chicago, IL, United States"]},
+        {"id": "rs-school", "label": "School", "options": ["The University of Illinois at Urbana-Champaign", "Other"]},
+        {"id": "rs-sponsor", "label": "Do you require sponsorship to work?", "options": ["Yes", "No"], "async_only": False},
+        {"id": "rs-auth", "label": "Are you eligible to work in the country?", "options": ["Yes", "No"], "async_only": False},
+    ], delay_ms=300)
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=True)
+    assert res["status"] == "dry_filled", (res, picked)
+    assert events == []
+    assert res["submission_attempted"] is False and res["submission_confirmed"] is False
+    assert picked["rs-country"] == "United States"
+    assert picked["rs-residence"] == "United States"
+    assert picked["rs-phone-code"] == "United States (+1)"
+    assert picked["rs-nationality"] == "American"
+    assert picked["rs-city"] == "Chicago, IL, United States"
+    assert picked["rs-school"] == "The University of Illinois at Urbana-Champaign"
+    assert picked["rs-sponsor"] == "No"
+    assert picked["rs-auth"] == "Yes"
+
+
+def test_greenhouse_enter_selection_and_other_when_profile_is_other(browser, tmp_path):
+    F = make_facts(tmp_path, university="Other", city="Chicago")
+    html = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Other", "Not listed"], "async_only": True},
+        {"id": "rs-city", "label": "Location (City)", "options": ["Chicago, IL, United States", "Austin, TX, United States"], "async_only": True},
+    ]).replace("o.onclick = () => pickOption(inp, t);", "/* click disabled: Enter-only */")
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["rs-school"] == "Other"
+    assert picked["rs-city"] == "Chicago, IL, United States"
+
+
+def test_greenhouse_optional_unmatched_combobox_does_not_block_submit(browser, tmp_path):
+    F = make_facts(tmp_path, university="Unknown School")
+    html = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Other", "Not listed"], "required": False},
+    ])
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert picked == {} and events == ["submitted"]
+
+
+def test_pick_combobox_option_unit_rules():
+    from ats.greenhouse import pick_combobox_option
+
+    assert pick_combobox_option(["Select...", "MIT", "Other", "Not listed"], "mit") == 1
+    assert pick_combobox_option(["St Marys College", "Other"], "St. Mary's College") == 0
+    assert pick_combobox_option(["Stanford", "The University of Texas at Austin"], "University of Texas Austin") == 1
+    assert pick_combobox_option(["North Chicago, IL, United States", "Chicago, IL, United States"], "Chicago", is_city=True) == 1
+    assert pick_combobox_option(["Chicago Heights, IL, United States"], "Chicago", is_city=True) is None
+    assert pick_combobox_option(["Springfield College", "Springfield University"], "Springfield") is None
+    assert pick_combobox_option(["Chicago, IL, United States", "Chicago, IN, United States"], "Chicago", is_city=True) is None
+    assert pick_combobox_option(["MIT", "Other", "Not listed"], "Unknown") is None
+    assert pick_combobox_option(["MIT", "Other", "Not listed"], "Other") == 1
+    assert pick_combobox_option(["British Indian Ocean Territory", "United States"], "Indian", is_nationality=True) is None
+    assert pick_combobox_option(["British Indian Ocean Territory", "Indian"], "Indian", is_nationality=True) == 1

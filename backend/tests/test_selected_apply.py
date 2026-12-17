@@ -20,7 +20,7 @@ def candidate(tmp_path, monkeypatch):
         "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},
         "safety": {"dry_run_default": True, "confirmed_by_user": True},
         "limits": {"max_applies_per_day_total": 20, "max_applies_per_run_per_platform": 5},
-        "autopilot": {"career_apply_max_per_run": 5},
+        "autopilot": {"career_apply_max_per_run": 5, "career_apply_max_per_day": 40},
     }
     monkeypatch.setattr(core, "load_profile", lambda: profile)
     monkeypatch.setattr(core, "applied_today", lambda: 0)

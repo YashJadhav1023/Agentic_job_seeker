@@ -28,7 +28,7 @@ def main(resume: str, dry: bool) -> int:
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
                 str(ROOT / ".profiles" / "naukri"), headless=True, channel="chromium", user_agent=ua,
-                args=["--disable-blink-features=AutomationControlled"], viewport={"width": 1280, "height": 900})
+                viewport={"width": 1280, "height": 900})
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
             page.goto(PROFILE_URL, wait_until="domcontentloaded", timeout=60000)

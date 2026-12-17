@@ -48,7 +48,7 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         return [], "no resume file: upload one in the app first"
     budget = int(limit or c["career_apply_max_per_run"])
     if not dry:
-        ok, why = core.real_actions_allowed(profile)
+        ok, why = core.live_apply_allowed(profile)
         if not ok:
             return [], "real applications blocked: " + why
         import selected_apply
@@ -57,8 +57,8 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
             # the vendored bots' applications.
             total_used = selected_apply._used_today(db)
             _, career_used = selected_apply._cap_usage(db)
-        left = min(int(c["career_apply_max_per_day"]) - career_used,
-                   int(profile["limits"]["max_applies_per_day_total"]) - total_used)
+        total_cap, career_cap = core.apply_limits(profile)  # checked by live_apply_allowed above
+        left = min(career_cap - career_used, total_cap - total_used)
         if left <= 0:
             return [], "daily application cap reached"
         budget = min(budget, left)

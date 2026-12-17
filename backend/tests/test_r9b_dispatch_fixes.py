@@ -57,6 +57,7 @@ def _profile(tmp_path, *, dry_default=True):
         "limits": {"max_applies_per_day_total": 3, "max_applies_per_run_per_platform": 5,
                    "delay_between_jobs_sec": 1, "delay_between_searches_sec": 1},
         "safety": {"confirmed_by_user": True, "dry_run_default": dry_default},
+        "autopilot": {"career_apply_max_per_day": 40},
         "browser": {"headless": True},
     }
 

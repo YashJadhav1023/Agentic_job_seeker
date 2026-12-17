@@ -207,13 +207,14 @@ def apply_jobs(a):
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
-    cap = int(p["limits"]["max_applies_per_day_total"])  # N6: a validated 5.0 is stored as "5", never "5.0"
-    with core.db() as db:
-        remaining = cap - selected_apply._used_today(db)
+    cap, remaining = 0, 100
     if not dry:
-        ok, why = core.real_actions_allowed(p)
+        ok, why = core.live_apply_allowed(p)
         if not ok:
             return {"error": "real applications blocked: " + why, "hint": "run with dry_run=true to preview"}
+        cap = core.apply_limits(p)[0]
+        with core.db() as db:
+            remaining = cap - selected_apply._used_today(db)
         if remaining <= 0:
             return {"error": "daily application cap reached"}
     limit = max(1, min(a.get("limit", p["limits"]["max_applies_per_run_per_platform"]),

@@ -65,6 +65,32 @@ def _enqueue(kinds):
                        (f"fixture-{number}", kind, json.dumps([sys.executable, "-c", "pass"]), str(core.ROOT), "{}", 1, "{}", "", core.now_iso()))
 
 
+def test_guard_waits_for_another_process_holding_a_new_lock_file():
+    # Windows race seen in full runs: two dispatchers both found the lock file empty; the second one's first byte hit
+    # the first one's byte-range lock and raised PermissionError instead of waiting for the lock.
+    lock_path = core.DB_PATH.with_name(core.DB_PATH.name + ".dispatch.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_bytes(b"")
+    with lock_path.open("a+b", buffering=0) as other:
+        other.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(other.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with pytest.raises(TimeoutError):
+                with core._dispatcher_guard(timeout=0.2):
+                    pass
+        finally:
+            other.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(other.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(other.fileno(), fcntl.LOCK_UN)
+
+
 @pytest.mark.parametrize(("kinds", "limit", "launched"), [
     (["fixture-a", "fixture-b", "fixture-c"], 6, 3),
     (["fixture-a", "fixture-b", "fixture-c"], 1, 1),

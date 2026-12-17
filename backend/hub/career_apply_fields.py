@@ -146,7 +146,8 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "headline": a.get("headline", ""), "years": a.get("experience_years", ""),
         "relocate": str(a.get("willing_to_relocate", "")), "company": exp.get("current_company", ""),
         "title": exp.get("current_title", ""), "expected_ctc": comp.get("expected_ctc_inr"),
-        "current_ctc": comp.get("current_ctc_inr"), "notice_days": comp.get("notice_period_days"),
+        "current_ctc": comp.get("current_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
+        "notice_days": comp.get("notice_period_days"),
         "serving_notice": comp.get("serving_notice"),
         "work_auth": a.get("work_authorization"),
         "sponsorship": a.get("requires_sponsorship"),
@@ -205,7 +206,8 @@ def has_calling_code_autocomplete(d: dict) -> bool:
 
 SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (?:do you have )?(with|in|using|on|(?:of )?working (?:with|on))\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
-NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", "expected_ctc", "current_ctc", "notice", "grad_year",
+SALARY_INTENTS = {"expected_ctc", "current_ctc", "min_ctc"}
+NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
           "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch",
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
@@ -265,6 +267,7 @@ PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|
                            r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|(?:länder|landes)?vorwahl|"
                            r"c[oó]digo (?:de|do) pa[ií]s|c[oó]digo telef[oó]nico|prefisso(?: internazionale| telefonico)?|"
                            r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
+_MIN_SALARY = r"(?:min(?:imum)?\.?|lowest)"
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),
     ("resume", re.compile(r"resume|\bcv\b|curriculum")),
@@ -278,6 +281,8 @@ RULES = [
     ("phone", re.compile(r"phone|mobile|contact (number|no)|whats ?app|\btel\b|cell|" + PHONE_CODE_RX.pattern)),
     ("current_company", re.compile(r"current (company|employer|organi[sz]ation)|present (company|employer)|employer name|company name")),
     ("current_title", re.compile(r"current (job )?(title|role|position|designation)|present (title|role|designation)|job title|designation")),
+    # before expected_ctc: "minimum expected salary" asks for the floor, not the expectation
+    ("min_ctc", re.compile(r"\b" + _MIN_SALARY + r"\s+(?:\w+\s+){0,2}(?:ctc|salary|compensation|pay)\b")),
     ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
     ("current_ctc", re.compile(r"current (\w+ ){0,2}(ctc|salary|compensation|pay)|present (ctc|salary)|last drawn|current annual")),
     ("notice", re.compile(r"notice|how soon|earliest (start|join)|availability to (start|join)|when can you (start|join)")),
@@ -435,17 +440,69 @@ def nearest_numeric(options: list, value: float, parse):
     return best
 
 
-def money(value, label: str):
+_FOREIGN_CURRENCY_RX = re.compile(
+    r"\b(?:eur|cad|aud|sgd|aed|jpy|chf|nzd|hkd|sek|nok|dkk|pln|zar|myr|cny|rmb|krw|brl|mxn|"
+    r"dollar|dollars|euro|euros|pound|pounds|yen|dirham|dirhams|ringgit|franc|francs)\b|usd|gbp|[$€£¥]"
+)
+# Whole words only ("workplace", "placement", "lack", "inrush" are not rupee signs); digits may touch them ("12LPA").
+_LAKH_UNIT_RX = re.compile(r"(?<![a-z])(?:lpa|lakhs?|lacs?)(?![a-z])")
+_EXPLICIT_INR_UNIT_RX = re.compile(r"(?<![a-z])(?:lpa|lakhs?|lacs?|inr|rupees?)(?![a-z])|\brs(?:\b|\.(?=\s*\d|\s|$))|₹")
+_TIME_UNIT_RX = re.compile(r"month|annum|annual|yearly|per year|p\.a")
+_UNSUPPORTED_SALARY_UNIT_RX = re.compile(
+    r"\b(?:hour(?:s|ly)?|hrs?|daily|days?|(?:bi)?week(?:s|ly)?|wks?|fortnight(?:s|ly)?|quarter(?:s|ly)?|"
+    r"shifts?|diem|bi[- ]?monthly|semi[- ]?(?:monthly|annually|annual)|half[- ]?yearly|"
+    r"hundreds?|thousands?|millions?|billions?|crores?|percent(?:age)?|p\.?[hdw]|qtr)\b|%"
+    r"|(?<![a-z])(?:cr|k|m|mn|bn)\b|(?<![\w,])(?:10{2,}|000)s?\b"
+    r"|/\s*[hdw]\b|\bper\s+(?!(?:annum|year|month)\b)\w+"
+)
+_PLAIN_SALARY_RX = re.compile(
+    rf"\b(?:(?:current|present|last drawn|existing|expected|desired|target|{_MIN_SALARY})\s+"
+    r"(?:\w+\s+){0,2}(?:ctc|salary|compensation|pay)|(?:ctc|salary)\s+expectations?)\b"
+)
+_NON_INDIA_COUNTRY_RX = re.compile(
+    r"\b(?:u\.?s\.?a?\.?|united states(?: of america)?|u\.?k\.?|united kingdom|great britain|england|scotland|"
+    r"canada|germany|france|australia|singapore|japan|netherlands|ireland|switzerland|sweden|norway|denmark|"
+    r"finland|spain|italy|portugal|poland|belgium|austria|new zealand|hong kong|south korea|china|taiwan|"
+    r"uae|united arab emirates|dubai|saudi arabia|qatar|malaysia|indonesia|philippines|thailand|vietnam|"
+    r"brazil|mexico|israel|south africa)\b"
+)
+
+
+def money(value, label: str, job: dict | None = None, location: str = "", country: str = "", page_text: str = ""):
     """INR amount formatted the way the question asks (LPA / monthly / plain rupees). None when the currency is not INR."""
+    import math
     if value in (None, ""):
         return None
-    b = norm(label)
-    if re.search(r"usd|\$|eur|gbp|dollar", b):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
         return None
-    v = float(value)
-    if not re.search(r"lpa|lakh|lac|month|inr|\brs\b|₹|rupee|annum|annual|yearly|per year|p\.a", b):
-        return None  # unit unclear: do not guess
-    if re.search(r"lpa|lakh|lac", b):
+    if not math.isfinite(v) or v < 0:
+        return None
+    b = norm(label)
+    if _FOREIGN_CURRENCY_RX.search(b) or _UNSUPPORTED_SALARY_UNIT_RX.search(b):
+        return None
+    if "month" in b and (_LAKH_UNIT_RX.search(b) or re.search(r"annum|annual|year|p\.a", b)):
+        return None
+    job_d = job if isinstance(job, dict) else {}
+    loc_text = norm(" ".join(str(x or "") for x in (job_d.get("location"), job_d.get("country"), location, country)))
+    country_text = norm(country or job_d.get("country") or "")
+    page_norm = norm(page_text or job_d.get("page_text") or job_d.get("description") or "")
+    explicit_inr = bool(_EXPLICIT_INR_UNIT_RX.search(b))
+    time_unit = bool(_TIME_UNIT_RX.search(b))
+    foreign_posting = (bool(country_text and not re.search(r"\bindia\b", country_text))
+                       or (bool(_NON_INDIA_COUNTRY_RX.search(loc_text)) and not re.search(r"\bindia\b", loc_text))
+                       or bool(_FOREIGN_CURRENCY_RX.search(page_norm)))
+    if not explicit_inr:
+        if time_unit:
+            if foreign_posting:
+                return None
+        else:
+            if not _PLAIN_SALARY_RX.search(b) or foreign_posting:
+                return None
+            if not (re.search(r"\bindia\b", loc_text) or _EXPLICIT_INR_UNIT_RX.search(page_norm)):
+                return None  # unitless question without an India/INR signal: do not guess
+    if _LAKH_UNIT_RX.search(b):
         x = v / 100000
         return str(int(x)) if x == int(x) else f"{x:.1f}"
     if "month" in b:

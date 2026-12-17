@@ -73,6 +73,14 @@ COLLECT_JS = r"""() => {
       const q = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
       if (q && !q.contains(el) && txt(q)) return txt(q);
     }
+    // Lever cards put the question text one or two boxes higher. Go on only while the box holds this question alone,
+    // so a group never borrows another field's label.
+    const own = el.name || el.id;
+    for (let i = 0; own && i < 3 && w && w !== document.body; i++, w = w.parentElement) {
+      if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
+      const q = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
+      if (q && !q.contains(el) && txt(q)) return txt(q);
+    }
     return '';
   };
   for (const el of root.querySelectorAll('input,textarea,select')) {
@@ -96,7 +104,17 @@ COLLECT_JS = r"""() => {
       const key = el.name || ('r' + n);
       if (seenGroup.has(key)) continue; seenGroup.add(key);
       const radios = [...root.querySelectorAll('input[type=radio]')].filter(r => (r.name || '') === (el.name || '') && !r.disabled);
-      d.options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'), text: txt(r.closest('label') || document.querySelector('label[for="' + CSS.escape(r.id || '_') + '"]') || r.parentElement) || r.value, value: r.value, checked: r.checked}; });
+      const optText = r => {
+        const t = txt(r.closest('label') || document.querySelector('label[for="' + CSS.escape(r.id || '_') + '"]') || r.parentElement);
+        if (t) return t;
+        // LinkedIn 2026: an empty <label> and the option text in a sibling box; use the nearest box holding only this radio
+        for (let w = r.parentElement, i = 0; i < 4 && w && w !== document.body; i++, w = w.parentElement) {
+          if (w.querySelectorAll('input,select,textarea').length !== 1) break;
+          const x = txt(w); if (x) return x;
+        }
+        return r.value;
+      };
+      d.options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'), text: optText(r), value: r.value, checked: r.checked}; });
       d.label = groupQuestion(el);
       const group = el.closest('fieldset,[role=radiogroup],[role=group]');
       d.required = radios.some(r => r.required || r.getAttribute('aria-required') === 'true')

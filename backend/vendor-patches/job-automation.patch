@@ -1,5 +1,5 @@
 diff --git a/platforms/indeed.py b/platforms/indeed.py
-index 37d5723..055b463 100644
+index 37d5723..73089a0 100644
 --- a/platforms/indeed.py
 +++ b/platforms/indeed.py
 @@ -5,6 +5,7 @@ import yaml
@@ -115,7 +115,7 @@ index 37d5723..055b463 100644
      print(f"\n✅ Indeed done — {count} applications")
      return count
 diff --git a/platforms/naukri.py b/platforms/naukri.py
-index ffc5f2d..0a22ba3 100644
+index ffc5f2d..89e540a 100644
 --- a/platforms/naukri.py
 +++ b/platforms/naukri.py
 @@ -5,6 +5,8 @@ import yaml
@@ -299,7 +299,7 @@ index ffc5f2d..0a22ba3 100644
  
          for keyword in cfg["keywords"]:
              if count >= LIMITS["max_per_platform"]:
-@@ -119,9 +183,10 @@ async def run(email, password):
+@@ -119,9 +186,10 @@ async def run(email, password):
                  loc = location.lower()
                  # Naukri URL: /react-developer-jobs-in-pune  or  /react-developer-jobs
                  if loc == "remote":
@@ -312,7 +312,7 @@ index ffc5f2d..0a22ba3 100644
  
                  print(f"\n🔍 Naukri: '{keyword}' in {location}")
                  try:
-@@ -133,30 +198,26 @@ async def run(email, password):
+@@ -133,30 +201,26 @@ async def run(email, password):
                          await page.keyboard.press("End")
                          await page.wait_for_timeout(1000)
  
@@ -358,7 +358,7 @@ index ffc5f2d..0a22ba3 100644
                              continue
  
                      await asyncio.sleep(LIMITS["delay_between_searches"])
-@@ -165,6 +226,6 @@ async def run(email, password):
+@@ -165,6 +229,6 @@ async def run(email, password):
                      print(f"  ⚠️ Search error: {e}")
                      continue
  
@@ -367,7 +367,7 @@ index ffc5f2d..0a22ba3 100644
      print(f"\n✅ Naukri done — {count} applications")
      return count
 diff --git a/utils/browser.py b/utils/browser.py
-index 18b663d..f18d115 100644
+index 18b663d..7e5b0d1 100644
 --- a/utils/browser.py
 +++ b/utils/browser.py
 @@ -1,18 +1,26 @@
@@ -406,7 +406,7 @@ index 18b663d..f18d115 100644
 +def get_browser_options() -> dict:
 +    # job-hub patch: bundled Chromium (PLAYWRIGHT_BROWSERS_PATH); JOBHUB_HEADLESS=1 runs fully in the background.
 +    headless = os.getenv("JOBHUB_HEADLESS", "1") == "1"
-+    opts = {"headless": headless, "args": ["--disable-blink-features=AutomationControlled"]}
++    opts = {"headless": headless, "args": []}  # no automation-concealment flag (round 9 P12)
 +    if headless:
 +        # Full Chromium in new-headless mode (not the stripped headless shell) with a normal desktop UA,
 +        # so sites serve the same pages as a visible browser.

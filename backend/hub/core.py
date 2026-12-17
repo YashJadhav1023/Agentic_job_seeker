@@ -124,6 +124,22 @@ def missing_profile_fields(p: dict) -> list:
     return out
 
 
+def _positive_whole(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return int(number) if type(value) is not bool and number.is_integer() and number > 0 else None
+
+
+def apply_limits(p: dict):
+    """(applications per day, career forms per day) set by the owner in the profile, or None when either is not a
+    positive whole number. Daily caps come only from the profile, never from a code default."""
+    total = _positive_whole((p.get("limits") or {}).get("max_applies_per_day_total"))
+    career = _positive_whole((p.get("autopilot") or {}).get("career_apply_max_per_day"))
+    return (total, career) if total and career else None
+
+
 def real_actions_allowed(p: dict) -> tuple:
     """Real applications/emails need: user confirmation flag + no missing mandatory profile fields."""
     if (p.get("safety") or {}).get("confirmed_by_user") is not True:
@@ -131,6 +147,19 @@ def real_actions_allowed(p: dict) -> tuple:
     miss = missing_profile_fields(p)
     if miss:
         return False, "profile.yaml is missing: " + ", ".join(miss)
+    return True, ""
+
+
+def live_apply_allowed(p: dict) -> tuple:
+    """Real applications also need both daily application caps set by the owner (emails have their own caps)."""
+    ok, why = real_actions_allowed(p)
+    if not ok:
+        return ok, why
+    bad = [f"{section}.{key}" for section, key in (("limits", "max_applies_per_day_total"),
+                                                   ("autopilot", "career_apply_max_per_day"))
+           if not _positive_whole((p.get(section) or {}).get(key))]
+    if bad:
+        return False, "profile.yaml needs a positive whole number for: " + ", ".join(bad)
     return True, ""
 
 
@@ -475,10 +504,12 @@ def _dispatcher_guard(timeout: float | None = None, *, email: bool = False):
     locked = False
     try:
         lock_path = DB_PATH.with_name(DB_PATH.name + (".email.lock" if email else ".dispatch.lock"))
-        handle = lock_path.open("a+b")
+        handle = lock_path.open("a+b", buffering=0)  # unbuffered: a refused first byte is not written again at close
         if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
+            try:
+                handle.write(b"\0")
+            except PermissionError:
+                pass  # Windows: a concurrent dispatcher wrote the first byte and holds its lock; wait for it below
         while True:
             try:
                 handle.seek(0)
@@ -574,7 +605,9 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
         env = {k: v for k, v in env.items() if k not in SECRET_ENV and not k.startswith("JOBHUB_SECRET_")}
     env.update({k: str(v) for k, v in env_extra.items()})
     env["JOBHUB_RUN_ID"] = rid  # children started by this run (autopilot -> bots) do not conflict with it
-    wrapped = [PY, str(ROOT / "hub" / "launcher.py"), str(log) + ".exit"] + list(argv)
+    # Worker output passes through _FILTER_OUTPUT so signed URLs are masked before they are written to the log.
+    wrapped = ([PY, str(ROOT / "hub" / "launcher.py"), str(log) + ".exit", PY, "-S", "-c", _FILTER_OUTPUT,
+                _SIGNED_PARAM.pattern] + list(argv))
     with open(log, "wb") as lf:
         proc = subprocess.Popen(wrapped, cwd=str(cwd), env=env, stdout=lf, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, start_new_session=True,
@@ -665,10 +698,10 @@ def _legacy_live_allowance(env_extra: dict) -> tuple:
     slot (N7). Malformed values raise; the dispatcher then fails that row alone (N6)."""
     cap = int(env_extra["JOBHUB_DAILY_CAP"])
     p = load_profile()
-    ok, why = real_actions_allowed(p)
+    ok, why = live_apply_allowed(p)
     if not ok:
         return cap, 0, "Real applications are no longer allowed (" + why + ")"
-    cap = min(cap, int(p["limits"]["max_applies_per_day_total"]))
+    cap = min(cap, apply_limits(p)[0])
     import selected_apply
     try:
         selected_apply.reconcile()
@@ -1125,7 +1158,40 @@ def cancel_run(rid: str) -> dict:
 
 
 def redact(s: str) -> str:
-    return re.sub(r"(password|passwd|token|secret)\s*[=:]\s*\S+", r"\1=<redacted>", s, flags=re.I)
+    return redact_url(re.sub(r"(password|passwd|token|secret)\s*[=:]\s*\S+", r"\1=<redacted>", s, flags=re.I))
+
+
+# A URL query or fragment parameter that may carry a signed link or a login code (?token=, &X-Amz-Signature=,
+# #access_token=, also %-encoded inside another URL). The value stops at a quote or backslash, so JSON stays valid.
+_SIGNED_PARAM = re.compile(
+    r"((?:[?&#;]|%3F|%26|%23)(?:[\w.\-]*[_.\-])?(?:token|signature|sig|key|code|secret|auth|password|session|"
+    r"credential|jwt|otp|hmac)(?:=|%3D))(?:(?!%26|%23)[^&#\s\"'<>\\])+", re.I)
+
+
+def redact_url(s) -> str:
+    """Text with the values of signed/secret URL parameters masked; the rest of each URL is kept."""
+    return _SIGNED_PARAM.sub(r"\1<redacted>", str(s))
+
+
+# Sits between the launcher and the worker (`python -S -c`, argv: pattern, worker argv...) and copies the worker's output
+# to the run log line by line with redact_url's masking, so the log on disk never holds a signed URL; masking on display
+# alone would leave it in the file. Stdlib only and no core import, to start as fast as a bare interpreter.
+_FILTER_OUTPUT = r'''
+import os, re, subprocess, sys, threading
+rx = re.compile(sys.argv[1], re.I)
+proc = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        env={**os.environ, "PYTHONUNBUFFERED": "1"})  # the worker writes to a pipe; keep the log live
+out = sys.stdout.buffer
+def copy():
+    for line in iter(proc.stdout.readline, b""):  # surrogateescape keeps bytes that are not UTF-8 unchanged
+        out.write(rx.sub(r"\1<redacted>", line.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape"))
+        out.flush()
+reader = threading.Thread(target=copy, daemon=True)
+reader.start()
+code = proc.wait()
+reader.join(timeout=5)  # a descendant still holding the pipe must not keep the run open; the launcher stops it
+sys.exit(code if code >= 0 else 128 - code)  # killed by a signal: an exit status cannot be negative
+'''
 
 
 # ---------------------------------------------------------------- mailer

@@ -73,6 +73,14 @@ COLLECT_JS = r"""() => {
       const q = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
       if (q && !q.contains(el) && txt(q)) return txt(q);
     }
+    // Lever cards put the question text one or two boxes higher. Go on only while the box holds this question alone,
+    // so a group never borrows another field's label.
+    const own = el.name || el.id;
+    for (let i = 0; own && i < 3 && w && w !== document.body; i++, w = w.parentElement) {
+      if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
+      const q = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
+      if (q && !q.contains(el) && txt(q)) return txt(q);
+    }
     return '';
   };
   for (const el of root.querySelectorAll('input,textarea,select')) {

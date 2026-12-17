@@ -175,9 +175,8 @@ class _Shell extends StatelessWidget {
       initialLocation: index == shell.currentIndex || index == 4,
     );
     if (width >= 840) {
-      return Material(
-        color: AppTheme.background,
-        child: Row(
+      return Scaffold(
+        body: Row(
           children: [
             SafeArea(
               child: NavigationRail(
@@ -211,39 +210,28 @@ class _Shell extends StatelessWidget {
         ),
       );
     }
-    return Material(
-      color: AppTheme.background,
-      child: Column(
-        children: [
-          Expanded(
-            child: MediaQuery.removePadding(
-              context: context,
-              removeBottom: true,
-              child: shell,
-            ),
+    return Scaffold(
+      body: shell,
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: AppTheme.borderSubtle, width: 1),
           ),
-          Container(
-            decoration: const BoxDecoration(
-              border: Border(
-                top: BorderSide(color: AppTheme.borderSubtle, width: 1),
-              ),
-            ),
-            child: MediaQuery(
-              // Keep short labels visible on narrow phones. The rest of the
-              // application continues to honor the user's full text scale.
-              data: MediaQuery.of(context).copyWith(
-                textScaler: MediaQuery.textScalerOf(context)
-                    .clamp(maxScaleFactor: 1.3),
-              ),
-              child: NavigationBar(
-                selectedIndex: shell.currentIndex,
-                labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                destinations: _dest,
-                onDestinationSelected: select,
-              ),
-            ),
+        ),
+        child: MediaQuery(
+          // Keep short labels visible on narrow phones. The rest of the
+          // application continues to honor the user's full text scale.
+          data: MediaQuery.of(context).copyWith(
+            textScaler: MediaQuery.textScalerOf(context)
+                .clamp(maxScaleFactor: 1.3),
           ),
-        ],
+          child: NavigationBar(
+            selectedIndex: shell.currentIndex,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            destinations: _dest,
+            onDestinationSelected: select,
+          ),
+        ),
       ),
     );
   }

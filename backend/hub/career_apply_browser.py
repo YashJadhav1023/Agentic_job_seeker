@@ -1247,8 +1247,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     continue
                 res.update(status="login", reason="the form asks to create an account / log in")
                 return res
+            job_ctx = job
+            if kind and not job.get("page_text"):
+                job_ctx = dict(job, page_text=_body_text(page))  # ATS dropdowns share the page-text salary context
             if kind:
-                unanswered = ats.prepare(kind, scope, F, job, ask)
+                unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
                     try:
                         import form_qa
@@ -1266,8 +1269,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             descs = _collect(scope)
             plan, bad, missing = [], [], []
             preview_upload = False
-            job_ctx = job
-            if not job.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
+            if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
                 job_ctx = dict(job, page_text=_body_text(page))  # a salary question without a unit reads the page for an India/INR signal
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):

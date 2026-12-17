@@ -97,6 +97,83 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Runs card shows local time instead of raw ISO timestamp', (
+    tester,
+  ) async {
+    const rawIso = '2026-12-17T10:20:15-05:00';
+    final local = DateTime.parse(rawIso).toLocal();
+    final expected =
+        '${local.year.toString().padLeft(4, '0')}-'
+        '${local.month.toString().padLeft(2, '0')}-'
+        '${local.day.toString().padLeft(2, '0')} '
+        '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          runsProvider.overrideWith(
+            (ref) async => [
+              {
+                'run_id': 'run-iso',
+                'kind': 'global-search',
+                'state': 'ok',
+                'dry_run': true,
+                'started': rawIso,
+              },
+            ],
+          ),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+        ],
+        child: MaterialApp(theme: AppTheme.darkTheme, home: const RunsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(expected), findsOneWidget);
+    expect(find.textContaining('2026-12-17T10:20:15'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Runs card uses singular label for 1 closed posting', (
+    tester,
+  ) async {
+    expect(
+      runOutcomeText({
+        'outcome_summary': {
+          'applications_closed': 2,
+          'applications_submitted': 1,
+        },
+      }),
+      '1 confirmed application · 2 closed postings',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          runsProvider.overrideWith(
+            (ref) async => [
+              {
+                'run_id': 'run-singular',
+                'kind': 'apply-linkedin',
+                'state': 'ok',
+                'outcome_summary': {'applications_closed': 1},
+              },
+            ],
+          ),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+        ],
+        child: MaterialApp(theme: AppTheme.darkTheme, home: const RunsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 closed posting'), findsOneWidget);
+    expect(find.text('1 closed postings'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Contact lookup detail does not claim preview', (tester) async {
     await tester.pumpWidget(
       testApp(

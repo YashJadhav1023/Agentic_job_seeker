@@ -389,16 +389,20 @@ CLOSE_WAIT_MS = 5000
 
 def _close_page(page) -> None:
     """Close a tab, waiting at most CLOSE_WAIT_MS for it to go (microsoft/playwright#42366): a close that arrives while the
-    tab switches documents (a redirect, or the browser's error page after a network error) can be acknowledged and never
-    done, and a plain page.close() then waits forever (CI hung on this, Dec 2026). run_before_unload=True returns at once,
-    so the wait for the close event carries the bound. A leave-page prompt is accepted (the bot is done with the tab) and
-    any other dialog dismissed. A tab whose close was lost is ended when its context closes."""
+    tab switches documents (a redirect, or the browser's error page after a network error, see _settle_error_page) can be
+    acknowledged and never done, and a plain page.close() then waits forever (CI hung on this, Dec 2026).
+    run_before_unload=True returns at once, so the wait for the close event carries the bound. A leave-page prompt is
+    accepted (the bot is done with the tab) and any other dialog dismissed. A tab whose close was lost is ended when its
+    context closes."""
     try:
-        if page.is_closed():
+        if page.is_closed() is True:
             return
         page.on("dialog", lambda d: d.accept() if d.type == "beforeunload" else d.dismiss())
-        with page.expect_event("close", timeout=CLOSE_WAIT_MS):
-            page.close(run_before_unload=True)
+        page.close(run_before_unload=True)
+        # No event is handled between this check and the wait (the sync API handles events only inside a call), so a
+        # close that already happened is seen here and is never waited for.
+        if page.is_closed() is not True:
+            page.wait_for_event("close", timeout=CLOSE_WAIT_MS)
     except Exception:  # noqa: BLE001 - a lost close or a tab that closed meanwhile is fine
         pass
 
@@ -414,6 +418,20 @@ def _navigation_error(exc):
     return "NAVIGATION_ERROR", False
 
 
+ERROR_PAGE_RX = re.compile(r"^chrome-error://")
+ERROR_PAGE_WAIT_MS = 2000
+
+
+def _settle_error_page(page) -> None:
+    """After a failed load, wait (bounded) until the browser's own error page has loaded. A close that lands while it is
+    still committing is lost and can wait forever, and an error tab left open reloads the posting by itself (measured
+    with Chromium 156, Dec 2026). The error page loads in about 0.1 s."""
+    try:
+        page.wait_for_url(ERROR_PAGE_RX, wait_until="load", timeout=ERROR_PAGE_WAIT_MS)
+    except Exception:  # noqa: BLE001 - no error page (for example a timeout while the site still loads): go on
+        pass
+
+
 def _navigate_initial(page, url, res):
     """One bounded retry of initial GET navigation only; never retry an application action."""
     for attempt in range(NAVIGATION_RETRIES + 1):
@@ -425,6 +443,7 @@ def _navigate_initial(page, url, res):
             response = page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
         except Exception as exc:
             code, retryable = _navigation_error(exc)
+            _settle_error_page(page)
             if _blocked(page, res):
                 return False
             if retryable and attempt < NAVIGATION_RETRIES:

@@ -441,7 +441,9 @@ _FOREIGN_CURRENCY_RX = re.compile(
     r"\b(?:eur|cad|aud|sgd|aed|jpy|chf|nzd|hkd|sek|nok|dkk|pln|zar|myr|cny|rmb|krw|brl|mxn|"
     r"dollar|dollars|euro|euros|pound|pounds|yen|dirham|dirhams|ringgit|franc|francs)\b|usd|gbp|[$€£¥]"
 )
-_EXPLICIT_INR_UNIT_RX = re.compile(r"lpa|lakh|lac|inr|\brs(?:\b|\.(?=\s*\d|\s|$))|₹|rupee")
+# Whole words only ("workplace", "placement", "lack", "inrush" are not rupee signs); digits may touch them ("12LPA").
+_LAKH_UNIT_RX = re.compile(r"(?<![a-z])(?:lpa|lakhs?|lacs?)(?![a-z])")
+_EXPLICIT_INR_UNIT_RX = re.compile(r"(?<![a-z])(?:lpa|lakhs?|lacs?|inr|rupees?)(?![a-z])|\brs(?:\b|\.(?=\s*\d|\s|$))|₹")
 _TIME_UNIT_RX = re.compile(r"month|annum|annual|yearly|per year|p\.a")
 _PLAIN_SALARY_RX = re.compile(
     r"\b(?:(?:current|present|last drawn|existing|expected|desired|target|min(?:imum)?\.?)\s+"
@@ -490,7 +492,7 @@ def money(value, label: str, job: dict | None = None, location: str = "", countr
                 return None
             if not (re.search(r"\bindia\b", loc_text) or _EXPLICIT_INR_UNIT_RX.search(page_norm)):
                 return None  # unitless question without an India/INR signal: do not guess
-    if re.search(r"lpa|lakh|lac", b):
+    if _LAKH_UNIT_RX.search(b):
         x = v / 100000
         return str(int(x)) if x == int(x) else f"{x:.1f}"
     if "month" in b:

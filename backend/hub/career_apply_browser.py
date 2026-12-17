@@ -219,7 +219,9 @@ def _route_changed(job, res, page, scope=None):
             )
             if urls_ok:
                 if not page_ok:
+                    import ats
                     job["_verified_origin"] = page.url
+                    res["ats"] = ats.detect(page.url)  # the verified ATS page gets that site's adapter (apply_one reads it)
                 if scope is not None and not scope_ok and not _same_application_origin(page.url, scope.url):
                     job["_verified_scope"] = scope.url
                 return False
@@ -1178,6 +1180,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if _route_changed(job, res, page, scope):
                 return res
+            kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
             if b["challenge"]:
                 if hand_over("human_check", "CAPTCHA on the form"):
@@ -1245,7 +1248,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 elif act != "skip":
                     plan.append((d, act, val))
             if bad:
-                if ask_user is not None and _ask_missing(missing, F, job, ask_user, budget):
+                if ask_user is not None and _ask_missing(missing, F, job_ctx, ask_user, budget):
                     continue  # the user answered in the app: plan this step again with the answers
                 try:
                     import form_qa

@@ -1,12 +1,13 @@
 """Find the verification code or link a career site emails after sign-up (read-only Gmail IMAP, inbox then spam)."""
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import email as emaillib
 import hashlib
 import imaplib
 import json
 import re
+import threading
 import time
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime, parseaddr
@@ -111,23 +112,26 @@ APPLICATION_TO_RX = re.compile(r"application to\s+(.+?)\s*$", re.I)
 LEGAL_SUFFIX_RX = re.compile(r"[\s,.]+(inc|ltd|llc|llp|plc|gmbh|corp|corporation|limited|pvt|private|co)\.?$", re.I)
 
 
-def _company_rx(company: str):
+def _employer_key(company: str) -> str:
+    """Complete normalized employer name: 'Alpha Labs Pvt. Ltd.' -> 'alpha labs'."""
     name = (company or "").strip()
     while LEGAL_SUFFIX_RX.search(name):
         name = LEGAL_SUFFIX_RX.sub("", name).strip()
-    words = re.findall(r"[a-z0-9&]+", name.lower())
-    return re.compile(r"\b" + r"[\W_]*".join(map(re.escape, words)) + r"\b", re.I) if words else None
+    return " ".join(re.findall(r"[a-z0-9&]+", name.lower()))
 
 
 def _binding(subject: str, text: str, company: str) -> str:
-    """'bound' (the mail names this application's employer), 'foreign' (it names another employer's application)
-    or 'unbound' (it names no employer, e.g. a vendor-wide sign-up code)."""
-    rx = _company_rx(company)
-    if rx is None:
+    """'bound' (the subject names this application's employer), 'foreign' (it names another employer's application)
+    or 'unbound' (it names no employer, e.g. a vendor-wide sign-up code). N13: the complete normalized names are
+    compared, so 'Alpha' never takes a mail for 'Alpha Labs'; a name only mentioned in the body proves nothing and
+    is unbound (taken only by the lane holding the platform's lock)."""
+    own = _employer_key(company)
+    if not own:
         return "unbound"  # the caller did not say which employer: it can only be checked by the lock
-    if rx.search(text):
-        return "bound"
-    return "foreign" if APPLICATION_TO_RX.search(subject or "") else "unbound"
+    named = APPLICATION_TO_RX.search(subject or "")
+    if not named:
+        return "unbound"
+    return "bound" if _employer_key(named.group(1)) == own else "foreign"
 
 
 def _message_key(msg, got: dict) -> str:
@@ -151,6 +155,29 @@ def _claim(key: str) -> bool:
 def _wait_lock_path(host: str) -> Path:
     """One lock per recruiting platform (registrable domain): only its holder may take a mail naming no employer."""
     return Path(core.DB_PATH).with_name(f"{Path(core.DB_PATH).name}.mailwait-{_site(host) or 'unknown'}.lock")
+
+
+CHALLENGE_WAIT_SEC = 200  # another lane's open challenge on the platform (mail wait 180 s) is waited for this long
+_held = threading.local()
+
+
+@contextmanager
+def challenge(host: str, timeout: float = CHALLENGE_WAIT_SEC):
+    """N13: hold the platform's wait lock from BEFORE the click that makes the site send a code until that code is
+    used, so at most one lane per platform has an open challenge and a mail that cannot name its application (two
+    roles at one employer, a vendor-wide code) can only be this lane's. TimeoutError when another lane keeps it."""
+    import site_accounts
+    site = _site(host) or "unknown"
+    sites = _held.__dict__.setdefault("sites", set())
+    if site in sites:
+        yield  # already held by this thread
+        return
+    with site_accounts.file_lock(_wait_lock_path(host), timeout):
+        sites.add(site)
+        try:
+            yield
+        finally:
+            sites.discard(site)
 
 
 def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = True) -> dict:
@@ -225,22 +252,27 @@ def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100
 
 
 def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll: float = 10, imap_factory=None,
-             sleep=time.sleep, now=time.time, company: str = "") -> dict:
+             sleep=time.sleep, now=time.time, company: str = "", stop=None) -> dict:
     """Poll Gmail until the site's verification mail arrives. -> {"code", "link"} or {} (timeout / Gmail not set up).
 
     company: the employer of this application. Two lanes can wait on one recruiting platform at once (L9): a mail
     naming this employer is taken at once, one naming another employer never, and one naming no employer only while
-    holding that platform's wait lock (one lane at a time). Each mail is claimed once, so one code is used once."""
+    holding that platform's wait lock (one lane at a time; challenge() takes it before the code is triggered). Each
+    mail is claimed once, so one code is used once. stop() true (the STOP switch, N1): {} at once, even when a code
+    has just been found, so nothing is typed in after STOP."""
     import site_accounts
     pw = core.read_secret("gmail_app_password")
     user = (profile.get("hr_outreach") or {}).get("gmail_user", "")
     if not pw or not user:
         return {}
+    stopped = stop or (lambda: False)
     factory = imap_factory or (lambda: imaplib.IMAP4_SSL("imap.gmail.com", timeout=25))
     start = now()
     with ExitStack() as held:
-        locked = False
+        locked = (_site(host) or "unknown") in getattr(_held, "sites", ())
         while True:
+            if stopped():
+                return {}
             if not locked:
                 try:
                     held.enter_context(site_accounts.file_lock(_wait_lock_path(host), 0))
@@ -256,6 +288,8 @@ def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll:
                     m.logout()
             except (imaplib.IMAP4.error, OSError):
                 got = {}
+            if stopped():
+                return {}
             if got:
                 return got
             if now() - start >= timeout:

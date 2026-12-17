@@ -139,8 +139,8 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     sc, fields = _scope(page)
     try:
         pw = site_accounts.create(host, F.get("email", ""), pending=True)
-    except site_accounts.SignUpInProgress:  # another lane is signing up on this site: never replace its password
-        log(f"  account step: another application is signing up on {host}; not creating a second account")
+    except site_accounts.SignUpInProgress:  # another lane signs up / signed up on this site: never replace its password
+        log(f"  account step: another application signed up or is signing up on {host}; not creating a second account")
         return "failed"
     for f in fields:
         role = _role(f)
@@ -174,8 +174,10 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         return "captcha"  # not confirmed: after the user's CAPTCHA the sign-up runs again
     if b["password"] and kind(page) == "signup" and not VERIFY_TEXT_RX.search(b["body"]):
         return "failed"  # still the sign-up form (a field the site rejected): no account was made
-    site_accounts.confirm(host)
-    log(f"  🔑 created an account on {host}")
+    if site_accounts.confirm(host):
+        log(f"  🔑 created an account on {host}")
+    else:  # N12: another lane's claim replaced this one meanwhile; its saved password is left as it is
+        log(f"  account step: the saved sign-up for {host} belongs to another application; not confirming it")
     return "ok"
 
 
@@ -195,11 +197,18 @@ def _sign_in(page, acct: dict) -> str:
     return "ok"
 
 
+def _stopped() -> bool:
+    import career_apply as ca
+    return (ca.ROOT / "data" / "STOP").exists()
+
+
 def _verify(page, host: str, since: float, ask_value, wait_mail) -> str:
     sc, fields = _scope(page, "code")
     if sc is None and not VERIFY_TEXT_RX.search(_blockers(page)["body"]):
         return "ok"  # nothing to verify
     mail = wait_mail(host, since) or {}
+    if _stopped():  # N1: STOP turned on during the mail wait (up to 180 s): no link is followed, no code typed
+        return "skipped"
     if mail.get("link"):
         page.goto(mail["link"], wait_until="domcontentloaded")
         _settle(page)
@@ -211,6 +220,8 @@ def _verify(page, host: str, since: float, ask_value, wait_mail) -> str:
     code = mail.get("code") or ask_value("otp", host, page.url, f"Enter the code {host} sent to your email or phone")
     if not code:
         return "failed"
+    if _stopped():  # N1: the owner's answer can arrive after STOP
+        return "skipped"
     _fill(sc, next(f for f in fields if _role(f) == "code"), code)
     _submit(sc, VERIFY_BTN_RX)
     _settle(page)

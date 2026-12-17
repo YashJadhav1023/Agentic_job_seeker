@@ -104,7 +104,7 @@ def after_submit(page, scope, code_source=None, ask_code=None, since: float = 0.
         except Exception:  # noqa: BLE001
             code = None
     code = re.sub(r"\s+", "", str(code or ""))
-    if not code:
+    if not code or cb._stop_requested():  # N1: STOP turned on during the mail / app wait (up to minutes)
         return False
     boxes = page.locator("[data-ajs-code]")
     if len(lengths) > 1 and len(lengths) >= len(code):
@@ -113,7 +113,7 @@ def after_submit(page, scope, code_source=None, ask_code=None, since: float = 0.
     else:
         boxes.first.fill(code, timeout=6000)
     submit = [b for b in cb._buttons(page) if not b["disabled"] and cb._button_match(b, SUBMIT_RX) and b["tag"] != "a"]
-    if len(submit) != 1:
+    if len(submit) != 1 or cb._stop_requested():  # N1: last check right before the click that sends the application
         return False
     cb._click_button(page, submit[0])
     return True

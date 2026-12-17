@@ -1075,13 +1075,30 @@ class BrowserExecutor:
         facts = career_apply.facts(self.profile, composer.resume_text(resume_path))
         facts["qa"] = form_qa.answers(company=job.get("company", ""))
         facts["cover_note"] = career_apply.tailored_cover(facts, job)
+        before = list(getattr(self.context, "pages", None) or [])
         result = career_apply.apply_one(
             self.context, job, facts, dry, career_apply.make_asker(facts, job),
             human=None if dry else career_apply.make_human(self.profile, job),
             account=career_apply.make_account(self.profile, facts, job) if method == "career" and not dry else None,
             ask_user=None if dry else career_apply.make_user_asker(self.profile, job), platform=method)
         result["application_method"] = method
+        self._retire_if_tab_left(before)
         return result
+
+    def _retire_if_tab_left(self, before: list) -> None:
+        """N17: close the tabs this job left open (each wait bounded). A tab whose close was lost would stay in this
+        long-lived context and pile up job after job: retire the context instead, so the next job opens a fresh one.
+        The context close runs inside the job's own deadline; abandon() bounds it if that fires."""
+        import career_apply_browser
+        left = [p for p in list(getattr(self.context, "pages", None) or []) if p not in before]
+        if all([career_apply_browser._close_page(p) for p in left]):
+            return
+        try:
+            self.context.close()
+        except Exception:  # noqa: BLE001 - a broken context is dropped all the same
+            pass
+        finally:
+            self.context = self.method = None
 
 
 def _naukri_preview_employer_route(db, task: dict, job: dict, config: dict, career_started: int, dry: bool) -> str:

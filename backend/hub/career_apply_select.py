@@ -48,14 +48,14 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         return [], "no resume file: upload one in the app first"
     budget = int(limit or c["career_apply_max_per_run"])
     if not dry:
-        ok, why = core.real_actions_allowed(profile)
+        ok, why = core.live_apply_allowed(profile)
         if not ok:
             return [], "real applications blocked: " + why
         with core.db() as db:
             done_today = db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND at>=?",
                                     (_day_start(),)).fetchone()[0]
-        left = min(int(c["career_apply_max_per_day"]) - done_today,
-                   int(profile["limits"]["max_applies_per_day_total"]) - core.applied_today())
+        total_cap, career_cap = core.apply_limits(profile)  # both set: checked just above
+        left = min(career_cap - done_today, total_cap - core.applied_today())
         if left <= 0:
             return [], "daily application cap reached"
         budget = min(budget, left)

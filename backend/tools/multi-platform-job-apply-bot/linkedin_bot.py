@@ -85,9 +85,6 @@ def get_driver():
                              f"(KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36")
     else:
         options.add_argument("--start-maximized")
-    options.add_argument("--disable-blink-features=AutomationControlled")
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
-    options.add_experimental_option("useAutomationExtension", False)
     
     # ── PERSISTENT PROFILE TO REMEMBER LOGINS AND FORMS ──
     user_data_dir = os.getenv("JOBHUB_LINKEDIN_PROFILE") or os.path.join(os.getcwd(), "chrome_profile")
@@ -98,10 +95,6 @@ def get_driver():
     options.add_argument("--password-store=basic")
     driver = webdriver.Chrome(options=options)  # job-hub patch: Selenium Manager picks the matching driver
 
-    # Bot detection bypass
-    driver.execute_script(
-        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
-    )
     return driver
 
 

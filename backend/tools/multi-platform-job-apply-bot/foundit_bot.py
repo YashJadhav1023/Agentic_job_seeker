@@ -17,9 +17,6 @@ log = logging.getLogger(__name__)
 def get_driver():
     options = Options()
     options.add_argument("--start-maximized")
-    options.add_argument("--disable-blink-features=AutomationControlled")
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
-    options.add_experimental_option("useAutomationExtension", False)
     
     # ── PERSISTENT PROFILE TO REMEMBER LOGINS AND FORMS ──
     user_data_dir = os.path.join(os.getcwd(), "chrome_profile")
@@ -28,9 +25,6 @@ def get_driver():
     service = Service(ChromeDriverManager().install())
     driver = webdriver.Chrome(service=service, options=options)
     
-    driver.execute_script(
-        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
-    )
     return driver
 
 def foundit_login(driver):

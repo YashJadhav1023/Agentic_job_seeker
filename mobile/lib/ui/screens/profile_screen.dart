@@ -7,6 +7,21 @@ import '../widgets/common.dart';
 import '../theme.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
+typedef _FormDraft = ({
+  bool liveConfirmed,
+  bool autopilotSends,
+  String servingNotice,
+  String willingToRelocate,
+  String workAuth,
+  String sponsorship,
+  String gender,
+  String disability,
+  String veteran,
+  Map<String, String> screeningChoices,
+  List<String> texts,
+  List<(String, String)> skills,
+});
+
 /// Modern collapsible accordion Profile Editor supporting structured compensation,
 /// experience, ATS facts, demographics, and screening Q&A.
 class ProfileEditorScreen extends ConsumerStatefulWidget {
@@ -23,6 +38,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   bool _saving = false;
   bool _reloadBeforeSave = false;
   bool _unresolvedSafetyWrite = false;
+  final Set<String> _ambiguousSafetyKeys = {};
   bool _syncingResume = false;
   bool _liveConfirmed = false;
   // ON means safety.dry_run_default is false: the scheduled autopilot sends.
@@ -45,6 +61,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   // Raw profile data
   Map<String, dynamic> _profile = {};
   Map<String, dynamic> _initialFormProfile = {};
+  _FormDraft? _initialFormDraft;
   final _fieldErrors = <TextEditingController, String>{};
   String _rawYaml = '';
   final _screeningText = <String, TextEditingController>{
@@ -204,21 +221,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     _coverNoteCtrl,
   ];
 
-  ({
-    bool liveConfirmed,
-    bool autopilotSends,
-    String servingNotice,
-    String willingToRelocate,
-    String workAuth,
-    String sponsorship,
-    String gender,
-    String disability,
-    String veteran,
-    Map<String, String> screeningChoices,
-    List<String> texts,
-    List<(String, String)> skills,
-  })
-  _captureFormDraft() => (
+  _FormDraft _captureFormDraft() => (
     liveConfirmed: _liveConfirmed,
     autopilotSends: _autopilotSends,
     servingNotice: _servingNotice,
@@ -233,46 +236,104 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     skills: [for (final r in _skillRows) (r.$1.text, r.$2.text)],
   );
 
-  void _restoreFormDraft(
-    ({
-      bool liveConfirmed,
-      bool autopilotSends,
-      String servingNotice,
-      String willingToRelocate,
-      String workAuth,
-      String sponsorship,
-      String gender,
-      String disability,
-      String veteran,
-      Map<String, String> screeningChoices,
-      List<String> texts,
-      List<(String, String)> skills,
-    })
-    draft,
-  ) {
-    _liveConfirmed = draft.liveConfirmed;
-    _autopilotSends = draft.autopilotSends;
-    _servingNotice = draft.servingNotice;
-    _willingToRelocate = draft.willingToRelocate;
-    _workAuth = draft.workAuth;
-    _sponsorship = draft.sponsorship;
-    _gender = draft.gender;
-    _disability = draft.disability;
-    _veteran = draft.veteran;
-    _screeningChoices
-      ..clear()
-      ..addAll(draft.screeningChoices);
+  bool _sameSkills(List<(String, String)> a, List<(String, String)> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].$1 != b[i].$1 || a[i].$2 != b[i].$2) return false;
+    }
+    return true;
+  }
+
+  /// Reapply only the owner's edits relative to [baseline], preserving
+  /// concurrent server updates (including safety switches) on untouched fields.
+  void _reapplyDraftChanges(
+    _FormDraft? baseline,
+    _FormDraft draft, {
+    Set<String> ambiguousSafetyKeys = const {},
+  }) {
+    if (baseline == null) return;
+    if (draft.liveConfirmed != baseline.liveConfirmed ||
+        ambiguousSafetyKeys.contains('confirmed_by_user')) {
+      _liveConfirmed = draft.liveConfirmed;
+    }
+    if (draft.autopilotSends != baseline.autopilotSends ||
+        ambiguousSafetyKeys.contains('dry_run_default')) {
+      _autopilotSends = draft.autopilotSends;
+    }
+    if (!_liveConfirmed) _autopilotSends = false;
+    if (draft.servingNotice != baseline.servingNotice) {
+      _servingNotice = draft.servingNotice;
+    }
+    if (draft.willingToRelocate != baseline.willingToRelocate) {
+      _willingToRelocate = draft.willingToRelocate;
+    }
+    if (draft.workAuth != baseline.workAuth) _workAuth = draft.workAuth;
+    if (draft.sponsorship != baseline.sponsorship) {
+      _sponsorship = draft.sponsorship;
+    }
+    if (draft.gender != baseline.gender) _gender = draft.gender;
+    if (draft.disability != baseline.disability) {
+      _disability = draft.disability;
+    }
+    if (draft.veteran != baseline.veteran) _veteran = draft.veteran;
+    final choiceKeys = {
+      ...baseline.screeningChoices.keys,
+      ...draft.screeningChoices.keys,
+    };
+    for (final key in choiceKeys) {
+      final baseVal = baseline.screeningChoices[key];
+      final draftVal = draft.screeningChoices[key];
+      if (draftVal != baseVal) {
+        if (draftVal == null) {
+          _screeningChoices.remove(key);
+        } else {
+          _screeningChoices[key] = draftVal;
+        }
+      }
+    }
     final controllers = _formControllers;
     for (var i = 0; i < controllers.length; i++) {
-      controllers[i].text = draft.texts[i];
+      if (draft.texts[i] != baseline.texts[i]) {
+        controllers[i].text = draft.texts[i];
+      }
     }
-    _retiredSkillRows.addAll(_skillRows);
-    _skillRows.clear();
-    for (final skill in draft.skills) {
-      _skillRows.add((
-        TextEditingController(text: skill.$1),
-        TextEditingController(text: skill.$2),
-      ));
+    if (!_sameSkills(baseline.skills, draft.skills)) {
+      final baseMap = <String, (String, String)>{
+        for (final s in baseline.skills) _canonicalSkill(s.$1): s,
+      };
+      final draftMap = <String, (String, String)>{
+        for (final s in draft.skills) _canonicalSkill(s.$1): s,
+      };
+      final merged = <(String, String)>[];
+      final seen = <String>{};
+      for (final row in _skillRows) {
+        final key = _canonicalSkill(row.$1.text);
+        if (baseMap.containsKey(key) && !draftMap.containsKey(key)) {
+          continue;
+        }
+        seen.add(key);
+        final updated = draftMap[key];
+        if (updated != null && updated != baseMap[key]) {
+          merged.add(updated);
+        } else {
+          merged.add((row.$1.text, row.$2.text));
+        }
+      }
+      for (final s in draft.skills) {
+        final key = _canonicalSkill(s.$1);
+        if (!seen.contains(key)) {
+          seen.add(key);
+          merged.add(s);
+        }
+      }
+      _retiredSkillRows.addAll(_skillRows);
+      _skillRows.clear();
+      for (final skill in merged) {
+        _skillRows.add((
+          TextEditingController(text: skill.$1),
+          TextEditingController(text: skill.$2),
+        ));
+      }
     }
   }
 
@@ -389,6 +450,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       ));
     }
     _initialFormProfile = _buildProfileJson();
+    _initialFormDraft = _captureFormDraft();
     _fieldErrors.clear();
   }
 
@@ -406,6 +468,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _applyLoadedProfile(p);
       _reloadBeforeSave = false;
       _unresolvedSafetyWrite = false;
+      _ambiguousSafetyKeys.clear();
       // Load QA items
       _loadQa();
     } catch (e) {
@@ -802,17 +865,24 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _msg = null;
       _isError = false;
     });
-    var savingSafety = false;
+    var sentSafetyKeys = <String>{};
     try {
       var reloaded = false;
       if (_reloadBeforeSave || _unresolvedSafetyWrite) {
         final draft = _captureFormDraft();
+        final baseline = _initialFormDraft;
+        final ambiguous = Set<String>.from(_ambiguousSafetyKeys);
         final fresh = await requireClientFrom(ref).profile();
         if (!mounted) return;
         _applyLoadedProfile(fresh);
-        _restoreFormDraft(draft);
+        _reapplyDraftChanges(
+          baseline,
+          draft,
+          ambiguousSafetyKeys: ambiguous,
+        );
         _reloadBeforeSave = false;
         _unresolvedSafetyWrite = false;
+        _ambiguousSafetyKeys.clear();
         reloaded = true;
       }
       final patch = changedProfileFields(
@@ -831,7 +901,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         });
         return;
       }
-      savingSafety = patch.containsKey('safety');
+      final safetyPatch = patch['safety'];
+      sentSafetyKeys = safetyPatch is Map
+          ? safetyPatch.keys.map((k) => '$k').toSet()
+          : <String>{};
       final response = await requireClientFrom(ref).patchProfile(patch);
       if (!mounted) return;
       final missing = response['missing_profile_fields'] as List? ?? const [];
@@ -847,8 +920,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       });
     } catch (error) {
       _reloadBeforeSave = true;
-      if (savingSafety) {
+      if (sentSafetyKeys.isNotEmpty) {
         _unresolvedSafetyWrite = true;
+        _ambiguousSafetyKeys.addAll(sentSafetyKeys);
       }
       if (mounted) {
         setState(() {

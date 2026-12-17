@@ -48,13 +48,61 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     _selected.clear();
   });
 
+  void _searchChanged([VoidCallback? change]) => setState(() {
+    change?.call();
+    _reconcileCurrentSelection();
+  });
+
+  Map<int, Map<String, dynamic>>? _eligibleVisibleMap() {
+    final data = widget.reviewOnly
+        ? ref.read(reviewProvider).value
+        : ref.read(jobsProvider(_filter)).value;
+    if (data == null) return null;
+    final visible = widget.reviewOnly
+        ? _visibleReviewJobs(
+            (data['items'] as List? ?? const [])
+                .whereType<Map>()
+                .map((j) => j.cast<String, dynamic>())
+                .toList(),
+          )
+        : _visibleJobs(
+            (data['jobs'] as List? ?? const [])
+                .whereType<Map>()
+                .map((j) => _withPending(j.cast<String, dynamic>()))
+                .toList(),
+          );
+    return {
+      for (final job in visible)
+        if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
+    };
+  }
+
+  List<Map<String, dynamic>> _intersectVisibleEligible(
+    List<Map<String, dynamic>> jobs,
+  ) {
+    final eligible = _eligibleVisibleMap();
+    if (eligible == null) return jobs;
+    return [
+      for (final job in jobs)
+        if (jobId(job) != null && eligible.containsKey(jobId(job)))
+          eligible[jobId(job)!]!,
+    ];
+  }
+
   Future<void> _review(List<Map<String, dynamic>> jobs) async {
-    final ids = jobs.map(jobId).whereType<int>().toList();
+    var targetJobs = _intersectVisibleEligible(jobs);
+    var ids = targetJobs.map(jobId).whereType<int>().toList();
     if (_busy || ids.isEmpty || exceedsSelectionLimit(context, ids)) return;
-    setState(() => _busy = true);
+    setState(() {
+      _reconcileCurrentSelection();
+      _busy = true;
+    });
     try {
-      final preview = await reviewApplications(context, jobs);
+      final preview = await reviewApplications(context, targetJobs);
       if (!mounted || preview == null) return;
+      targetJobs = _intersectVisibleEligible(targetJobs);
+      ids = targetJobs.map(jobId).whereType<int>().toList();
+      if (ids.isEmpty) return;
       final result = await requireClientFrom(ref)
           .call('apply_to_jobs', {'job_ids': ids, 'dry_run': preview});
       if (!mounted) return;
@@ -88,7 +136,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
       showApplicationLaunchFeedback(
         context,
         launch,
-        jobs,
+        targetJobs,
         preview: preview,
         runId: result.runId,
       );
@@ -115,17 +163,36 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     return {...job, 'application_state': 'queued', 'active_run_id': run};
   }
 
+  bool _isReviewActionEligible(
+    String action,
+    List<Map<String, dynamic>> jobs,
+  ) {
+    if (jobs.isEmpty) return false;
+    if (action == 'retry') return canRetryReviewSelection(jobs);
+    if (action == 'not_applied') return canMarkNotSentSelection(jobs);
+    return true;
+  }
+
   Future<void> _runReviewAction(
     String action, {
     bool askPreview = false,
   }) async {
-    final jobs = _selected.values.toList();
-    final ids = jobs.map(jobId).whereType<int>().toList();
-    if (_busy || ids.isEmpty || exceedsSelectionLimit(context, ids)) return;
+    setState(_reconcileCurrentSelection);
+    var jobs = _selected.values.toList();
+    var ids = jobs.map(jobId).whereType<int>().toList();
+    if (_busy ||
+        !_isReviewActionEligible(action, jobs) ||
+        exceedsSelectionLimit(context, ids)) {
+      return;
+    }
     bool? preview;
     if (askPreview) {
       preview = await reviewApplications(context, jobs);
       if (!mounted || preview == null) return;
+      setState(_reconcileCurrentSelection);
+      jobs = _selected.values.toList();
+      ids = jobs.map(jobId).whereType<int>().toList();
+      if (!_isReviewActionEligible(action, jobs)) return;
     }
     setState(() => _busy = true);
     try {
@@ -133,7 +200,21 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
         ref,
       ).reviewAction(action, ids, dryRun: preview);
       if (!mounted) return;
-      setState(_selected.clear);
+      final launch = ApplicationLaunch.fromResult(result, ids);
+      setState(() {
+        if (action == 'retry' &&
+            launch.acceptedIds.isNotEmpty &&
+            launch.runIds.isNotEmpty) {
+          _lastRuns = launch.runIds;
+          for (final id in launch.acceptedIds) {
+            final jobRunId = launch.runIdFor(id);
+            if (jobRunId != null && jobRunId.isNotEmpty) {
+              _requested[id] = jobRunId;
+            }
+          }
+        }
+        _selected.clear();
+      });
       ref.invalidate(reviewProvider);
       ref.invalidate(attentionProvider);
       ref.invalidate(runsProvider);
@@ -178,15 +259,24 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
         .toList();
   }
 
-  void _reconcileSelectionWith(List<Map<String, dynamic>> visible) {
-    final selectable = {
-      for (final job in visible)
-        if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
-    };
+  void _reconcileCurrentSelection() {
+    final selectable = _eligibleVisibleMap();
+    if (selectable == null) return;
+    _reconcileSelectableMap(selectable);
+  }
+
+  void _reconcileSelectableMap(Map<int, Map<String, dynamic>> selectable) {
     _selected.removeWhere((id, _) => !selectable.containsKey(id));
     for (final id in _selected.keys.toList()) {
       _selected[id] = selectable[id]!;
     }
+  }
+
+  void _reconcileSelectionWith(List<Map<String, dynamic>> visible) {
+    _reconcileSelectableMap({
+      for (final job in visible)
+        if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
+    });
   }
 
   void _reconcileJobsSelection(Map<String, dynamic> data) {
@@ -239,6 +329,16 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
             children: [
               const AttentionBanner(),
+              if (_lastRuns.isNotEmpty) ...[
+                ApplicationRunsNotice(
+                  runIds: _lastRuns,
+                  icon: Icons.timelapse_rounded,
+                  singleMessage:
+                      'Follow your latest task and review each application outcome.',
+                  singleActionLabel: 'View latest task',
+                ),
+                const SizedBox(height: 16),
+              ],
               if (visible.isEmpty)
                 EmptyState(
                   icon: Icons.task_alt_rounded,
@@ -250,7 +350,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                       : 'Any sign-in requests or missing answers will appear here.',
                   action: query.isNotEmpty
                       ? OutlinedButton(
-                          onPressed: () => setState(_search.clear),
+                          onPressed: () => _searchChanged(_search.clear),
                           child: const Text('Clear filter'),
                         )
                       : FilledButton.icon(
@@ -370,10 +470,10 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                             : IconButton(
                                 tooltip: 'Clear search',
                                 icon: const Icon(Icons.close_rounded),
-                                onPressed: () => setState(_search.clear),
+                                onPressed: () => _searchChanged(_search.clear),
                               ),
                       ),
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => _searchChanged(),
                     ),
                     if (!widget.reviewOnly)
                       ExpansionTile(
@@ -544,7 +644,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                             : 'Discover jobs that match your profile, then review the ones you want to pursue.',
                         action: query.isNotEmpty
                             ? OutlinedButton(
-                                onPressed: () => setState(_search.clear),
+                                onPressed: () => _searchChanged(_search.clear),
                                 child: const Text('Clear filter'),
                               )
                             : FilledButton.icon(

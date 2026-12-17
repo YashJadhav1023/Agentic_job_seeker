@@ -38,6 +38,12 @@ class ApplicationLaunch {
               .whereType<int>()
               .where(requestedIds.contains)
               .toSet()
+        : data['done'] is List
+        ? (data['done'] as List)
+              .map((id) => int.tryParse('$id'))
+              .whereType<int>()
+              .where(requestedIds.contains)
+              .toSet()
         : requestedIds;
     final acceptedIds = accepted.difference(skippedIds);
     final fallbackRunId = data['run_id']?.toString().trim() ?? '';

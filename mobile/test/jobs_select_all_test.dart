@@ -313,4 +313,69 @@ void main() {
     expect(calls, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'N14: filtering out a selected job drops it so Review selected sends only visible ids',
+    (tester) async {
+      final applyPayloads = <Map<String, dynamic>>[];
+      await _pumpJobs(
+        tester,
+        (_) => [_job(11), _job(22)],
+        handler: (request) async {
+          if (request.url.path == '/api/v1/profile') {
+            return http.Response('{"profile":{}}', 200);
+          }
+          if (request.url.path.endsWith('/apply_to_jobs')) {
+            applyPayloads.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return http.Response(
+              jsonEncode({
+                'tool': 'apply_to_jobs',
+                'is_error': false,
+                'result': {
+                  'run_id': 'apply-1',
+                  'routes': [
+                    {'job_id': 22, 'application_method': 'linkedin'},
+                  ],
+                  'skipped': [],
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        },
+      );
+
+      await tester.tap(find.bySemanticsLabel('Select Role 11 at Company 11'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+
+      final filterField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            w.decoration?.hintText ==
+                'Filter this page by role, company or location',
+      );
+      await tester.enterText(filterField, 'Company 22');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('selected'), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('Select Role 22 at Company 22'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+
+      await tester.tap(find.text('Review selected'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('confirm-application')),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const ValueKey('confirm-application')));
+      await tester.pumpAndSettle();
+
+      expect(applyPayloads.single['job_ids'], [22]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

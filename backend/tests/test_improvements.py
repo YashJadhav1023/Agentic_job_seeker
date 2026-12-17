@@ -87,7 +87,7 @@ def test_freshness_defaults():
 
 def test_high_match_pushes_one_alert(monkeypatch):
     sent = []
-    monkeypatch.setattr(notify, "push", lambda p, t, x, url="": sent.append((t, x, url)) or True)
+    monkeypatch.setattr(notify, "push", lambda p, t, x, url="", **kw: sent.append((t, x, url, kw)) or True)
     monkeypatch.setattr(composer, "resume_profile", lambda p: {"text": "", "skills": set(), "bullets": []})
     scores = {"https://j/1": 91, "https://j/2": 60}
     monkeypatch.setattr(autopilot, "score_job", lambda p, c, rp, j: (scores[j["url"]], ["AWS"], ""))
@@ -96,6 +96,7 @@ def test_high_match_pushes_one_alert(monkeypatch):
                             "location": "Pune", "posted": "", "description": "x", "apply_type": "unknown"})
     autopilot.score_new({}, autopilot.cfg({}))
     assert len(sent) == 1 and "91" in sent[0][0] and sent[0][2] == "https://j/1"
+    assert sent[0][3].get("answer_action") is False  # a job alert never offers "Answer now" (N21)
     with core.db() as c:
         c.execute("UPDATE jobs SET status='new'")
     autopilot.score_new({}, autopilot.cfg({}))

@@ -947,24 +947,27 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return fail()
         digest = hashlib.sha256(data).hexdigest()
         res["resume_filename"] = name
+        def norm(x):
+            return re.sub(r"[\s_-]+", "_", Path(x.strip()).name.casefold())
+
         def owner_resume_names():
-            out = [name]
+            """(names proven to be the current file, names of the current path, names of older uploads)."""
+            proven, path_names, older = set(), set(), set()
             raw_name = Path(F.get("resume_path") or "").name
             if raw_name and raw_name.casefold() != "resume.pdf":
-                out.append(raw_name)
-            meta_name = (core.kv_get("resume:meta") or {}).get("original_filename") or ""
-            if meta_name:
-                out.append(meta_name)
+                path_names.add(norm(raw_name))
+            resume_meta = core.kv_get("resume:meta") or {}
+            # The uploaded name proves content only while the stored upload is this exact file.
+            if resume_meta.get("original_filename") and resume_meta.get("sha256") == digest:
+                proven.add(norm(resume_meta["original_filename"]))
             resumes_dir = ROOT / "data" / "resumes"
             if resumes_dir.is_dir():
                 for item in resumes_dir.glob("*.pdf"):
-                    out.append(item.name)
-                    stripped = re.sub(r"^\d{8}-\d{6}_", "", item.name)
-                    if stripped:
-                        out.append(stripped)
-            return {re.sub(r"[\s_-]+", "_", Path(x.strip()).name.casefold()) for x in out if x and x.strip()}
+                    older.update(norm(x) for x in (item.name, re.sub(r"^\d{8}-\d{6}_", "", item.name)) if x.strip())
+            return proven, path_names, older - proven - path_names
 
         attempted_upload = False
+        remember = True
         candidates = match(info, name)
         if state:
             # A replan or pre-navigation check must never upload again.
@@ -1066,17 +1069,20 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     refused_at = (refused_at or time.monotonic()) if refused else None
                     if refused and time.monotonic() - refused_at >= 3:
                         cards = (current or {}).get("cards") or []
-                        keys = owner_resume_names()
-                        hits = [i for i, c in enumerate(cards, 1)
-                                if c.get("name") and re.sub(r"[\s_-]+", "_", Path(c["name"].strip()).name.casefold()) in keys]
-                        if len(hits) == 1:
-                            hit = cards[hits[0] - 1]
-                            chosen = _choose_saved_resume(cards, hit["value"].strip() or str(hits[0]))
-                            if chosen:
-                                select(chosen)
+                        proven, path_names, older = owner_resume_names()
+                        named = [(c, norm(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
+                        hits = [c for c, n in named if n in proven or n in path_names]
+                        # A card named like an older upload may be the current one too, so it makes the pick unclear.
+                        if len(hits) == 1 and not any(n in older for _, n in named):
+                            hit = hits[0]
+                            hit_key = identity(hit)
+                            if hit_key and sum(identity(c) == hit_key for c in cards) == 1:
+                                select(hit)  # the matched card itself: a numeric document value is not a position
                                 action = "selected_existing"
-                                target_key = identity(chosen)
-                                expected_name = chosen["name"]
+                                target_key = hit_key
+                                expected_name = hit["name"]
+                                # Only a name proven to be this file may link the file's digest to the card.
+                                remember = norm(hit["name"]) in proven
                                 break
                         core.kv_set("linkedin_resume_card", meta)
                         core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
@@ -1090,9 +1096,12 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return fail()
         if sum(c["selected"] for c in current["cards"]) != 1:
             return fail()
-        core.kv_set("linkedin_resume_card", {"sha256": digest, "name": verified[0]["name"],
-                                              "value": verified[0]["value"]})
-        core.kv_set("linkedin_resume_sha256", digest)
+        if remember:
+            core.kv_set("linkedin_resume_card", {"sha256": digest, "name": verified[0]["name"],
+                                                  "value": verified[0]["value"]})
+            core.kv_set("linkedin_resume_sha256", digest)
+        else:  # the refused upload's pending record must not outlive it
+            core.kv_set("linkedin_resume_card", meta)
         core.kv_set("linkedin_resume_upload_blocked", "")
         if state is not None:
             state.update(sha256=digest, name=verified[0]["name"], identity=identity(verified[0]))

@@ -61,11 +61,15 @@ class ApplicationLaunch {
         }
       }
       // Fall back to run_id only when the server started one run: with several lane runs, guessing could open or
-      // cancel another job's run.
+      // cancel another job's run. Every place a run id can come from counts.
       final serverRuns = <String>{
         fallbackRunId,
         if (data['run_ids'] is List)
           for (final item in data['run_ids'] as List) item?.toString().trim() ?? '',
+        if (data['lanes'] is List)
+          for (final lane in (data['lanes'] as List).whereType<Map>()) lane['run_id']?.toString().trim() ?? '',
+        if (rawJobRuns is Map)
+          for (final value in rawJobRuns.values) value?.toString().trim() ?? '',
       }..remove('');
       if (fallbackRunId.isNotEmpty && serverRuns.length == 1) {
         for (final id in acceptedIds) {

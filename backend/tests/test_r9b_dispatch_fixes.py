@@ -384,3 +384,20 @@ def test_c1_legacy_linkedin_counts_unconfirmed_before_submit(monkeypatch, tmp_pa
     driver = _Driver(bot)
     assert bot.handle_easy_apply_modal(driver, "Engineer @ Example") is False
     assert "submit" not in driver.clicks
+
+
+def test_c1_legacy_linkedin_counts_an_interrupted_live_task_before_submit(monkeypatch, tmp_path):
+    # OpenQodex on the C1 fix: a live task a stopped run left in needs_review (no application row) holds its slot too.
+    bot = _load_linkedin_bot(monkeypatch)
+    monkeypatch.setenv("JOBHUB_STOP_FILE", str(tmp_path / "no-stop"))
+    monkeypatch.setenv("JOBHUB_DB", str(core.DB_PATH))
+    monkeypatch.setenv("JOBHUB_DAILY_CAP", "1")
+    now = core.now_iso()
+    with core.db() as c:
+        c.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,"
+                  "created_at,updated_at,result) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  ("b-int", 77, "r-int", "career", "https://example.invalid/interrupted", 0, "needs_review", "scored",
+                   now, now, json.dumps({"status": "needs_review"})))
+    driver = _Driver(bot)
+    assert bot.handle_easy_apply_modal(driver, "Engineer @ Example") is False
+    assert "submit" not in driver.clicks

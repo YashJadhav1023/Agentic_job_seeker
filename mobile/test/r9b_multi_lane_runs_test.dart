@@ -450,6 +450,23 @@ void c7Tests() {
     expect(launch.runIdFor(2), isNull);
   });
 
+  test('lanes or job_run_ids that name a second run also stop the guess', () {
+    final viaLanes = ApplicationLaunch.fromResult({
+      'run_id': 'run-a',
+      'lanes': [
+        {'run_id': 'run-a'},
+        {'run_id': 'run-b'},
+      ],
+    }, [1, 2]);
+    expect(viaLanes.runIdFor(2), isNull);
+    final viaMap = ApplicationLaunch.fromResult({
+      'run_id': 'run-a',
+      'job_run_ids': {'1': 'run-b'},
+    }, [1, 2]);
+    expect(viaMap.runIdFor(1), 'run-b');
+    expect(viaMap.runIdFor(2), isNull);
+  });
+
   test('an older server with one run still links every job to it', () {
     final launch = ApplicationLaunch.fromResult({'run_id': 'run-a'}, [1, 2]);
     expect(launch.runIdFor(1), 'run-a');

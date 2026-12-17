@@ -148,6 +148,41 @@ def test_p1_selected_apply_records_redirect_destination_and_blocks_second_job(br
     assert events == []
 
 
+def test_p1_unconfirmed_redirect_attempt_holds_one_uncertain_record(F, monkeypatch):
+    # One uncertain send is one 'unconfirmed' row (the destination): a second row for the starting URL would take a
+    # second daily slot. The starting URL stays blocked through the task row, which keeps the job's own URL.
+    import autopilot
+    from posting_identity import canonical_posting_url
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(core, "run_status", lambda *a, **kw: {"running": True, "state": "running"})
+    monkeypatch.setattr(core, "spawn", lambda *a, **kw: {"run_id": "sel-p1u", "dry_run": False})
+    profile = {
+        **PROFILE,
+        "safety": {"dry_run_default": False, "confirmed_by_user": True},
+        "limits": {"max_applies_per_day_total": 10, "max_applies_per_run_per_platform": 5},
+        "autopilot": {"career_apply_max_per_run": 5, "career_apply_max_per_day": 10},
+    }
+    profile["applicant"] = {**PROFILE["applicant"], "resume_path": F["resume_path"]}
+    start = "https://careers.acme.example/jobs/devops-1"
+    target = "https://job-boards.greenhouse.io/acme/jobs/123"
+    jid = _add_job(start)
+
+    def execute(job, method, dry):
+        assert selected_apply.reserve_redirect(job, target) is None  # what _route_changed does for a verified redirect
+        return {"status": "unconfirmed", "submission_attempted": True, "submission_confirmed": False, "filled": 3,
+                "verified_url": target, "reason": "No confirmation after Submit"}
+
+    q = selected_apply.enqueue(profile, [jid], False)
+    selected_apply.run(q["task_id"], profile=profile, execute=execute, emit=lambda *a, **k: None)
+    with core.db() as db:
+        rows = [(r["url"], r["status"]) for r in db.execute("SELECT url, status FROM applications")]
+        task = db.execute("SELECT target_url, state FROM application_tasks WHERE job_id=?", (jid,)).fetchone()
+        guard = selected_apply._submission_guard(db, {"id": jid + 1, "url": start}, start)
+    assert rows == [(canonical_posting_url(target), "unconfirmed")]
+    assert task["target_url"] == canonical_posting_url(target) and task["state"] == "form_unconfirmed"
+    assert guard["status"] == "unresolved"
+
+
 # ---------------------------------------------------------------- P2: exact tenant & exact title verification
 
 @pytest.mark.parametrize("target", [

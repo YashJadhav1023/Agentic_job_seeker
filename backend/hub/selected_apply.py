@@ -1141,9 +1141,11 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                    and result.get("status") in ("applied", "already_applied", "unconfirmed"))
                 record_job = {**job, "url": verified_url} if (record_dest and result.get("status") != "already_applied") else job
                 career_apply.record(record_job, result, dry, platform=task["method"])
-                if not dry and record_dest:
+                # An uncertain send stays one 'unconfirmed' row (one daily slot); its task row keeps the job's own URL,
+                # so the starting URL is blocked until the owner reviews it.
+                if not dry and record_dest and result.get("status") in ("applied", "already_applied"):
                     other_url = job["url"] if result.get("status") != "already_applied" else verified_url
-                    other_status = "already_applied" if result["status"] == "applied" else result["status"]
+                    other_status = "already_applied"
                     now = core.now_iso()
                     with core.db() as db:
                         db.execute("BEGIN IMMEDIATE")

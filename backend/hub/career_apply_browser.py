@@ -184,8 +184,45 @@ def _same_application_origin(source, target):
 
 
 def _route_changed(job, res, page, scope=None):
-    if _same_application_origin(job["url"], page.url) and (scope is None or _same_application_origin(job["url"], scope.url)):
+    origin = job.get("_verified_origin") or job["url"]
+    scope_origin = job.get("_verified_scope") or origin
+    page_ok = _same_application_origin(origin, page.url)
+    scope_ok = scope is None or _same_application_origin(origin, scope.url) or _same_application_origin(scope_origin, scope.url)
+    if page_ok and scope_ok:
         return False
+
+    def allowed_ats(url: str) -> bool:
+        import ats
+        import career_resolve
+        try:
+            src, dst = urlparse(origin), urlparse(url)
+        except (TypeError, ValueError):
+            return False
+        if src.scheme == "https" and dst.scheme != "https":
+            return False
+        if dst.port not in (None, 443 if dst.scheme == "https" else 80):
+            return False
+        return bool(ats.detect(url)) and career_resolve.owned_by(url, job.get("company") or "")
+
+    if res.get("application_method", "career") == "career" and not res.get("submission_attempted"):
+        title = (job.get("title") or "").strip()
+        try:
+            page_title = page.title() or ""
+        except Exception:  # noqa: BLE001
+            page_title = ""
+        blockers = _blockers(page)
+        if (title and not blockers["challenge"] and not blockers.get("denied")
+                and not _login_required(page, blockers)
+                and title_matches(title, f"{page_title}\n{_body_text(page)}")):
+            urls_ok = (page_ok or allowed_ats(page.url)) and (
+                scope is None or scope_ok or _same_application_origin(page.url, scope.url) or allowed_ats(scope.url)
+            )
+            if urls_ok:
+                if not page_ok:
+                    job["_verified_origin"] = page.url
+                if scope is not None and not scope_ok and not _same_application_origin(page.url, scope.url):
+                    job["_verified_scope"] = scope.url
+                return False
     res.update(status="unconfirmed" if res["submission_attempted"] else "no_form",
                reason_code="unverified_redirect", reason="Application moved to an unverified destination; manual review required")
     return True
@@ -1298,7 +1335,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason_code="resume_not_selected",
                            reason="Current resume selection could not be verified before advancing")
                 return res
-            if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and sum(not x["disabled"] for x in submit_controls) > 1):
+            active_submits = [x for x in submit_controls if not x["disabled"]]
+            if not nxt and len(active_submits) > 1:
+                in_form = [x for x in active_submits if x.get("form")]
+                if len(in_form) == 1:
+                    submit = in_form[0]
+                    active_submits = in_form
+            if (nxt and sum(not x["disabled"] for x in next_controls) != 1) or (not nxt and len(active_submits) > 1):
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None

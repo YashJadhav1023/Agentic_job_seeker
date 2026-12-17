@@ -374,6 +374,12 @@ def _external_route(page, job, buttons, ctx=None, platform=""):
             for b in candidates}
     if len(urls) == 1 and "" not in urls:
         return next(iter(urls))
+    if platform == "naukri":
+        # Naukri's company-site control opens a new tab; read its URL without interacting.
+        external = [b for b in candidates if _external_control(b)]
+        if len(external) != len(candidates) or any(b["tag"] == "a" for b in external) or ctx is None:
+            return ""
+        return _popup_apply_url(ctx, page, external)
     if platform != "linkedin":
         return ""
     embedded = _embedded_apply_url(page)

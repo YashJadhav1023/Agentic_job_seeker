@@ -183,7 +183,11 @@ def _same_application_origin(source, target):
         return False
 
 
-def _route_changed(job, res, page, scope=None):
+def _route_changed(job, res, page, scope=None, after_click=False):
+    """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
+    accepted before any submission, but never right after a click a live run counts as a possible submission
+    (after_click: an Apply click on a non-ATS page, a Next click): the live run refuses that move, so a preview must
+    refuse it too and never report a form ready that the live run would stop on."""
     origin = job.get("_verified_origin") or job["url"]
     scope_origin = job.get("_verified_scope") or origin
     page_ok = _same_application_origin(origin, page.url)
@@ -204,7 +208,7 @@ def _route_changed(job, res, page, scope=None):
             return False
         return bool(ats.detect(url)) and career_resolve.owned_by(url, job.get("company") or "")
 
-    if res.get("application_method", "career") == "career" and not res.get("submission_attempted"):
+    if res.get("application_method", "career") == "career" and not res.get("submission_attempted") and not after_click:
         title = (job.get("title") or "").strip()
         try:
             page_title = page.title() or ""
@@ -679,6 +683,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
+    entry_click = False  # an Apply click on a non-ATS page: the form may not move to another site after it
     if scope is None and check_title:
         body = _blockers(page)["body"]
         if CLOSED_RX.search(body):
@@ -736,6 +741,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return page, None, []
+        entry_click = entry_click or not res.get("ats")
         if not res.get("dry_run") and not res.get("ats"):
             # An Apply handler may submit rather than open a form. If its outcome
             # is unclear, never retry it or hand off to a different route.
@@ -751,7 +757,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if nxt is not page:
             page = nxt
         settle(page)
-        if _route_changed(job, res, page):
+        if _route_changed(job, res, page, after_click=entry_click):
             return page, None, []
         _dismiss_cookies(page)
         if _blocked(page, res):
@@ -833,7 +839,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if scope is None and page.url == entry_url:
                 break
         if scope is not None and not one_click and res["submission_attempted"]:
-            if _route_changed(job, res, page, scope):
+            if _route_changed(job, res, page, scope, after_click=entry_click):
                 return page, None, []
             # A distinct, trusted application form appeared: the entry action
             # opened that form rather than providing submission evidence.
@@ -843,7 +849,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if ats_clicked:
                 res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             res.update(status="no_form", reason="no application form found")
-    elif _route_changed(job, res, page, scope):
+    elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
     return page, scope, descs
 
@@ -1408,7 +1414,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
             rechecked = False
             while True:
-                if _route_changed(job, res, page):
+                if _route_changed(job, res, page, after_click=True):  # a live run counts this Next as a possible submit
                     return res
                 if _blocked(page, res):
                     if res["status"] == "captcha" and hand_over("human_check", res["reason"]):
@@ -1426,7 +1432,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             res.update(status="unresolved", reason="application returned to a previously visited step; stopped to avoid repeated clicks")
                             return res
                         scope = sc2
-                        if _route_changed(job, res, page, scope):
+                        if _route_changed(job, res, page, scope, after_click=True):
                             return res
                         res["submission_attempted"] = prior_attempt
                         step += 1

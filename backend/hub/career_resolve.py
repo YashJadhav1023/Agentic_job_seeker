@@ -146,12 +146,19 @@ def _normalize_city(location: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", cleaned.lower()))
 
 
+def _location_words(location: str) -> str:
+    """The whole location as normalized words, LinkedIn noise removed ('bengaluru karnataka india')."""
+    return " ".join(re.findall(r"[a-z0-9]+", _CITY_NOISE_RX.sub(" ", str(location or "")).lower()))
+
+
 def _locations_match(job_loc: str, published_loc: str) -> bool:
-    """True when either side has no city or the normalized first city token matches in either direction."""
+    """True when either side has no city, or one side's normalized first part appears as whole words in the other
+    side's first part or full location (a country-only 'India' matches 'Bengaluru, Karnataka, India')."""
     a, b = _normalize_city(job_loc), _normalize_city(published_loc)
     if not a or not b:
         return True
-    return bool(re.search(rf"\b{re.escape(a)}\b", b) or re.search(rf"\b{re.escape(b)}\b", a))
+    full_a, full_b = _location_words(job_loc), _location_words(published_loc)
+    return any(re.search(rf"\b{re.escape(x)}\b", y) for x, y in ((a, b), (b, a), (a, full_b), (b, full_a)))
 
 
 def _ats_company_name(body: dict, raw_body: dict | None = None) -> str:

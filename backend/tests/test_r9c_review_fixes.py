@@ -1,14 +1,19 @@
-"""Fixes for the OpenQodex review of the send-rate branch (17 Dec 2026).
+"""Fixes for the OpenQodex reviews of the send-rate branch (17 Dec 2026).
 
 1. The INR words (lpa, lakh, lac, inr, rupee) count only as whole words: "workplace" or "placement" is not a rupee sign.
 2. After a verified redirect to a supported ATS, the ATS adapter runs on the ATS form (res["ats"] is set).
 3. The interactive fallback for a salary question sees the same page text as decide().
+Re-review: 4. a country-only job location ("India") still matches a published city in that country.
+5. A preview never accepts a move to another site after its Apply click, because a live run cannot (the click may
+   have submitted), so the preview does not promise what the live run will not do.
 """
 import pytest
 
 import career_apply_browser as cb
 import career_apply_fields as caf
+import career_resolve as cr
 from test_r9_redirect import F, _form, _redirect_html, _run, browser, isolated  # noqa: F401 - pytest fixtures
+from test_r9_routes import Response
 
 
 # ---------------------------------------------------------------- 1: whole-word INR signals
@@ -84,3 +89,56 @@ def test_interactive_fallback_gets_the_page_text(browser, F, tmp_path, monkeypat
         ctx.close()
     assert res["status"] == "unresolved", res
     assert "USD" in seen.get("page_text", ""), seen  # the fallback saw the same page text as decide()
+
+
+# ---------------------------------------------------------------- 4: a country-only location is not a conflicting city
+@pytest.mark.parametrize(("job_loc", "pub_loc", "accepted"), [
+    ("India", "Bengaluru, Karnataka, India", True),  # LinkedIn shows a country-wide posting as "India"
+    ("India", "Remote, India", True),
+    ("Karnataka, India", "Bengaluru, Karnataka, India", True),
+    ("Bengaluru, Karnataka, India", "India", True),  # the ATS names no city
+    ("Pune, Maharashtra, India", "Bengaluru, Karnataka, India", False),  # two named cities still conflict
+    ("United States", "Bengaluru, Karnataka, India", False),
+])
+def test_country_only_location_still_matches_a_city_in_it(job_loc, pub_loc, accepted):
+    job = {"company": "Acme", "title": "DevOps Engineer", "location": job_loc}
+    url = "https://boards.greenhouse.io/acme/jobs/2"
+    body = {"id": 2, "title": "DevOps Engineer", "location": {"name": pub_loc}}
+    assert cr.verify_explicit_route(job, url, http=lambda *a, **k: Response(200, body)) == (url if accepted else "")
+
+
+# ---------------------------------------------------------------- 5: preview and live agree after an Apply click
+JOB_PAGE = """<!doctype html><html><head><title>DevOps Engineer - Acme Corp</title></head><body>
+<h1>DevOps Engineer</h1><p>Acme Corp is hiring a DevOps Engineer in Pune.</p>
+<button type="button" onclick="window.location.href='{target}'">Apply now</button></body></html>"""
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_a_move_to_an_ats_after_the_apply_click_stops_in_preview_and_live_alike(browser, F, tmp_path, dry):
+    start = "https://careers.acme.example/jobs/devops"
+    target = "https://job-boards.greenhouse.io/acme/jobs/123"
+    res, events = _run(browser, F, tmp_path, start, {start: JOB_PAGE.format(target=target), target: _form()}, dry=dry)
+    assert res.get("reason_code") == "unverified_redirect", res
+    assert res["status"] == ("no_form" if dry else "unconfirmed"), res  # the preview is not reported ready
+    assert res["filled"] == 0 and events == []
+
+
+STEP_ONE = """<!doctype html><html><head><title>DevOps Engineer - Acme Corp</title></head><body>
+<h1>DevOps Engineer</h1><p>Acme Corp</p>
+<form id="f" onsubmit="event.preventDefault()">
+  <label for="fn">First name *</label><input id="fn" name="first_name" required>
+  <label for="ln">Last name *</label><input id="ln" name="last_name" required>
+  <label for="em">Email *</label><input id="em" type="email" name="email" required>
+  <label for="ph">Phone *</label><input id="ph" type="tel" name="phone" required>
+  <button type="button" onclick="window.location.href='{target}'">Next</button>
+</form></body></html>"""
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_a_move_to_an_ats_after_a_next_click_stops_in_preview_and_live_alike(browser, F, tmp_path, dry):
+    start = "https://careers.acme.example/jobs/devops/apply"
+    target = "https://job-boards.greenhouse.io/acme/jobs/123"
+    res, events = _run(browser, F, tmp_path, start, {start: STEP_ONE.format(target=target), target: _form()}, dry=dry)
+    assert res.get("reason_code") == "unverified_redirect", res
+    assert res["status"] == ("no_form" if dry else "unconfirmed"), res
+    assert events == []

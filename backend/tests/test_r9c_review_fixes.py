@@ -115,6 +115,9 @@ def test_interactive_fallback_gets_the_page_text(browser, F, tmp_path, monkeypat
     ("Bengaluru, Karnataka", "Bengaluru, India", True),
     ("Greater Noida, Uttar Pradesh, India", "Noida, Uttar Pradesh, India", False),
     ("Greater Bengaluru Area, Karnataka, India", "Bengaluru, India", True),
+    # fifth review: the US state Georgia is not the country Georgia
+    ("Atlanta, Georgia", "Atlanta, GA, USA", True),
+    ("Atlanta, Georgia", "Atlanta, USA", True),
 ])
 def test_country_only_location_still_matches_a_city_in_it(job_loc, pub_loc, accepted):
     job = {"company": "Acme", "title": "DevOps Engineer", "location": job_loc}

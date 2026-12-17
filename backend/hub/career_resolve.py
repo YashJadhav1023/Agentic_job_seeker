@@ -128,6 +128,7 @@ _ENTITY_SUFFIX_RX = re.compile(r"\b(holdings?|group)\b\.?", re.I)
 _CITY_NOISE_RX = re.compile(r"\b(?:metropolitan\s+region|metropolitan\s+area|division|area)\b", re.I)
 # LinkedIn's "Greater Bengaluru Area": "greater" is noise only before an area or region ("Greater Noida" is a city)
 _GREATER_AREA_RX = re.compile(r"^\s*greater\s+(?=.*\b(?:area|region)\s*$)", re.I)
+_STATES_NAMED_LIKE_COUNTRIES = {"georgia"}  # "Atlanta, Georgia" names a US state, not the country
 
 
 def _company_words(company: str) -> set:
@@ -168,7 +169,7 @@ def _locations_match(job_loc: str, published_loc: str) -> bool:
         short, long_ = (x, y) if len(x) <= len(y) else (y, x)
         if long_[-len(short):] == short:
             return True
-        cx, cy = (_country(p[-1]) if len(p) > 1 else None for p in (x, y))
+        cx, cy = (_country(p[-1]) if len(p) > 1 and p[-1] not in _STATES_NAMED_LIKE_COUNTRIES else None for p in (x, y))
         return x[0] == y[0] and not (cx and cy and cx != cy)  # one city name in two named countries is two places
     return any(same(x, y) for x in a for y in b)
 

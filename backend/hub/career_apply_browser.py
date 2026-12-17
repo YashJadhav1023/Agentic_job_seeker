@@ -617,10 +617,25 @@ ERROR_PAGE_WAIT_MS = 2000
 def _settle_error_page(page) -> None:
     """After a failed load, wait (bounded) until the browser's own error page has loaded. A close that lands while it is
     still committing is lost and can wait forever, and an error tab left open reloads the posting by itself (measured
-    with Chromium 156, Dec 2026). The error page loads in about 0.1 s."""
+    with Chromium 156, Dec 2026). The error page loads in about 0.1 s. The tab must not show an error page already, or
+    the URL matches at once and nothing is waited for: _leave_error_page moves every failed attempt to about:blank."""
     try:
         page.wait_for_url(ERROR_PAGE_RX, wait_until="load", timeout=ERROR_PAGE_WAIT_MS)
     except Exception:  # noqa: BLE001 - no error page (for example a timeout while the site still loads): go on
+        pass
+
+
+def _leave_error_page(page) -> None:
+    """Move a tab off the browser's error page to about:blank (bounded) before the bot pauses, retries or closes it.
+    Chromium reloads its error page by itself 1 s after it commits, then 5 s later (NetErrorAutoReloader, on in Chromium
+    156 as Playwright launches it): an error tab that waits requests the posting again. And page.goto reports a failed
+    load as soon as its error page starts to commit, so a retry made from an error page found the old error page's URL
+    in _settle_error_page, and the close that followed could land inside the new page's commit: Chromium then refuses
+    it ("Not attached to an active page"), Playwright ignores that, and the tab stayed open (CI, 17 Dec 2026)."""
+    try:
+        if ERROR_PAGE_RX.match(page.url):
+            page.goto("about:blank", wait_until="load", timeout=ERROR_PAGE_WAIT_MS)
+    except Exception:  # noqa: BLE001 - a tab that is gone or too slow is still closed, bounded, by _close_page
         pass
 
 
@@ -638,6 +653,7 @@ def _navigate_initial(page, url, res):
             _settle_error_page(page)
             if _blocked(page, res):
                 return False
+            _leave_error_page(page)
             if retryable and attempt < NAVIGATION_RETRIES:
                 page.wait_for_timeout(500)
                 continue

@@ -24,6 +24,30 @@ class ToolResult {
   /// Background tools (apply_jobs, autopilot_run, ...) return a run id to poll.
   String? get runId => result is Map ? result['run_id'] as String? : null;
 
+  /// Multi-lane tools return run_ids / job_run_ids in addition to run_id.
+  List<String> get runIds {
+    if (result is! Map) return const [];
+    final seen = <String>{};
+    final out = <String>[];
+    void add(dynamic raw) {
+      final id = raw?.toString().trim() ?? '';
+      if (id.isNotEmpty && seen.add(id)) out.add(id);
+    }
+
+    if (result['run_ids'] is List) {
+      for (final item in result['run_ids'] as List) {
+        add(item);
+      }
+    }
+    if (result['job_run_ids'] is Map) {
+      for (final value in (result['job_run_ids'] as Map).values) {
+        add(value);
+      }
+    }
+    add(runId);
+    return out;
+  }
+
   String? get error => result is Map ? result['error']?.toString() : null;
 
   factory ToolResult.fromJson(Map<String, dynamic> j) => ToolResult(
@@ -261,6 +285,26 @@ class ApiClient {
           body: jsonEncode({'platform': platform}),
         ),
       )) as Map<String, dynamic>;
+
+  /// Phone alert channels: {ntfy: {configured, server, topic_hint}, telegram: {configured}, last_test}.
+  Future<Map<String, dynamic>> notificationStatus() async => (await _send(
+    () => _http.get(_u('/api/v1/notifications/status'), headers: _headers),
+  )) as Map<String, dynamic>;
+
+  /// Creates (or with [rotate] replaces) the ntfy topic; returns topic, subscribe_url and install links.
+  Future<Map<String, dynamic>> setupNtfy({bool rotate = false}) async =>
+      (await _send(
+        () => _http.post(
+          _u('/api/v1/notifications/ntfy/setup'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'rotate': rotate}),
+        ),
+      )) as Map<String, dynamic>;
+
+  /// Sends one test alert; returns {sent, channels: {ntfy, telegram}, message?}.
+  Future<Map<String, dynamic>> testNotification() async => (await _send(
+    () => _http.post(_u('/api/v1/notifications/test'), headers: _headers),
+  )) as Map<String, dynamic>;
 
   /// Upload a PDF / Word / Excel / CSV / text file; every phone number in it joins the WhatsApp list.
   Future<Map<String, dynamic>> uploadWhatsappNumbers(

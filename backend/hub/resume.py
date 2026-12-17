@@ -192,6 +192,20 @@ def apply_suggestion(profile: dict, sugg: dict, replace_search: bool) -> dict:
     return changed
 
 
+def update_profile(sugg: dict, replace_search: bool) -> dict:
+    """Merge a suggestion into the profile as it is now: reload it under the lock, so edits saved while the
+    suggestion was being made (such as the owner's switch back to preview) are kept. Returns what changed."""
+    target = core.PROFILE_PATH
+    if target.name == "profile.example.yaml":
+        target = target.with_name("profile.yaml")
+    with core.profile_lock(target):
+        profile = core.load_profile()
+        changed = apply_suggestion(profile, sugg, replace_search)
+        if changed:
+            write_profile(profile)
+    return changed
+
+
 def write_profile(profile: dict) -> None:
     import yaml
     target = core.PROFILE_PATH

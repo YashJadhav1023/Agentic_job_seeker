@@ -51,11 +51,14 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         ok, why = core.live_apply_allowed(profile)
         if not ok:
             return [], "real applications blocked: " + why
+        import selected_apply
         with core.db() as db:
-            done_today = db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND at>=?",
-                                    (_day_start(),)).fetchone()[0]
-        total_cap, career_cap = core.apply_limits(profile)  # both set: checked just above
-        left = min(career_cap - done_today, total_cap - core.applied_today())
+            # Applied plus unconfirmed live submissions of today (L5), read in one statement (N16); it also syncs
+            # the vendored bots' applications.
+            total_used = selected_apply._used_today(db)
+            _, career_used = selected_apply._cap_usage(db)
+        total_cap, career_cap = core.apply_limits(profile)  # checked by live_apply_allowed above
+        left = min(career_cap - career_used, total_cap - total_used)
         if left <= 0:
             return [], "daily application cap reached"
         budget = min(budget, left)

@@ -12,7 +12,7 @@ Off by default. Turn on in the profile:
   post_scan:  schedule_every_hours: 2      # 0 = off
 A tick is skipped when the kill-switch (data/STOP) is on or a run that shares the same browser profile is still
 running. Each run uses the profile's normal safety settings (dry-run unless the profile allows live actions).
-Disable the thread entirely with JOBHUB_SCHEDULER=0.
+Disable the thread entirely with JOBHUB_SCHEDULER=0; queued runs are then still started by core's queue dispatcher.
 """
 from __future__ import annotations
 
@@ -412,7 +412,10 @@ def _queue_loop() -> None:
 
 def start() -> bool:
     global _thread, _queue_thread, _started_at, _tick_heartbeat, _queue_heartbeat
-    if os.environ.get("JOBHUB_SCHEDULER", "1") == "0" or (_thread and _thread.is_alive()):
+    if os.environ.get("JOBHUB_SCHEDULER", "1") == "0":
+        core.start_queue_dispatcher()  # N11: no alarms, but queued runs must still start
+        return False
+    if _thread and _thread.is_alive():
         return False
     try:
         core.clear_stale_browser_locks()  # locks left by a previous container / killed browser

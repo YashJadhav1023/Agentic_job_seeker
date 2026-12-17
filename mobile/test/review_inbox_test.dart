@@ -509,4 +509,73 @@ void main() {
       expect(localProvider.headers?['Authorization'], 'Bearer test-token');
     },
   );
+
+  testWidgets(
+    'N14: filtering out a selected review item reconciles selection so Skip sends only visible id',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final actionBodies = <Map<String, dynamic>>[];
+      final client = testClient(
+        handler: (request) async {
+          if (request.url.path == '/api/v1/review') {
+            return http.Response(jsonEncode(_reviewResponse()), 200);
+          }
+          if (request.url.path == '/api/v1/review/actions') {
+            actionBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+            return http.Response(
+              jsonEncode({'done': [462], 'skipped': [], 'run_id': null}),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        },
+      );
+
+      await tester.pumpWidget(
+        testApp(const JobsScreen(reviewOnly: true), client: client),
+      );
+      await tester.pumpAndSettle();
+
+      // Select first review item (452: Site Reliability Engineer at Example Co).
+      await tester.tap(
+        find.bySemanticsLabel('Select Site Reliability Engineer at Example Co'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+
+      // Filter so 452 is hidden and 462 (Backend Engineer at Acme Corp) stays visible.
+      final filterField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            w.decoration?.hintText ==
+                'Filter this page by role, company or location',
+      );
+      await tester.enterText(filterField, 'Acme');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Site Reliability Engineer'), findsNothing);
+      expect(find.text('Backend Engineer'), findsOneWidget);
+      expect(find.textContaining('selected'), findsNothing);
+
+      // Select visible item 462 and tap Skip.
+      await tester.tap(
+        find.bySemanticsLabel('Select Backend Engineer at Acme Corp'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+
+      expect(actionBodies.single, {
+        'action': 'skip',
+        'job_ids': [462],
+      });
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

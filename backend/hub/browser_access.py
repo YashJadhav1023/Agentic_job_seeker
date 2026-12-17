@@ -6,7 +6,9 @@ forward_auth on every /browser/* request (including the websocket)."""
 from __future__ import annotations
 
 import hmac
+import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -73,3 +75,24 @@ def public_origin() -> str:
     from urllib.parse import urlparse
     u = urlparse(os.environ.get("JOBHUB_REMOTE_BROWSER_URL", ""))
     return f"{u.scheme}://{u.netloc}" if u.scheme and u.netloc else ""
+
+
+_SIGNED_QUERY_RX = re.compile(r"([?&](?:k|t|s)=)[^&\s\"]*")
+
+
+class _RedactQuery(logging.Filter):
+    """Uvicorn access-log lines carry the full request path with its query: hide the signed k of attention links, the
+    remote-browser ticket t and the WhatsApp webhook secret s."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_SIGNED_QUERY_RX.sub(r"\1REDACTED", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+def redact_access_log() -> None:
+    """Install the filter on uvicorn.access once (create_app may run more than once in one process)."""
+    log = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _RedactQuery) for f in log.filters):
+        log.addFilter(_RedactQuery())

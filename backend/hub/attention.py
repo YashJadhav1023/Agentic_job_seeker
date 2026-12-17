@@ -12,15 +12,26 @@ Settings (profile.yaml):
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import hmac
+import json
 import os
+import re
+import sqlite3
 import time
 
 import core
 
 DEFAULTS = {"enabled": True, "wait_minutes": 15}
 VALUE_KINDS = ("otp", "question")  # the user types a value in the app instead of working in the remote browser
+BROWSER_KINDS = ("login", "human_check")  # the user works in the remote browser
+# A signed link is good for one purpose only: an answer link never opens the remote browser, and the reverse.
+_PURPOSE_KINDS = {"answer": VALUE_KINDS, "browser": BROWSER_KINDS}
+_SIG_RX = re.compile(r"[0-9a-f]{64}")
+# The canonical question key and expected answer of the form question being asked right now (set by _ask_missing).
+_QUESTION_META = contextvars.ContextVar("attention_question_meta", default=None)
 MAX_NOTIFY_ATTEMPTS = 10
 NOTIFY_BACKOFF_BASE = 5.0
 NOTIFY_BACKOFF_MAX = 60.0
@@ -59,9 +70,18 @@ def _db():
         ("notify_attempts", "INTEGER DEFAULT 0"),
         ("notify_next", "REAL DEFAULT 0"),
         ("notify_started", "REAL DEFAULT 0"),
+        ("late_answered", "INTEGER DEFAULT 0"),  # a late answer was saved from this request (once)
+        ("qkey", "TEXT DEFAULT ''"),  # question: the canonical form_qa question (not the display prompt)
+        ("expect", "TEXT DEFAULT ''"),  # question: JSON {"max": n} or {"choices": [...]}, checked on a late answer
+        ("notify_channels", "TEXT DEFAULT ''"),  # channels that already accepted the alert, comma separated
+        ("run_id", "TEXT DEFAULT ''"),  # worker run waiting on this request (used to expire abandoned waits)
     ):
         if col not in cols:
-            c.execute(f"ALTER TABLE attention ADD COLUMN {col} {ddl}")
+            try:
+                c.execute(f"ALTER TABLE attention ADD COLUMN {col} {ddl}")
+            except sqlite3.OperationalError as e:  # another process added it between the read and the ALTER
+                if "duplicate column" not in str(e).lower():
+                    raise
     return c
 
 
@@ -72,28 +92,48 @@ def _key() -> bytes:
     return t.encode()
 
 
-def sign(rid: int, expires: float) -> str:
-    return hmac.new(_key(), f"attention|{rid}|{int(expires)}".encode(), hashlib.sha256).hexdigest()
+def sign(rid: int, expires: float, purpose: str) -> str:
+    """purpose: answer (otp / question answer page) | browser (remote browser for login / human_check)."""
+    if purpose not in _PURPOSE_KINDS:
+        raise ValueError("purpose must be answer or browser")
+    return hmac.new(_key(), f"attention|{purpose}|{rid}|{int(expires)}".encode(), hashlib.sha256).hexdigest()
 
 
-def link_ok(rid: int, k: str) -> bool:
-    """A notification link is valid only while its request is open and not expired."""
+def sig_ok(r: dict | None, k: str, purpose: str) -> bool:
+    """k is this row's signature for `purpose`, and the row's kind fits that purpose. A malformed k is just wrong."""
+    if not r or r["kind"] not in _PURPOSE_KINDS.get(purpose, ()) or not isinstance(k, str) or not _SIG_RX.fullmatch(k):
+        return False
+    try:
+        return hmac.compare_digest(k, sign(r["id"], r["expires"], purpose))
+    except RuntimeError:
+        return False
+
+
+def link_ok(rid: int, k: str, purpose: str) -> bool:
+    """A notification link is valid only for its purpose and while its request is open and not expired."""
     r = get(rid)
     if not r or r["status"] != "open" or r["expires"] < time.time():
         return False
-    try:
-        return hmac.compare_digest(k or "", sign(rid, r["expires"]))
-    except RuntimeError:
-        return False
+    return sig_ok(r, k, purpose)
 
 
 def open_link(rid: int) -> str:
     import browser_access
     r = get(rid)
     origin = browser_access.public_origin()
-    if not r or not origin:
+    if not r or not origin or r["kind"] not in BROWSER_KINDS:
         return ""
-    return f"{origin}/api/v1/attention/open?id={rid}&k={sign(rid, r['expires'])}"
+    return f"{origin}/api/v1/attention/open?id={rid}&k={sign(rid, r['expires'], 'browser')}"
+
+
+def answer_link(rid: int) -> str:
+    """Signed link to the small answer page for an otp / question request ("" without a public origin)."""
+    import browser_access
+    r = get(rid)
+    origin = browser_access.public_origin()
+    if not r or not origin or r["kind"] not in VALUE_KINDS:
+        return ""
+    return f"{origin}/api/v1/attention/answer?id={rid}&k={sign(rid, r['expires'], 'answer')}"
 
 
 def get(rid: int):
@@ -134,9 +174,13 @@ def resolve(rid: int, status: str = "done") -> bool:
     return bool(n)
 
 
+MAX_ANSWER = 200  # the page, the API and this module all use the same length: nothing is cut silently
+LATE_ANSWER_GRACE_SEC = 24 * 3600  # an answer after the deadline is still remembered, but only for this long, once
+
+
 def answer(rid: int, value: str) -> bool:
     """The user's answer from the app (an OTP, a form answer). Accepted only while the request is open and not expired."""
-    value = str(value or "").strip()[:200]
+    value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return False
     with _db() as c:
@@ -148,7 +192,7 @@ def answer(rid: int, value: str) -> bool:
 def answer_or_remember(rid: int, value: str) -> dict:
     """Deliver a timely answer, or remember an expired form question for future applications."""
     result = {"closed": False, "saved_for_next_time": False}
-    value = str(value or "").strip()[:200]
+    value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return result
     if answer(rid, value):
@@ -167,21 +211,48 @@ def answer_or_remember(rid: int, value: str) -> dict:
     elif r["status"] != "expired":
         return result
 
+    if time.time() - float(r["expires"] or 0) > LATE_ANSWER_GRACE_SEC:
+        return result  # too late: the link no longer changes saved answers
     import form_qa
-    # make_user_asker appends the choices to the reason for display, and uses
-    # "title @ company" as the job label. Store only the original question.
-    question = (r["reason"] or "").partition(" Options: ")[0].strip()
+    # The canonical question and expected answer were stored when the request was made. Older rows: make_user_asker
+    # appends the choices to the reason for display; store only the original question.
+    question = (r.get("qkey") or "").strip() or (r["reason"] or "").partition(" Options: ")[0].strip()
+    try:
+        expect = json.loads(r.get("expect") or "{}")
+    except ValueError:
+        expect = {}
+    if "max" in expect:
+        from screening_answers import number
+        if number(value, float(expect["max"])) is None:
+            return dict(result, invalid=True)
+    if expect.get("choices"):
+        chosen = [c for c in expect["choices"] if str(c).strip().casefold() == value.casefold()]
+        if not chosen:
+            return dict(result, invalid=True)
+        value = str(chosen[0])
+    # make_user_asker uses "title @ company" as the job label.
     _, separator, job_company = (r["job"] or "").rpartition(" @ ")
     company = (job_company.strip() if separator else "") or (r["site"] or "").strip()
     if company == "A company":
         company = ""
     if len(form_qa.key(question)) < 3:
         return result
-    form_qa.remember(question, value, company)
+    with _db() as c:  # one late answer per request: the first claim wins, the same link cannot rewrite it later
+        claimed = c.execute("UPDATE attention SET late_answered=1 WHERE id=? AND status='expired' AND COALESCE(late_answered,0)=0",
+                            (rid,)).rowcount
+    if not claimed:
+        return result
+    try:
+        form_qa.remember(question, value, company)
+    except ValueError:  # e.g. a skill question that needs a number: give the claim back so the owner can retry
+        with _db() as c:
+            c.execute("UPDATE attention SET late_answered=0 WHERE id=?", (rid,))
+        return dict(result, invalid=True)
     return dict(result, saved_for_next_time=True)
 
 
-def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None) -> int:
+def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
+            run_id: str = "") -> int:
     """Open a request. kind: login | human_check. -> request id.
 
     The notification goes out here when this process holds the API token (our own runs); vendored bots never get the
@@ -190,12 +261,32 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     wm = cfg(p).get("wait_minutes")
     minutes = float(15 if wm is None else wm)
     now = time.time()
+    meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
+    expect = {k: meta[k] for k in ("max", "choices") if meta.get(k) not in (None, [], ())}
     with _db() as c:
-        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires) VALUES(?,?,?,?,?,?,?)",
-                        (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60)).lastrowid
-    if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
-        _notify(rid, p)
+        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
+                         str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
+                         str(run_id or "")[:100])).lastrowid
+    try:
+        if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
+            _notify(rid, p)
+    except BaseException:
+        _abandon(rid)
+        raise
     return rid
+
+
+@contextlib.contextmanager
+def question_meta(key: str, max_value: float | None = None, choices: list | None = None):
+    """Inside this block a "question" request also stores its canonical question key and expected answer (a number
+    0..max_value, or one of choices), so a late answer is checked and saved against the real question."""
+    token = _QUESTION_META.set({"key": key, "max": max_value, "choices": list(choices or [])})
+    try:
+        yield
+    finally:
+        _QUESTION_META.reset(token)
 
 
 def _claimable_params(t: float) -> tuple:
@@ -215,27 +306,37 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
         ).rowcount
         if not claimed:
             return False
-        attempts = c.execute("SELECT notify_attempts FROM attention WHERE id=?", (rid,)).fetchone()[0]
+        attempts, channels_raw = c.execute("SELECT notify_attempts, notify_channels FROM attention WHERE id=?",
+                                           (rid,)).fetchone()
     p = profile if profile is not None else core.load_profile()
     minutes = max(1, int((r["expires"] - t) // 60))
     what = {"login": f"Sign in to {r['site']}", "human_check": f"{r['site']} wants to check you are human",
             "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {r['reason']}"}.get(
         r["kind"], f"{r['site']} needs you")
     if r["kind"] in VALUE_KINDS:
+        link = answer_link(rid)
         text = (f"{r['reason']}" + (f" ({r['job']})" if r["job"] else "") +
+                (". Tap Answer now to reply from your phone" if link else "") +
                 f". Type it in the app; the bot waits {minutes} min.")
-        link = ""
     else:
         text = (f"{what} so the bot can continue" + (f" applying to {r['job']}" if r["job"] else "") +
                 f". It waits {minutes} min. Open the link, finish the step in the browser, then leave it open.")
         link = open_link(rid)
+    done = [ch for ch in (channels_raw or "").split(",") if ch]
+    sent: dict = {}  # per configured channel: accepted or not (filled by notify.push)
     ok = False
+    answer_action = bool(link and r["kind"] in VALUE_KINDS)
     try:
         import notify
-        ok = bool(notify.push(p, "Job bot needs you: " + what, text, link))
+        ok = bool(notify.push(p, "Job bot needs you: " + what, text, link, skip=tuple(done), sent=sent,
+                              answer_action=answer_action))
     except Exception:  # noqa: BLE001 - a failed alert must never break the run
         ok = False
+    done += [ch for ch, accepted in sent.items() if accepted and ch not in done]
+    if sent:  # delivered only when no configured channel is still missing it; else retry just the failed ones
+        ok = all(sent.values())
     with _db() as c:
+        c.execute("UPDATE attention SET notify_channels=? WHERE id=?", (",".join(done), rid))
         if ok:
             c.execute("UPDATE attention SET notify_state='delivered', notified=1 WHERE id=?", (rid,))
         else:
@@ -267,64 +368,116 @@ def _stopped(rid: int, stop) -> bool:
 def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> bool:
     """Block until `cleared()` is True (-> True, request done) or the request expires / is skipped (-> False).
     stop() -> True (the STOP switch) ends the wait within one poll (-> False)."""
-    while True:
-        if _stopped(rid, stop):
-            return False
-        r = get(rid)
-        if not r or r["status"] in ("skipped", "expired"):
-            return False
-        try:
-            if cleared():
-                resolve(rid, "done")
+    try:
+        _bind_run(rid)
+        while True:
+            if _stopped(rid, stop):
+                return False
+            r = get(rid)
+            if not r or r["status"] in ("skipped", "expired"):
+                return False
+            try:
+                if cleared():
+                    resolve(rid, "done")
+                    return True
+            except Exception:  # noqa: BLE001 - the page may be navigating while the user works in it
+                pass
+            if r["status"] == "done":  # the user tapped "done" in the app; trust it (the page check may lag behind)
                 return True
-        except Exception:  # noqa: BLE001 - the page may be navigating while the user works in it
-            pass
-        if r["status"] == "done":  # the user tapped "done" in the app; trust it (the page check may lag behind)
-            return True
-        if now() >= r["expires"]:
-            resolve(rid, "expired")
-            return False
-        sleep(poll)
+            if now() >= r["expires"]:
+                resolve(rid, "expired")
+                return False
+            sleep(poll)
+    except BaseException:  # job time limit, cancel, error: nobody waits any more, so the link must stop working
+        _abandon(rid)
+        raise
+
+
+def _bind_run(rid: int) -> None:
+    run_id = os.environ.get("JOBHUB_RUN_ID", "").strip()
+    if run_id:
+        with _db() as c:
+            c.execute("UPDATE attention SET run_id=? WHERE id=? AND COALESCE(run_id,'')=''", (run_id[:100], rid))
+
+
+def _abandon(rid: int) -> None:
+    """The bot stopped waiting: close the request as expired and drop any value nobody will read."""
+    with _db() as c:
+        c.execute("UPDATE attention SET status='expired', resolved_at=? "
+                  "WHERE id=? AND (status='open' OR value IS NOT NULL)",
+                  (core.now_iso(), rid))
+        c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
+
+
+def expire_run_requests(run_id: str) -> int:
+    """Expire open or unread waiting requests owned by `run_id` and drop any stored values."""
+    rid = str(run_id or "").strip()
+    if not rid:
+        return 0
+    with _db() as c:
+        n = c.execute(
+            "UPDATE attention SET status='expired', resolved_at=? "
+            "WHERE run_id=? AND (status='open' OR value IS NOT NULL)",
+            (core.now_iso(), rid),
+        ).rowcount
+        c.execute("UPDATE attention SET value=NULL WHERE run_id=? AND value IS NOT NULL", (rid,))
+    return int(n or 0)
 
 
 def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> str | None:
     """Block until the user answers in the app (-> the value) or skips / the request expires (-> None).
     stop() -> True (the STOP switch) ends the wait within one poll (-> None)."""
-    while True:
-        if _stopped(rid, stop):
-            return None
-        r = get(rid)
-        if not r or r["status"] in ("skipped", "expired"):
-            return None
-        if r["status"] == "done":
-            v = r.get("value") or None
-            if v:  # the bot has it now: do not keep OTPs / answers in the database
-                with _db() as c:
-                    c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
-            return v
-        if now() >= r["expires"]:
-            resolve(rid, "expired")
-            return None
-        sleep(poll)
+    try:
+        _bind_run(rid)
+        while True:
+            if _stopped(rid, stop):
+                _abandon(rid)
+                return None
+            r = get(rid)
+            if not r or r["status"] in ("skipped", "expired"):
+                return None
+            if r["status"] == "done":
+                v = r.get("value") or None
+                if v:  # the bot has it now: do not keep OTPs / answers in the database
+                    with _db() as c:
+                        c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
+                return v
+            if now() >= r["expires"]:
+                _abandon(rid)  # an answer that landed at the deadline is not kept either
+                return None
+            sleep(poll)
+    except BaseException:  # job time limit, cancel, error: nobody waits any more
+        _abandon(rid)
+        raise
 
 
 def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-              sleep=time.sleep, stop=None) -> str | None:
+              sleep=time.sleep, stop=None, run_id: str | None = None) -> str | None:
     """Ask the user to type something in the app (kind otp | question). Works without the remote browser."""
     if not cfg(profile).get("enabled"):
         return None
-    rid = request(kind, site, url, reason, job, profile)
-    return wait_value(rid, sleep=sleep, stop=stop)
+    rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
+    rid = request(kind, site, url, reason, job, profile, run_id=rid_run)
+    try:
+        return wait_value(rid, sleep=sleep, stop=stop)
+    except BaseException:
+        _abandon(rid)
+        raise
 
 
 def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str = "", log=print,
-                 profile: dict | None = None, sleep=time.sleep, stop=None) -> bool:
+                 profile: dict | None = None, sleep=time.sleep, stop=None, run_id: str | None = None) -> bool:
     """One call for the bots. False at once when human help is not available here."""
     if not available(profile):
         return False
-    rid = request(kind, site, url, reason, job, profile)
-    log(f"  🙋 waiting for you ({kind} on {site}); notification sent, request #{rid}")
-    ok = wait(rid, cleared, sleep=sleep, stop=stop)
+    rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
+    rid = request(kind, site, url, reason, job, profile, run_id=rid_run)
+    try:
+        log(f"  🙋 waiting for you ({kind} on {site}); notification sent, request #{rid}")
+        ok = wait(rid, cleared, sleep=sleep, stop=stop)
+    except BaseException:
+        _abandon(rid)
+        raise
     log(f"  {'✅ you finished it, continuing' if ok else '⌛ no help in time, skipping'} (request #{rid})")
     return ok
 

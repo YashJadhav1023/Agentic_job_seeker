@@ -369,18 +369,58 @@ def applied_today() -> int:
                          (start_of_today_iso(),)).fetchone()[0]
 
 
+def uncertain_today() -> int:
+    """Today's live submissions with an unknown outcome. They hold a daily-cap slot until resolved, for the legacy bots
+    exactly as for the apply lanes (the same count as selected_apply's cap check)."""
+    import selected_apply
+    with db() as c:
+        return selected_apply._uncertain_today(c)
+
+
 
 # ---------------------------------------------------------------- background runner
-def _profile_groups(kind: str) -> set:
+# Apply lanes (constants; no config/UI):
+#   career-1 -> {"career-apply"}                (1 company browser on .profiles/career)
+#   career-2 -> {"career-apply-2"}              (1 company browser on .profiles/career-2)
+#   board    -> {"linkedin", "naukri", "board"} (1 board browser at a time)
+#   email    -> {"hr-email"}                    (1 HR email run at a time)
+#   others   -> set() or own site profile       (up to MAX_PARALLEL = 6)
+#   at most APPLY_SLOTS (2) apply runs at once; email is separate
+_SELECTED_LANES = {
+    "career-1": {"career-apply"},
+    "career-2": {"career-apply-2"},
+    "board": {"linkedin", "naukri", "board"},
+}
+
+
+def _parse_run_args(args) -> dict:
+    if isinstance(args, dict):
+        return args
+    if isinstance(args, str) and args.strip():
+        try:
+            parsed = json.loads(args)
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+    return {}
+
+
+def _profile_groups(kind: str, args=None) -> set:
     """Browser profiles (or exclusive kinds) a run uses. Runs whose sets intersect must not overlap.
     Non-browser runs return empty set so they run concurrently without blocking browser profiles."""
     k = (kind or "").lower()
     if k == "autopilot":
-        return {"autopilot", "naukri", "linkedin", "career-apply", "hr-email"}
+        return {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "board", "hr-email"}
     if k == "autopilot-email":
         return {"hr-email"}
     if k.startswith(("applications-selected", "autopilot-selected")):
-        return {"career-apply", "linkedin", "naukri"}
+        lane = str(_parse_run_args(args).get("lane") or "").strip().lower()
+        if lane in _SELECTED_LANES:
+            return set(_SELECTED_LANES[lane])
+        groups = {"career-apply", "linkedin", "naukri"}
+        if k.startswith("autopilot-selected"):
+            groups.update({"career-apply-2", "board"})
+        return groups
     if k.startswith("career-apply"):
         return {"career-apply"}
     if k.startswith("task-send_hr_emails"):
@@ -388,11 +428,16 @@ def _profile_groups(kind: str) -> set:
     out = {site for site in ("linkedin", "naukri", "indeed") if site in k}
     if k.startswith(("posts", "prepare-linkedin")):
         out.add("linkedin")
+    if k.startswith("apply-") and ({"linkedin", "naukri"} & out):
+        out.add("board")
+    if k.startswith("apply-") and _parse_run_args(args).get("dry_run") is False:
+        # A live legacy bot holds no shared capacity reservation, so it never overlaps any selected lane.
+        out.update({"career-apply", "career-apply-2", "board"})
     return out
 
 
-def _profile_group(kind: str) -> str:  # kept for callers/tests that expect one name
-    g = _profile_groups(kind)
+def _profile_group(kind: str, args=None) -> str:  # kept for callers/tests that expect one name
+    g = _profile_groups(kind, args)
     return sorted(g)[0] if len(g) == 1 else "+".join(sorted(g))
 
 
@@ -412,16 +457,16 @@ def _skip_exited_row(r) -> bool:
     return _has_exit_file(r["log"])
 
 
-def running_conflict(kind: str, exclude: str = "") -> str:
+def running_conflict(kind: str, exclude: str = "", args=None) -> str:
     """Run id of an active run that would collide with `kind`, else ''. `exclude` is a parent run that is waiting
     for this one (the autopilot waits for its own platform bots), so it must not count as a conflict."""
-    groups = _profile_groups(kind)
+    groups = _profile_groups(kind, args)
     if not groups:
         return ""
     with db() as c:
-        rows = c.execute("SELECT id, kind, log, pid FROM runs ORDER BY started DESC").fetchall()
+        rows = c.execute("SELECT id, kind, args, log, pid FROM runs ORDER BY started DESC").fetchall()
     for r in rows:
-        if r["id"] == exclude or not (_profile_groups(r["kind"]) & groups) or _skip_exited_row(r):
+        if r["id"] == exclude or not (_profile_groups(r["kind"], r["args"]) & groups) or _skip_exited_row(r):
             continue
         if run_status(r["id"], 1).get("running"):
             return r["id"]
@@ -430,6 +475,12 @@ def running_conflict(kind: str, exclude: str = "") -> str:
 
 # At most this many runs execute at once; further runs wait in a FIFO queue and start by themselves.
 MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "6"))
+APPLY_SLOTS = min(2, max(1, int(os.environ.get("JOBHUB_APPLY_SLOTS", "2"))))  # the owner's ceiling: 2 apply browsers
+
+
+def _is_apply_kind(kind: str) -> bool:
+    """True for apply workers subject to APPLY_SLOTS (excludes waiting coordinators like autopilot)."""
+    return (kind or "").strip().lower().startswith(("applications-selected", "career-apply", "apply-"))
 _SPAWN_LOCK = threading.RLock()
 _EMAIL_LOCK = threading.RLock()
 DISPATCH_LOCK_TIMEOUT = 10.0
@@ -594,6 +645,15 @@ def _check_alive(pid: int, log_path: str = "") -> bool:
         return _alive(pid)
 
 
+def _expire_run_requests(rid: str) -> None:
+    """Best-effort expiry of waiting app requests when a run is finalized."""
+    try:  # a dead run waits for nothing: its app requests expire and no answer is kept
+        import attention
+        attention.expire_run_requests(rid)
+    except Exception as e:  # noqa: BLE001 - the run is finalized either way
+        print(f"app request cleanup failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+
 def reconcile_stale_runs() -> list:
     """Finalize any runs in the database whose process died without writing .exit.
     Returns the list of run_ids reconciled."""
@@ -608,7 +668,52 @@ def reconcile_stale_runs() -> list:
                 reconciled.append(r["id"])
             except OSError:
                 pass
+    for rid in reconciled:
+        _expire_run_requests(rid)
     return reconciled
+
+
+def _defer_dispatch() -> bool:
+    """A short-lived coordinator (global search, post scan) only queues its runs: anything it launched itself would be
+    its descendant, and its launcher ends all descendants when it exits. The long-lived server dispatcher starts them."""
+    return os.environ.get("JOBHUB_DEFER_DISPATCH") == "1"
+
+
+def _record_unstarted(r: dict, message: str) -> None:
+    """Finish queued run `r` as a failed run that never started (status readers see `message`)."""
+    RUNS.mkdir(parents=True, exist_ok=True)
+    log = RUNS / f"{r['id']}.log"
+    log.write_text(message + "\n")
+    Path(str(log) + ".exit").write_text("1\n")
+    with db() as c:
+        c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                  (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+        c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
+
+
+def _legacy_live_allowance(env_extra: dict) -> tuple:
+    """-> (cap, remaining, why_not) for a queued live legacy bot that is about to start. The owner's current profile
+    decides (N8): live permission must still be on, and the stricter of the queued and the current daily cap applies.
+    A dead application run's live task that is still 'running' is reconciled first, and any such task left holds its
+    slot (N7). Malformed values raise; the dispatcher then fails that row alone (N6)."""
+    cap = int(env_extra["JOBHUB_DAILY_CAP"])
+    p = load_profile()
+    ok, why = live_apply_allowed(p)
+    if not ok:
+        return cap, 0, "Real applications are no longer allowed (" + why + ")"
+    cap = min(cap, apply_limits(p)[0])
+    import selected_apply
+    try:
+        selected_apply.reconcile()
+    except Exception:  # noqa: BLE001 - an unreconciled running task is still counted below
+        pass
+    with db() as c:  # applied, uncertain and still-running live slots in ONE read (N16)
+        remaining = cap - selected_apply._used_today(c, running=True)
+    return cap, remaining, "" if remaining > 0 else "The daily application cap was reached"
+
+
+_LAUNCH_FAILURES: dict = {}  # run id -> OSError of a process the OS could not start (read by spawn() under the lock)
+_NOT_STARTED: dict = {}  # run id -> (state, reason) of a run the dispatcher cancelled or refused (read by spawn())
 
 
 def _dispatch_queue_locked() -> list:
@@ -622,6 +727,15 @@ def _dispatch_queue_locked() -> list:
     import autopilot
     stopped = autopilot.stopped()
     active = set(running_runs())
+    active_apply = 0
+    if active:
+        placeholders = ",".join("?" for _ in active)
+        with db() as c:
+            active_apply = sum(
+                1 for (k,) in c.execute(f"SELECT kind FROM runs WHERE id IN ({placeholders})", tuple(active))
+                if _is_apply_kind(k)
+            )
+    started_apply = 0
     waiting = []
     for r in rows:
         # A process may have registered successfully before its dispatcher died
@@ -643,6 +757,7 @@ def _dispatch_queue_locked() -> list:
                 c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                           (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
+            _NOT_STARTED[r["id"]] = ("cancelled", "Applications were paused before this run started; nothing was sent.")
             continue
         parent = r["parent"] or ""
         # A waiting coordinator is not another working slot while its child
@@ -650,8 +765,11 @@ def _dispatch_queue_locked() -> list:
         # Keep scanning: a capacity-blocked outsider may precede such a child.
         if len(active) + len(started) - int(parent in active) >= MAX_PARALLEL:
             continue
-        groups = _profile_groups(r["kind"])
-        conflict = running_conflict(r["kind"], parent)
+        is_apply = _is_apply_kind(r["kind"])
+        if is_apply and active_apply + started_apply >= APPLY_SLOTS:
+            continue
+        groups = _profile_groups(r["kind"], r["args"])
+        conflict = running_conflict(r["kind"], parent, r["args"])
         blockers = {conflict} if conflict else set()
         for prior_groups, prior_blockers in waiting:
             if groups & prior_groups and (not parent or parent not in prior_blockers):
@@ -662,16 +780,39 @@ def _dispatch_queue_locked() -> list:
             waiting.append((groups, blockers))
             continue
         try:
-            _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], json.loads(r["env"]),
-                    bool(r["dry_run"]), json.loads(r["args"]))
+            env_extra = json.loads(r["env"])
+            argv = json.loads(r["argv"])
+            args = json.loads(r["args"])
+            if not isinstance(env_extra, dict) or not isinstance(argv, list) or not argv:
+                raise ValueError("env must be a JSON object and argv a non-empty list")
+            if not bool(r["dry_run"]) and r["kind"].startswith("apply-") and "JOBHUB_DAILY_CAP" in env_extra:
+                # A queued legacy bot's allowance was computed when it was requested; decide again now that it starts.
+                cap, remaining, why = _legacy_live_allowance(env_extra)
+                if why:
+                    _record_unstarted(r, why + "; this run did not start")
+                    _NOT_STARTED[r["id"]] = ("refused", why + " before this run started; nothing was sent.")
+                    continue
+                env_extra["JOBHUB_DAILY_CAP"] = str(cap)
+                env_extra["JOBHUB_APPLY_REMAINING"] = str(remaining)
+        except Exception as exc:  # noqa: BLE001 - N6: one malformed queued row fails alone, the queue moves on
+            why = f"could not start: invalid queued settings ({type(exc).__name__}: {exc})"
+            _record_unstarted(r, why)
+            _NOT_STARTED[r["id"]] = ("refused", why + "; nothing was sent.")
+            continue
+        try:
+            _launch(r["id"], r["kind"], argv, r["cwd"], env_extra,
+                    bool(r["dry_run"]), args)
             started.append(r["id"])
-        except OSError as e:  # could not exec: record a failed run so the caller sees why
+            if is_apply:
+                started_apply += 1
+        except OSError as e:  # could not exec: record a finished, failed run so status readers see why
             log = RUNS / f"{r['id']}.log"
             log.write_text(f"could not start: {e}\n")
             Path(str(log) + ".exit").write_text("127")
             with db() as c:
                 c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                           (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+            _LAUNCH_FAILURES[r["id"]] = e
         # Keep the queue row visible until its run is registered: readers must
         # always see either queued work or a running/completed process.
         with db() as c:
@@ -681,6 +822,8 @@ def _dispatch_queue_locked() -> list:
 
 def dispatch_queue() -> list:
     """Start eligible queued runs once, within shared capacity/profile limits."""
+    if _defer_dispatch():
+        return []
     try:
         with _dispatcher_guard():
             return _dispatch_queue_locked()
@@ -688,6 +831,31 @@ def dispatch_queue() -> list:
         # Another process owns dispatch. Its queue entries remain durable and
         # the next scheduler tick will retry; never launch without the lock.
         return []
+
+
+_queue_dispatcher: threading.Thread | None = None
+
+
+def start_queue_dispatcher(interval: float = 5.0) -> bool:
+    """N11: start this server process's queue loop (once): runs queued by a finished coordinator
+    (JOBHUB_DEFER_DISPATCH=1) or behind a busy slot start without another tool call, whether or not alarms run.
+    The loop serves the database it was started for and ends if core.DB_PATH changes. -> True when it started."""
+    global _queue_dispatcher
+    if _queue_dispatcher is not None and _queue_dispatcher.is_alive():
+        return False
+    path = DB_PATH
+
+    def loop():
+        while DB_PATH == path:
+            try:
+                dispatch_queue()
+            except Exception as e:  # noqa: BLE001 - keep dispatching; queued runs stay durable
+                print(f"queue dispatch failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            time.sleep(interval)
+
+    _queue_dispatcher = threading.Thread(target=loop, name="jobhub-queue-dispatcher", daemon=True)
+    _queue_dispatcher.start()
+    return True
 
 
 def queue_position(rid: str) -> int:
@@ -719,12 +887,22 @@ def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args
                       (rid, kind, json.dumps([str(x) for x in argv]), str(cwd),
                        json.dumps({k: str(v) for k, v in env_extra.items()}), int(dry_run), json.dumps(args),
                        os.environ.get("JOBHUB_RUN_ID", ""), now_iso()))
-        _dispatch_queue_locked()
+        _LAUNCH_FAILURES.clear()  # only this pass's failures matter here; the lock is held
+        _NOT_STARTED.clear()
+        if not _defer_dispatch():
+            _dispatch_queue_locked()
+        error = _LAUNCH_FAILURES.pop(rid, None)
+        if error is not None:  # the OS could not start the process: never report it as a started run
+            raise OSError(f"could not start {kind}: {error}") from error
+        not_started = _NOT_STARTED.pop(rid, None)
         pos = queue_position(rid)
         if not pos:
             with db() as c:
                 r = c.execute("SELECT pid, log, dry_run FROM runs WHERE id=?", (rid,)).fetchone()
-            return {"run_id": rid, "pid": r["pid"], "log": r["log"], "dry_run": bool(r["dry_run"])}
+            resp = {"run_id": rid, "pid": r["pid"], "log": r["log"], "dry_run": bool(r["dry_run"])}
+            if not_started:  # N19: cancelled by STOP or refused at dispatch; no worker was started
+                resp.update(not_started=True, state=not_started[0], reason=not_started[1])
+            return resp
     return {"run_id": rid, "queued": True, "position": pos, "dry_run": bool(dry_run),
             "note": f"Queued (position {pos}): at most {MAX_PARALLEL} runs execute at once"
                     " and this one starts automatically when a slot and its browser profile are free."}
@@ -903,6 +1081,7 @@ def run_status(rid: str, tail: int = 40) -> dict:
             exitf.write_text("137\n")
         except OSError:
             pass
+        _expire_run_requests(rid)
     state = "running" if alive else ("cancelled" if Path(str(r["log"]) + ".cancel").exists()
                                       else "ok" if code == 0 else "failed" if code is not None else "unknown")
     lines = _read_log_tail(r["log"], tail)
@@ -953,6 +1132,7 @@ def cancel_run(rid: str) -> dict:
                 exitf.write_text("137\n")
             except OSError:
                 pass
+        _expire_run_requests(rid)
         dispatch_queue()
         return {"cancelled": True, "note": "run was not running and has been finalized"}
     import signal
@@ -969,6 +1149,7 @@ def cancel_run(rid: str) -> dict:
                 return {"error": "Windows could not stop this worker; it is still running."}
             if not exitf.exists():
                 exitf.write_text("130\n")
+            _expire_run_requests(rid)
         else:
             os.killpg(r["pid"], signal.SIGTERM)
     except (OSError, subprocess.TimeoutExpired) as e:

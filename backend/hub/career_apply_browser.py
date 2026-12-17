@@ -8,6 +8,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -579,24 +580,34 @@ def _popup_apply_url(ctx, page, candidates):
 CLOSE_WAIT_MS = 5000
 
 
-def _close_page(page) -> None:
+def _close_page(page) -> bool:
     """Close a tab, waiting at most CLOSE_WAIT_MS for it to go (microsoft/playwright#42366): a close that arrives while the
     tab switches documents (a redirect, or the browser's error page after a network error, see _settle_error_page) can be
     acknowledged and never done, and a plain page.close() then waits forever (CI hung on this, Dec 2026).
     run_before_unload=True returns at once, so the wait for the close event carries the bound. A leave-page prompt is
-    accepted (the bot is done with the tab) and any other dialog dismissed. A tab whose close was lost is ended when its
-    context closes."""
+    accepted (the bot is done with the tab) and any other dialog dismissed. -> True when the tab is gone; False when its
+    close was lost (N17): the caller retires the tab's context, which ends it.
+
+    N18 (design note): run_before_unload=True lets the site's beforeunload handler run. Measured with Chromium on a local
+    fixture (r9\\fix\\R3-S-verify\\unload_probe.py): that handler's sendBeacon / keepalive fetch were sent, its
+    form.submit() was not (the browser does not navigate while the tab is closing); a plain close sent nothing but can
+    wait forever. A person closing the tab runs the same handler; no evidence of an ATS submitting an application from it
+    (Codex N18 found none either). Bounded closing is kept: a hang is the worse, measured risk."""
     try:
         if page.is_closed() is True:
-            return
+            return True
         page.on("dialog", lambda d: d.accept() if d.type == "beforeunload" else d.dismiss())
         page.close(run_before_unload=True)
         # No event is handled between this check and the wait (the sync API handles events only inside a call), so a
         # close that already happened is seen here and is never waited for.
         if page.is_closed() is not True:
             page.wait_for_event("close", timeout=CLOSE_WAIT_MS)
-    except Exception:  # noqa: BLE001 - a lost close or a tab that closed meanwhile is fine
-        pass
+        return True
+    except Exception:  # noqa: BLE001 - a lost close (timeout) or a tab that closed meanwhile
+        try:
+            return page.is_closed() is True
+        except Exception:  # noqa: BLE001
+            return False
 
 
 def _navigation_error(exc):
@@ -1322,6 +1333,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     human, ask_user = track_help(human), track_help(ask_user)
     code_source = wait_mail or getattr(account, "wait_mail", None)
     ask_code = track_help(getattr(account, "ask_code", None))
+    challenge = None if dry or code_source is None else getattr(account, "mail_challenge", None)
+    held = ExitStack()  # the platform mail lock of an open code challenge (N13), released when this job ends
     page = None
     asked = set()
     opened_pages = set()
@@ -1335,7 +1348,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     drawer = drawer if platform == "naukri" else None
 
     def hand_over(kind: str, reason: str) -> bool:
-        if human is None or kind in asked:
+        if human is None or kind in asked or _stop_requested():
             return False
         asked.add(kind)
         try:
@@ -1587,6 +1600,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="dry_filled", reason="DRY-RUN: reached final review, form filled, not submitted")
                 return res
             if final:
+                if challenge is not None and hasattr(ats._module(kind), "after_submit"):
+                    # N13: this Submit can make the ATS email a code that names no application (two roles at one
+                    # employer): hold the platform's mail lock from before the click until the code is used.
+                    try:
+                        held.enter_context(challenge(urlparse(page.url).hostname or ""))
+                    except TimeoutError:
+                        res.update(status="unresolved", reason_code="mail_challenge_busy",
+                                   reason="Another application on this site is still waiting for its emailed code; "
+                                          "retry this posting later.")
+                        return res
                 if (ROOT / "data" / "STOP").exists():
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
@@ -1615,6 +1638,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 errs = _new_text(before, after)
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 res.update(status="unconfirmed", reason="no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else ""))
+                if (ROOT / "data" / "STOP").exists():
+                    res["reason"] = "kill switch requested after Submit; no emailed code was entered"
                 return res
             if nxt is None:
                 res.update(status="no_form", reason="no Next/Submit button found")
@@ -1713,6 +1738,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         res["model_answered"] = getattr(ask, "answered", False) is True
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
             res["status"] = "unconfirmed"
+        held.close()
         for p in list(opened_pages):
             _close_page(p)
 
@@ -1735,14 +1761,24 @@ def make_account(profile: dict, F: dict, job: dict):
         account.owner_help = True
         return attention.ask_value(kind, site, url, reason, job=label, profile=profile, stop=_stop_requested)
 
+    def wait_mail(host, since):  # N1: the STOP switch ends the mail wait, and a code found after STOP is dropped
+        return verify_mail.wait_for(profile, host, since, company=job.get("company", ""), stop=_stop_requested)
+
     def account(page):
-        return account_step.run(
-            page, F, (urlparse(page.url).hostname or ""), False,
-            ask_value=ask_account,
-            wait_mail=lambda host, since: verify_mail.wait_for(profile, host, since))
+        host = urlparse(page.url).hostname or ""
+        try:
+            # N13: a sign-up or sign-in can make the site email a code that names no application: hold the
+            # platform's mail lock from before that click until the code is used (one open challenge per platform).
+            with verify_mail.challenge(host):
+                return account_step.run(page, F, host, False, ask_value=ask_account, wait_mail=wait_mail)
+        except TimeoutError:
+            return "failed"  # another lane keeps its challenge open on this platform
     # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if
-    # the mail does not arrive. Read-only mail access, as for the account step.
-    account.wait_mail = lambda host, since: verify_mail.wait_for(profile, host, since)
+    # the mail does not arrive. Read-only mail access, as for the account step. The employer binds the mail to this
+    # application when two lanes wait on one recruiting platform (L9); mail_challenge serializes the code challenges
+    # of one platform from before the Submit that triggers them (N13).
+    account.wait_mail = wait_mail
+    account.mail_challenge = verify_mail.challenge
     account.ask_code = lambda host, url: attention.ask_value("otp", host, url, f"Enter the security code {host} emailed you "
                                                              "for this application", job=label, profile=profile,
                                                              stop=_stop_requested)

@@ -635,10 +635,12 @@ def _cap_guard(timeout: float = 10.0):
     try:
         lock_path = core.DB_PATH.with_name(core.DB_PATH.name + ".cap.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = lock_path.open("a+b")
+        handle = lock_path.open("a+b", buffering=0)
         if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
+            try:
+                handle.write(b"\0")
+            except PermissionError:
+                pass
         while True:
             try:
                 handle.seek(0)

@@ -36,12 +36,14 @@ class AccountExists(SignUpInProgress):
 def file_lock(path: Path, timeout: float):
     """Exclusive lock on `path` across processes and threads; TimeoutError after `timeout` s (0: one try)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a+b")
+    handle = path.open("a+b", buffering=0)
     locked = False
     try:
         if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
+            try:
+                handle.write(b"\0")
+            except PermissionError:
+                pass
         deadline = time.monotonic() + max(0.0, timeout)
         while True:
             try:

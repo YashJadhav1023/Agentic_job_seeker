@@ -198,10 +198,11 @@ def test_refused_upload_matches_unique_card_from_data_resumes_history(browser, t
         ("Applicant_Custom_CV.pdf", "doc-2", False),
     ]
     res, m = _run(browser, F_hist, tmp_path, cards, dry=False, job_id="413001")
-    assert res["status"] == "applied", res
-    assert res["resume_action"] == "selected_existing"
-    assert m["selectedCardName"] == "Applicant_Custom_CV.pdf"
-    assert m["submitted"] == 1
+    # Codex P13: an older upload's name says nothing about the current file, so the runner stops instead.
+    assert res["status"] == "unresolved", res
+    assert res["reason_code"] == "resume_not_selected"
+    assert m["nextPresses"] == 0
+    assert m["submitted"] == 0
 
 
 @pytest.mark.parametrize("cards,history_files", [

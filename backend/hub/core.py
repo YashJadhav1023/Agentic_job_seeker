@@ -453,10 +453,12 @@ def _dispatcher_guard(timeout: float | None = None, *, email: bool = False):
     locked = False
     try:
         lock_path = DB_PATH.with_name(DB_PATH.name + (".email.lock" if email else ".dispatch.lock"))
-        handle = lock_path.open("a+b")
+        handle = lock_path.open("a+b", buffering=0)  # unbuffered: a refused first byte is not written again at close
         if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
+            try:
+                handle.write(b"\0")
+            except PermissionError:
+                pass  # Windows: a concurrent dispatcher wrote the first byte and holds its lock; wait for it below
         while True:
             try:
                 handle.seek(0)

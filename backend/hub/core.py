@@ -636,6 +636,7 @@ def _defer_dispatch() -> bool:
 
 
 _LAUNCH_FAILURES: dict = {}  # run id -> OSError of a process the OS could not start (read by spawn() under the lock)
+_NOT_STARTED: dict = {}  # run id -> (state, reason) of a run the dispatcher cancelled or refused (read by spawn())
 
 
 def _dispatch_queue_locked() -> list:
@@ -679,6 +680,7 @@ def _dispatch_queue_locked() -> list:
                 c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                           (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
+            _NOT_STARTED[r["id"]] = ("cancelled", "Applications were paused before this run started; nothing was sent.")
             continue
         parent = r["parent"] or ""
         # A waiting coordinator is not another working slot while its child
@@ -712,6 +714,8 @@ def _dispatch_queue_locked() -> list:
                     c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                               (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
                     c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
+                _NOT_STARTED[r["id"]] = ("refused", "The daily application cap was reached before this run started; "
+                                                    "nothing was sent.")
                 continue
             env_extra["JOBHUB_APPLY_REMAINING"] = str(remaining)
         try:
@@ -748,6 +752,31 @@ def dispatch_queue() -> list:
         return []
 
 
+_queue_dispatcher: threading.Thread | None = None
+
+
+def start_queue_dispatcher(interval: float = 5.0) -> bool:
+    """N11: start this server process's queue loop (once): runs queued by a finished coordinator
+    (JOBHUB_DEFER_DISPATCH=1) or behind a busy slot start without another tool call, whether or not alarms run.
+    The loop serves the database it was started for and ends if core.DB_PATH changes. -> True when it started."""
+    global _queue_dispatcher
+    if _queue_dispatcher is not None and _queue_dispatcher.is_alive():
+        return False
+    path = DB_PATH
+
+    def loop():
+        while DB_PATH == path:
+            try:
+                dispatch_queue()
+            except Exception as e:  # noqa: BLE001 - keep dispatching; queued runs stay durable
+                print(f"queue dispatch failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            time.sleep(interval)
+
+    _queue_dispatcher = threading.Thread(target=loop, name="jobhub-queue-dispatcher", daemon=True)
+    _queue_dispatcher.start()
+    return True
+
+
 def queue_position(rid: str) -> int:
     """1-based place in the waiting queue, 0 when the run is not queued."""
     with db() as c:
@@ -778,16 +807,21 @@ def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args
                        json.dumps({k: str(v) for k, v in env_extra.items()}), int(dry_run), json.dumps(args),
                        os.environ.get("JOBHUB_RUN_ID", ""), now_iso()))
         _LAUNCH_FAILURES.clear()  # only this pass's failures matter here; the lock is held
+        _NOT_STARTED.clear()
         if not _defer_dispatch():
             _dispatch_queue_locked()
         error = _LAUNCH_FAILURES.pop(rid, None)
         if error is not None:  # the OS could not start the process: never report it as a started run
             raise OSError(f"could not start {kind}: {error}") from error
+        not_started = _NOT_STARTED.pop(rid, None)
         pos = queue_position(rid)
         if not pos:
             with db() as c:
                 r = c.execute("SELECT pid, log, dry_run FROM runs WHERE id=?", (rid,)).fetchone()
-            return {"run_id": rid, "pid": r["pid"], "log": r["log"], "dry_run": bool(r["dry_run"])}
+            resp = {"run_id": rid, "pid": r["pid"], "log": r["log"], "dry_run": bool(r["dry_run"])}
+            if not_started:  # N19: cancelled by STOP or refused at dispatch; no worker was started
+                resp.update(not_started=True, state=not_started[0], reason=not_started[1])
+            return resp
     return {"run_id": rid, "queued": True, "position": pos, "dry_run": bool(dry_run),
             "note": f"Queued (position {pos}): at most {MAX_PARALLEL} runs execute at once"
                     " and this one starts automatically when a slot and its browser profile are free."}

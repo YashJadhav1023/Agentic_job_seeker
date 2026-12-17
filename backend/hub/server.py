@@ -419,6 +419,7 @@ def handle(req):
 
 
 def main():
+    core.start_queue_dispatcher()  # N11: this server has no API scheduler; queued runs must still start
     for line in sys.stdin:
         line = line.strip()
         if not line:

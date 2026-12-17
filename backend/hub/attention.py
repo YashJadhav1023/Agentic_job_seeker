@@ -74,6 +74,7 @@ def _db():
         ("qkey", "TEXT DEFAULT ''"),  # question: the canonical form_qa question (not the display prompt)
         ("expect", "TEXT DEFAULT ''"),  # question: JSON {"max": n} or {"choices": [...]}, checked on a late answer
         ("notify_channels", "TEXT DEFAULT ''"),  # channels that already accepted the alert, comma separated
+        ("run_id", "TEXT DEFAULT ''"),  # worker run waiting on this request (used to expire abandoned waits)
     ):
         if col not in cols:
             try:
@@ -250,7 +251,8 @@ def answer_or_remember(rid: int, value: str) -> dict:
     return dict(result, saved_for_next_time=True)
 
 
-def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None) -> int:
+def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
+            run_id: str = "") -> int:
     """Open a request. kind: login | human_check. -> request id.
 
     The notification goes out here when this process holds the API token (our own runs); vendored bots never get the
@@ -262,12 +264,17 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
     expect = {k: meta[k] for k in ("max", "choices") if meta.get(k) not in (None, [], ())}
     with _db() as c:
-        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect) "
-                        "VALUES(?,?,?,?,?,?,?,?,?)",
+        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
-                         str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "")).lastrowid
-    if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
-        _notify(rid, p)
+                         str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
+                         str(run_id or "")[:100])).lastrowid
+    try:
+        if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
+            _notify(rid, p)
+    except BaseException:
+        _abandon(rid)
+        raise
     return rid
 
 
@@ -299,7 +306,8 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
         ).rowcount
         if not claimed:
             return False
-        attempts = c.execute("SELECT notify_attempts FROM attention WHERE id=?", (rid,)).fetchone()[0]
+        attempts, channels_raw = c.execute("SELECT notify_attempts, notify_channels FROM attention WHERE id=?",
+                                           (rid,)).fetchone()
     p = profile if profile is not None else core.load_profile()
     minutes = max(1, int((r["expires"] - t) // 60))
     what = {"login": f"Sign in to {r['site']}", "human_check": f"{r['site']} wants to check you are human",
@@ -314,15 +322,17 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
         text = (f"{what} so the bot can continue" + (f" applying to {r['job']}" if r["job"] else "") +
                 f". It waits {minutes} min. Open the link, finish the step in the browser, then leave it open.")
         link = open_link(rid)
-    done = [ch for ch in (r.get("notify_channels") or "").split(",") if ch]
+    done = [ch for ch in (channels_raw or "").split(",") if ch]
     sent: dict = {}  # per configured channel: accepted or not (filled by notify.push)
     ok = False
+    answer_action = bool(link and r["kind"] in VALUE_KINDS)
     try:
         import notify
-        ok = bool(notify.push(p, "Job bot needs you: " + what, text, link, skip=tuple(done), sent=sent))
+        ok = bool(notify.push(p, "Job bot needs you: " + what, text, link, skip=tuple(done), sent=sent,
+                              answer_action=answer_action))
     except Exception:  # noqa: BLE001 - a failed alert must never break the run
         ok = False
-    done += [ch for ch, accepted in sent.items() if accepted]
+    done += [ch for ch, accepted in sent.items() if accepted and ch not in done]
     if sent:  # delivered only when no configured channel is still missing it; else retry just the failed ones
         ok = all(sent.values())
     with _db() as c:
@@ -359,6 +369,7 @@ def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, 
     """Block until `cleared()` is True (-> True, request done) or the request expires / is skipped (-> False).
     stop() -> True (the STOP switch) ends the wait within one poll (-> False)."""
     try:
+        _bind_run(rid)
         while True:
             if _stopped(rid, stop):
                 return False
@@ -382,18 +393,42 @@ def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, 
         raise
 
 
+def _bind_run(rid: int) -> None:
+    run_id = os.environ.get("JOBHUB_RUN_ID", "").strip()
+    if run_id:
+        with _db() as c:
+            c.execute("UPDATE attention SET run_id=? WHERE id=? AND COALESCE(run_id,'')=''", (run_id[:100], rid))
+
+
 def _abandon(rid: int) -> None:
     """The bot stopped waiting: close the request as expired and drop any value nobody will read."""
     with _db() as c:
-        c.execute("UPDATE attention SET status='expired', resolved_at=? WHERE id=? AND status='open'",
+        c.execute("UPDATE attention SET status='expired', resolved_at=? "
+                  "WHERE id=? AND (status='open' OR value IS NOT NULL)",
                   (core.now_iso(), rid))
         c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
+
+
+def expire_run_requests(run_id: str) -> int:
+    """Expire open or unread waiting requests owned by `run_id` and drop any stored values."""
+    rid = str(run_id or "").strip()
+    if not rid:
+        return 0
+    with _db() as c:
+        n = c.execute(
+            "UPDATE attention SET status='expired', resolved_at=? "
+            "WHERE run_id=? AND (status='open' OR value IS NOT NULL)",
+            (core.now_iso(), rid),
+        ).rowcount
+        c.execute("UPDATE attention SET value=NULL WHERE run_id=? AND value IS NOT NULL", (rid,))
+    return int(n or 0)
 
 
 def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> str | None:
     """Block until the user answers in the app (-> the value) or skips / the request expires (-> None).
     stop() -> True (the STOP switch) ends the wait within one poll (-> None)."""
     try:
+        _bind_run(rid)
         while True:
             if _stopped(rid, stop):
                 _abandon(rid)
@@ -417,22 +452,32 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, sto
 
 
 def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-              sleep=time.sleep, stop=None) -> str | None:
+              sleep=time.sleep, stop=None, run_id: str | None = None) -> str | None:
     """Ask the user to type something in the app (kind otp | question). Works without the remote browser."""
     if not cfg(profile).get("enabled"):
         return None
-    rid = request(kind, site, url, reason, job, profile)
-    return wait_value(rid, sleep=sleep, stop=stop)
+    rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
+    rid = request(kind, site, url, reason, job, profile, run_id=rid_run)
+    try:
+        return wait_value(rid, sleep=sleep, stop=stop)
+    except BaseException:
+        _abandon(rid)
+        raise
 
 
 def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str = "", log=print,
-                 profile: dict | None = None, sleep=time.sleep, stop=None) -> bool:
+                 profile: dict | None = None, sleep=time.sleep, stop=None, run_id: str | None = None) -> bool:
     """One call for the bots. False at once when human help is not available here."""
     if not available(profile):
         return False
-    rid = request(kind, site, url, reason, job, profile)
-    log(f"  🙋 waiting for you ({kind} on {site}); notification sent, request #{rid}")
-    ok = wait(rid, cleared, sleep=sleep, stop=stop)
+    rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
+    rid = request(kind, site, url, reason, job, profile, run_id=rid_run)
+    try:
+        log(f"  🙋 waiting for you ({kind} on {site}); notification sent, request #{rid}")
+        ok = wait(rid, cleared, sleep=sleep, stop=stop)
+    except BaseException:
+        _abandon(rid)
+        raise
     log(f"  {'✅ you finished it, continuing' if ok else '⌛ no help in time, skipping'} (request #{rid})")
     return ok
 

@@ -49,7 +49,7 @@ def browser():
     yield from launch_chromium()
 
 
-def run(browser, F, tmp_path, site, html, pages=None):
+def run(browser, F, tmp_path, site, html, pages=None, dry=True):
     """-> (result, external requests seen, pages left open). `pages` maps an external URL prefix to the HTML it serves."""
     (tmp_path / "www" / "job.html").write_text(html, encoding="utf-8")
     pages = pages or {}
@@ -67,7 +67,7 @@ def run(browser, F, tmp_path, site, html, pages=None):
         return r.abort()
     ctx.route("**/*", route)
     try:
-        res = ca.apply_one(ctx, {"id": 5, "url": site + "/job.html", "title": "DevOps Engineer", "company": "Acme"}, F, True,
+        res = ca.apply_one(ctx, {"id": 5, "url": site + "/job.html", "title": "DevOps Engineer", "company": "Acme"}, F, dry,
                            platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
         left = len(ctx.pages)
     finally:
@@ -95,7 +95,7 @@ def test_linkedin_popup_url_hands_off_without_interaction(browser, site, F, tmp_
     html = """<h1>DevOps Engineer</h1><p>Acme</p>
     <button class=jobs-apply-button onclick="window.open('https://careers.acme.com/jobs/123')">Apply</button>"""
     res, seen, left = run(browser, F, tmp_path, site, html, pages={"https://careers.acme.com/jobs/": EMPLOYER_PAGE,
-                                                                   "https://careers.acme.com/touched": ""})
+                                                                   "https://careers.acme.com/touched": ""}, dry=False)
     assert handed_off(res, "https://careers.acme.com/jobs/123"), res
     assert not [u for u in seen if u.endswith("/touched")]  # nothing typed or clicked in the employer tab
     assert left == 0  # the employer tab was closed (and apply_one closed its own page)
@@ -125,7 +125,7 @@ def test_linkedin_popup_url_hands_off_without_interaction(browser, site, F, tmp_
      <code>{"companyApplyUrl":"https:\/\/203.0.113.5\/jobs\/1"}</code>""", {}),
 ])
 def test_linkedin_redirect_or_board_url_is_not_handed_off(browser, site, F, tmp_path, html, pages):
-    res, _, _ = run(browser, F, tmp_path, site, html, pages=pages)
+    res, _, _ = run(browser, F, tmp_path, site, html, pages=pages, dry=False)
     assert res["status"] == "no_form" and res["reason_code"] == "external_route_unresolved", res
     assert not res.get("external_url") and res["submission_attempted"] is False
 
@@ -135,3 +135,18 @@ def test_linkedin_job_title_mismatch_is_not_handed_off(browser, site, F, tmp_pat
      <code>{"companyApplyUrl":"https:\/\/careers.acme.com\/jobs\/1"}</code>"""
     res, _, _ = run(browser, F, tmp_path, site, html)
     assert not res.get("external_url"), res
+
+
+def test_linkedin_preview_never_clicks_apply(browser, site, F, tmp_path, monkeypatch):
+    calls = []
+    original = cb._popup_apply_url
+    def observe(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(cb, "_popup_apply_url", observe)
+    html = """<h1>DevOps Engineer</h1><p>Acme</p>
+    <button class=jobs-apply-button onclick="window.open('https://careers.acme.com/jobs/123')">Apply</button>"""
+    res, seen, _ = run(browser, F, tmp_path, site, html, pages={"https://careers.acme.com/": EMPLOYER_PAGE})
+    assert not calls and not seen, (calls, seen, res)
+    assert res.get("external_detail") == "preview_no_click", res
+    assert "live run" in str(res).lower(), res

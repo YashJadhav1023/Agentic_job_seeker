@@ -491,6 +491,9 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     if embedded is not None:
         record("external_source" if embedded else "external_detail", "embedded" if embedded else "embedded_unsafe")
         return embedded  # "" when the embedded data is unsafe or ambiguous: do not fall through to a click
+    if dry:
+        record("external_detail", "preview_no_click")
+        return ""
     popup = _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
     record("external_source" if popup else "external_detail", "popup" if popup else "popup_none_or_unsafe")
     return popup
@@ -1013,7 +1016,9 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             elif platform in ("linkedin", "naukri") and any(_button_match(x, APPLY_RX) and not x["disabled"] for x in buttons):
                 res.update(status="no_form", reason_code="external_route_unresolved" if platform == "linkedin" else "unsupported_control",
-                           reason=f"no supported {platform.title()} Apply control; external destination not verified")
+                           reason=("LinkedIn external destination not verified in preview; requires a live run"
+                                   if platform == "linkedin" and res.get("external_detail") == "preview_no_click"
+                                   else f"no supported {platform.title()} Apply control; external destination not verified"))
             elif res.get("apply_link_detail") == "not_ats":
                 apply_link = res.get("apply_link", "")
                 host = (urlparse(apply_link).hostname or "").lower()

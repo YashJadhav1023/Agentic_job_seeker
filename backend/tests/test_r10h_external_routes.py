@@ -378,7 +378,7 @@ def test_run_records_verify_detail(candidate, monkeypatch):
 ])
 def test_linkedin_route_records_source(browser, li_site, F, tmp_path, html, key, expected):
     pages = {"https://careers.acme.com/": "<h1>DevOps Engineer</h1>"}
-    res, _, _ = li_run(browser, F, tmp_path, li_site, html, pages=pages)
+    res, _, _ = li_run(browser, F, tmp_path, li_site, html, pages=pages, dry=expected != "popup")
     assert res.get(key) == expected, res
 
 

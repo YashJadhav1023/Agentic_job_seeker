@@ -37,7 +37,8 @@ jobs:
       HOST: ${{ secrets.NIRVANA_HOST }}
       SSH_USER: ${{ secrets.NIRVANA_USER }}
       SSH_KEY: ${{ secrets.NIRVANA_SSH_KEY }}
-      # The VM's public SSH host key (not a secret), pinned so a run never trusts an unknown host.
+      # The VM's public SSH host key (not a secret), pinned so a run never trusts an unknown host. VM 283a53e2 was rebuilt
+      # from a snapshot on 17 Dec 2026 with a new host key (SHA256:a7c1S1TaX2UypaD3QLqTzpDCwPQ41JiUYAc0pegwek0).
       HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJRkwVpSxmlV0fnbRiJjdTooQDCte7gfq0OVcUnM1xI3
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       # Port 22 is not open to the internet: each run opens it for its own address only, and closes it afterwards.
@@ -85,6 +86,7 @@ jobs:
           set -eu
           SHA="$1"
           cd /opt/ajs
+          OLDC=$(sha256sum deploy/Caddyfile | cut -d' ' -f1)
           git fetch --depth 1 origin "$SHA"
           git checkout --force "$SHA"
           cd deploy
@@ -117,7 +119,7 @@ jobs:
           fi
           docker compose up -d --no-deps jobhub
           docker compose up -d --remove-orphans
-          docker compose up -d --force-recreate --no-deps caddy
+          [ "$OLDC" = "$(sha256sum Caddyfile | cut -d' ' -f1)" ] || docker compose up -d --force-recreate --no-deps caddy
           for i in $(seq 1 30); do
             if docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health; then
               docker builder prune -af

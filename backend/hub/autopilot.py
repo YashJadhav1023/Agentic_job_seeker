@@ -662,6 +662,31 @@ def known_contact(job: dict) -> dict:
     return {"email": email, "confidence": row["confidence"] or "medium", "source": row["kind"] or "site"}
 
 
+_CONTACT_REASON_TEXT = {
+    "below_confidence": "match confidence is too low",
+    "personal_mailbox": "only personal email addresses were found",
+    "verification_unknown": "mailbox could not be verified",
+    "verification_catch_all": "catch-all domain could not be verified",
+    "verification_invalid": "mailbox was rejected",
+    "verification_no_mx": "domain has no mail server",
+    "verification_unchecked": "mailbox has not been verified yet",
+    "verification_stale_or_suppressed": "verification expired or address is suppressed",
+    "no_candidates": "no candidate addresses were found",
+    "no_lookup_for_route": "no contact lookup is needed for this route",
+}
+
+
+def _plain_contact_reason(reason: str, route_kept: bool) -> str:
+    """Turn internal no-contact codes into plain words for job cards."""
+    parts = [
+        _CONTACT_REASON_TEXT.get(code.strip(), code.strip().replace("_", " "))
+        for code in reason.split(",")
+        if code.strip()
+    ]
+    base = f"No verified contact yet ({'; '.join(parts)})." if parts else "No verified contact yet."
+    return f"{base} The application route is unchanged." if route_kept else base
+
+
 def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -> dict:
     h = profile["hr_outreach"]
     out = {"emailed": 0, "dry_drafts": [], "no_contact": 0, "deferred": 0, "skipped_dupe": 0, "lookups": 0,
@@ -722,9 +747,9 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
                 reason = why.get("reason") or "no_candidates"
                 note(j, "no_contact", reason, candidates=why.get("candidates", 0))
                 if j.get("url") or j.get("apply_url"):
-                    set_job(j["id"], reason=f"no verified contact ({reason}); application route unchanged")
+                    set_job(j["id"], reason=_plain_contact_reason(reason, route_kept=True))
                 else:
-                    set_job(j["id"], status="no_contact", reason=f"no verified contact ({reason})")
+                    set_job(j["id"], status="no_contact", reason=_plain_contact_reason(reason, route_kept=False))
             continue
         dom = contacts.domain_of(ct["email"])
         with core.db() as cdb:

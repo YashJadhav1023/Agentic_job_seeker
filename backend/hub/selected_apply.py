@@ -661,15 +661,17 @@ def _uncertain_today(db) -> int:
     return db.execute("SELECT " + sql, params).fetchone()[0]
 
 
-def _used_today(db) -> int:
+def _used_today(db, *, running: bool = False) -> int:
     """Today's applied plus uncertain slots in ONE statement (N16): read separately, an unconfirmed application that
-    is confirmed between the two reads is counted twice (or not at all)."""
+    is confirmed between the two reads is counted twice (or not at all). running=True also counts, in the same
+    statement, every live task still marked running (the legacy dispatcher: such a task belongs to a dead worker)."""
     day = core.start_of_today_iso()
     uncertain, params = _uncertain_sql("", day)
     applied = core.applied_today()  # first: it syncs the vendored bots' applications into the table read below
+    tasks = "(SELECT COUNT(*) FROM application_tasks WHERE state='running' AND dry_run=0)" if running else "0"
     used = db.execute("SELECT (SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)), "
-                      + uncertain, [day] + params).fetchone()
-    return max(applied, used[0]) + used[1]  # never fewer than applied_today() reports
+                      + uncertain + ", " + tasks, [day] + params).fetchone()
+    return max(applied, used[0]) + used[1] + used[2]  # never fewer than applied_today() reports
 
 
 def _cap_usage(db, *, exclude_run_id: str = "", exclude_batch_id: str = "", exclude_task_id: int = 0) -> tuple[int, int]:

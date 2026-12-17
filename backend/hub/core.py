@@ -626,6 +626,13 @@ def reconcile_stale_runs() -> list:
                 reconciled.append(r["id"])
             except OSError:
                 pass
+    if reconciled:
+        try:  # a dead run waits for nothing: its app requests expire and no answer is kept
+            import attention
+            for rid in reconciled:
+                attention.expire_run_requests(rid)
+        except Exception as e:  # noqa: BLE001 - the runs are finalized either way
+            print(f"app request cleanup failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
     return reconciled
 
 
@@ -663,9 +670,8 @@ def _legacy_live_allowance(env_extra: dict) -> tuple:
         selected_apply.reconcile()
     except Exception:  # noqa: BLE001 - an unreconciled running task is still counted below
         pass
-    with db() as c:
-        running = c.execute("SELECT COUNT(*) FROM application_tasks WHERE state='running' AND dry_run=0").fetchone()[0]
-    remaining = cap - applied_today() - uncertain_today() - running
+    with db() as c:  # applied, uncertain and still-running live slots in ONE read (N16)
+        remaining = cap - selected_apply._used_today(c, running=True)
     return cap, remaining, "" if remaining > 0 else "The daily application cap was reached"
 
 

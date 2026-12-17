@@ -243,6 +243,9 @@ def apply_jobs(a):
         argv, cwd = [core.PY, "main.py", "--platform", platform], core.TOOLS / "job-automation"
     r = core.spawn("apply-" + platform, argv, cwd, env, dry, {"platform": platform, "limit": limit, "dry_run": dry})
     r["headless"] = headless
+    if r.get("not_started"):  # N19: cancelled or refused at dispatch; no bot ran
+        r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+        return r
     r["note"] = (("Runs hidden in the background; if the saved session has expired the run stops - call login_platform. "
                   if headless else "A visible Chrome window opens (captchas/OTP: complete them yourself). ")
                  + ("DRY-RUN: nothing is submitted." if dry else f"LIVE: up to {limit} applications."))

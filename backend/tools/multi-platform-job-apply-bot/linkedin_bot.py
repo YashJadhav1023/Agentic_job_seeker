@@ -440,19 +440,21 @@ def _hub_submit_block():
     if not cap:
         return ""
     try:
+        import sys
+        hub = os.environ.get("JOBHUB_HUB_DIR") or str(root / "hub")
+        if hub not in sys.path:
+            sys.path.insert(0, hub)
+        from selected_apply import _uncertain_sql  # the hub's own rule for an uncertain live submission (N4, N16)
         start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        uncertain, params = _uncertain_sql("", start)
         c = sqlite3.connect(str(_hub_db()), timeout=10)
         try:
-            # The hub's own count (selected_apply._cap_usage, N16): applied and unconfirmed applications, a live task
-            # a stopped run left in needs_review (its result status, not a pre-submission no_form) with no application
-            # row, and a live task still marked running (a dead worker's attempt nobody reconciled yet).
-            n = c.execute("SELECT COUNT(*) FROM applications WHERE status IN ('applied','unconfirmed') "
-                          "AND julianday(at)>=julianday(?)", (start,)).fetchone()[0]
-            n += c.execute("SELECT COUNT(*) FROM application_tasks t WHERE t.dry_run=0 AND t.state='needs_review' "
-                           "AND CASE WHEN json_valid(t.result) THEN json_extract(t.result,'$.status') END='needs_review' "
-                           "AND julianday(t.updated_at)>=julianday(?) "
-                           "AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.url=t.target_url)", (start,)).fetchone()[0]
-            n += c.execute("SELECT COUNT(*) FROM application_tasks WHERE state='running' AND dry_run=0").fetchone()[0]
+            # The hub's count (selected_apply._cap_usage) in ONE statement: applied applications, uncertain live
+            # submissions (unconfirmed, a stopped run's needs_review attempt, a reviewed attempt that keeps its slot)
+            # and a live task still marked running (a dead worker's attempt nobody reconciled yet).
+            n = c.execute("SELECT (SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)) + "
+                          + uncertain + " + (SELECT COUNT(*) FROM application_tasks WHERE state='running' AND dry_run=0)",
+                          [start] + params).fetchone()[0]
         finally:
             c.close()
         if n >= int(cap):

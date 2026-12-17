@@ -270,6 +270,11 @@ def _release_application_tasks():
         selected_apply.reconcile()
     except Exception as exc:
         print(f"launcher: application task cleanup failed: {exc}", file=sys.stderr, flush=True)
+    try:  # nobody waits for this run's app requests any more: their links stop working and no answer is kept
+        import attention
+        attention.expire_run_requests(os.environ["JOBHUB_RUN_ID"])
+    except Exception as exc:
+        print(f"launcher: app request cleanup failed: {exc}", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

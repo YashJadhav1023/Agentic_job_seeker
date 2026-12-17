@@ -638,19 +638,38 @@ def _cap_guard(timeout: float = 10.0):
 
 def _uncertain_sql(method: str, day: str) -> tuple[str, list]:
     """Live submissions of today with an unknown outcome (L5): an unconfirmed application, and a live task a stopped
-    run interrupted mid-application (reconcile() marks it needs_review). They hold their slot until resolved."""
+    run interrupted mid-application (reconcile() marks it needs_review). They hold their slot until resolved.
+    N4: such an attempt that the user later reviewed as applied keeps its slot too: review() keeps the attempt date on
+    its 'already_applied' row, and the live task it reviewed marks it. Other 'already_applied' rows (no known
+    submission date) are not counted."""
     return ("(SELECT COUNT(*) FROM applications WHERE status='unconfirmed' AND (?='' OR platform=?) "
             "AND julianday(at)>=julianday(?)) + "
             "(SELECT COUNT(*) FROM application_tasks t WHERE t.dry_run=0 AND t.state='needs_review' AND (?='' OR t.method=?) "
             "AND CASE WHEN json_valid(t.result) THEN json_extract(t.result,'$.status') END='needs_review' "
             "AND julianday(t.updated_at)>=julianday(?) "
-            "AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.url=t.target_url))",
-            [method, method, day, method, method, day])
+            "AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.url=t.target_url)) + "
+            "(SELECT COUNT(*) FROM applications a WHERE a.status='already_applied' AND (?='' OR a.platform=?) "
+            "AND julianday(a.at)>=julianday(?) "
+            "AND EXISTS (SELECT 1 FROM application_tasks t WHERE t.target_url=a.url AND t.dry_run=0 "
+            "AND t.state='already_applied' AND CASE WHEN json_valid(t.result) "
+            "THEN json_extract(t.result,'$.reviewed_by') END='user'))",
+            [method, method, day, method, method, day, method, method, day])
 
 
 def _uncertain_today(db) -> int:
     sql, params = _uncertain_sql("", core.start_of_today_iso())
     return db.execute("SELECT " + sql, params).fetchone()[0]
+
+
+def _used_today(db) -> int:
+    """Today's applied plus uncertain slots in ONE statement (N16): read separately, an unconfirmed application that
+    is confirmed between the two reads is counted twice (or not at all)."""
+    day = core.start_of_today_iso()
+    uncertain, params = _uncertain_sql("", day)
+    applied = core.applied_today()  # first: it syncs the vendored bots' applications into the table read below
+    used = db.execute("SELECT (SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)), "
+                      + uncertain, [day] + params).fetchone()
+    return max(applied, used[0]) + used[1]  # never fewer than applied_today() reports
 
 
 def _cap_usage(db, *, exclude_run_id: str = "", exclude_batch_id: str = "", exclude_task_id: int = 0) -> tuple[int, int]:
@@ -758,8 +777,8 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         remaining = 100
     else:
         with core.db() as db:
-            uncertain = _uncertain_today(db)
-        remaining = max(0, int(limits.get("max_applies_per_day_total", 20)) - core.applied_today() - uncertain)
+            used = _used_today(db)
+        remaining = max(0, int(limits.get("max_applies_per_day_total", 20)) - used)
     per_platform = max(0, int(limits.get("max_applies_per_run_per_platform", 5)))
     method_limits = {"career": max(0, int(config.get("career_apply_max_per_run", 3))),
                      "linkedin": per_platform, "naukri": per_platform}
@@ -848,11 +867,30 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                             "reason": "The application worker could not start; nothing was sent. Retry this job."}
                            for chosen in l_routes)
             continue
+        if lane_resp.get("not_started"):
+            # N19: the dispatcher cancelled (STOP) or refused this run before it started; nothing was sent.
+            reason = lane_resp.get("reason") or "The application run did not start; nothing was sent."
+            with core.db() as db:
+                for chosen in l_routes:
+                    row = db.execute("SELECT previous_status FROM application_tasks WHERE batch_id=? AND job_id=?",
+                                     (batch_id, chosen["job_id"])).fetchone()
+                    if not dry and row:
+                        db.execute("UPDATE jobs SET status=? WHERE id=? AND status='queued'", (row[0], chosen["job_id"]))
+                db.execute("UPDATE application_tasks SET run_id=?,state='cancelled',result=?,updated_at=? "
+                           "WHERE batch_id=? AND state='queued'",
+                           (lane_resp.get("run_id"), json.dumps({"status": "cancelled", "reason": reason,
+                                                                 "submission_confirmed": False}),
+                            core.now_iso(), batch_id))
+            skipped.extend({"job_id": chosen["job_id"], "application_method": chosen["application_method"],
+                            "reason": reason} for chosen in l_routes)
+            continue
         with core.db() as db:
             db.execute("UPDATE application_tasks SET run_id=? WHERE batch_id=?", (lane_resp["run_id"], batch_id))
         started.append((lane, batch_id, l_routes, lane_resp))
     if not started:
-        raise last_exc
+        if last_exc is not None:
+            raise last_exc
+        return {"error": "The application run did not start; nothing was sent.", "jobs": 0, "skipped": skipped}
     _, first_batch_id, _, first_resp = started[0]
     started_job_ids = {r["job_id"] for _, _, l_routes, _ in started for r in l_routes}
     final_routes = routes if len(started) == len(active_lanes) else [r for r in routes if r["job_id"] in started_job_ids]
@@ -928,11 +966,13 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
                   "reviewed_by": "user", "reviewed_at": now, "review_note": note.strip(), "previous_outcome": previous,
                   "job_id": job_id, "application_method": task["method"], "dry_run": bool(task["dry_run"])}
         if outcome == "applied":
-            # The date of the historical submission is unknown: do not inflate
-            # today's newly-submitted count with the date of this review.
+            # Never the date of this review. N4: the row keeps the date of the live attempt (an existing unconfirmed
+            # row keeps its own; else the time the task recorded its uncertain outcome), so the attempt still holds
+            # its daily slot (_uncertain_sql); a preview has no submission date to keep.
+            at = now if task["dry_run"] else task["updated_at"]
             db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,'already_applied',?) "
                        "ON CONFLICT(url) DO UPDATE SET status=CASE WHEN applications.status='applied' THEN 'applied' ELSE 'already_applied' END",
-                       (task["method"], job["title"], job["company"], job["location"], task["target_url"], now))
+                       (task["method"], job["title"], job["company"], job["location"], task["target_url"], at))
             job_status = "applied"
         else:
             db.executemany("DELETE FROM applications WHERE url=? AND status='unconfirmed'",

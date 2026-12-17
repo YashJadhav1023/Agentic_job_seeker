@@ -52,13 +52,13 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         if not ok:
             return [], "real applications blocked: " + why
         import selected_apply
-        total_used = core.applied_today()  # also syncs the vendored bots' applications
         with core.db() as db:
-            # Unconfirmed live submissions of today hold their slot until resolved (L5).
-            uncertain = selected_apply._uncertain_today(db)
+            # Applied plus unconfirmed live submissions of today (L5), read in one statement (N16); it also syncs
+            # the vendored bots' applications.
+            total_used = selected_apply._used_today(db)
             _, career_used = selected_apply._cap_usage(db)
         left = min(int(c["career_apply_max_per_day"]) - career_used,
-                   int(profile["limits"]["max_applies_per_day_total"]) - total_used - uncertain)
+                   int(profile["limits"]["max_applies_per_day_total"]) - total_used)
         if left <= 0:
             return [], "daily application cap reached"
         budget = min(budget, left)

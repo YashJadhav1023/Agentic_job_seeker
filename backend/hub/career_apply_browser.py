@@ -916,9 +916,21 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
         page.wait_for_timeout(800)
 
 
-def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None):
+def _report_stage(job: dict | None, stage: str) -> None:
+    if job is None:
+        return
+    cb = job.get("_emit_stage")
+    if callable(cb):
+        cb(stage)
+    else:
+        job["_last_stage"] = stage
+
+
+def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None, on_stage=None):
     """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why.
     drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
+    mark = on_stage or (lambda stage: _report_stage(job, stage))
+    mark("form_scan")
     platform = res.get("application_method", "career")
     if _route_changed(job, res, page):
         return page, None, []
@@ -960,6 +972,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res.update(status="no_form", reason_code="posting_mismatch", reason=why)
             return page, None, []
     while scope is None and hops < 2:  # a job description page: go through its Apply button
+        if hops:
+            mark("form_scan")
         if _blocked(page, res):
             return page, None, []
         cands = _apply_candidates(page, platform)
@@ -1037,6 +1051,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             # is unclear, never retry it or hand off to a different route.
             # (Workday / Greenhouse / Lever / Ashby Apply only opens their form; they submit with an explicit Submit.)
             res["submission_attempted"] = True
+        mark("apply_click")
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")
@@ -1065,6 +1080,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             while True:
                 evidence = submission_evidence(before_apply, _body_text(page))
                 if evidence:
+                    mark("confirmation")
                     res.update(status="applied", reason="new confirmation after Naukri Apply", submission_confirmed=True,
                                evidence=evidence, confirmation_url=page.url)
                     return page, None, []
@@ -1072,10 +1088,12 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                     import naukri_questions
                     if naukri_questions.drawer_open(page):
                         drawer_done = True  # answered once; its outcome is never retried
+                        mark("drawer")
                         q = drawer(page, before_apply)
                         res["filled"] += q["answered"]
                         res["naukri_questions"] = [a for a, _ in q["planned"]]
                         if q["status"] == "applied":
+                            mark("confirmation")
                             res.update(status="applied", reason="Naukri confirmed the application after its questions",
                                        submission_confirmed=True, evidence=q["evidence"], confirmation_url=page.url)
                             return page, None, []
@@ -1098,6 +1116,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                             res.update(status="unconfirmed", reason="Naukri questions not finished: " + q["reason"])
                             return page, None, []
                         deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000  # drawer closed: wait for the confirmation
+                        mark("confirmation")
                         scope, descs = _find_form(page, in_progress=True)
                         continue
                 if scope is not None:
@@ -1110,6 +1129,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                     res.update(status="unconfirmed", reason="Naukri questions were answered but no confirmation appeared" if drawer_done
                                else "Naukri Apply was clicked but no confirmation or application form appeared")
                     return page, None, []
+                mark("confirmation")
                 page.wait_for_timeout(250)
                 scope, descs = _find_form(page, in_progress=True)
         if ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
@@ -1395,6 +1415,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
            "screenshot": "", "dry_run": bool(dry), "application_method": platform, "submission_confirmed": False, "submission_attempted": False,
            "evidence": "", "field_failures": []}
     caller_job["_apply_progress"] = res  # read by selected_apply.timeout_outcome when the job limit interrupts this call
+    mark = lambda stage: _report_stage(caller_job, stage)
     kind = ats.detect(job.get("url", "")) if platform == "career" else None
     if kind:
         res["ats"] = kind
@@ -1453,6 +1474,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return "account"
         return "human" if hand_over("login", reason) else None
     try:
+        mark("navigation")
         page = ctx.new_page()
         opened_pages.add(page)
         if _navigate_initial(page, ats.entry_url(kind, job["url"]), res):
@@ -1460,7 +1482,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if _route_changed(job, res, page):
                 return res
             _dismiss_cookies(page)
-            page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer)
+            page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer, on_stage=mark)
         else:
             scope, descs = None, []
         if page not in opened_pages:
@@ -1471,7 +1493,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 settle(page)
                 _dismiss_cookies(page)
                 res.update(status="error", reason="")
-                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
+                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                 if page not in opened_pages:
                     opened_pages.add(page)
         if scope is None:
@@ -1482,6 +1504,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         resume_states = {}
         while step < MAX_STEPS:
             res["steps"] = step + 1
+            mark("form_scan")
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return res
@@ -1501,7 +1524,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 how = past_login("the form asks to create an account / log in")
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
                     res.update(status="error", reason="")
-                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
+                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                     if page not in opened_pages:
                         opened_pages.add(page)
                     if scope is None:
@@ -1695,7 +1718,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 before = _body_text(page)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
+                mark("apply_click")
                 _click_button(scope, submit)
+                mark("confirmation")
                 after = before
                 for round_ in range(2):  # round 2 only after an ATS post-Submit step (Greenhouse security code)
                     deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000

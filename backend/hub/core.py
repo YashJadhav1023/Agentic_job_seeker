@@ -612,6 +612,15 @@ def _check_alive(pid: int, log_path: str = "") -> bool:
         return _alive(pid)
 
 
+def _expire_run_requests(rid: str) -> None:
+    """Best-effort expiry of waiting app requests when a run is finalized."""
+    try:  # a dead run waits for nothing: its app requests expire and no answer is kept
+        import attention
+        attention.expire_run_requests(rid)
+    except Exception as e:  # noqa: BLE001 - the run is finalized either way
+        print(f"app request cleanup failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+
 def reconcile_stale_runs() -> list:
     """Finalize any runs in the database whose process died without writing .exit.
     Returns the list of run_ids reconciled."""
@@ -626,13 +635,8 @@ def reconcile_stale_runs() -> list:
                 reconciled.append(r["id"])
             except OSError:
                 pass
-    if reconciled:
-        try:  # a dead run waits for nothing: its app requests expire and no answer is kept
-            import attention
-            for rid in reconciled:
-                attention.expire_run_requests(rid)
-        except Exception as e:  # noqa: BLE001 - the runs are finalized either way
-            print(f"app request cleanup failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+    for rid in reconciled:
+        _expire_run_requests(rid)
     return reconciled
 
 
@@ -744,6 +748,10 @@ def _dispatch_queue_locked() -> list:
             continue
         try:
             env_extra = json.loads(r["env"])
+            argv = json.loads(r["argv"])
+            args = json.loads(r["args"])
+            if not isinstance(env_extra, dict) or not isinstance(argv, list) or not argv:
+                raise ValueError("env must be a JSON object and argv a non-empty list")
             if not bool(r["dry_run"]) and r["kind"].startswith("apply-") and "JOBHUB_DAILY_CAP" in env_extra:
                 # A queued legacy bot's allowance was computed when it was requested; decide again now that it starts.
                 cap, remaining, why = _legacy_live_allowance(env_extra)
@@ -759,8 +767,8 @@ def _dispatch_queue_locked() -> list:
             _NOT_STARTED[r["id"]] = ("refused", why + "; nothing was sent.")
             continue
         try:
-            _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], env_extra,
-                    bool(r["dry_run"]), json.loads(r["args"]))
+            _launch(r["id"], r["kind"], argv, r["cwd"], env_extra,
+                    bool(r["dry_run"]), args)
             started.append(r["id"])
             if is_apply:
                 started_apply += 1
@@ -1040,6 +1048,7 @@ def run_status(rid: str, tail: int = 40) -> dict:
             exitf.write_text("137\n")
         except OSError:
             pass
+        _expire_run_requests(rid)
     state = "running" if alive else ("cancelled" if Path(str(r["log"]) + ".cancel").exists()
                                       else "ok" if code == 0 else "failed" if code is not None else "unknown")
     lines = _read_log_tail(r["log"], tail)
@@ -1090,6 +1099,7 @@ def cancel_run(rid: str) -> dict:
                 exitf.write_text("137\n")
             except OSError:
                 pass
+        _expire_run_requests(rid)
         dispatch_queue()
         return {"cancelled": True, "note": "run was not running and has been finalized"}
     import signal
@@ -1106,6 +1116,7 @@ def cancel_run(rid: str) -> dict:
                 return {"error": "Windows could not stop this worker; it is still running."}
             if not exitf.exists():
                 exitf.write_text("130\n")
+            _expire_run_requests(rid)
         else:
             os.killpg(r["pid"], signal.SIGTERM)
     except (OSError, subprocess.TimeoutExpired) as e:

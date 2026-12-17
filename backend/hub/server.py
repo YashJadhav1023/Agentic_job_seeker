@@ -208,7 +208,8 @@ def apply_jobs(a):
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
     cap = int(p["limits"]["max_applies_per_day_total"])  # N6: a validated 5.0 is stored as "5", never "5.0"
-    remaining = cap - core.applied_today() - core.uncertain_today()
+    with core.db() as db:
+        remaining = cap - selected_apply._used_today(db)
     if not dry:
         ok, why = core.real_actions_allowed(p)
         if not ok:

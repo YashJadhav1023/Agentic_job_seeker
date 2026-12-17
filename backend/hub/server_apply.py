@@ -135,6 +135,9 @@ def career_apply(a):
     env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
     r = core.spawn("career-apply", [core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)], core.ROOT, env, bool(dry),
                    params)
+    if r.get("not_started"):
+        r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+        return r
     r["note"] = "DRY-RUN: forms are filled and screenshotted, nothing is submitted." if dry else "LIVE: submits application forms."
     return r
 
@@ -167,6 +170,9 @@ def autopilot_run(a):
     r = core.spawn(kind, [core.PY, str(core.ROOT / "hub" / "autopilot.py"), json.dumps(opts)], core.ROOT, env, dry, opts)
     r["dry_run"] = dry
     r["origin"] = opts["origin"]
+    if r.get("not_started"):
+        r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+        return r
     r["note"] = ("DRY-RUN: discovers + scores for real, drafts emails, sends/applies nothing." if dry else
                  "LIVE: will email real contacts and run the apply bots within caps. Stop with autopilot_stop(on=true) or cancel_run.")
     return r

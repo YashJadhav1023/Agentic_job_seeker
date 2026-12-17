@@ -137,28 +137,33 @@ def _normalize_company_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", stripped)
 
 
-def _normalize_city(location: str) -> str:
-    """Strip LinkedIn location noise and state/country tails to get the normalized city phrase."""
-    head = next((part.strip() for part in str(location or "").split(",") if part.strip()), "")
-    if not head:
-        return ""
-    cleaned = _CITY_NOISE_RX.sub(" ", head)
-    return " ".join(re.findall(r"[a-z0-9]+", cleaned.lower()))
+# "Bengaluru / Pune", "Pune or Remote": several places in one location (a lower-case "or", so Oregon's "OR" stays)
+_PLACE_SPLIT_RX = re.compile(r"\s*[/;|]\s*|\s+or\s+")
 
 
-def _location_words(location: str) -> str:
-    """The whole location as normalized words, LinkedIn noise removed ('bengaluru karnataka india')."""
-    return " ".join(re.findall(r"[a-z0-9]+", _CITY_NOISE_RX.sub(" ", str(location or "")).lower()))
+def _places(location: str) -> list:
+    """Each place as its normalized parts, city first: 'Pune Division, Maharashtra, India' -> [['pune', 'maharashtra',
+    'india']]. Notes in brackets go; ' - ' separates parts like a comma ('Remote - India')."""
+    out = []
+    for place in _PLACE_SPLIT_RX.split(re.sub(r"\([^)]*\)", " ", str(location or ""))):
+        parts = [" ".join(re.findall(r"[a-z0-9]+", _CITY_NOISE_RX.sub(" ", p).lower())) for p in re.split(r",|\s-\s", place)]
+        if any(parts):
+            out.append([p for p in parts if p])
+    return out
 
 
 def _locations_match(job_loc: str, published_loc: str) -> bool:
-    """True when either side has no city, or one side's normalized first part appears as whole words in the other
-    side's first part or full location (a country-only 'India' matches 'Bengaluru, Karnataka, India')."""
-    a, b = _normalize_city(job_loc), _normalize_city(published_loc)
+    """True when either side names no place, when two places name the same city, or when one place is the other's
+    wider area (its last parts: 'India' or 'Karnataka, India' for 'Bengaluru, Karnataka, India'). 'York' is not
+    'New York' and a state is not a city of the same name."""
+    a, b = _places(job_loc), _places(published_loc)
     if not a or not b:
         return True
-    full_a, full_b = _location_words(job_loc), _location_words(published_loc)
-    return any(re.search(rf"\b{re.escape(x)}\b", y) for x, y in ((a, b), (b, a), (a, full_b), (b, full_a)))
+
+    def same(x, y):
+        short, long_ = (x, y) if len(x) <= len(y) else (y, x)
+        return x[0] == y[0] or long_[-len(short):] == short
+    return any(same(x, y) for x in a for y in b)
 
 
 def _ats_company_name(body: dict, raw_body: dict | None = None) -> str:

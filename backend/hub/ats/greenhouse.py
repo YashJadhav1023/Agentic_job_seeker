@@ -92,13 +92,15 @@ def _option_text(opt) -> tuple[str, bool]:
     return text, False
 
 
-def pick_combobox_option(options: list, value: str, *, is_city: bool = False, is_nationality: bool = False) -> int | None:
+def pick_combobox_option(options: list, value: str, *, is_city: bool = False, is_nationality: bool = False,
+                         region: str = "") -> int | None:
     """Pick a unique matching option index from profile value, failing closed on ties or non-matches.
 
     Order:
     1. Exact match ignoring case and punctuation.
     2. Single option containing all value words (skipped for city questions so 'North Chicago' never matches 'Chicago').
-    3. For city questions, single option starting with '<city>,' (ignoring case/punctuation).
+    3. For city questions, single option starting with '<city>,' (ignoring case/punctuation); when several do, the one
+       whose next part is the profile state (region), as kit.city_patterns did.
     Never picks 'Other' or 'Not listed' unless the profile value itself is 'Other'.
     """
     val = str(value or "").strip()
@@ -135,10 +137,12 @@ def pick_combobox_option(options: list, value: str, *, is_city: bool = False, is
     if is_city:
         city_hits = []
         for idx, raw, _, _ in candidates:
-            head, sep, _ = raw.partition(",")
+            head, sep, rest = raw.partition(",")
             if sep == "," and _fold_alnum(head) == val_folded:
-                city_hits.append(idx)
-        return city_hits[0] if len(city_hits) == 1 else None
+                city_hits.append((idx, rest))
+        if len(city_hits) > 1 and _fold_alnum(region):
+            city_hits = [(idx, rest) for idx, rest in city_hits if _fold_alnum(rest.split(",")[0]) == _fold_alnum(region)]
+        return city_hits[0][0] if len(city_hits) == 1 else None
 
     val_iso = _locale_country(val) if is_nationality and len(val_words) == 1 else None
     contains = []
@@ -297,7 +301,8 @@ def _match_profile_option(field_kind: str, opts: list, F: dict) -> int | None:
     val = _profile_value(field_kind, F)
     if not val:
         return None
-    idx = pick_combobox_option(opts, val, is_city=(field_kind == "city"), is_nationality=(field_kind == "nationality"))
+    idx = pick_combobox_option(opts, val, is_city=(field_kind == "city"), is_nationality=(field_kind == "nationality"),
+                               region=str(F.get("state") or "") if field_kind == "city" else "")
     if idx is None and field_kind == "country":
         opt_dicts = [o if isinstance(o, dict) else {"text": o, "placeholder": bool(kit.PLACEHOLDER_RX.match(o))} for o in opts]
         handled, loc_idx = match_locale_option(opt_dicts, val)

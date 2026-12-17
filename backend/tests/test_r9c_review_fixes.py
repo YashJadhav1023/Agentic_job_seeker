@@ -99,6 +99,15 @@ def test_interactive_fallback_gets_the_page_text(browser, F, tmp_path, monkeypat
     ("Bengaluru, Karnataka, India", "India", True),  # the ATS names no city
     ("Pune, Maharashtra, India", "Bengaluru, Karnataka, India", False),  # two named cities still conflict
     ("United States", "Bengaluru, Karnataka, India", False),
+    # third review: a city is not another city that contains its name, nor a state of the same name
+    ("New York, NY", "York, United Kingdom", False),
+    ("York, United Kingdom", "New York, NY, USA", False),
+    ("Washington, DC", "Seattle, Washington, United States", False),
+    # several places in one published location, a dash or a note in brackets
+    ("Pune, Maharashtra, India", "Bengaluru / Pune", True),
+    ("Pune, Maharashtra, India", "Bengaluru or Hyderabad", False),
+    ("India", "Remote - India", True),
+    ("Dallas, TX", "Dallas, TX (Hybrid)", True),
 ])
 def test_country_only_location_still_matches_a_city_in_it(job_loc, pub_loc, accepted):
     job = {"company": "Acme", "title": "DevOps Engineer", "location": job_loc}
@@ -142,3 +151,13 @@ def test_a_move_to_an_ats_after_a_next_click_stops_in_preview_and_live_alike(bro
     assert res.get("reason_code") == "unverified_redirect", res
     assert res["status"] == ("no_form" if dry else "unconfirmed"), res
     assert events == []
+
+
+# ---------------------------------------------------------------- 6: the profile state settles a city that exists twice
+def test_greenhouse_city_with_two_same_name_options_is_settled_by_the_profile_state():
+    import ats.greenhouse as gh
+    opts = ["Hyderabad, Sindh, Pakistan", "Hyderabad, Telangana, India"]
+    assert gh.pick_combobox_option(opts, "Hyderabad", is_city=True, region="Telangana") == 1
+    assert gh.pick_combobox_option(opts, "Hyderabad", is_city=True) is None  # no state: still a tie
+    assert gh.pick_combobox_option(opts, "Hyderabad", is_city=True, region="Punjab") is None
+    assert gh._match_profile_option("city", opts, {"city": "Hyderabad", "state": "Telangana"}) == 1

@@ -1097,7 +1097,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     drawer = drawer if platform == "naukri" else None
 
     def hand_over(kind: str, reason: str) -> bool:
-        if human is None or kind in asked:
+        if human is None or kind in asked or _stop_requested():
             return False
         asked.add(kind)
         try:

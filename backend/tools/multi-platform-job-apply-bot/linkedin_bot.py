@@ -464,6 +464,18 @@ def _hub_submit_block():
     return ""
 
 
+def _allowance_used_up():
+    """True when the dispatcher's allowance (JOBHUB_APPLY_REMAINING) is set and reached; False if unset or unreadable."""
+    import os
+    allowance = os.getenv("JOBHUB_APPLY_REMAINING")
+    if not allowance:
+        return False
+    try:
+        return _SUBMITTED >= int(allowance)
+    except ValueError:
+        return False
+
+
 def _ledger_url(job_title):
     title, _, company = job_title.rpartition(" @ ")  # job_title is "<title> @ <company>" (apply_to_job)
     if not title:
@@ -787,7 +799,7 @@ def run_linkedin_bot():
                     break
 
                 for i in range(len(cards)):
-                    if _HALT:
+                    if _HALT or _allowance_used_up():
                         break
                     try:
                         # job-hub patch: re-locate the card each time; LinkedIn re-renders the list after every click
@@ -807,6 +819,9 @@ def run_linkedin_bot():
                 if _HALT:
                     log.info(f"⛔ Stopping the run: {_HALT}")
                     break
+                if _allowance_used_up():
+                    log.info("Reached this run's application allowance; stopping cleanly.")
+                    break
 
                 # Next page
                 try:
@@ -821,7 +836,7 @@ def run_linkedin_bot():
                     log.info("Reached end of pagination for this keyword.")
                     break
 
-            if _HALT:
+            if _HALT or _allowance_used_up():
                 break
             # Keyword ke beech delay
             sleep(5, 10)

@@ -102,21 +102,37 @@ String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
 String runOutcomeText(Map<String, dynamic> run) {
   final summary = run['outcome_summary'];
   if (summary is! Map) return '';
-  const labels = {
-    'contacts_found': 'new contacts',
-    'emails_sent': 'emails sent',
-    'applications_submitted': 'confirmed applications',
-    'drafts': 'email drafts',
-    'previewed': 'application previews',
-    'applications_needing_review': 'need review / failed',
-    'applications_retryable': 'technical errors · retry later',
-    'applications_closed': 'closed postings',
-    'applications_cancelled': 'cancelled applications',
-    'email_failures': 'email failures',
+  const labels = <String, (String, String)>{
+    'contacts_found': ('new contact', 'new contacts'),
+    'emails_sent': ('email sent', 'emails sent'),
+    'applications_submitted': (
+      'confirmed application',
+      'confirmed applications',
+    ),
+    'drafts': ('email draft', 'email drafts'),
+    'previewed': ('application preview', 'application previews'),
+    'applications_needing_review': (
+      'needs review / failed',
+      'need review / failed',
+    ),
+    'applications_retryable': (
+      'technical error · retry later',
+      'technical errors · retry later',
+    ),
+    'applications_closed': ('closed posting', 'closed postings'),
+    'applications_cancelled': (
+      'cancelled application',
+      'cancelled applications',
+    ),
+    'email_failures': ('email failure', 'email failures'),
   };
   return labels.entries
       .where((entry) => summary[entry.key] is num)
-      .map((entry) => '${summary[entry.key]} ${entry.value}')
+      .map((entry) {
+        final count = summary[entry.key] as num;
+        final label = count == 1 ? entry.value.$1 : entry.value.$2;
+        return '$count $label';
+      })
       .join(' · ');
 }
 

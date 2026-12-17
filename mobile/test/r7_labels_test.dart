@@ -136,6 +136,44 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Runs card uses singular label for 1 closed posting', (
+    tester,
+  ) async {
+    expect(
+      runOutcomeText({
+        'outcome_summary': {
+          'applications_closed': 2,
+          'applications_submitted': 1,
+        },
+      }),
+      '1 confirmed application · 2 closed postings',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          runsProvider.overrideWith(
+            (ref) async => [
+              {
+                'run_id': 'run-singular',
+                'kind': 'apply-linkedin',
+                'state': 'ok',
+                'outcome_summary': {'applications_closed': 1},
+              },
+            ],
+          ),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+        ],
+        child: MaterialApp(theme: AppTheme.darkTheme, home: const RunsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 closed posting'), findsOneWidget);
+    expect(find.text('1 closed postings'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Contact lookup detail does not claim preview', (tester) async {
     await tester.pumpWidget(
       testApp(

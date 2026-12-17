@@ -8,7 +8,7 @@ import json
 import re
 import unicodedata
 
-from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
+from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SALARY_INTENTS, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
                                  intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
 from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
                                  has_calling_code_autocomplete)
@@ -197,9 +197,22 @@ def _decision_intent(d: dict) -> str | None:
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
-    A question the profile cannot answer gets the answer you saved for it earlier (form_qa), if there is one."""
+    Saved answers can fill gaps in the profile except for salary, which needs a validated profile amount."""
     out = _decide(d, F, job)
     it = _decision_intent(d)
+    if it in SALARY_INTENTS:
+        # The validated profile amount wins. A gap is filled only by this employer's answer to this exact question
+        # (asked in the app; form_qa.answers never loads a global salary row), never by meaning or by the model.
+        import form_qa
+        ans = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", ""))) if out[0] == "unresolved" else None
+        note = "saved answer for this employer"
+        if ans and d.get("options"):
+            i = match_option(d["options"], ans)
+            return ("select" if d["kind"] == "select" else "choose", i, note) if i is not None else out
+        if ans and d["kind"] in ("text", "textarea") and (not d.get("maxlength") or len(str(ans)) <= d["maxlength"]):
+            return "fill", str(ans), note
+        return out
+    # A saved amount cannot supply missing profile facts or override money's unit and currency checks.
     if d["kind"] == "file" or it == "marketing" or out[2] == "prefilled":
         return out
     if it == "skill_years" and skill_question(d.get("label", "")):
@@ -440,14 +453,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             if p and d.get("maxlength") and len(p) > d["maxlength"]:
                 p = digits(p)[-10:]
             value = p or None
-    elif it == "expected_ctc":
-        value = money(F.get("expected_ctc"), label, job)
-    elif it == "current_ctc":
-        value = money(F.get("current_ctc"), label, job) if F.get("current_ctc") not in (None, "", 0) else None
-        if value is None and F.get("current_ctc") in (0, "0"):
-            value = "0"
-    elif it == "min_ctc":
-        value = money(F.get("min_ctc"), label, job)
+    elif it in SALARY_INTENTS:
+        value = money(F.get(it), label, job)
     elif it == "notice":
         days = F.get("notice_days")
         if days is None:
@@ -676,7 +683,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
 
     # ---- nothing in the profile answers it: ask the model (free text and choices only, never identity/number facts)
     if it in NO_LLM:
-        return unresolved("salary unit unclear or amount not in the profile" if it in ("expected_ctc", "current_ctc", "min_ctc")
+        return unresolved("salary unit unclear or amount not in the profile" if it in SALARY_INTENTS
                           else f"{it} is not in the profile")
     if ask is not None and (label.strip() or opts):
         ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)

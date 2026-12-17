@@ -78,6 +78,20 @@ bool runNeedsReview(Map<String, dynamic> run) {
   });
 }
 
+String formatRunTime(Object? raw) {
+  final text = '${raw ?? ''}'.trim();
+  if (text.isEmpty) return '';
+  final parsed = DateTime.tryParse(text);
+  if (parsed == null) return text;
+  final local = parsed.toLocal();
+  final y = local.year.toString().padLeft(4, '0');
+  final m = local.month.toString().padLeft(2, '0');
+  final d = local.day.toString().padLeft(2, '0');
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
+  return '$y-$m-$d $hh:$mm';
+}
+
 String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
   'manual' => 'Manual',
   'interval' => 'Scheduled interval',
@@ -387,10 +401,11 @@ class _RunCard extends StatelessWidget {
             Text(_runDescription(run)),
             if (runOriginLabel(run).isNotEmpty) Text(runOriginLabel(run)),
             if (runOutcomeText(run).isNotEmpty) Text(runOutcomeText(run)),
-            if (run['started'] != null) ...[
+            if (formatRunTime(run['started']) case final started
+                when started.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                '${run['started']}',
+                started,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -539,14 +554,16 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         if (runOutcomeText(run).isNotEmpty)
                           Text(runOutcomeText(run)),
                         const SizedBox(height: 12),
-                        if (run['started'] != null)
+                        if (formatRunTime(run['started']) case final started
+                            when started.isNotEmpty)
                           Text(
-                            'Started: ${run['started']}',
+                            'Started: $started',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
-                        if (run['finished'] != null)
+                        if (formatRunTime(run['finished']) case final finished
+                            when finished.isNotEmpty)
                           Text(
-                            'Finished: ${run['finished']}',
+                            'Finished: $finished',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         if (active) ...[

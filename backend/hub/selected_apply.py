@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 import errno
 import hashlib
+import inspect
 import ipaddress
 import json
 import os
@@ -566,7 +567,7 @@ def active_task(db, job, target, *, task_id=0):
         if row["job_id"] == job.get("id") or urls.intersection(_posting_urls(dict(row), row["target_url"]))), None)
 
 
-def reserve_redirect(job: dict, dest: str) -> dict | None:
+def reserve_redirect(job: dict, dest: str, *, dry: bool = True) -> dict | None:
     """Recheck duplicate/active state for a verified redirect destination and reserve it transactionally."""
     target = canonical_posting_url(dest) or dest
     if not target:
@@ -600,6 +601,11 @@ def reserve_redirect(job: dict, dest: str) -> dict | None:
         guard = _submission_guard(db, check_job, target, task_id=task_id)
         if guard:
             return guard
+        # A live move to a destination whose own route is on cooldown or held stops like a queued task would.
+        cooling = "" if dry else retry_reason(db, "career", target, False, job=check_job)
+        if cooling:
+            return {"submission_attempted": False, "submission_confirmed": False, "filled": 0,
+                    "status": "cancelled", "reason": cooling}
         if task_id:
             db.execute("UPDATE application_tasks SET target_url=?,updated_at=? WHERE id=?",
                        (target, core.now_iso(), task_id))
@@ -1350,8 +1356,13 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             if (config.get("career_apply", True) and career_started < int(config["career_apply_max_per_run"])
                                     and not autopilot.stopped()):
                                 link = result.get("external_url", "")
+                                verify_detail = {}
                                 try:
-                                    target = career_resolve.verify_explicit_route(job, link)
+                                    params = inspect.signature(career_resolve.verify_explicit_route).parameters
+                                    if "detail" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                                        target = career_resolve.verify_explicit_route(job, link, detail=verify_detail)
+                                    else:
+                                        target = career_resolve.verify_explicit_route(job, link)
                                 except Exception:
                                     # The original platform was confirmed pre-submission.
                                     # A verification lookup failure is not a submitted form.
@@ -1369,6 +1380,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             resolve_note = "company careers page advertised by the posting"
                                         else:
                                             result["fallback_reason"] = "The company link is a careers index, not this job's posting."
+                                if not target:
+                                    result["verify_detail"] = verify_detail.get("why") or "error"
                             if target and not autopilot.stopped():
                                 with core.db() as db:
                                     db.execute("BEGIN IMMEDIATE")

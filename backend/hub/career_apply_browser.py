@@ -427,16 +427,22 @@ def _popup_apply_url(ctx, page, candidates):
         _close_page(popup)
 
 
+CLOSE_WAIT_MS = 5000
+
+
 def _close_page(page) -> None:
-    """Close a tab without waiting for Chromium to confirm it (microsoft/playwright#42366): a close that arrives while the
+    """Close a tab, waiting at most CLOSE_WAIT_MS for it to go (microsoft/playwright#42366): a close that arrives while the
     tab switches documents (a redirect, or the browser's error page after a network error) can be acknowledged and never
-    done, and a plain page.close() then waits forever (CI hung on this, Dec 2026). run_before_unload=True does not wait;
-    a leave-page prompt is accepted (the bot is done with the tab) and any other dialog dismissed. Closing the context
-    later ends any tab that is still open."""
+    done, and a plain page.close() then waits forever (CI hung on this, Dec 2026). run_before_unload=True returns at once,
+    so the wait for the close event carries the bound. A leave-page prompt is accepted (the bot is done with the tab) and
+    any other dialog dismissed. A tab whose close was lost is ended when its context closes."""
     try:
+        if page.is_closed():
+            return
         page.on("dialog", lambda d: d.accept() if d.type == "beforeunload" else d.dismiss())
-        page.close(run_before_unload=True)
-    except Exception:  # noqa: BLE001 - an already closed tab is fine
+        with page.expect_event("close", timeout=CLOSE_WAIT_MS):
+            page.close(run_before_unload=True)
+    except Exception:  # noqa: BLE001 - a lost close or a tab that closed meanwhile is fine
         pass
 
 

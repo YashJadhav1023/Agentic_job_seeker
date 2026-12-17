@@ -595,3 +595,119 @@ def test_zero_career_cap_prevents_attempts(candidate):
     jid = add_job("https://careers.example.com/jobs/88", source="career")
     assert career_apply.eligible(candidate, [jid])[0] == []
     assert "error" in selected_apply.enqueue(candidate, [jid], True)
+
+
+def test_selected_apply_timeout_records_last_stage_and_elapsed(candidate, monkeypatch):
+    from datetime import datetime
+    import time
+
+    candidate["limits"]["apply_job_timeout_sec"] = 1
+    monkeypatch.setattr(career_apply, "record", lambda *a, **kw: None)
+    jid = add_job("https://www.linkedin.com/jobs/view/123456789?token=secret-tok")
+    queued = selected_apply.enqueue(candidate, [jid], False)
+    emitted = []
+
+    def capture(line, **kw):
+        emitted.append((line, kw))
+
+    def execute(job, method, dry):
+        report = getattr(selected_apply, "report_stage", None)
+        if callable(report):
+            report(job, "navigation")
+            report(job, "form_scan")
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            time.sleep(0.02)
+        return {"status": "applied", "submission_attempted": True, "submission_confirmed": True}
+
+    summary = selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=capture)
+    assert summary["needs_review"] == 1
+    row = tasks()[0]
+    result = json.loads(row["result"])
+    assert row["state"] == "form_unconfirmed"
+    assert result["reason_code"] == "job_timeout"
+    assert result.get("last_stage") == "form_scan"
+    assert "form_scan" in result["reason"]
+    assert isinstance(result.get("elapsed_sec"), (int, float)) and result["elapsed_sec"] >= 0.5
+    for internal_key in ("_last_stage", "_emit_stage", "_emitted_stage", "_task_id", "_apply_progress", "_awaiting_answer"):
+        assert internal_key not in result
+
+    assert emitted and all(kw.get("flush") is True for _, kw in emitted)
+    progress_lines = [line for line, _ in emitted if line.startswith("PROGRESS ")]
+    progress_events = [json.loads(line[len("PROGRESS "):]) for line in progress_lines]
+    for ev in progress_events:
+        datetime.fromisoformat(ev["at"])
+        assert ev["task_id"] == row["id"]
+        assert ev["job_id"] == jid
+        assert ev["application_method"] == "linkedin"
+        assert "url" not in ev
+    assert [ev["stage"] for ev in progress_events if "stage" in ev] == ["navigation", "form_scan"]
+    for line in progress_lines:
+        for secret in ("secret-tok", "?token=", "candidate@example.test", "cookie", "answer"):
+            assert secret not in line
+
+
+def test_browser_executor_emits_session_check_and_browser_start_stages(candidate, monkeypatch, tmp_path):
+    import sys
+    from types import SimpleNamespace
+    import attention
+    import browser_runtime
+    import composer
+    import form_qa
+    import login_helper
+
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    monkeypatch.setattr(attention, "available", lambda *a: False)
+    monkeypatch.setattr(browser_runtime, "executable", lambda *a: "fixture-browser")
+    monkeypatch.setattr(login_helper, "has_cookie", lambda *a: True)
+    monkeypatch.setattr(composer, "resume_text", lambda path: "")
+    monkeypatch.setattr(career_apply, "facts", lambda *a: {})
+    monkeypatch.setattr(form_qa, "answers", lambda **kw: {})
+    monkeypatch.setattr(career_apply, "tailored_cover", lambda *a: "")
+    monkeypatch.setattr(career_apply, "make_asker", lambda *a: None)
+    monkeypatch.setattr(career_apply, "apply_one", lambda *a, **kw: {"status": "dry_filled", "filled": 1})
+    monkeypatch.setattr(career_apply, "record", lambda *a, **kw: None)
+
+    class FakeContext:
+        def set_default_timeout(self, ms):
+            pass
+
+        def set_default_navigation_timeout(self, ms):
+            pass
+
+        def close(self):
+            pass
+
+    fake_pw = SimpleNamespace(
+        chromium=SimpleNamespace(launch_persistent_context=lambda *a, **kw: FakeContext()),
+        stop=lambda: None,
+    )
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", SimpleNamespace(sync_playwright=lambda: SimpleNamespace(start=lambda: fake_pw)))
+
+    jid = add_job("https://www.linkedin.com/jobs/view/123456789?token=secret-tok")
+    queued = selected_apply.enqueue(candidate, [jid], True)
+    emitted = []
+    executor = selected_apply.BrowserExecutor(candidate)
+    try:
+        out = selected_apply.run(
+            queued["task_id"],
+            profile=candidate,
+            execute=executor,
+            session_ok=lambda m, p: True,
+            emit=lambda line, **kw: emitted.append((line, kw)),
+        )
+    finally:
+        executor.close()
+
+    assert out["previewed"] == 1
+    row = tasks()[0]
+    progress_events = [json.loads(line[len("PROGRESS "):]) for line, _ in emitted if line.startswith("PROGRESS ")]
+    stages = [ev["stage"] for ev in progress_events if "stage" in ev]
+    assert "session_check" in stages and "browser_start" in stages
+    assert stages.index("session_check") < stages.index("browser_start")
+    for ev in progress_events:
+        assert ev["task_id"] == row["id"] and ev["job_id"] == jid and "url" not in ev
+    result = json.loads(row["result"])
+    assert isinstance(result.get("elapsed_sec"), (int, float)) and result["elapsed_sec"] >= 0
+
+

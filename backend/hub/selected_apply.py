@@ -41,8 +41,37 @@ def job_time_limit_sec(profile: dict) -> float:
     return max(1.0, min(3600.0, float((profile.get("limits") or {}).get("apply_job_timeout_sec") or 360)))
 
 
+STAGES = (
+    "browser_start",
+    "session_check",
+    "navigation",
+    "form_scan",
+    "apply_click",
+    "drawer",
+    "confirmation",
+)
+
+
+def report_stage(job: dict | None, stage: str) -> None:
+    """Record a fixed-enum execution stage for the active job and emit its progress marker."""
+    if stage not in STAGES:
+        raise ValueError(f"Unknown application stage: {stage!r}")
+    if job is None:
+        return
+    cb = job.get("_emit_stage")
+    if callable(cb):
+        cb(stage)
+    else:
+        job["_last_stage"] = stage
+
+
+def _emit_progress(emit, task_id: int, job_id: int, method: str, **fields) -> None:
+    payload = {"at": core.now_iso(), "task_id": task_id, "job_id": job_id, "application_method": method, **fields}
+    emit("PROGRESS " + json.dumps(payload), flush=True)
+
+
 def clear_job_marks(job: dict | None) -> None:
-    for key in ("_awaiting_answer", "_apply_progress", "_task_id"):
+    for key in ("_awaiting_answer", "_apply_progress", "_task_id", "_last_stage", "_emit_stage", "_emitted_stage"):
         (job or {}).pop(key, None)
 
 
@@ -51,15 +80,24 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool) -> dict:
     nothing had been submitted, the job was never sent: it asks for that answer and stays retryable."""
     waiting = str((job or {}).get("_awaiting_answer") or "")
     progress = (job or {}).get("_apply_progress") or {}
+    last_stage = (job or {}).get("_last_stage")
     clear_job_marks(job)
     if waiting and not dry and not progress.get("submission_attempted"):
-        return {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
-                "submission_confirmed": False,
-                "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '
-                          "Answer it in the app, then retry this posting."}
+        out = {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
+               "submission_confirmed": False,
+               "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '
+                         "Answer it in the app, then retry this posting."}
+        if last_stage:
+            out["last_stage"] = last_stage
+        return out
     # The page may have been mid-submit. End this job, never retry it automatically.
-    return {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
-            "reason": f"The application did not finish within {limit:g} s; review the posting before retrying."}
+    out = {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
+           "reason": f"The application did not finish within {limit:g} s"
+                     + (f" (last stage: {last_stage})" if last_stage else "")
+                     + "; review the posting before retrying."}
+    if last_stage:
+        out["last_stage"] = last_stage
+    return out
 
 
 @contextmanager
@@ -854,6 +892,7 @@ class BrowserExecutor:
                 return {"status": "no_form", "reason_code": "posting_unavailable", "reason": "The public ATS no longer returns this posting. Review the employer link before retrying.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
         if method in ("linkedin", "naukri"):
+            report_stage(job, "session_check")
             if self.context is not None and self.method == method:
                 try:
                     cookies = self.context.cookies([f"https://www.{method}.com/"])
@@ -867,6 +906,7 @@ class BrowserExecutor:
                 return {"status": "login", "reason": f"Link or refresh your {method.title()} account, then retry this posting.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
         if self.context is None or self.method != method:
+            report_stage(job, "browser_start")
             if self.context is not None:
                 self.context.close()
                 self.context = None
@@ -960,6 +1000,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
         # A Naukri preview never opens Naukri (X-01), so it needs no sign-in check either.
         for method in sorted({t["method"] for t in tasks if t["state"] == "queued"
                               and not (t["method"] == "naukri" and t["dry_run"])} & {"linkedin", "naukri"}):
+            for t in tasks:
+                if t["state"] == "queued" and t["method"] == method and not (method == "naukri" and t["dry_run"]):
+                    _emit_progress(emit, t["id"], t["job_id"], method, stage="session_check")
             try:
                 signed_in[method] = bool(session_ok(method, profile))
             except Exception:  # noqa: BLE001 - an unchecked session is handled by the per-job cookie check
@@ -981,6 +1024,18 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 deadline = last_attempt + delay
                 while time.monotonic() < deadline and not autopilot.stopped():
                     time.sleep(max(0, min(0.25, deadline - time.monotonic())))
+            task_started = time.monotonic()
+            if job is not None:
+                def _record_stage(stage: str, _job=job, _task=task) -> None:
+                    if stage not in STAGES:
+                        raise ValueError(f"Unknown application stage: {stage!r}")
+                    prev = _job.get("_emitted_stage")
+                    _job["_last_stage"] = stage
+                    if prev == stage:
+                        return
+                    _job["_emitted_stage"] = stage
+                    _emit_progress(emit, _task["id"], _task["job_id"], _task["method"], stage=stage)
+                job["_emit_stage"] = _record_stage
             if autopilot.stopped():
                 result = {"status": "cancelled", "reason": "Applications were paused before this job started."}
             elif not job:
@@ -1010,7 +1065,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                           "reason": f"Your {task['method'].title()} sign-in has expired. Sign in again from the app, then retry this posting.",
                           "submission_attempted": False, "submission_confirmed": False}
             if result is None:
-                emit("PROGRESS " + json.dumps({"job_id": task["job_id"], "application_method": task["method"], "state": "running"}), flush=True)
+                _emit_progress(emit, task["id"], task["job_id"], task["method"], state="running")
                 ends = time.monotonic() + limit
                 try:
                     if task["method"] == "career":
@@ -1133,6 +1188,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     and result.get("status") in ("applied", "already_applied", "unconfirmed")):
                 task["target_url"] = verified_url
             result = review_reason(normalize_outcome(result, dry), task["method"], task["target_url"])
+            result["elapsed_sec"] = round(max(0.0, time.monotonic() - task_started), 3)
             result.update(job_id=task["job_id"], application_method=task["method"], dry_run=dry)
             state = result_state(result)
             result["state"] = state

@@ -4,10 +4,13 @@ import pytest
 
 import career_apply as ca
 import career_apply_browser as cb
+import career_resolve
 import core
 import notify
 import selected_apply
 from conftest import launch_chromium
+from test_career_resolve import R, board_job
+from test_linkedin_external_route import run as li_run, site as li_site  # noqa: F401 - pytest fixture
 from test_r7_routes import linkedin_external, run_one
 from test_r9_redirect import PROFILE, _form, _redirect_html, _run
 from test_selected_apply import add_job, candidate  # noqa: F401 - pytest fixture
@@ -278,3 +281,101 @@ def test_apply_link_hop_leaves_both_ats_clicks(browser, F, tmp_path):
     )
     assert res["status"] == "dry_filled", res
     assert events == ["ats_opened"]
+
+
+@pytest.mark.parametrize("url,job,resp,expected_why,expected_ret", [
+    (
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Pune/DevOps-Engineer_R123",
+        board_job(company="Acme", location="Pune"),
+        R({}, 429),
+        "http_429",
+        "",
+    ),
+    (
+        "https://boards.greenhouse.io/acme/jobs/123",
+        board_job(company="Acme", location="Pune"),
+        R({"id": 123, "title": "Marketing Manager", "location": {"name": "Pune"}}),
+        "title_mismatch",
+        "",
+    ),
+    (
+        "https://boards.greenhouse.io/acme/jobs/123",
+        board_job(company="Acme", location="Pune"),
+        R({"id": 123, "title": "DevOps Engineer", "location": {"name": "Austin"}}),
+        "location_mismatch",
+        "",
+    ),
+    (
+        "https://acme.icims.com/jobs/123/devops-engineer/job",
+        board_job(company="Acme", location="Pune"),
+        None,
+        "no_endpoint",
+        "",
+    ),
+    (
+        "https://wk.wd5.myworkdayjobs.com/WK_Careers/job/Pune/DevOps-Engineer_R123",
+        board_job(company="Wolters Kluwer", location="Pune"),
+        None,
+        "tenant_mismatch",
+        "",
+    ),
+    (
+        "https://boards.greenhouse.io/acme/jobs/123",
+        board_job(company="Acme", location="Pune"),
+        R({"id": 123, "title": "DevOps Engineer", "location": {"name": "Pune"}}),
+        "ok",
+        "https://boards.greenhouse.io/acme/jobs/123",
+    ),
+])
+def test_verify_detail_codes(url, job, resp, expected_why, expected_ret):
+    def fake(*a, **kw):
+        assert resp is not None, "no HTTP lookup expected"
+        return resp
+
+    d = {}
+    got = career_resolve.verify_explicit_route(job, url, http=fake, detail=d)
+    plain = career_resolve.verify_explicit_route(job, url, http=fake)
+    assert got == plain == expected_ret
+    assert d["why"] == expected_why
+
+
+def test_run_records_verify_detail(candidate, monkeypatch):
+    wd = "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Pune/DevOps-Engineer_R123"
+    monkeypatch.setattr(career_resolve.requests, "get", lambda *a, **kw: R({}, 429))
+    jid = add_job(company="Acme", title="DevOps Engineer")
+    state, result = run_one(candidate, jid, lambda job, method, dry: linkedin_external(wd), dry=False)
+    assert state == "needs_review"
+    assert result["reason_code"] == "route_unverified"
+    assert result["verify_detail"] == "http_429"
+
+
+@pytest.mark.parametrize("html,key,expected", [
+    (
+        r"""<h1>DevOps Engineer</h1><p>Acme</p><button class=jobs-apply-button>Apply</button>
+        <code>{"companyApplyUrl":"https:\/\/careers.acme.com\/jobs\/123"}</code>""",
+        "external_source",
+        "embedded",
+    ),
+    (
+        """<h1>DevOps Engineer</h1><p>Acme</p>
+        <button class=jobs-apply-button onclick="window.open('https://careers.acme.com/jobs/123')">Apply</button>""",
+        "external_source",
+        "popup",
+    ),
+    (
+        """<h1>DevOps Engineer</h1><p>Acme</p>
+        <a class=jobs-apply-button href="https://careers.acme.com/jobs/123">Apply</a>""",
+        "external_source",
+        "href",
+    ),
+    (
+        r"""<h1>Platform Engineer</h1><p>Acme</p><button class=jobs-apply-button>Apply</button>
+        <code>{"companyApplyUrl":"https:\/\/careers.acme.com\/jobs\/123"}</code>""",
+        "external_detail",
+        "title_mismatch",
+    ),
+])
+def test_linkedin_route_records_source(browser, li_site, F, tmp_path, html, key, expected):
+    pages = {"https://careers.acme.com/": "<h1>DevOps Engineer</h1>"}
+    res, _, _ = li_run(browser, F, tmp_path, li_site, html, pages=pages)
+    assert res.get(key) == expected, res

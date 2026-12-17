@@ -410,10 +410,16 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     LinkedIn tracking parameters (source=LinkedIn, trk, urlhash, refId, ...) are removed, so one destination
     repeated with and without them counts once and is handed off without them; any second distinct destination makes
     the result "". The caller re-verifies the route before any form is filled."""
+    def record(key: str, val: str) -> None:
+        if res is not None:
+            res[key] = val
+
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
+        record("external_detail", "title_mismatch")
         return ""
     if job.get("company") and not title_matches(job["company"], body, need=1.0):
+        record("external_detail", "company_mismatch")
         return ""
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
@@ -422,17 +428,26 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
                         for b in candidates]
         if passive_sets and all(s is not None for s in passive_sets):
             urls = set().union(*passive_sets)
-            return next(iter(urls)) if len(urls) == 1 and "" not in urls else ""
+            if len(urls) == 1 and "" not in urls:
+                src = "data" if any(b.get("data_urls") or b["tag"] != "a" for b in candidates) else "href"
+                record("external_source", src)
+                return next(iter(urls))
+            record("external_detail", "ambiguous")
+            return ""
         if any(s is not None for s in passive_sets):
+            record("external_detail", "ambiguous")
             return ""
         # Naukri's company-site control has no passive URL: never click in preview, and in a live run click only
         # a single clearly external "apply on company site" button while recording a possible submission first.
         external = [b for b in candidates if _external_control(b) and b["tag"] != "a"
                     and not (b.get("form") and b.get("type") == "submit")]
         if dry or len(external) != len(candidates) or ctx is None:
+            record("external_detail", "preview_no_click" if dry else (
+                "ambiguous" if len(external) != len(candidates) else "popup_none_or_unsafe"))
             return ""
         unique = _unique_apply(external) if external else None
         if not unique or (ROOT / "data" / "STOP").exists():
+            record("external_detail", "ambiguous" if not unique else "popup_none_or_unsafe")
             return ""
         before_url = page.url
         before_body = body
@@ -450,6 +465,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
                 page.wait_for_timeout(2000)
             after_body = _body_text(page)
         except Exception:
+            record("external_detail", "popup_none_or_unsafe")
             return ""
         finally:
             page.remove_listener("request", record_request)
@@ -458,18 +474,25 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         if dest and same_page and not non_get and after_body.strip() and not submission_evidence(before_body, after_body):
             if res is not None:
                 res["submission_attempted"] = prior_attempt
+            record("external_source", "popup")
             return dest
+        record("external_detail", "popup_none_or_unsafe")
         return ""
     urls = {_employer_url(_unwrap_linkedin_redirect(b.get("href", "")), page.url) if b["tag"] == "a" else ""
             for b in candidates}
     if len(urls) == 1 and "" not in urls:
+        record("external_source", "href")
         return next(iter(urls))
     if platform != "linkedin":
+        record("external_detail", "ambiguous")
         return ""
     embedded = _embedded_apply_url(page)
     if embedded is not None:
+        record("external_source" if embedded else "external_detail", "embedded" if embedded else "embedded_unsafe")
         return embedded  # "" when the embedded data is unsafe or ambiguous: do not fall through to a click
-    return _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+    popup = _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+    record("external_source" if popup else "external_detail", "popup" if popup else "popup_none_or_unsafe")
+    return popup
 
 
 # LinkedIn's offsite-apply data in the job page's <script>/<code> blocks / data attributes. Group 1: plain JSON

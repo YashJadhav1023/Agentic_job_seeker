@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import hashlib
+import inspect
 import ipaddress
 import json
 import os
@@ -1065,8 +1066,13 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             if (config.get("career_apply", True) and career_started < int(config["career_apply_max_per_run"])
                                     and not autopilot.stopped()):
                                 link = result.get("external_url", "")
+                                verify_detail = {}
                                 try:
-                                    target = career_resolve.verify_explicit_route(job, link)
+                                    params = inspect.signature(career_resolve.verify_explicit_route).parameters
+                                    if "detail" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                                        target = career_resolve.verify_explicit_route(job, link, detail=verify_detail)
+                                    else:
+                                        target = career_resolve.verify_explicit_route(job, link)
                                 except Exception:
                                     # The original platform was confirmed pre-submission.
                                     # A verification lookup failure is not a submitted form.
@@ -1084,6 +1090,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             resolve_note = "company careers page advertised by the posting"
                                         else:
                                             result["fallback_reason"] = "The company link is a careers index, not this job's posting."
+                                if not target:
+                                    result["verify_detail"] = verify_detail.get("why") or "error"
                             if target and not autopilot.stopped():
                                 with core.db() as db:
                                     db.execute("BEGIN IMMEDIATE")

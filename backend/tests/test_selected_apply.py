@@ -607,3 +607,34 @@ def test_zero_career_cap_prevents_attempts(candidate):
     jid = add_job("https://careers.example.com/jobs/88", source="career")
     assert career_apply.eligible(candidate, [jid])[0] == []
     assert "error" in selected_apply.enqueue(candidate, [jid], True)
+
+
+def test_scored_filter_excludes_jobs_with_overriding_application_state(candidate):
+    ready_id = add_job("https://careers.example.com/jobs/1", source="career")
+    answer_id = add_job("https://careers.example.com/jobs/2", source="career")
+    review_id = add_job("https://careers.example.com/jobs/3", source="career")
+    legacy_answer_id = add_job("https://careers.example.com/jobs/4", source="career")
+
+    q_ans = selected_apply.enqueue(candidate, [answer_id], True)
+    selected_apply.run(
+        q_ans["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "unresolved", "submission_attempted": False, "reason": "Missing answer"},
+        emit=lambda *a, **k: None,
+    )
+    q_rev = selected_apply.enqueue(candidate, [review_id], True)
+    selected_apply.run(
+        q_rev["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "no_form", "submission_attempted": False, "reason": "Apply manually"},
+        emit=lambda *a, **k: None,
+    )
+    with core.db() as db:
+        db.execute(
+            "INSERT INTO form_attempts(job_id,at,status,reason,screenshot,dry) VALUES(?,?,?,?,?,?)",
+            (legacy_answer_id, core.now_iso(), "unresolved", "Missing answer", "", 1),
+        )
+
+    res = server.list_jobs({"status": "scored"})
+    assert res["total"] == 1
+    assert [job["id"] for job in res["jobs"]] == [ready_id]

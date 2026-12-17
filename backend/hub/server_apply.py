@@ -198,9 +198,7 @@ def list_jobs(a):
                  "WHEN 'preview_ready' THEN 'previewed' WHEN 'unconfirmed' THEN 'form_unconfirmed' "
                  "ELSE status END ELSE status END")
     if a.get("status"):
-        where += f" AND {effective}=?" if a["status"] in (
-            "retryable", "closed", "previewed", "requires_input", "login_required", "needs_review",
-            "form_unconfirmed", "already_applied", "reviewed_not_submitted", "failed") else " AND status=?"
+        where += f" AND {effective}=?"
         args.append(a["status"])
     if a.get("min_score") is not None:
         where += " AND score>=?"

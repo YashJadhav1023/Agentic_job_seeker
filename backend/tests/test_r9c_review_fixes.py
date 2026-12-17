@@ -180,6 +180,8 @@ def test_greenhouse_city_with_two_same_name_options_is_settled_by_the_profile_st
     ("Expected minimum salary (INR)", "min_ctc"),
     ("What is your expected CTC?", "expected_ctc"),
     ("What is your current CTC?", "current_ctc"),
+    ("Admin Assistant expected salary", "expected_ctc"),  # "admin" is not "min"
+    ("Sysadmin current CTC", "current_ctc"),
 ])
 def test_minimum_expected_salary_is_the_minimum(label, expected):
     d = {"kind": "text", "type": "text", "label": label, "name": "", "id": "", "autocomplete": "", "required": True,

@@ -125,7 +125,9 @@ WORKDAY_GENERIC_COMPANY_WORDS = {
     "company", "corp", "the",
 }
 _ENTITY_SUFFIX_RX = re.compile(r"\b(holdings?|group)\b\.?", re.I)
-_CITY_NOISE_RX = re.compile(r"\b(?:metropolitan\s+region|metropolitan\s+area|division|area|greater)\b", re.I)
+_CITY_NOISE_RX = re.compile(r"\b(?:metropolitan\s+region|metropolitan\s+area|division|area)\b", re.I)
+# LinkedIn's "Greater Bengaluru Area": "greater" is noise only before an area or region ("Greater Noida" is a city)
+_GREATER_AREA_RX = re.compile(r"^\s*greater\s+(?=.*\b(?:area|region)\s*$)", re.I)
 
 
 def _company_words(company: str) -> set:
@@ -146,23 +148,28 @@ def _places(location: str) -> list:
     'india']]. Notes in brackets go; ' - ' separates parts like a comma ('Remote - India')."""
     out = []
     for place in _PLACE_SPLIT_RX.split(re.sub(r"\([^)]*\)", " ", str(location or ""))):
-        parts = [" ".join(re.findall(r"[a-z0-9]+", _CITY_NOISE_RX.sub(" ", p).lower())) for p in re.split(r",|\s-\s", place)]
+        parts = [" ".join(re.findall(r"[a-z0-9]+", _CITY_NOISE_RX.sub(" ", _GREATER_AREA_RX.sub("", p)).lower()))
+                 for p in re.split(r",|\s-\s", place)]
         if any(parts):
             out.append([p for p in parts if p])
     return out
 
 
 def _locations_match(job_loc: str, published_loc: str) -> bool:
-    """True when either side names no place, when two places name the same city, or when one place is the other's
-    wider area (its last parts: 'India' or 'Karnataka, India' for 'Bengaluru, Karnataka, India'). 'York' is not
-    'New York' and a state is not a city of the same name."""
+    """True when either side names no place, when two places name the same city (not in two different named
+    countries), or when one place is the other's wider area (its last parts: 'India' or 'Karnataka, India' for
+    'Bengaluru, Karnataka, India'). 'York' is not 'New York' and a state is not a city of the same name."""
+    from locale_options import _country
     a, b = _places(job_loc), _places(published_loc)
     if not a or not b:
         return True
 
     def same(x, y):
         short, long_ = (x, y) if len(x) <= len(y) else (y, x)
-        return x[0] == y[0] or long_[-len(short):] == short
+        if long_[-len(short):] == short:
+            return True
+        cx, cy = (_country(p[-1]) if len(p) > 1 else None for p in (x, y))
+        return x[0] == y[0] and not (cx and cy and cx != cy)  # one city name in two named countries is two places
     return any(same(x, y) for x in a for y in b)
 
 

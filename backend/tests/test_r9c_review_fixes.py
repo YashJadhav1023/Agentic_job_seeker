@@ -108,6 +108,13 @@ def test_interactive_fallback_gets_the_page_text(browser, F, tmp_path, monkeypat
     ("Pune, Maharashtra, India", "Bengaluru or Hyderabad", False),
     ("India", "Remote - India", True),
     ("Dallas, TX", "Dallas, TX (Hybrid)", True),
+    # fourth review: one city name in two countries is two places; Greater Noida is not Noida
+    ("Cambridge, MA, USA", "Cambridge, UK", False),
+    ("Hyderabad, Sindh, Pakistan", "Hyderabad, Telangana, India", False),
+    ("Pune, MH", "Pune, Maharashtra, India", True),  # a state abbreviation is not a country
+    ("Bengaluru, Karnataka", "Bengaluru, India", True),
+    ("Greater Noida, Uttar Pradesh, India", "Noida, Uttar Pradesh, India", False),
+    ("Greater Bengaluru Area, Karnataka, India", "Bengaluru, India", True),
 ])
 def test_country_only_location_still_matches_a_city_in_it(job_loc, pub_loc, accepted):
     job = {"company": "Acme", "title": "DevOps Engineer", "location": job_loc}

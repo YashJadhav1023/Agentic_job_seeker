@@ -192,6 +192,10 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 return False
             if selected_apply.active_task(db, dict(current), j["url"], task_id=tid):
                 return False
+            # N3: a live task in progress for another copy of this vacancy (a selected lane) goes first; an assisted
+            # retry's own task is excluded.
+            if not dry and selected_apply._active_vacancy_copy(db, dict(current), task_id=tid):
+                return False
             if selected_apply.retry_reason(db, "career", j["url"], dry):
                 return False
             # An assisted retry reuses its own running task: that reservation is not another lane's (L10).

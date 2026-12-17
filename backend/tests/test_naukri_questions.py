@@ -272,6 +272,34 @@ def test_apply_one_dry_run_still_stops_before_apply(browser, site, F, tmp_path):
     assert r["status"] == "preview_ready" and not r["submission_attempted"], r
 
 
+def test_apply_one_emits_stages_for_live_drawer_and_preview(browser, site, F, tmp_path):
+    preview_stages = []
+    ctx = browser.new_context()
+    ctx.set_default_timeout(5000)
+    try:
+        preview_job = {"id": 221, "url": site + "/drawer.html", "title": "DevOps Engineer", "company": "Acme",
+                       "_emit_stage": preview_stages.append}
+        preview_res = ca.apply_one(ctx, preview_job, F, True, llm, platform="naukri",
+                                   shot_dir=tmp_path / "shots", step_pause_ms=20)
+        assert preview_res["status"] == "preview_ready"
+        assert preview_stages == ["navigation", "form_scan"]
+        assert "apply_click" not in preview_stages
+
+        live_stages = []
+        live_job = {"id": 222, "url": site + "/drawer.html", "title": "DevOps Engineer", "company": "Acme",
+                    "_emit_stage": live_stages.append}
+        live_res = ca.apply_one(ctx, live_job, F, False, llm, platform="naukri",
+                                shot_dir=tmp_path / "shots", step_pause_ms=20, ask_user=AskUser("No"))
+        assert live_res["status"] == "applied"
+        for expected in ("navigation", "form_scan", "apply_click", "drawer", "confirmation"):
+            assert expected in live_stages
+        assert [live_stages.index(s) for s in ("navigation", "form_scan", "apply_click", "drawer", "confirmation")] == sorted(
+            live_stages.index(s) for s in ("navigation", "form_scan", "apply_click", "drawer", "confirmation")
+        )
+    finally:
+        ctx.close()
+
+
 TERRAFORM_Q = "How many years of experience do you have in Terraform?"
 
 

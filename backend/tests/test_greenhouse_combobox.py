@@ -518,3 +518,43 @@ def test_pick_combobox_option_unit_rules():
     assert pick_combobox_option(["MIT", "Other", "Not listed"], "Other") == 1
     assert pick_combobox_option(["British Indian Ocean Territory", "United States"], "Indian", is_nationality=True) is None
     assert pick_combobox_option(["British Indian Ocean Territory", "Indian"], "Indian", is_nationality=True) == 1
+
+
+def test_greenhouse_phone_country_dial_single_value_with_school_and_discipline(browser, tmp_path):
+    """Live Greenhouse phone Country* renders '+91' in single-value after picking 'India +91'; School* & Discipline* match education."""
+    F = make_facts(tmp_path, country="India", university="STEMS, Solapur", degree="B.Tech Computer Science")
+    html = gh_react_select_page([
+        {
+            "id": "country",
+            "label": "Country",
+            "options": ["United States +1", "British Indian Ocean Territory +246", "India +91"],
+            "async_only": False,
+        },
+        {
+            "id": "school--0",
+            "label": "School",
+            "options": ["MIT", "STEMS, Solapur", "Other"],
+            "async_only": True,
+        },
+        {
+            "id": "discipline--0",
+            "label": "Discipline",
+            "options": ["Accounting", "Computer Science", "Other"],
+            "async_only": True,
+        },
+    ], delay_ms=300).replace(
+        "function pickOption(inp, text) {",
+        "function pickOption(inp, text) {\n"
+        "  const display = (inp.id === 'country') ? (text.match(/\\+\\d+/) || [text])[0] : text;",
+        1,
+    ).replace(
+        "document.getElementById(inp.id + '-val').innerHTML = '<div class=\"' + VAL_CLS + '\">' + text + '</div>';",
+        "document.getElementById(inp.id + '-val').innerHTML = '<div class=\"' + VAL_CLS + '\">' + display + '</div>';",
+        1,
+    )
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["country"] == "India +91"
+    assert picked["school--0"] == "STEMS, Solapur"
+    assert picked["discipline--0"] == "Computer Science"

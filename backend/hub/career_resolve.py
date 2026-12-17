@@ -343,7 +343,7 @@ def names_one_posting(url: str) -> bool:
     return bool(segs) or any(re.search(r"\d", v) for _, v in parse_qsl(u.query))
 
 
-def verify_explicit_route(job: dict, value: str, http=None) -> str:
+def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None = None) -> str:
     """Verify only the exact employer link advertised by a platform posting.
 
     Public ATS links must identify the employer tenant and match the exact
@@ -353,12 +353,18 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
     from urllib.parse import unquote, urlsplit
     from selected_apply import _web_url
     import career_apply
+
+    def fail(reason: str) -> str:
+        if detail is not None:
+            detail["why"] = reason
+        return ""
+
     target = _web_url(value)
     if not target or not career_apply.is_company_page(target):
-        return ""
+        return fail("not_company_page")
     parsed = urlsplit(target)
     if parsed.scheme != "https" or parsed.port not in (None, 443) or not job.get("company") or not job.get("title"):
-        return ""
+        return fail("not_https_or_identity")
     host = parsed.hostname or ""
     parts = [unquote(s).lower() for s in parsed.path.split("/") if s]
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
@@ -366,12 +372,12 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
         import ats_preflight
         workday = ats_preflight.is_workday_host(host)
         if not workday and (not owned_by(target, job["company"]) or not parts):
-            return ""
+            return fail("ats_not_owned")
         # Only documented public endpoints whose exact result can be verified
         # without opening the application form.
         endpoint = ats_preflight.endpoint(target)
         if not endpoint:
-            return ""
+            return fail("no_endpoint")
         endpoint_parts = urlsplit(endpoint).path.split("/")
         if workday:
             company_words = [word for word in re.findall(r"[a-z0-9]+", job["company"].lower())
@@ -381,7 +387,7 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
                 if len(word) >= 3 and word.isalpha() and word not in WORKDAY_GENERIC_COMPANY_WORDS
             ]
             if not significant_words:
-                return ""
+                return fail("tenant_mismatch")
             # The endpoint identifies tenant and site in /wday/cxs/<tenant>/<site>/job/...
             tenant = endpoint_parts[3].lower()
             site = endpoint_parts[4].lower()
@@ -392,44 +398,50 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
             # The whole company name as one token ('techmahindra') is the full identity too, generic words included.
             if ("".join(company_words) not in known and not set(significant_words).issubset(tokens)
                     and joined_slug not in known):
-                return ""
+                return fail("tenant_mismatch")
         try:
             response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,
                                               headers={"Accept": "application/json"})
-            raw_body = response.json() if response.status_code == 200 else {}
+            if response.status_code != 200:
+                return fail(f"http_{response.status_code}")
+            raw_body = response.json()
         except (requests.RequestException, ValueError):
-            return ""
+            return fail("request_error")
         expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
         if workday:
             body = ats_preflight.workday_posting(target, raw_body)
-            if not body or body.get("canApply") is False:
-                return ""
+            if not body:
+                return fail("posting_not_found")
+            if body.get("canApply") is False:
+                return fail("cannot_apply")
         elif urlsplit(endpoint).hostname == ats_preflight.ASHBY_API_HOST:
             body = ats_preflight.ashby_posting(target, raw_body)
             if not body:
-                return ""
+                return fail("posting_not_found")
         else:
             body = raw_body
             if not isinstance(body, dict) or str(body.get("id")) != expected:
-                return ""
+                return fail("posting_not_found")
         if not workday:
             company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
             board_slug = re.sub(r"[^a-z0-9]", "", parts[0])
             if board_slug != company_slug:
                 ats_name = _ats_company_name(body, raw_body if isinstance(raw_body, dict) else None)
                 if not ats_name or not owned_by(ats_name, job["company"]):
-                    return ""
+                    return fail("board_name_mismatch")
         title = body.get("title") or body.get("text") or ""
         if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):
-            return ""
+            return fail("title_mismatch")
         # If both locations are known, a conflicting named city is not safe.
         published_location = body.get("location") or (body.get("categories") or {}).get("location")
         if isinstance(published_location, dict):
             published_location = published_location.get("name")
         if not _locations_match(str(job.get("location") or ""), str(published_location or "")):
-            return ""
+            return fail("location_mismatch")
+        if detail is not None:
+            detail["why"] = "ok"
         return target
-    return ""
+    return fail("not_public_ats")
 
 
 def search_role(company: str, title: str, location: str = "", search=None) -> dict:

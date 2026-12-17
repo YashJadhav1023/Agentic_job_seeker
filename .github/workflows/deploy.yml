@@ -37,8 +37,9 @@ jobs:
       HOST: ${{ secrets.NIRVANA_HOST }}
       SSH_USER: ${{ secrets.NIRVANA_USER }}
       SSH_KEY: ${{ secrets.NIRVANA_SSH_KEY }}
-      # The VM's public SSH host key (not a secret), pinned so a run never trusts an unknown host.
-      HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZL7aP27Zbo2AbGGzTILKYFs3tKIfQHbKtXpfm8fKtf
+      # The VM's public SSH host key (not a secret), pinned so a run never trusts an unknown host. VM 283a53e2 was rebuilt
+      # from a snapshot on 17 Dec 2026 with a new host key (SHA256:a7c1S1TaX2UypaD3QLqTzpDCwPQ41JiUYAc0pegwek0).
+      HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJRkwVpSxmlV0fnbRiJjdTooQDCte7gfq0OVcUnM1xI3
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       # Port 22 is not open to the internet: each run opens it for its own address only, and closes it afterwards.
       NIRVANA_API_KEY: ${{ secrets.NIRVANA_API_KEY }}

@@ -352,18 +352,37 @@ def _public_external_url(value, source):
         return ""
 
 
-def _external_route(page, job, buttons, ctx=None, platform=""):
+def _passive_external_urls(button, source):
+    """Return passive destination URLs declared on a control (href / data-*), or None if none are declared."""
+    raw = []
+    if button.get("tag") == "a":
+        href = (button.get("href") or "").strip()
+        if href and not href.startswith("#"):
+            raw.append(href)
+    for attr_val in button.get("data_urls") or ():
+        val = str(attr_val or "").strip()
+        if val and not val.startswith("#"):
+            raw.append(val)
+    if not raw:
+        return None
+    return {_employer_url(_unwrap_linkedin_redirect(val), source) for val in raw}
+
+
+def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True):
     """The employer URL a matched job detail advertises for applying, or "".
 
-    Sources, in order: (1) the single explicit Apply link (<a href>) on the page; a LinkedIn safety/redirect href
-    (linkedin.com/safety/go, /redir/redirect) is unwrapped locally to its `url` parameter, never requested; on LinkedIn
-    also (2) LinkedIn's own apply data embedded in the job page's <script>/<code> blocks (companyApplyUrl /
-    offsiteApplyUrl / externalApplyUrl), and (3) the URL of the tab the plain (non-Easy) Apply button opens: that tab
-    is only read, then closed, nothing is typed or clicked in it. Every candidate must pass _employer_url (public
-    http(s); no LinkedIn host, job board, IP or private host). LinkedIn tracking parameters (source=LinkedIn, trk,
-    urlhash, refId, ...) are removed, so one destination repeated with and without them counts once and is handed off
-    without them; any second distinct destination makes the result "". The caller re-verifies the route before any
-    form is filled."""
+    Sources, in order: (1) the single explicit Apply link (<a href>, or on Naukri also passive data-* URL
+    attributes on an external Apply control) on the page; a LinkedIn safety/redirect href (linkedin.com/safety/go,
+    /redir/redirect) is unwrapped locally to its `url` parameter, never requested; on LinkedIn also (2) LinkedIn's
+    own apply data embedded in the job page's <script>/<code> blocks (companyApplyUrl / offsiteApplyUrl /
+    externalApplyUrl), and (3) the URL of the tab the plain (non-Easy) Apply button opens: that tab is only read,
+    then closed, nothing is typed or clicked in it. On Naukri an unverified button without a passive destination is
+    never clicked in a preview (dry=True), and in a live run only a single clearly external "apply on company site"
+    control is clicked after marking submission_attempted=True until a distinct external employer tab is confirmed.
+    Every candidate must pass _employer_url (public http(s); no LinkedIn host, job board, IP or private host).
+    LinkedIn tracking parameters (source=LinkedIn, trk, urlhash, refId, ...) are removed, so one destination
+    repeated with and without them counts once and is handed off without them; any second distinct destination makes
+    the result "". The caller re-verifies the route before any form is filled."""
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
         return ""
@@ -371,6 +390,49 @@ def _external_route(page, job, buttons, ctx=None, platform=""):
         return ""
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
+    if platform == "naukri":
+        passive_sets = [_passive_external_urls(b, page.url) if (b["tag"] == "a" or _external_control(b)) else None
+                        for b in candidates]
+        if passive_sets and all(s is not None for s in passive_sets):
+            urls = set().union(*passive_sets)
+            return next(iter(urls)) if len(urls) == 1 and "" not in urls else ""
+        if any(s is not None for s in passive_sets):
+            return ""
+        # Naukri's company-site control has no passive URL: never click in preview, and in a live run click only
+        # a single clearly external "apply on company site" button while recording a possible submission first.
+        external = [b for b in candidates if _external_control(b) and b["tag"] != "a"
+                    and not (b.get("form") and b.get("type") == "submit")]
+        if dry or len(external) != len(candidates) or ctx is None:
+            return ""
+        unique = _unique_apply(external) if external else None
+        if not unique or (ROOT / "data" / "STOP").exists():
+            return ""
+        before_url = page.url
+        before_body = body
+        prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
+        if res is not None:
+            res["submission_attempted"] = True
+        non_get = []
+        def record_request(request):
+            if request.method.upper() != "GET":
+                non_get.append(True)
+        page.on("request", record_request)
+        try:
+            dest = _popup_apply_url(ctx, page, unique)
+            if dest and not page.is_closed():
+                page.wait_for_timeout(2000)
+            after_body = _body_text(page)
+        except Exception:
+            return ""
+        finally:
+            page.remove_listener("request", record_request)
+        same_page = (not page.is_closed() and _same_application_origin(before_url, page.url)
+                     and page.url.split("#", 1)[0] == before_url.split("#", 1)[0])
+        if dest and same_page and not non_get and after_body.strip() and not submission_evidence(before_body, after_body):
+            if res is not None:
+                res["submission_attempted"] = prior_attempt
+            return dest
+        return ""
     urls = {_employer_url(_unwrap_linkedin_redirect(b.get("href", "")), page.url) if b["tag"] == "a" else ""
             for b in candidates}
     if len(urls) == 1 and "" not in urls:
@@ -855,7 +917,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if ats_clicked:
                 res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             buttons = _buttons(page)
-            external = (_external_route(page, job, buttons, ctx, platform)
+            external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")))
                         if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
                 res.update(status="no_form", reason_code="external_route", external_url=external,

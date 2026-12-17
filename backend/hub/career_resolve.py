@@ -256,6 +256,93 @@ def owned_by(url: str, company: str) -> bool:
                for lbl in labels[:-1])
 
 
+_TWO_PART_SLDS = {
+    "ac", "ad", "biz", "co", "com", "ed", "edu", "ernet", "firm", "gen",
+    "go", "gob", "gouv", "gov", "gr", "ind", "info", "ltd", "me", "mil",
+    "ne", "net", "nic", "nom", "or", "org", "plc", "res", "sch",
+}
+_DOMAIN_SUFFIX_RX = re.compile(
+    r"(?:corp(?:oration)?|inc|ltd|limited|llc|llp|plc|pvt|careers?|jobs?)$"
+)
+_LEGAL_WORD_RX = re.compile(
+    r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation|plc)\b\.?", re.I
+)
+
+
+def _registrable_label(host: str) -> str:
+    """Return the registrable domain label of `host` (handling two-part ccTLD suffixes), or ''."""
+    import ipaddress
+    host = (host or "").strip().lower().rstrip(".")
+    if not host or "." not in host:
+        return ""
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        pass
+    parts = host.split(".")
+    if any(not p for p in parts) or len(parts) < 2:
+        return ""
+    tld = parts[-1]
+    if len(tld) < 2 or not tld.isalpha():
+        return ""
+    if len(tld) == 2 and parts[-2] in _TWO_PART_SLDS:
+        return parts[-3] if len(parts) >= 3 else ""
+    return parts[-2]
+
+
+def owned_registrable_domain(url: str, company: str) -> bool:
+    """True only when `url`'s registrable domain name is built from `company`'s name.
+
+    Subdomains and hyphenated labels of another domain (e.g. acme.othercorp.example,
+    acme-othercorp.com) are refused. Two-part public suffixes (co.in, co.uk, com.au)
+    are handled.
+    """
+    from urllib.parse import urlparse
+    if not url or not company or "://" not in str(url):
+        return False
+    u = urlparse(url)
+    host = (u.hostname or "").lower().rstrip(".")
+    if not host or ATS_HOST_RX.search(host):
+        return False
+    reg_label = _registrable_label(host)
+    if not reg_label or not _company_words(company):
+        return False
+    reg_alnum = re.sub(r"[^a-z0-9]", "", reg_label)
+    if len(reg_alnum) < 3:
+        return False
+    reg_core = _DOMAIN_SUFFIX_RX.sub("", reg_alnum)
+    raw_lower = str(company).lower()
+    base = re.sub(r"[^a-z0-9]", "", SUFFIX_RX.sub(" ", raw_lower))
+    if len(base) < 3:
+        return False
+    norm_name = _normalize_company_name(company)
+    candidates = {
+        re.sub(r"[^a-z0-9]", "", raw_lower),
+        re.sub(r"[^a-z0-9]", "", _LEGAL_WORD_RX.sub(" ", raw_lower)),
+    }
+    if base not in WORKDAY_GENERIC_COMPANY_WORDS:
+        candidates.add(base)
+    if norm_name not in WORKDAY_GENERIC_COMPANY_WORDS:
+        candidates.add(norm_name)
+    candidates = {c for c in candidates if len(c) >= 3 and c not in WORKDAY_GENERIC_COMPANY_WORDS}
+    return reg_alnum in candidates or (len(reg_core) >= 3 and reg_core in candidates)
+
+
+_GENERIC_PATH_WORDS = {"careers", "career", "jobs", "job", "vacancies", "vacancy", "openings", "opportunities",
+                       "search", "search-jobs", "job-search", "jobsearch", "join-us", "work-with-us", "home",
+                       "index.html", "index.php"}
+_LOCALE_RX = re.compile(r"[a-z]{2}(?:[-_][a-z]{2})?", re.I)
+
+
+def names_one_posting(url: str) -> bool:
+    """Reject generic careers indexes rather than filling their general forms."""
+    from urllib.parse import parse_qsl, urlsplit
+    u = urlsplit(url or "")
+    segs = [s for s in u.path.split("/") if s and not _LOCALE_RX.fullmatch(s) and s.lower() not in _GENERIC_PATH_WORDS]
+    return bool(segs) or any(re.search(r"\d", v) for _, v in parse_qsl(u.query))
+
+
 def verify_explicit_route(job: dict, value: str, http=None) -> str:
     """Verify only the exact employer link advertised by a platform posting.
 

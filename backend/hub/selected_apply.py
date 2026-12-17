@@ -426,7 +426,7 @@ def route(job: dict) -> dict:
     # Old resolver suggestions inferred from a company name or fuzzy title
     # are not evidence of an employer's exact advertised application URL.
     note = str(job.get("resolve_note") or "")
-    if note and note not in ("verified explicit employer application link", "direct apply link from the job board", "already on the company site"):
+    if note and note not in ("verified explicit employer application link", "company careers page advertised by the posting", "direct apply link from the job board", "already on the company site"):
         external = ""
     target = external if external and (career_apply.is_company_page(external) or career_apply.is_form_host(external)) else original
     if not target:
@@ -1346,14 +1346,29 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             import career_resolve
                             remember_route(task["method"], task["target_url"], dry, result)
                             target = ""
+                            resolve_note = "verified explicit employer application link"
                             if (config.get("career_apply", True) and career_started < int(config["career_apply_max_per_run"])
                                     and not autopilot.stopped()):
+                                link = result.get("external_url", "")
                                 try:
-                                    target = career_resolve.verify_explicit_route(job, result.get("external_url", ""))
+                                    target = career_resolve.verify_explicit_route(job, link)
                                 except Exception:
                                     # The original platform was confirmed pre-submission.
                                     # A verification lookup failure is not a submitted form.
                                     result["fallback_reason"] = "Employer link could not be verified."
+                                if not target:
+                                    clean = _web_url(link)
+                                    parsed = urlsplit(clean) if clean else None
+                                    # An owned company careers page advertised by the posting goes to the career lane without ATS preflight.
+                                    if (parsed and parsed.scheme == "https" and parsed.port in (None, 443)
+                                            and career_apply.is_company_page(clean)
+                                            and not career_resolve.ATS_HOST_RX.search(parsed.hostname or "")
+                                            and career_resolve.owned_registrable_domain(clean, job.get("company", ""))):
+                                        if career_resolve.names_one_posting(clean):
+                                            target = clean
+                                            resolve_note = "company careers page advertised by the posting"
+                                        else:
+                                            result["fallback_reason"] = "The company link is a careers index, not this job's posting."
                             if target and not autopilot.stopped():
                                 with core.db() as db:
                                     db.execute("BEGIN IMMEDIATE")
@@ -1368,7 +1383,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                         db.execute("UPDATE application_tasks SET method='career',target_url=?,updated_at=? WHERE id=?",
                                                    (target, core.now_iso(), task["id"]))
                                         db.execute("UPDATE jobs SET apply_url=?,resolve_note=? WHERE id=?",
-                                                   (target, "verified explicit employer application link", task["job_id"]))
+                                                   (target, resolve_note, task["job_id"]))
                                     else:
                                         target = ""
                                         if guard and isinstance(guard, dict):
@@ -1411,7 +1426,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     # A company's own careers site (not a public ATS) stays manual by the owner's decision.
                                     link = result.get("external_url", "")
                                     manual = (not career_resolve.ATS_HOST_RX.search(urlsplit(link).hostname or "")
-                                              and career_resolve.owned_by(link, job.get("company", "")))
+                                              and career_resolve.owned_registrable_domain(link, job.get("company", "")))
                                     result["reason_code"] = "company_site_manual" if manual else "route_unverified"
                                     result["reason"] = ("Apply on the company website yourself: " if manual
                                                         else result["fallback_reason"] + " Review it: ") + link

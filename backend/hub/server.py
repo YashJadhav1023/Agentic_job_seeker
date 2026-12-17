@@ -209,7 +209,7 @@ def apply_jobs(a):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
     remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today()
     if not dry:
-        ok, why = core.real_actions_allowed(p)
+        ok, why = core.live_apply_allowed(p)
         if not ok:
             return {"error": "real applications blocked: " + why, "hint": "run with dry_run=true to preview"}
         if remaining <= 0:

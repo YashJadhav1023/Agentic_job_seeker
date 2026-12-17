@@ -603,14 +603,14 @@ def normalize_outcome(result, dry):
 def career_cap_available(profile, db, dry):
     if dry:
         return True
-    import autopilot
-    limits = profile.get("limits") or {}
+    caps = core.apply_limits(profile)
+    if not caps:
+        return False  # no explicit daily caps in the profile: no live form
     total = db.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
                        (core.start_of_today_iso(),)).fetchone()[0]
     career = db.execute("SELECT COUNT(*) FROM applications WHERE platform='career' AND status='applied' AND julianday(at)>=julianday(?)",
                         (core.start_of_today_iso(),)).fetchone()[0]
-    return (total < int(limits.get("max_applies_per_day_total", 20))
-            and career < int(autopilot.cfg(profile)["career_apply_max_per_day"]))
+    return total < caps[0] and career < caps[1]
 
 
 def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> None:
@@ -669,13 +669,13 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
     if not Path((profile.get("applicant") or {}).get("resume_path") or "__missing_resume__").is_file():
         return {"error": "Upload your resume before preparing applications."}
     if not dry:
-        allowed, reason = core.real_actions_allowed(profile)
+        allowed, reason = core.live_apply_allowed(profile)
         if not allowed:
             return {"error": "Live applications blocked: " + reason}
     reconcile()
     config = autopilot.cfg(profile)
     limits = profile.get("limits") or {}
-    remaining = 100 if dry else max(0, int(limits.get("max_applies_per_day_total", 20)) - core.applied_today())
+    remaining = 100 if dry else max(0, core.apply_limits(profile)[0] - core.applied_today())  # checked just above
     per_platform = max(0, int(limits.get("max_applies_per_run_per_platform", 5)))
     method_limits = {"career": max(0, int(config.get("career_apply_max_per_run", 3))),
                      "linkedin": per_platform, "naukri": per_platform}
@@ -986,10 +986,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
             elif not job:
                 result = {"status": "error", "reason": "The selected job was removed."}
             elif not dry:
-                allowed, reason = core.real_actions_allowed(profile)
+                allowed, reason = core.live_apply_allowed(profile)
                 if not allowed:
                     result = {"status": "unresolved", "reason": reason}
-                elif core.applied_today() >= int((profile.get("limits") or {}).get("max_applies_per_day_total", 20)):
+                elif core.applied_today() >= core.apply_limits(profile)[0]:
                     result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
             if result is None:
                 # Another serialized worker may have recorded an outcome while
@@ -1073,7 +1073,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     retry = retry_reason(db, "career", target, dry)
                                     if (not active and not guard and not retry and not autopilot.stopped()
                                             and career_cap_available(profile, db, dry)
-                                            and (dry or core.real_actions_allowed(profile)[0])):
+                                            and (dry or core.live_apply_allowed(profile)[0])):
                                         db.execute("UPDATE application_tasks SET method='career',target_url=?,updated_at=? WHERE id=?",
                                                    (target, core.now_iso(), task["id"]))
                                         db.execute("UPDATE jobs SET apply_url=?,resolve_note=? WHERE id=?",
@@ -1090,9 +1090,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     career_started += 1
                                     with core.db() as db:
                                         can_apply = career_cap_available(profile, db, dry)
-                                    if not dry and core.applied_today() >= int((profile.get("limits") or {}).get("max_applies_per_day_total", 20)):
+                                    caps = core.apply_limits(profile)
+                                    if not dry and (not caps or core.applied_today() >= caps[0]):
                                         can_apply = False
-                                    if autopilot.stopped() or not can_apply or (not dry and not core.real_actions_allowed(profile)[0]):
+                                    if autopilot.stopped() or not can_apply or (not dry and not core.live_apply_allowed(profile)[0]):
                                         result = {"status": "cancelled", "reason": "Application paused or cap reached.", "submission_attempted": False}
                                     else:
                                         result = _within(ends, execute, job, "career", dry)
@@ -1162,7 +1163,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                         "title": job.get("title") or "",
                         "company": job.get("company") or "",
                         "platform": task["method"],
-                        "reason": result.get("reason") or "",
+                        "reason": core.redact_url(result.get("reason") or ""),
                     })
             with core.db() as db:
                 db.execute("UPDATE application_tasks SET target_url=?,state=?,result=?,updated_at=? WHERE id=?",
@@ -1176,8 +1177,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
                                (task["previous_status"], core.now_iso(), task["job_id"]))
             summary[state if state in ("applied", "already_applied", "previewed", "retryable", "closed", "cancelled") else "needs_review"] += 1
-            summary["results"].append(result)
-            emit("RESULT " + json.dumps(result), flush=True)
+            # Results are printed and returned: mask signed URL values (the task row keeps the operational copy).
+            shown = json.loads(core.redact_url(json.dumps(result)))
+            summary["results"].append(shown)
+            emit("RESULT " + json.dumps(shown), flush=True)
     finally:
         if executor is not None:
             executor.close()

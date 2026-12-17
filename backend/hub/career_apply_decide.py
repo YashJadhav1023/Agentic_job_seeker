@@ -441,11 +441,13 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 p = digits(p)[-10:]
             value = p or None
     elif it == "expected_ctc":
-        value = money(F.get("expected_ctc"), label)
+        value = money(F.get("expected_ctc"), label, job)
     elif it == "current_ctc":
-        value = money(F.get("current_ctc"), label) if F.get("current_ctc") not in (None, "", 0) else None
+        value = money(F.get("current_ctc"), label, job) if F.get("current_ctc") not in (None, "", 0) else None
         if value is None and F.get("current_ctc") in (0, "0"):
             value = "0"
+    elif it == "min_ctc":
+        value = money(F.get("min_ctc"), label, job)
     elif it == "notice":
         days = F.get("notice_days")
         if days is None:
@@ -674,7 +676,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
 
     # ---- nothing in the profile answers it: ask the model (free text and choices only, never identity/number facts)
     if it in NO_LLM:
-        return unresolved("salary unit unclear or amount not in the profile" if it in ("expected_ctc", "current_ctc")
+        return unresolved("salary unit unclear or amount not in the profile" if it in ("expected_ctc", "current_ctc", "min_ctc")
                           else f"{it} is not in the profile")
     if ask is not None and (label.strip() or opts):
         ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)

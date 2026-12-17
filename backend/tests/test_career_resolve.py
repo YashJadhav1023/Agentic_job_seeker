@@ -158,7 +158,7 @@ def test_explicit_route_rejects_wrong_tenant_or_untrusted_destination():
     def unexpected(*a, **k):
         pytest.fail("Untrusted URL must not be requested")
     job = board_job(company="Acme")
-    for target in ("https://boards.greenhouse.io/acme-other/jobs/2",
+    for target in ("https://boards.greenhouse.io/othercorp/jobs/2",
                    "http://boards.greenhouse.io/acme/jobs/2",
                    "https://careers.acme.com/jobs/2",
                    "https://boards.greenhouse.io:444/acme/jobs/2"):

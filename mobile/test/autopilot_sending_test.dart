@@ -328,4 +328,163 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'N2: retrying failed name-only save after server switches to preview sends no safety field',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var serverDryRunDefault = false;
+      var serverPhone = '';
+      var failNextPatch = true;
+      final patches = <Map<String, dynamic>>[];
+
+      await tester.pumpWidget(
+        testApp(
+          const ProfileEditorScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.url.path.contains('form-questions')) {
+                return http.Response('{"questions":[]}', 200);
+              }
+              if (request.method == 'PATCH') {
+                final body = jsonDecode(request.body) as Map<String, dynamic>;
+                patches.add(body);
+                if (failNextPatch) {
+                  failNextPatch = false;
+                  throw http.ClientException('Network error');
+                }
+                return http.Response('{"missing_profile_fields":[]}', 200);
+              }
+              final prof = _profile(
+                confirmed: true,
+                dryRunDefault: serverDryRunDefault,
+              );
+              (prof['applicant'] as Map<String, dynamic>)['phone'] = serverPhone;
+              return http.Response(
+                jsonEncode({'profile': prof, 'yaml': ''}),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(_sendsSwitch(tester).value, isTrue);
+
+      // Edit only the name field (leave safety switches untouched).
+      await tester.ensureVisible(find.text('Location & Contact Details'));
+      await tester.tap(find.text('Location & Contact Details'));
+      await tester.pumpAndSettle();
+      final nameField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Full Name',
+      );
+      await tester.ensureVisible(nameField);
+      await tester.enterText(nameField, 'Updated candidate');
+      await tester.pumpAndSettle();
+
+      // First save fails.
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(patches, hasLength(1));
+      expect(
+        find.textContaining('Save failed', skipOffstage: false),
+        findsOneWidget,
+      );
+
+      // Another client switches the server to preview and updates phone.
+      serverDryRunDefault = true;
+      serverPhone = '+91 9876543210';
+
+      // Retry the name-only save.
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+
+      expect(patches, [
+        {
+          'applicant': {'name': 'Updated candidate'},
+        },
+        {
+          'applicant': {'name': 'Updated candidate'},
+        },
+      ]);
+      expect(patches.last.containsKey('safety'), isFalse);
+      await tester.ensureVisible(find.text(_sendsLabel));
+      await tester.pumpAndSettle();
+      expect(_sendsSwitch(tester).value, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'N2: retrying failed live-send enable does not bypass concurrent confirmation revocation',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var serverConfirmed = true;
+      var failNextPatch = true;
+      final patches = <Map<String, dynamic>>[];
+
+      await tester.pumpWidget(
+        testApp(
+          const ProfileEditorScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.url.path.contains('form-questions')) {
+                return http.Response('{"questions":[]}', 200);
+              }
+              if (request.method == 'PATCH') {
+                final body = jsonDecode(request.body) as Map<String, dynamic>;
+                patches.add(body);
+                if (failNextPatch) {
+                  failNextPatch = false;
+                  throw http.ClientException('Network error');
+                }
+                return http.Response('{"missing_profile_fields":[]}', 200);
+              }
+              return http.Response(
+                jsonEncode({
+                  'profile': _profile(
+                    confirmed: serverConfirmed,
+                    dryRunDefault: true,
+                  ),
+                  'yaml': '',
+                }),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(_sendsLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Turn on sending'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(patches, [
+        {
+          'safety': {'dry_run_default': false},
+        },
+      ]);
+
+      // Another client revokes confirmed_by_user before retry.
+      serverConfirmed = false;
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+
+      expect(patches, hasLength(1));
+      expect(find.text('No profile changes to save.'), findsOneWidget);
+      expect(_sendsSwitch(tester).value, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

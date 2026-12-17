@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../models/application_launch.dart';
 import '../../state/providers.dart';
 import 'common.dart';
 import 'job_widgets.dart';
@@ -59,16 +60,25 @@ void showReviewActionFeedback(
   BuildContext context,
   Map<String, dynamic> result,
 ) {
-  final runId = result['run_id']?.toString().trim() ?? '';
+  final runIds = ApplicationLaunch.fromResult(result, const []).runIds;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(formatReviewActionResult(result)),
-      action: runId.isNotEmpty
+      action: runIds.length > 1
           ? SnackBarAction(
               label: 'View progress',
               onPressed: () {
                 if (context.mounted) {
-                  context.push('/runs/${Uri.encodeComponent(runId)}');
+                  context.go('/runs');
+                }
+              },
+            )
+          : runIds.length == 1
+          ? SnackBarAction(
+              label: 'View progress',
+              onPressed: () {
+                if (context.mounted) {
+                  context.push('/runs/${Uri.encodeComponent(runIds.single)}');
                 }
               },
             )

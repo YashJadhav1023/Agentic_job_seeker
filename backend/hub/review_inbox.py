@@ -277,7 +277,11 @@ def act(action: str, job_ids, dry_run: bool | None = None) -> dict:
     if "routes" in res:
         done = [r["job_id"] for r in res["routes"]]
         skipped.extend(res.get("skipped", []))
-        return {"done": done, "skipped": skipped, "run_id": res.get("run_id")}
+        out = {"done": done, "skipped": skipped, "run_id": res.get("run_id")}
+        for key in ("run_ids", "lanes", "job_run_ids"):
+            if key in res and res[key] is not None:
+                out[key] = res[key]
+        return out
     if res.get("skipped"):
         skipped.extend(res["skipped"])
     else:

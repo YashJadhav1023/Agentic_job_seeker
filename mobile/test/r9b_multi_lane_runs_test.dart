@@ -8,6 +8,7 @@ import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -432,6 +433,222 @@ void main() {
         tester.widget<RunDetailScreen>(find.byType(RunDetailScreen)).runId,
         'run-fallback',
       );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'N15: bulk Review retry of three lanes keeps all lanes reachable and cancellable after lane 1 finishes',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var retried = false;
+      var lane1Complete = false;
+      final cancelledRuns = <String>[];
+      final client = testClient(
+        handler: (request) async {
+          if (request.url.path == '/api/v1/profile') {
+            return http.Response('{"profile":{}}', 200);
+          }
+          if (request.url.path == '/api/v1/review') {
+            final items = retried
+                ? <Map<String, dynamic>>[]
+                : [
+                    {
+                      ..._job(17, status: 'failed'),
+                      'job_id': 17,
+                      'need': 'error',
+                      'reason': 'Timed out',
+                    },
+                    {
+                      ..._job(18, status: 'failed'),
+                      'job_id': 18,
+                      'need': 'error',
+                      'reason': 'Timed out',
+                    },
+                    {
+                      ..._job(19, method: 'linkedin', status: 'login_required'),
+                      'job_id': 19,
+                      'need': 'sign_in',
+                      'reason': 'Sign in',
+                    },
+                  ];
+            return http.Response(
+              jsonEncode({'counts': {}, 'items': items}),
+              200,
+            );
+          }
+          if (request.url.path == '/api/v1/review/actions') {
+            retried = true;
+            return http.Response(
+              jsonEncode({
+                'done': [17, 18, 19],
+                'skipped': [],
+                'run_id': 'run-lane-1',
+                'run_ids': ['run-lane-1', 'run-lane-2', 'run-lane-3'],
+                'lanes': [
+                  {'lane': 'career-1', 'run_id': 'run-lane-1', 'jobs': 1},
+                  {'lane': 'career-2', 'run_id': 'run-lane-2', 'jobs': 1},
+                  {'lane': 'board', 'run_id': 'run-lane-3', 'jobs': 1},
+                ],
+                'job_run_ids': {
+                  '17': 'run-lane-1',
+                  '18': 'run-lane-2',
+                  '19': 'run-lane-3',
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.split('/').last == 'cancel_run') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            cancelledRuns.add('${body['run_id']}');
+            return http.Response(
+              jsonEncode({
+                'tool': 'cancel_run',
+                'is_error': false,
+                'result': {'cancelled': true},
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        },
+      );
+
+      await tester.pumpWidget(
+        _routedApp(
+          home: const JobsScreen(reviewOnly: true),
+          client: client,
+          runDetail: (id) async {
+            final stopped =
+                cancelledRuns.contains(id) ||
+                (id == 'run-lane-1' && lane1Complete);
+            return {
+              'run_id': id,
+              'kind': 'applications-selected',
+              'state': cancelledRuns.contains(id)
+                  ? 'cancelled'
+                  : (id == 'run-lane-1' && lane1Complete)
+                  ? 'ok'
+                  : 'running',
+              'running': !stopped,
+              'queued': false,
+              'dry_run': true,
+              'log_tail': [],
+            };
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Select Role 17 at Company 17'));
+      await tester.tap(find.bySemanticsLabel('Select Role 18 at Company 18'));
+      await tester.tap(find.bySemanticsLabel('Select Role 19 at Company 19'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      await confirmPreview(tester);
+
+      expect(find.text('View task 1'), findsOneWidget);
+      expect(find.text('View task 2'), findsOneWidget);
+      expect(find.text('View task 3'), findsOneWidget);
+
+      // Finish lane 1 and verify lanes 2 and 3 remain reachable and cancellable.
+      lane1Complete = true;
+
+      await tester.tap(find.text('View task 2'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester.widget<RunDetailScreen>(find.byType(RunDetailScreen)).runId,
+        'run-lane-2',
+      );
+      await _stopOpenRun(tester);
+
+      await tester.tap(find.text('View task 3'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester.widget<RunDetailScreen>(find.byType(RunDetailScreen)).runId,
+        'run-lane-3',
+      );
+      await _stopOpenRun(tester);
+
+      expect(cancelledRuns, ['run-lane-2', 'run-lane-3']);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'N15: showReviewActionFeedback opens /runs for multi-lane retry and /runs/:id for single-lane',
+    (tester) async {
+      final client = testClient(handler: (_) async => http.Response('{}', 200));
+      await tester.pumpWidget(
+        _routedApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  TextButton(
+                    onPressed: () => showReviewActionFeedback(context, {
+                      'done': [1, 2],
+                      'skipped': [],
+                      'run_id': 'run-lane-1',
+                      'run_ids': ['run-lane-1', 'run-lane-2'],
+                    }),
+                    child: const Text('Multi'),
+                  ),
+                  TextButton(
+                    onPressed: () => showReviewActionFeedback(context, {
+                      'done': [1],
+                      'skipped': [],
+                      'run_id': 'run-single',
+                    }),
+                    child: const Text('Single'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          client: client,
+          runDetail: (id) async => {
+            'run_id': id,
+            'kind': 'applications-selected',
+            'state': 'ok',
+            'running': false,
+            'queued': false,
+            'dry_run': true,
+            'log_tail': [],
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Single'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('View progress'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester.widget<RunDetailScreen>(find.byType(RunDetailScreen)).runId,
+        'run-single',
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Multi'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('View progress'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('all-runs'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

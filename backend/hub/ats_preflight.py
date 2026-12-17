@@ -17,7 +17,8 @@ ASHBY_PATH_RX = re.compile(r"/([A-Za-z0-9_.-]+)/([0-9a-fA-F-]{36})(?:/applicatio
 
 def is_workday_host(host: str) -> bool:
     """True for Workday hosted career sites (*.myworkdayjobs.com and *.myworkdaysite.com)."""
-    return bool(WORKDAY_HOST_RX.fullmatch(host or "") or WORKDAY_SITE_HOST_RX.fullmatch(host or ""))
+    normalized = (host or "").lower().rstrip(".")
+    return bool(WORKDAY_HOST_RX.fullmatch(normalized) or WORKDAY_SITE_HOST_RX.fullmatch(normalized))
 
 
 def _safe_segments(path: str) -> bool:

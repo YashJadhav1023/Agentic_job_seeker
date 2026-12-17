@@ -135,6 +135,8 @@ def test_questions_from_unanswered_form_qa_for_company_and_named_globals():
     # Global unanswered question named in reason text
     form_qa.record_unanswered("Notice period (days)", [], company="Acme Corp")
     # Global unanswered question NOT named in reason text
+    form_qa.record_unanswered("Total experience (years)", [], company="Acme Corp")
+    # A salary question belongs to its employer (Codex P7), so it is Acme's own question, never a global fact
     form_qa.record_unanswered("Current CTC (INR)", [], company="Acme Corp")
     # Company-scoped unanswered question for a different company
     form_qa.record_unanswered("Why do you want to work at Beta?", [], company="Beta Inc")
@@ -152,14 +154,15 @@ def test_questions_from_unanswered_form_qa_for_company_and_named_globals():
     q_texts = {q["question"] for q in qs}
     assert "Why do you want to work at Acme?" in q_texts
     assert "Notice period (days)" in q_texts
-    assert "Current CTC (INR)" not in q_texts
+    assert "Total experience (years)" not in q_texts
+    assert "Current CTC (INR)" in q_texts
     assert "Why do you want to work at Beta?" not in q_texts
     assert "Are you authorized to work for Acme?" not in q_texts
     for q in qs:
         assert isinstance(q["id"], int) and q["id"] > 0
         assert isinstance(q["options"], list)
         assert q["answer"] in (None, "")
-    assert "2 answers" in items[0]["reason"]
+    assert "3 answers" in items[0]["reason"]  # Acme's two questions and the notice period named in the reason
 
 
 def test_plain_reasons_cover_known_codes():

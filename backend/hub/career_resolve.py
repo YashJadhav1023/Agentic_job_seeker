@@ -329,6 +329,20 @@ def owned_registrable_domain(url: str, company: str) -> bool:
     return reg_alnum in candidates or (len(reg_core) >= 3 and reg_core in candidates)
 
 
+_GENERIC_PATH_WORDS = {"careers", "career", "jobs", "job", "vacancies", "vacancy", "openings", "opportunities",
+                       "search", "search-jobs", "job-search", "jobsearch", "join-us", "work-with-us", "home",
+                       "index.html", "index.php"}
+_LOCALE_RX = re.compile(r"[a-z]{2}(?:[-_][a-z]{2})?", re.I)
+
+
+def names_one_posting(url: str) -> bool:
+    """Reject generic careers indexes rather than filling their general forms."""
+    from urllib.parse import parse_qsl, urlsplit
+    u = urlsplit(url or "")
+    segs = [s for s in u.path.split("/") if s and not _LOCALE_RX.fullmatch(s) and s.lower() not in _GENERIC_PATH_WORDS]
+    return bool(segs) or any(re.search(r"\d", v) for _, v in parse_qsl(u.query))
+
+
 def verify_explicit_route(job: dict, value: str, http=None) -> str:
     """Verify only the exact employer link advertised by a platform posting.
 

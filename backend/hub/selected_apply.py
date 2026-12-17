@@ -1074,8 +1074,11 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             and career_apply.is_company_page(clean)
                                             and not career_resolve.ATS_HOST_RX.search(parsed.hostname or "")
                                             and career_resolve.owned_registrable_domain(clean, job.get("company", ""))):
-                                        target = clean
-                                        resolve_note = "company careers page advertised by the posting"
+                                        if career_resolve.names_one_posting(clean):
+                                            target = clean
+                                            resolve_note = "company careers page advertised by the posting"
+                                        else:
+                                            result["fallback_reason"] = "The company link is a careers index, not this job's posting."
                             if target and not autopilot.stopped():
                                 with core.db() as db:
                                     db.execute("BEGIN IMMEDIATE")

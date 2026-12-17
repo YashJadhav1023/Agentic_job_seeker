@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import ats_preflight
 import career_apply as ca
 import career_apply_browser as cb
 import career_resolve
@@ -379,3 +380,18 @@ def test_linkedin_route_records_source(browser, li_site, F, tmp_path, html, key,
     pages = {"https://careers.acme.com/": "<h1>DevOps Engineer</h1>"}
     res, _, _ = li_run(browser, F, tmp_path, li_site, html, pages=pages)
     assert res.get(key) == expected, res
+
+
+@pytest.mark.parametrize("host", ["boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"])
+def test_greenhouse_eu_endpoint(host):
+    target = f"https://{host}/acme/jobs/123"
+    api = "https://boards-api.greenhouse.io/v1/boards/acme/jobs/123"
+    assert ats_preflight.endpoint(target) == api
+    job = board_job(company="Acme", location="Pune")
+
+    def get(url, **kwargs):
+        assert url == api
+        return R({"id": 123, "title": job["title"], "location": {"name": "Pune"}})
+
+    assert career_resolve.verify_explicit_route(job, target, http=get) == target
+    assert career_resolve.verify_explicit_route(job, target, http=lambda *a, **k: R({}, 404)) == ""

@@ -281,9 +281,12 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                                       "submission_attempted": True, "submission_confirmed": False, "owner_help": True,
                                       "reason": ASSISTED_INTERRUPTED}
                     finally:
+                        # N17: bounded close of each extra tab, over a snapshot: a plain close can wait forever on a
+                        # tab switching documents, and a tab whose close was lost is never picked again.
+                        from career_apply_browser import _close_page
                         try:
-                            while shared is not None and len(shared.pages) > 1:
-                                shared.pages[-1].close()
+                            for extra in list(shared.pages)[1:] if shared is not None else []:
+                                _close_page(extra)
                         except Exception:  # noqa: BLE001
                             pass
                 complete(j, results[i])

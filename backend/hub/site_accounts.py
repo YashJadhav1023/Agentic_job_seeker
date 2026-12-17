@@ -28,6 +28,10 @@ class SignUpInProgress(RuntimeError):
     """Another lane is signing up on this host; its pending password must not be replaced."""
 
 
+class AccountExists(SignUpInProgress):
+    """Another lane confirmed an account on this host after this lane looked (N12): sign in with it instead."""
+
+
 @contextmanager
 def file_lock(path: Path, timeout: float):
     """Exclusive lock on `path` across processes and threads; TimeoutError after `timeout` s (0: one try)."""
@@ -133,10 +137,14 @@ def get(host: str) -> dict | None:
 def create(host: str, email: str, simple: bool = False, pending: bool = False) -> str:
     """New password for `host` (saved before it is typed anywhere). simple=True: letters and digits only, 14 chars,
     for sites that reject symbols. pending=True: kept, but get() ignores it until confirm() (the sign-up went through).
-    Raises SignUpInProgress while another lane's sign-up on the same host is pending (L8)."""
+    Raises SignUpInProgress while another lane's sign-up on the same host is pending (L8), and AccountExists when a
+    pending sign-up finds a confirmed account: the caller looked before another lane confirmed it (N12), and that
+    lane's saved password must not be replaced."""
     with _store_lock():
         data = _load()
         old = data.get(_key(host)) or {}
+        if pending and old and not old.get("pending"):
+            raise AccountExists(f"an account on {_key(host)} was confirmed meanwhile")
         if old.get("pending") and old.get("owner", _owner()) != _owner():
             try:
                 fresh = datetime.now(timezone.utc) - datetime.fromisoformat(old["created"]) < timedelta(minutes=PENDING_MINUTES)
@@ -151,14 +159,20 @@ def create(host: str, email: str, simple: bool = False, pending: bool = False) -
     return pw
 
 
-def confirm(host: str) -> None:
-    """The site accepted the sign-up: later runs sign in with this password."""
+def confirm(host: str) -> bool:
+    """The site accepted the sign-up: later runs sign in with this password. Only the lane that saved the pending
+    password confirms it (N12): False when the pending claim is another lane's (it replaced a stale claim)."""
     with _store_lock():
         data = _load()
         acct = data.get(_key(host))
-        if acct and acct.pop("pending", None):
-            acct.pop("owner", None)
-            _save(data)
+        if not acct or not acct.get("pending"):
+            return False
+        if acct.get("owner", _owner()) != _owner():
+            return False
+        acct.pop("pending", None)
+        acct.pop("owner", None)
+        _save(data)
+        return True
 
 
 def hosts() -> list:

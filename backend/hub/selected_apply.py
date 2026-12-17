@@ -1026,16 +1026,19 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     time.sleep(max(0, min(0.25, deadline - time.monotonic())))
             task_started = time.monotonic()
             if job is not None:
-                def _record_stage(stage: str, _job=job, _task=task) -> None:
-                    if stage not in STAGES:
-                        raise ValueError(f"Unknown application stage: {stage!r}")
-                    prev = _job.get("_emitted_stage")
-                    _job["_last_stage"] = stage
-                    if prev == stage:
-                        return
-                    _job["_emitted_stage"] = stage
-                    _emit_progress(emit, _task["id"], _task["job_id"], _task["method"], stage=stage)
-                job["_emit_stage"] = _record_stage
+                def _attach_stage_recorder(target_job: dict, _task=task) -> dict:
+                    def _record_stage(stage: str, _job=target_job) -> None:
+                        if stage not in STAGES:
+                            raise ValueError(f"Unknown application stage: {stage!r}")
+                        prev = _job.get("_emitted_stage")
+                        _job["_last_stage"] = stage
+                        if prev == stage:
+                            return
+                        _job["_emitted_stage"] = stage
+                        _emit_progress(emit, _task["id"], _task["job_id"], _task["method"], stage=stage)
+                    target_job["_emit_stage"] = _record_stage
+                    return target_job
+                _attach_stage_recorder(job)
             if autopilot.stopped():
                 result = {"status": "cancelled", "reason": "Applications were paused before this job started."}
             elif not job:
@@ -1080,7 +1083,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             target = _naukri_preview_employer_route(db, task, job, config, career_started, dry)
                         if target:
                             task["method"], task["target_url"] = "career", target
-                            job = {**job, "url": target}
+                            job = _attach_stage_recorder({**job, "url": target})
                             career_started += 1
                             result = _within(ends, execute, job, "career", dry)
                             if isinstance(result, dict):
@@ -1141,7 +1144,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     initial_result = result
                                     original_method = task["method"]
                                     task["method"], task["target_url"] = "career", target
-                                    job = {**job, "url": target}
+                                    job = _attach_stage_recorder({**job, "url": target})
                                     career_started += 1
                                     with core.db() as db:
                                         can_apply = career_cap_available(profile, db, dry)

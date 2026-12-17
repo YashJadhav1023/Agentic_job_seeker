@@ -711,3 +711,43 @@ def test_browser_executor_emits_session_check_and_browser_start_stages(candidate
     assert isinstance(result.get("elapsed_sec"), (int, float)) and result["elapsed_sec"] >= 0
 
 
+@pytest.mark.parametrize("fallback", ["external_route", "naukri_preview"])
+def test_fallback_timeout_records_stage_after_fallback(candidate, monkeypatch, fallback):
+    import time
+    import career_resolve
+
+    candidate["limits"]["apply_job_timeout_sec"] = 1
+    monkeypatch.setattr(career_apply, "record", lambda *a, **kw: None)
+    target = "https://boards.greenhouse.io/example/jobs/123"
+    if fallback == "external_route":
+        jid = add_job()
+        dry = False
+        monkeypatch.setattr(career_resolve, "verify_explicit_route", lambda job, url: target if url == target else "")
+    else:
+        jid = add_job("https://www.naukri.com/job-listings-engineer-example-123", source="naukri")
+        dry = True
+
+    queued = selected_apply.enqueue(candidate, [jid], dry)
+    if fallback == "naukri_preview":
+        with core.db() as db:
+            db.execute("UPDATE jobs SET apply_url=? WHERE id=?", (target, jid))
+
+    def execute(job, method, is_dry):
+        if method == "linkedin":
+            selected_apply.report_stage(job, "navigation")
+            return external_result(target)
+        assert method == "career"
+        selected_apply.report_stage(job, "drawer")
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            time.sleep(0.02)
+        return {"status": "applied", "submission_attempted": True, "submission_confirmed": True}
+
+    selected_apply.run(queued["task_id"], profile=candidate, execute=execute, emit=lambda *a, **k: None)
+    row = tasks()[0]
+    result = json.loads(row["result"])
+    assert result["reason_code"] == "job_timeout"
+    assert result.get("last_stage") == "drawer"
+    assert "drawer" in result["reason"]
+
+

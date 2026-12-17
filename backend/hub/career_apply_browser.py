@@ -411,10 +411,23 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
         if res is not None:
             res["submission_attempted"] = True
-        dest = _popup_apply_url(ctx, page, unique)
+        non_get = []
+        def record_request(request):
+            if request.method.upper() != "GET":
+                non_get.append(True)
+        page.on("request", record_request)
+        try:
+            dest = _popup_apply_url(ctx, page, unique)
+            if dest and not page.is_closed():
+                page.wait_for_timeout(2000)
+            after_body = _body_text(page)
+        except Exception:
+            return ""
+        finally:
+            page.remove_listener("request", record_request)
         same_page = (not page.is_closed() and _same_application_origin(before_url, page.url)
                      and page.url.split("#", 1)[0] == before_url.split("#", 1)[0])
-        if dest and same_page and not submission_evidence(before_body, _body_text(page)):
+        if dest and same_page and not non_get and after_body.strip() and not submission_evidence(before_body, after_body):
             if res is not None:
                 res["submission_attempted"] = prior_attempt
             return dest

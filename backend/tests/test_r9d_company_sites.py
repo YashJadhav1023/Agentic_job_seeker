@@ -4,6 +4,11 @@ Synthetic data only; all browser pages are served locally via ctx.route.
 """
 import pytest
 
+
+@pytest.mark.parametrize("company,domain", [("Tech Corp", "tech.com"), ("Digital Ltd", "digital.com")])
+def test_generic_legal_stripped_company_not_owned(company, domain):
+    assert not career_resolve.owned_registrable_domain("https://" + domain, company)
+
 import autopilot
 import career_apply as ca
 import career_apply_browser as cb
@@ -323,6 +328,20 @@ def test_naukri_company_site_button_reads_popup_url_and_closes_tab(browser, F, t
     assert res["submission_attempted"] is False
     assert res["submission_confirmed"] is False
     assert not [u for u in seen if u.endswith("/touched")]
+    assert left == 0
+
+
+def test_naukri_popup_with_post_does_not_allow_second_application(browser, F, tmp_path):
+    html = (
+        "<h1>DevOps Engineer</h1><p>Acme</p>"
+        f"<button onclick=\"fetch('/applied', {{method:'POST'}}); window.open('{EMPLOYER_URL}')\">"
+        "Apply on company site</button>"
+    )
+    res, seen, left = _naukri_apply(browser, F, tmp_path, html, pages={
+        EMPLOYER_URL: EMPLOYER_PAGE, "https://www.naukri.com/applied": "ok"}, dry=False)
+    assert "https://www.naukri.com/applied" in seen
+    assert res["submission_attempted"] is True
+    assert not res.get("external_url")
     assert left == 0
 
 

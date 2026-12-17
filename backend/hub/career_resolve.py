@@ -325,7 +325,7 @@ def owned_registrable_domain(url: str, company: str) -> bool:
         candidates.add(base)
     if norm_name not in WORKDAY_GENERIC_COMPANY_WORDS:
         candidates.add(norm_name)
-    candidates = {c for c in candidates if len(c) >= 3}
+    candidates = {c for c in candidates if len(c) >= 3 and c not in WORKDAY_GENERIC_COMPANY_WORDS}
     return reg_alnum in candidates or (len(reg_core) >= 3 and reg_core in candidates)
 
 

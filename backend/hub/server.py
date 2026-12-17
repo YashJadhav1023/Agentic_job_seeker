@@ -207,7 +207,8 @@ def apply_jobs(a):
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
-    remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today() - core.uncertain_today()
+    cap = int(p["limits"]["max_applies_per_day_total"])  # N6: a validated 5.0 is stored as "5", never "5.0"
+    remaining = cap - core.applied_today() - core.uncertain_today()
     if not dry:
         ok, why = core.real_actions_allowed(p)
         if not ok:
@@ -233,7 +234,7 @@ def apply_jobs(a):
            "JOBHUB_CHROME": chrome,
            # the dispatcher recounts today's applications when a queued run starts; the bot checks STOP and the cap
            # again right before each submission
-           "JOBHUB_DAILY_CAP": str(p["limits"]["max_applies_per_day_total"]), "JOBHUB_STOP_FILE": str(autopilot.STOP_FILE)}
+           "JOBHUB_DAILY_CAP": str(cap), "JOBHUB_STOP_FILE": str(autopilot.STOP_FILE)}
     if platform == "linkedin":
         prepare_linkedin({}, limit=limit)
         argv, cwd = [core.PY, str(core.ROOT / "hub" / "linkedin_runner.py")], core.ROOT

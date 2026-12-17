@@ -116,7 +116,10 @@ def _queue_row(rid, kind, env, dry=0, args=None):
                   (rid, kind, json.dumps(["py"]), ".", json.dumps(env), dry, json.dumps(args or {}), "", core.now_iso()))
 
 
-def test_l3_queued_legacy_worker_recomputes_its_allowance_when_it_starts(monkeypatch):
+def test_l3_queued_legacy_worker_recomputes_its_allowance_when_it_starts(monkeypatch, tmp_path):
+    # The dispatcher reloads the profile when a queued live worker starts (N8): give it one that still allows live runs.
+    monkeypatch.setattr(core, "load_profile", lambda: _profile(tmp_path))
+    monkeypatch.setattr(core, "missing_profile_fields", lambda _p: [])
     launched = []
     monkeypatch.setattr(core, "_launch", lambda rid, kind, argv, cwd, env, dry, args: launched.append((rid, dict(env))) or {})
     monkeypatch.setattr(core, "running_runs", lambda: [])

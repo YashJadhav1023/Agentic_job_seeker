@@ -140,6 +140,10 @@ def test_n19_spawn_reports_a_dispatch_time_cap_refusal_as_not_started(tmp_path, 
     monkeypatch.setattr(autopilot, "STOP_FILE", tmp_path / "STOP")
     monkeypatch.setattr(core, "running_runs", lambda: [])
     monkeypatch.setattr(core, "applied_today", lambda: 3)  # the allowance ran out between request and dispatch
+    # The dispatcher reloads the owner's profile (N8): live runs are still allowed, so the cap is the reason.
+    monkeypatch.setattr(core, "load_profile", lambda: {"safety": {"confirmed_by_user": True},
+                                                       "limits": {"max_applies_per_day_total": 3}})
+    monkeypatch.setattr(core, "missing_profile_fields", lambda _p: [])
     monkeypatch.setattr(core, "_launch", lambda *a, **kw: pytest.fail("a refused run must not launch"))
     res = core.spawn("apply-linkedin", PASS, core.ROOT, {"JOBHUB_DAILY_CAP": "3"}, False,
                      {"platform": "linkedin", "limit": 1, "dry_run": False})

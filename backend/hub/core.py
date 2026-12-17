@@ -635,6 +635,40 @@ def _defer_dispatch() -> bool:
     return os.environ.get("JOBHUB_DEFER_DISPATCH") == "1"
 
 
+def _record_unstarted(r: dict, message: str) -> None:
+    """Finish queued run `r` as a failed run that never started (status readers see `message`)."""
+    RUNS.mkdir(parents=True, exist_ok=True)
+    log = RUNS / f"{r['id']}.log"
+    log.write_text(message + "\n")
+    Path(str(log) + ".exit").write_text("1\n")
+    with db() as c:
+        c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                  (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
+        c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
+
+
+def _legacy_live_allowance(env_extra: dict) -> tuple:
+    """-> (cap, remaining, why_not) for a queued live legacy bot that is about to start. The owner's current profile
+    decides (N8): live permission must still be on, and the stricter of the queued and the current daily cap applies.
+    A dead application run's live task that is still 'running' is reconciled first, and any such task left holds its
+    slot (N7). Malformed values raise; the dispatcher then fails that row alone (N6)."""
+    cap = int(env_extra["JOBHUB_DAILY_CAP"])
+    p = load_profile()
+    ok, why = real_actions_allowed(p)
+    if not ok:
+        return cap, 0, "Real applications are no longer allowed (" + why + ")"
+    cap = min(cap, int(p["limits"]["max_applies_per_day_total"]))
+    import selected_apply
+    try:
+        selected_apply.reconcile()
+    except Exception:  # noqa: BLE001 - an unreconciled running task is still counted below
+        pass
+    with db() as c:
+        running = c.execute("SELECT COUNT(*) FROM application_tasks WHERE state='running' AND dry_run=0").fetchone()[0]
+    remaining = cap - applied_today() - uncertain_today() - running
+    return cap, remaining, "" if remaining > 0 else "The daily application cap was reached"
+
+
 _LAUNCH_FAILURES: dict = {}  # run id -> OSError of a process the OS could not start (read by spawn() under the lock)
 _NOT_STARTED: dict = {}  # run id -> (state, reason) of a run the dispatcher cancelled or refused (read by spawn())
 
@@ -702,22 +736,22 @@ def _dispatch_queue_locked() -> list:
             # It still waits for running siblings and unrelated FIFO blockers.
             waiting.append((groups, blockers))
             continue
-        env_extra = json.loads(r["env"])
-        if not bool(r["dry_run"]) and r["kind"].startswith("apply-") and "JOBHUB_DAILY_CAP" in env_extra:
-            # A queued legacy bot's allowance was computed when it was requested; count again now that it starts.
-            remaining = int(env_extra["JOBHUB_DAILY_CAP"]) - applied_today() - uncertain_today()
-            if remaining <= 0:
-                log = RUNS / f"{r['id']}.log"
-                log.write_text("Daily application cap reached; this run did not start\n")
-                Path(str(log) + ".exit").write_text("1\n")
-                with db() as c:
-                    c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
-                              (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
-                    c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
-                _NOT_STARTED[r["id"]] = ("refused", "The daily application cap was reached before this run started; "
-                                                    "nothing was sent.")
-                continue
-            env_extra["JOBHUB_APPLY_REMAINING"] = str(remaining)
+        try:
+            env_extra = json.loads(r["env"])
+            if not bool(r["dry_run"]) and r["kind"].startswith("apply-") and "JOBHUB_DAILY_CAP" in env_extra:
+                # A queued legacy bot's allowance was computed when it was requested; decide again now that it starts.
+                cap, remaining, why = _legacy_live_allowance(env_extra)
+                if why:
+                    _record_unstarted(r, why + "; this run did not start")
+                    _NOT_STARTED[r["id"]] = ("refused", why + " before this run started; nothing was sent.")
+                    continue
+                env_extra["JOBHUB_DAILY_CAP"] = str(cap)
+                env_extra["JOBHUB_APPLY_REMAINING"] = str(remaining)
+        except Exception as exc:  # noqa: BLE001 - N6: one malformed queued row fails alone, the queue moves on
+            why = f"could not start: invalid queued settings ({type(exc).__name__}: {exc})"
+            _record_unstarted(r, why)
+            _NOT_STARTED[r["id"]] = ("refused", why + "; nothing was sent.")
+            continue
         try:
             _launch(r["id"], r["kind"], json.loads(r["argv"]), r["cwd"], env_extra,
                     bool(r["dry_run"]), json.loads(r["args"]))

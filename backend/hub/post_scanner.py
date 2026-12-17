@@ -194,7 +194,7 @@ async def scan(queries, sc: dict | None = None):
         if not ctx:
             ctx = await pw.chromium.launch_persistent_context(
                 str(core.ROOT / ".profiles" / "linkedin"), headless=True, channel="chromium", user_agent=UA,
-                args=["--disable-blink-features=AutomationControlled"], viewport={"width": 1366, "height": 900})
+                viewport={"width": 1366, "height": 900})
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         ctx.on("page", lambda x: asyncio.ensure_future(x.close()) if x is not page else None)
         targets = [("feed", "https://www.linkedin.com/feed/", sc["feed_scrolls"])] if sc["include_feed"] else []

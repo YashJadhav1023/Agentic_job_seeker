@@ -113,7 +113,7 @@ def ats_jobs(slug: str, http=None) -> tuple:
 
 
 # ---------------------------------------------------------------- web search for the role on the company's own site
-ATS_HOST_RX = re.compile(r"(^|\.)(myworkdayjobs\.com|greenhouse\.io|lever\.co|smartrecruiters\.com|ashbyhq\.com|workable\.com|"
+ATS_HOST_RX = re.compile(r"(^|\.)(myworkdayjobs\.com|myworkdaysite\.com|greenhouse\.io|lever\.co|smartrecruiters\.com|ashbyhq\.com|workable\.com|"
                          r"darwinbox\.in|successfactors\.(com|eu)|taleo\.net|icims\.com|oraclecloud\.com|jobvite\.com|"
                          r"bamboohr\.com|breezy\.hr|recruitee\.com|keka\.com|zohorecruit\.(com|in)|freshteam\.com|"
                          r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com))$", re.I)
@@ -124,16 +124,123 @@ WORKDAY_GENERIC_COMPANY_WORDS = {
     "labs", "consulting", "data", "cloud", "info", "infotech", "enterprises", "industries",
     "company", "corp", "the",
 }
+_ENTITY_SUFFIX_RX = re.compile(r"\b(holdings?|group)\b\.?", re.I)
+_CITY_NOISE_RX = re.compile(r"\b(?:metropolitan\s+region|metropolitan\s+area|division|area)\b", re.I)
+# LinkedIn's "Greater Bengaluru Area": "greater" is noise only before an area or region ("Greater Noida" is a city)
+_GREATER_AREA_RX = re.compile(r"^\s*greater\s+(?=.*\b(?:area|region)\s*$)", re.I)
+_US_STATES = {
+    "al": "alabama", "ak": "alaska", "az": "arizona", "ar": "arkansas", "ca": "california", "co": "colorado",
+    "ct": "connecticut", "de": "delaware", "dc": "district of columbia", "fl": "florida", "ga": "georgia",
+    "hi": "hawaii", "id": "idaho", "il": "illinois", "in": "indiana", "ia": "iowa", "ks": "kansas",
+    "ky": "kentucky", "la": "louisiana", "me": "maine", "md": "maryland", "ma": "massachusetts", "mi": "michigan",
+    "mn": "minnesota", "ms": "mississippi", "mo": "missouri", "mt": "montana", "ne": "nebraska", "nv": "nevada",
+    "nh": "new hampshire", "nj": "new jersey", "nm": "new mexico", "ny": "new york", "nc": "north carolina",
+    "nd": "north dakota", "oh": "ohio", "ok": "oklahoma", "or": "oregon", "pa": "pennsylvania", "ri": "rhode island",
+    "sc": "south carolina", "sd": "south dakota", "tn": "tennessee", "tx": "texas", "ut": "utah", "vt": "vermont",
+    "va": "virginia", "wa": "washington", "wv": "west virginia", "wi": "wisconsin", "wy": "wyoming",
+}
 
 
 def _company_words(company: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", SUFFIX_RX.sub(" ", (company or "").lower())) if len(w) >= 3}
 
 
+def _normalize_company_name(name: str) -> str:
+    stripped = _ENTITY_SUFFIX_RX.sub(" ", SUFFIX_RX.sub(" ", (name or "").lower()))
+    return re.sub(r"[^a-z0-9]", "", stripped)
+
+
+# "Bengaluru / Pune", "Pune or Remote": several places in one location (a lower-case "or", so Oregon's "OR" stays)
+_PLACE_SPLIT_RX = re.compile(r"\s*[/;|]\s*|\s+or\s+")
+
+
+def _places(location: str) -> list:
+    """City first, with a canonical country code last when known: 'Pune, MH, India' -> [['pune', 'maharashtra', 'IN']]."""
+    import unicodedata
+    from locale_options import _country
+    from posting_identity import _STATE_ABBR
+
+    out = []
+    for place in _PLACE_SPLIT_RX.split(re.sub(r"\([^)]*\)", " ", str(location or ""))):
+        parts = []
+        for p in re.split(r",|\s-\s", place):
+            p = _CITY_NOISE_RX.sub(" ", _GREATER_AREA_RX.sub("", p))
+            # Preserve vowel marks as well as letters in non-Latin names.
+            words = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in p)
+            if words.strip():
+                parts.append(" ".join(words.split()))
+        if not parts:
+            continue
+        country = _country(parts[-1])
+        parts = [p.casefold() for p in parts]
+        # A trailing MH or MA after a city is usually a state. Reserve IN for India unless followed by US.
+        if len(parts) == 2 and country != "IN" and (
+                parts[-1] in _STATE_ABBR or parts[-1] in _US_STATES or parts[-1] == "georgia"):
+            country = None
+        if country:
+            parts[-1] = country
+        if len(parts) > 1:
+            if country == "IN":
+                parts[-2] = _STATE_ABBR.get(parts[-2], parts[-2])
+            elif country == "US":
+                parts[-2] = _US_STATES.get(parts[-2], parts[-2])
+            elif not country:
+                parts[-1] = _US_STATES.get(parts[-1], _STATE_ABBR.get(parts[-1], parts[-1]))
+        out.append(parts)
+    return out
+
+
+def _locations_match(job_loc: str, published_loc: str) -> bool:
+    """Allow missing locations, a wider area, or the same city without conflicting states or countries."""
+    a, b = _places(job_loc), _places(published_loc)
+    if not a or not b:
+        return True
+
+    def region(parts):
+        # Only canonical country codes retain uppercase in _places.
+        country = parts[-1] if parts[-1].isupper() else None
+        rest = parts[1:-1] if country else parts[1:]
+        return country, rest[-1] if rest else None
+
+    def same(x, y):
+        short, long_ = (x, y) if len(x) <= len(y) else (y, x)
+        if long_[-len(short):] == short:
+            return True
+        if x[0] != y[0]:
+            return False
+        cx, sx = region(x)
+        cy, sy = region(y)
+        return not ((cx and cy and cx != cy) or (sx and sy and sx != sy))
+    return any(same(x, y) for x in a for y in b)
+
+
+def _ats_company_name(body: dict, raw_body: dict | None = None) -> str:
+    """Extract a board or company name from an ATS JSON payload."""
+    for src in (body, raw_body):
+        if not isinstance(src, dict):
+            continue
+        for key in ("company_name", "companyName", "board_name", "boardName", "organization_name", "organizationName",
+                    "company", "board"):
+            val = src.get(key)
+            if isinstance(val, dict):
+                val = val.get("name")
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
 def owned_by(url: str, company: str) -> bool:
-    """True when the page belongs to the company: its own domain (amazon.jobs, careers.statestreet.com), or a known ATS
-    with the company in the host or path (jobs.lever.co/acme). Aggregators that copy the posting are rejected."""
+    """True when the page (or ATS company/board name) belongs to the company.
+
+    Accepts a URL (own domain like amazon.jobs or known ATS like jobs.lever.co/acme) or a plain company/board name
+    returned by an ATS API. Aggregators that copy the posting are rejected.
+    """
     from urllib.parse import urlparse
+    if not url or not company:
+        return False
+    if "://" not in str(url):
+        na, nb = _normalize_company_name(str(url)), _normalize_company_name(company)
+        return len(na) >= 2 and na == nb
     u = urlparse(url)
     host, path = (u.hostname or "").lower(), u.path.lower()
     words = _company_words(company)
@@ -170,16 +277,15 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
     if ATS_HOST_RX.search(host):
         import ats_preflight
-        workday = ats_preflight.WORKDAY_HOST_RX.fullmatch(host)
-        if not workday:
-            company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
-            if not owned_by(target, job["company"]) or not parts or re.sub(r"[^a-z0-9]", "", parts[0]) != company_slug:
-                return ""
+        workday = ats_preflight.is_workday_host(host)
+        if not workday and (not owned_by(target, job["company"]) or not parts):
+            return ""
         # Only documented public endpoints whose exact result can be verified
         # without opening the application form.
         endpoint = ats_preflight.endpoint(target)
         if not endpoint:
             return ""
+        endpoint_parts = urlsplit(endpoint).path.split("/")
         if workday:
             company_words = [word for word in re.findall(r"[a-z0-9]+", job["company"].lower())
                              if not legal_suffix.fullmatch(word)]
@@ -189,9 +295,9 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
             ]
             if not significant_words:
                 return ""
-            # The endpoint identifies the site in /wday/cxs/<tenant>/<site>/job/...
-            site = urlsplit(endpoint).path.split("/")[4].lower()
-            tenant = workday[1]
+            # The endpoint identifies tenant and site in /wday/cxs/<tenant>/<site>/job/...
+            tenant = endpoint_parts[3].lower()
+            site = endpoint_parts[4].lower()
             tokens = set(re.split(r"[_.0-9-]+", tenant)) | set(re.split(r"[_.0-9-]+", site))
             joined_slug = "".join(significant_words)
             tokens_without_suffix = {re.sub(r"(?:careers?|jobs?|external|software)$", "", token) for token in tokens}
@@ -203,25 +309,37 @@ def verify_explicit_route(job: dict, value: str, http=None) -> str:
         try:
             response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,
                                               headers={"Accept": "application/json"})
-            body = response.json() if response.status_code == 200 else {}
+            raw_body = response.json() if response.status_code == 200 else {}
         except (requests.RequestException, ValueError):
             return ""
         expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
         if workday:
-            body = ats_preflight.workday_posting(target, body)
+            body = ats_preflight.workday_posting(target, raw_body)
             if not body or body.get("canApply") is False:
                 return ""
-        elif not isinstance(body, dict) or str(body.get("id")) != expected:
-            return ""
+        elif urlsplit(endpoint).hostname == ats_preflight.ASHBY_API_HOST:
+            body = ats_preflight.ashby_posting(target, raw_body)
+            if not body:
+                return ""
+        else:
+            body = raw_body
+            if not isinstance(body, dict) or str(body.get("id")) != expected:
+                return ""
+        if not workday:
+            company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
+            board_slug = re.sub(r"[^a-z0-9]", "", parts[0])
+            if board_slug != company_slug:
+                ats_name = _ats_company_name(body, raw_body if isinstance(raw_body, dict) else None)
+                if not ats_name or not owned_by(ats_name, job["company"]):
+                    return ""
         title = body.get("title") or body.get("text") or ""
         if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):
             return ""
         # If both locations are known, a conflicting named city is not safe.
-        location = str(job.get("location") or "").split(",")[0].strip().lower()
         published_location = body.get("location") or (body.get("categories") or {}).get("location")
         if isinstance(published_location, dict):
             published_location = published_location.get("name")
-        if location and published_location and location not in str(published_location).lower():
+        if not _locations_match(str(job.get("location") or ""), str(published_location or "")):
             return ""
         return target
     return ""

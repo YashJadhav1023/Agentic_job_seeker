@@ -8,7 +8,77 @@ import requests
 
 
 WORKDAY_HOST_RX = re.compile(r"([a-z0-9][a-z0-9-]*)\.wd\d+\.myworkdayjobs\.com")
+WORKDAY_SITE_HOST_RX = re.compile(r"(?:[a-z0-9][a-z0-9-]*\.)?wd\d+\.myworkdaysite\.com")
 WORKDAY_REQ_RX = re.compile(r"_([A-Za-z0-9-]*\d[A-Za-z0-9-]*)/?$")
+ASHBY_HOST = "jobs.ashbyhq.com"
+ASHBY_API_HOST = "api.ashbyhq.com"
+ASHBY_PATH_RX = re.compile(r"/([A-Za-z0-9_.-]+)/([0-9a-fA-F-]{36})(?:/application)?/?")
+
+
+def is_workday_host(host: str) -> bool:
+    """True for Workday hosted career sites (*.myworkdayjobs.com and *.myworkdaysite.com)."""
+    normalized = (host or "").lower().rstrip(".")
+    return bool(WORKDAY_HOST_RX.fullmatch(normalized) or WORKDAY_SITE_HOST_RX.fullmatch(normalized))
+
+
+def _safe_segments(path: str) -> bool:
+    """Reject traversal and encoded separators in Workday path segments."""
+    parts = [unquote(part) for part in path.split("/")]
+    return all(part not in (".", "..") and not re.search(r"[/\\%\x00-\x20\x7f]", part) for part in parts)
+
+
+def _ashby_url_parts(url: str) -> tuple[str, str] | None:
+    try:
+        parsed = urlsplit(url or "")
+    except ValueError:
+        return None
+    if parsed.hostname != ASHBY_HOST:
+        return None
+    match = ASHBY_PATH_RX.fullmatch(parsed.path)
+    return (match[1], match[2]) if match else None
+
+
+def ashby_posting(url: str, body: dict) -> dict:
+    """Return the exact Ashby posting from a public job-board JSON payload, or {} if not proven.
+
+    Ashby Public Job Postings API (https://developers.ashbyhq.com/docs/public-job-posting-api):
+      URL shape: GET https://api.ashbyhq.com/posting-api/job-board/{JOB_BOARD_NAME}
+      Hosted job URL: https://jobs.ashbyhq.com/{JOB_BOARD_NAME}/{JOB_UUID}[/application]
+    """
+    expected = _ashby_url_parts(url)
+    if not expected or not isinstance(body, dict) or not isinstance(body.get("jobs"), list):
+        return {}
+    board, job_id = expected
+    for item in body["jobs"]:
+        if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
+            continue
+        item_id = item.get("id")
+        if item_id is not None and str(item_id).strip():
+            if str(item_id).strip().casefold() != job_id.casefold():
+                continue
+            for link_key in ("jobUrl", "applyUrl"):
+                link_val = item.get(link_key)
+                if isinstance(link_val, str) and link_val.strip():
+                    link_parts = _ashby_url_parts(link_val)
+                    if link_parts and (link_parts[0].casefold() != board.casefold() or link_parts[1].casefold() != job_id.casefold()):
+                        link_parts = None
+                        break
+            else:
+                return item
+            if link_parts is None:
+                continue
+        else:
+            matched = False
+            for link_key in ("jobUrl", "applyUrl"):
+                link_val = item.get(link_key)
+                if isinstance(link_val, str) and link_val.strip():
+                    link_parts = _ashby_url_parts(link_val)
+                    if link_parts and link_parts[0].casefold() == board.casefold() and link_parts[1].casefold() == job_id.casefold():
+                        matched = True
+                        break
+            if matched:
+                return item
+    return {}
 
 
 def workday_posting(url: str, body: dict) -> dict:
@@ -50,13 +120,26 @@ def endpoint(url: str) -> str | None:
         if match:
             api = "api.eu.lever.co" if host == "jobs.eu.lever.co" else "api.lever.co"
             return f"https://{api}/v0/postings/{match[1]}/{match[2]}?mode=json"
+    # Ashby Public Job Postings API (https://developers.ashbyhq.com/docs/public-job-posting-api):
+    #   https://jobs.ashbyhq.com/{JOB_BOARD_NAME}/{JOB_UUID}[/application]
+    #   -> https://api.ashbyhq.com/posting-api/job-board/{JOB_BOARD_NAME}
+    if host == ASHBY_HOST:
+        match = ASHBY_PATH_RX.fullmatch(parsed.path)
+        if match:
+            return f"https://{ASHBY_API_HOST}/posting-api/job-board/{match[1]}"
     tenant = WORKDAY_HOST_RX.fullmatch(host or "")
     if tenant:
         match = re.fullmatch(r"/(?:[a-zA-Z]{2,3}-[a-zA-Z]{2}/)?([A-Za-z0-9_.-]+)/job/([^/]+(?:/[^/]+)*)/?", parsed.path)
-        if match and WORKDAY_REQ_RX.search(unquote(match[2])):
-            segments = [unquote(part) for part in (match[1] + "/" + match[2]).split("/")]
-            if all(part not in (".", "..") and not re.search(r"[/\\%\x00-\x20\x7f]", part) for part in segments):
-                return f"https://{host}/wday/cxs/{tenant[1]}/{match[1]}/job/{match[2]}"
+        if match and WORKDAY_REQ_RX.search(unquote(match[2])) and _safe_segments(match[1] + "/" + match[2]):
+            return f"https://{host}/wday/cxs/{tenant[1]}/{match[1]}/job/{match[2]}"
+    # Workday CXS frontend JSON API for *.myworkdaysite.com (no official vendor docs; same CXS schema as myworkdayjobs.com):
+    #   https://wd{N}.myworkdaysite.com/[locale/]recruiting/{tenant}/{site}/job/{job_path}
+    #   -> https://{host}/wday/cxs/{tenant}/{site}/job/{job_path}
+    if WORKDAY_SITE_HOST_RX.fullmatch(host or ""):
+        match = re.fullmatch(r"/(?:[a-zA-Z]{2,3}-[a-zA-Z]{2}/)?recruiting/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/job/([^/]+(?:/[^/]+)*)/?",
+                             parsed.path)
+        if match and WORKDAY_REQ_RX.search(unquote(match[3])) and _safe_segments(match[1] + "/" + match[2] + "/" + match[3]):
+            return f"https://{host}/wday/cxs/{match[1]}/{match[2]}/job/{match[3]}"
     return None
 
 
@@ -76,8 +159,13 @@ def check(url: str, get=None) -> dict:
     if response.status_code == 200:
         try:
             body = response.json()
-            if WORKDAY_HOST_RX.fullmatch(urlsplit(target).hostname or ""):
+            target_host = urlsplit(target).hostname or ""
+            if is_workday_host(target_host):
                 if workday_posting(url, body):
+                    return {"state": "published"}
+                return {"state": "unknown"}
+            if target_host == ASHBY_API_HOST:
+                if ashby_posting(url, body):
                     return {"state": "published"}
                 return {"state": "unknown"}
             expected = target.split("?")[0].rsplit("/", 1)[-1]

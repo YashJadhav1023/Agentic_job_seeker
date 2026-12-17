@@ -21,6 +21,7 @@ def candidate(tmp_path, monkeypatch):
         "limits": {"max_applies_per_day_total": 20, "max_applies_per_run_per_platform": 5},
         "autopilot": {
             "apply_limits": {"linkedin": 2, "naukri": 2},
+            "career_apply_max_per_day": 40,
             "company_blocklist": ["BlockedCorp"],
             "career_apply": False,
             "career_resolve": False,

@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 from threading import RLock
+import uuid
 
 import core
 import screening_answers
@@ -120,20 +121,105 @@ def _language_entry_name(entry) -> str:
     return re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)[0].casefold()
 
 
-def _record_promotions(records: list[tuple[str, dict]]) -> None:
+def _read_layers(kv_key: str) -> list[dict]:
+    raw = core.kv_get(kv_key)
+    if isinstance(raw, dict):
+        return [dict(raw)]
+    if isinstance(raw, list):
+        return [dict(layer) for layer in raw if isinstance(layer, dict)]
+    return []
+
+
+def _write_layers(kv_key: str, layers: list[dict]) -> None:
+    if layers:
+        core.kv_set(kv_key, layers)
+    else:
+        _kv_delete(kv_key)
+
+
+def _owns(layer: dict, keys: tuple[str, ...]) -> bool:
+    # keys = (scoped stored key, unscoped key); layers saved before scoping carry only the unscoped key.
+    return layer.get("qkey") in keys
+
+
+def _buried_index(layers: list[dict], keys: tuple[str, ...]) -> int | None:
+    for i in range(len(layers) - 1):
+        if _owns(layers[i], keys):
+            return i
+    return None
+
+
+def _is_buried(field_path: str, keys: tuple[str, ...]) -> bool:
+    return _buried_index(_read_layers(_KV_PREFIX + field_path), keys) is not None
+
+
+def _is_chained(above: dict, below: dict) -> bool:
+    """True when the layer above took its previous value from the layer below, by the link stored at creation."""
+    if "after" in above:
+        return above["after"] is not None and above["after"] == below.get("id")
+    # shortcut: layers saved before links existed have only their values to go on; new layers always carry "after".
+    return (not above.get("absent")
+            and "prev_key" not in above
+            and _values_equal(above.get("prev"), below.get("new")))
+
+
+def _new_layer(rec: dict, below: dict | None) -> dict:
+    layer = dict(rec, id=uuid.uuid4().hex)
+    # Linked only when the replaced value was still the lower layer's own promoted value at this moment.
+    layer["after"] = (below["id"] if below is not None and not rec["absent"] and "prev_key" not in rec
+                      and _values_equal(rec["prev"], below.get("new")) else None)
+    return layer
+
+
+def _support(field_path: str, value, keys: tuple[str, ...], qkey: str) -> tuple[str, dict] | None:
+    """A layer for another saved answer that confirms the value already promoted by a different answer."""
+    layers = _read_layers(_KV_PREFIX + field_path)
+    if layers and not _owns(layers[-1], keys) and _values_equal(layers[-1].get("new"), value):
+        return field_path, {"absent": False, "prev": value, "new": value, "qkey": qkey}
+    return None
+
+
+def _record_promotions(records: list[tuple[str, dict]], keys: tuple[str, ...]) -> None:
     for field_path, rec in records:
         kv_key = _KV_PREFIX + field_path
-        existing = core.kv_get(kv_key)
-        # Keep the original pre-promotion value when the same question updates its own unedited promotion.
-        if (not rec["absent"] and isinstance(existing, dict)
-                and existing.get("qkey") == rec["qkey"]
-                and _values_equal(rec["prev"], existing.get("new"))):
-            rec = dict(rec, absent=bool(existing.get("absent")), prev=existing.get("prev"))
-            if "prev_key" in existing:
-                rec["prev_key"] = existing["prev_key"]
+        layers = _read_layers(kv_key)
+        for layer in layers:
+            layer.setdefault("id", uuid.uuid4().hex)
+        # Keep the original pre-promotion value when the same question updates its own unedited top layer.
+        if (not rec["absent"] and layers
+                and _owns(layers[-1], keys)
+                and _values_equal(rec["prev"], layers[-1].get("new"))):
+            top = layers[-1]
+            updated = dict(rec, absent=bool(top.get("absent")), prev=top.get("prev"), id=top["id"])
+            if "prev_key" in top:
+                updated["prev_key"] = top["prev_key"]
             else:
-                rec.pop("prev_key", None)
-        core.kv_set(kv_key, rec)
+                updated.pop("prev_key", None)
+            if "after" in top:
+                updated["after"] = top["after"]
+            layers[-1] = updated
+        elif layers and _owns(layers[-1], keys):
+            layers[-1] = _new_layer(rec, layers[-2] if len(layers) > 1 else None)
+        else:
+            layers.append(_new_layer(rec, layers[-1] if layers else None))
+        _write_layers(kv_key, layers)
+
+
+def _rebase_promotions(rebases: list[tuple[str, object]], keys: tuple[str, ...]) -> None:
+    for field_path, new_value in rebases:
+        kv_key = _KV_PREFIX + field_path
+        layers = _read_layers(kv_key)
+        idx = _buried_index(layers, keys)
+        if idx is None:
+            continue
+        above = layers[idx + 1]
+        chained = _is_chained(above, layers[idx])
+        layers[idx]["new"] = new_value
+        if chained:
+            above["absent"] = False
+            above["prev"] = new_value
+            above.pop("prev_key", None)
+        _write_layers(kv_key, layers)
 
 
 def _revert_field(p: dict, field_path: str, rec: dict) -> tuple[str, object] | None:
@@ -207,8 +293,10 @@ def _demote_candidates(question: str, answer: str) -> list[str]:
     return []
 
 
-def promote_to_profile(question: str, answer: str, profile: dict | None = None) -> dict | None:
-    """Validate a copied profile before writing; leave unclear answers solely in form_qa."""
+def promote_to_profile(question: str, answer: str, profile: dict | None = None,
+                       qkey: str | None = None) -> dict | None:
+    """Validate a copied profile before writing; leave unclear answers solely in form_qa.
+    qkey is the saved answer's stored key (employer scope included); it defaults to the unscoped question key."""
     auth = _parse_work_auth(question, answer)
     language = _parse_language_level(question, answer)
     notice = _parse_notice_days(question, answer)
@@ -216,7 +304,9 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
     skill = _parse_skill_years(question, answer)
     if all(value is None for value in (auth, language, notice, relocate, skill)):
         return None
-    qkey = _question_key(question)
+    legacy = _question_key(question)
+    qkey = qkey or legacy
+    keys = (qkey, legacy)
 
     with _LOCK:
         path = _owner_profile_path()
@@ -231,6 +321,7 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
                 return None
             p = deepcopy(source)
             records: list[tuple[str, dict]] = []
+            rebases: list[tuple[str, object]] = []
             try:
                 applicant = _section(p, "applicant")
                 compensation = _section(p, "compensation")
@@ -242,147 +333,210 @@ def promote_to_profile(question: str, answer: str, profile: dict | None = None) 
                     if old not in (None, "") and not isinstance(old, dict):
                         return None
                     old_map = dict(old or {})
-                    auth_map = dict(old_map)
-                    removed_keys = []
-                    for name in list(auth_map):
-                        if _authorization_countries(name, profile=True) == {country.casefold()}:
-                            removed_keys.append(name)
-                            del auth_map[name]
-                    auth_map[country] = value
-                    applicant["work_authorization"] = auth_map
-                    changes = {"applicant.work_authorization": auth_map}
-                    if auth_map != old_map:
-                        if country in old_map:
-                            records.append((f"applicant.work_authorization.{country}",
-                                            {"absent": False, "prev": old_map[country], "new": value, "qkey": qkey}))
-                        elif removed_keys:
-                            records.append((f"applicant.work_authorization.{country}",
-                                            {"absent": False, "prev": old_map[removed_keys[0]],
-                                             "prev_key": removed_keys[0], "new": value, "qkey": qkey}))
-                        else:
-                            records.append((f"applicant.work_authorization.{country}",
-                                            {"absent": True, "prev": None, "new": value, "qkey": qkey}))
+                    fp = f"applicant.work_authorization.{country}"
+                    if _is_buried(fp, keys):
+                        changes = {"applicant.work_authorization": old_map}
+                        rebases.append((fp, value))
+                    else:
+                        auth_map = dict(old_map)
+                        removed_keys = []
+                        for name in list(auth_map):
+                            if _authorization_countries(name, profile=True) == {country.casefold()}:
+                                removed_keys.append(name)
+                                del auth_map[name]
+                        auth_map[country] = value
+                        applicant["work_authorization"] = auth_map
+                        changes = {"applicant.work_authorization": auth_map}
+                        if auth_map != old_map:
+                            if country in old_map:
+                                records.append((fp, {"absent": False, "prev": old_map[country], "new": value, "qkey": qkey}))
+                            elif removed_keys:
+                                records.append((fp, {"absent": False, "prev": old_map[removed_keys[0]],
+                                                     "prev_key": removed_keys[0], "new": value, "qkey": qkey}))
+                            else:
+                                records.append((fp, {"absent": True, "prev": None, "new": value, "qkey": qkey}))
+                        elif support := _support(fp, value, keys, qkey):
+                            records.append(support)
                 elif language:
                     old = screening.get("languages")
                     if old is not None and not isinstance(old, list):
                         return None
                     languages = list(old or [])
                     name = _language_entry_name(language)
-                    old_entry = None
-                    for i, entry in enumerate(languages):
-                        if _language_entry_name(entry) == name:
-                            old_entry = entry
-                            languages[i] = language
-                            break
+                    fp = f"screening.languages.{name}"
+                    if _is_buried(fp, keys):
+                        changes = {"screening.languages": languages}
+                        rebases.append((fp, language))
                     else:
-                        languages.append(language)
-                    screening["languages"] = languages
-                    changes = {"screening.languages": languages}
-                    if old_entry is None:
-                        records.append((f"screening.languages.{name}",
-                                        {"absent": True, "prev": None, "new": language, "qkey": qkey}))
-                    elif old_entry != language:
-                        records.append((f"screening.languages.{name}",
-                                        {"absent": False, "prev": old_entry, "new": language, "qkey": qkey}))
+                        old_entry = None
+                        for i, entry in enumerate(languages):
+                            if _language_entry_name(entry) == name:
+                                old_entry = entry
+                                languages[i] = language
+                                break
+                        else:
+                            languages.append(language)
+                        screening["languages"] = languages
+                        changes = {"screening.languages": languages}
+                        if old_entry is None:
+                            records.append((fp, {"absent": True, "prev": None, "new": language, "qkey": qkey}))
+                        elif old_entry != language:
+                            records.append((fp, {"absent": False, "prev": old_entry, "new": language, "qkey": qkey}))
+                        elif support := _support(fp, language, keys, qkey):
+                            records.append(support)
                 elif notice is not None:
                     old_comp = source.get("compensation") if isinstance(source.get("compensation"), dict) else {}
                     old_scr = source.get("screening") if isinstance(source.get("screening"), dict) else {}
-                    compensation["notice_period_days"] = screening["notice_period_days"] = notice
-                    changes = {"compensation.notice_period_days": notice, "screening.notice_period_days": notice}
-                    for sec_name, old_sec in (("compensation", old_comp), ("screening", old_scr)):
-                        if "notice_period_days" not in old_sec:
-                            records.append((f"{sec_name}.notice_period_days",
-                                            {"absent": True, "prev": None, "new": notice, "qkey": qkey}))
-                        elif not _values_equal(old_sec["notice_period_days"], notice):
-                            records.append((f"{sec_name}.notice_period_days",
-                                            {"absent": False, "prev": old_sec["notice_period_days"], "new": notice, "qkey": qkey}))
+                    changes = {}
+                    for sec_name, sec, old_sec in (("compensation", compensation, old_comp),
+                                                   ("screening", screening, old_scr)):
+                        fp = f"{sec_name}.notice_period_days"
+                        if _is_buried(fp, keys):
+                            changes[fp] = old_sec.get("notice_period_days")
+                            rebases.append((fp, notice))
+                        else:
+                            sec["notice_period_days"] = notice
+                            changes[fp] = notice
+                            if "notice_period_days" not in old_sec:
+                                records.append((fp, {"absent": True, "prev": None, "new": notice, "qkey": qkey}))
+                            elif not _values_equal(old_sec["notice_period_days"], notice):
+                                records.append((fp, {"absent": False, "prev": old_sec["notice_period_days"],
+                                                     "new": notice, "qkey": qkey}))
+                            elif support := _support(fp, notice, keys, qkey):
+                                records.append(support)
                 elif relocate is not None:
                     old_scr = source.get("screening") if isinstance(source.get("screening"), dict) else {}
                     old_app = source.get("applicant") if isinstance(source.get("applicant"), dict) else {}
-                    screening["willing_to_relocate"] = relocate
-                    changes = {"screening.willing_to_relocate": relocate}
-                    if "willing_to_relocate" not in old_scr:
-                        records.append(("screening.willing_to_relocate",
-                                        {"absent": True, "prev": None, "new": relocate, "qkey": qkey}))
-                    elif not _values_equal(old_scr["willing_to_relocate"], relocate):
-                        records.append(("screening.willing_to_relocate",
-                                        {"absent": False, "prev": old_scr["willing_to_relocate"], "new": relocate, "qkey": qkey}))
+                    changes = {}
+                    if _is_buried("screening.willing_to_relocate", keys):
+                        changes["screening.willing_to_relocate"] = old_scr.get("willing_to_relocate")
+                        rebases.append(("screening.willing_to_relocate", relocate))
+                    else:
+                        screening["willing_to_relocate"] = relocate
+                        changes["screening.willing_to_relocate"] = relocate
+                        if "willing_to_relocate" not in old_scr:
+                            records.append(("screening.willing_to_relocate",
+                                            {"absent": True, "prev": None, "new": relocate, "qkey": qkey}))
+                        elif not _values_equal(old_scr["willing_to_relocate"], relocate):
+                            records.append(("screening.willing_to_relocate",
+                                            {"absent": False, "prev": old_scr["willing_to_relocate"],
+                                             "new": relocate, "qkey": qkey}))
+                        elif support := _support("screening.willing_to_relocate", relocate, keys, qkey):
+                            records.append(support)
                     if "willing_to_relocate" in applicant:
-                        applicant["willing_to_relocate"] = relocate
-                        changes["applicant.willing_to_relocate"] = relocate
-                        if not _values_equal(old_app.get("willing_to_relocate"), relocate):
-                            records.append(("applicant.willing_to_relocate",
-                                            {"absent": False, "prev": old_app.get("willing_to_relocate"), "new": relocate, "qkey": qkey}))
+                        if _is_buried("applicant.willing_to_relocate", keys):
+                            changes["applicant.willing_to_relocate"] = old_app.get("willing_to_relocate")
+                            rebases.append(("applicant.willing_to_relocate", relocate))
+                        else:
+                            applicant["willing_to_relocate"] = relocate
+                            changes["applicant.willing_to_relocate"] = relocate
+                            if not _values_equal(old_app.get("willing_to_relocate"), relocate):
+                                records.append(("applicant.willing_to_relocate",
+                                                {"absent": False, "prev": old_app.get("willing_to_relocate"),
+                                                 "new": relocate, "qkey": qkey}))
+                            elif support := _support("applicant.willing_to_relocate", relocate, keys, qkey):
+                                records.append(support)
                 else:
                     name, years = skill
                     skills = _section(screening, "skill_years")
                     old_skills = dict(skills)
-                    removed_keys = []
-                    for key in list(skills):
-                        if screening_answers.skill_key(key) == name:
-                            removed_keys.append(key)
-                            del skills[key]
-                    skills[name] = years
-                    changes = {"screening.skill_years": dict(skills)}
-                    if name in old_skills and removed_keys == [name]:
-                        if not _values_equal(old_skills[name], years):
-                            records.append((f"screening.skill_years.{name}",
-                                            {"absent": False, "prev": old_skills[name], "new": years, "qkey": qkey}))
-                    elif removed_keys:
-                        records.append((f"screening.skill_years.{name}",
-                                        {"absent": False, "prev": old_skills[removed_keys[0]],
-                                         "prev_key": removed_keys[0], "new": years, "qkey": qkey}))
+                    fp = f"screening.skill_years.{name}"
+                    if _is_buried(fp, keys):
+                        changes = {"screening.skill_years": old_skills}
+                        rebases.append((fp, years))
                     else:
-                        records.append((f"screening.skill_years.{name}",
-                                        {"absent": True, "prev": None, "new": years, "qkey": qkey}))
+                        removed_keys = []
+                        for key in list(skills):
+                            if screening_answers.skill_key(key) == name:
+                                removed_keys.append(key)
+                                del skills[key]
+                        skills[name] = years
+                        changes = {"screening.skill_years": dict(skills)}
+                        if name in old_skills and removed_keys == [name]:
+                            if not _values_equal(old_skills[name], years):
+                                records.append((fp, {"absent": False, "prev": old_skills[name], "new": years, "qkey": qkey}))
+                            elif support := _support(fp, years, keys, qkey):
+                                records.append(support)
+                        elif removed_keys:
+                            records.append((fp, {"absent": False, "prev": old_skills[removed_keys[0]],
+                                                 "prev_key": removed_keys[0], "new": years, "qkey": qkey}))
+                        else:
+                            records.append((fp, {"absent": True, "prev": None, "new": years, "qkey": qkey}))
                 if screening_answers.validate(p):
                     return None
             except (ValueError, TypeError):
                 return None
             if p != source:
                 _write_profile(path, p)
-                _record_promotions(records)
+            if records:  # a supporting answer is recorded even when the file content stays the same
+                _record_promotions(records, keys)
+            if rebases:
+                _rebase_promotions(rebases, keys)
             return changes
 
 
-def demote(question: str, answer: str) -> dict | None:
+def demote(question: str, answer: str, qkey: str | None = None) -> dict | None:
     """Undo a recorded promote_to_profile for this question key, only while the profile still holds
     the recorded new value. Owner-set values or values edited by hand since promotion are never touched."""
     candidates = _demote_candidates(question, answer)
     if not candidates:
         return None
-    qkey = _question_key(question)
+    legacy = _question_key(question)
+    keys = (qkey or legacy, legacy)
 
     with _LOCK:
         path = _owner_profile_path()
         if path is None:
             return None
         with core.profile_lock(path):
-            matched: list[tuple[str, dict]] = []
+            top_matched: list[tuple[str, dict, list[dict]]] = []
+            buried_updates: list[tuple[str, list[dict]]] = []
             for fp in candidates:
-                rec = core.kv_get(_KV_PREFIX + fp)
-                if isinstance(rec, dict) and rec.get("qkey") == qkey:
-                    matched.append((fp, rec))
-            if not matched:
+                layers = _read_layers(_KV_PREFIX + fp)
+                idx = next((i for i in range(len(layers) - 1, -1, -1) if _owns(layers[i], keys)), None)
+                if idx is None:
+                    continue
+                if idx == len(layers) - 1:
+                    top_layer = layers.pop()
+                    top_matched.append((fp, top_layer, layers))
+                else:
+                    removed = layers.pop(idx)
+                    above = layers[idx]
+                    if _is_chained(above, removed):
+                        above["absent"] = bool(removed.get("absent"))
+                        above["prev"] = removed.get("prev")
+                        if "prev_key" in removed:
+                            above["prev_key"] = removed["prev_key"]
+                        else:
+                            above.pop("prev_key", None)
+                        if "after" in removed:  # the layer above now replaces what the removed one replaced
+                            above["after"] = removed["after"]
+                        else:
+                            above.pop("after", None)
+                    buried_updates.append((fp, layers))
+            if not top_matched and not buried_updates:
                 return None
-            try:
-                source = _read_profile(path)
-            except (OSError, ValueError):
-                return None
-            if not isinstance(source, dict):
-                return None
-            p = deepcopy(source)
             changes = {}
-            for fp, rec in matched:
-                reverted = _revert_field(p, fp, rec)
-                if reverted is not None:
-                    changes[reverted[0]] = reverted[1]
-            if changes and screening_answers.validate(p):
-                return None
-            if changes:
-                _write_profile(path, p)
-            for fp, _ in matched:
-                _kv_delete(_KV_PREFIX + fp)
+            if top_matched:
+                try:
+                    source = _read_profile(path)
+                except (OSError, ValueError):
+                    return None
+                if not isinstance(source, dict):
+                    return None
+                p = deepcopy(source)
+                for fp, rec, _ in top_matched:
+                    reverted = _revert_field(p, fp, rec)
+                    if reverted is not None:
+                        changes[reverted[0]] = reverted[1]
+                if changes and screening_answers.validate(p):
+                    return None
+                if changes:
+                    _write_profile(path, p)
+            for fp, _, layers in top_matched:
+                _write_layers(_KV_PREFIX + fp, layers)
+            for fp, layers in buried_updates:
+                _write_layers(_KV_PREFIX + fp, layers)
             return changes or None
 
 

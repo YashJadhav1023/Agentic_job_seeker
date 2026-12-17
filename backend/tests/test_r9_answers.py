@@ -97,18 +97,168 @@ def test_delete_restores_older_owner_value_replaced_by_promotion(prof):
     assert p["screening"]["notice_period_days"] == 30
 
 
-def test_two_answers_promoting_same_field_deleting_first_keeps_second(prof):
+@pytest.mark.parametrize("order", ["first_then_second", "second_then_first"])
+def test_two_answers_promoting_same_field_deleting_first_keeps_second(prof, order):
     form_qa.remember("What is your notice period?", "45", "")
     form_qa.remember("Notice period (days)", "60", "")
     assert load()["compensation"]["notice_period_days"] == 60
-    assert form_qa.delete_question(qid("What is your notice period?"))
+    assert load()["screening"]["notice_period_days"] == 60
+    if order == "first_then_second":
+        assert form_qa.delete_question(qid("What is your notice period?"))
+        p = load()
+        assert p["compensation"]["notice_period_days"] == 60
+        assert p["screening"]["notice_period_days"] == 60
+        assert form_qa.delete_question(qid("Notice period (days)"))
+    else:
+        assert form_qa.delete_question(qid("Notice period (days)"))
+        p = load()
+        assert p["compensation"]["notice_period_days"] == 45
+        assert p["screening"]["notice_period_days"] == 45
+        assert form_qa.delete_question(qid("What is your notice period?"))
     p = load()
-    assert p["compensation"]["notice_period_days"] == 60
-    assert p["screening"]["notice_period_days"] == 60
+    assert p["compensation"]["notice_period_days"] == 30
+    assert p["screening"]["notice_period_days"] == 30
+
+
+def test_three_stacked_answers_deleted_middle_top_bottom(prof):
+    form_qa.remember("What is your notice period?", "45", "")
+    form_qa.remember("Notice period (days)", "60", "")
+    form_qa.remember("Current notice period in days", "90", "")
+    assert load()["compensation"]["notice_period_days"] == 90
+    assert load()["screening"]["notice_period_days"] == 90
+
     assert form_qa.delete_question(qid("Notice period (days)"))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 90
+    assert p["screening"]["notice_period_days"] == 90
+
+    assert form_qa.delete_question(qid("Current notice period in days"))
     p = load()
     assert p["compensation"]["notice_period_days"] == 45
     assert p["screening"]["notice_period_days"] == 45
+
+    assert form_qa.delete_question(qid("What is your notice period?"))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 30
+    assert p["screening"]["notice_period_days"] == 30
+
+
+def test_owner_edit_between_promotion_and_delete_is_never_overwritten(prof):
+    form_qa.remember("What is your notice period?", "45", "")
+    edit(prof, lambda p: p["compensation"].update(notice_period_days=50) or p["screening"].update(notice_period_days=50))
+    form_qa.remember("Notice period (days)", "60", "")
+    assert load()["compensation"]["notice_period_days"] == 60
+
+    assert form_qa.delete_question(qid("What is your notice period?"))
+    assert load()["compensation"]["notice_period_days"] == 60
+
+    assert form_qa.delete_question(qid("Notice period (days)"))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 50
+    assert p["screening"]["notice_period_days"] == 50
+
+
+def test_owner_edit_above_stack_is_never_overwritten_on_delete(prof):
+    form_qa.remember("What is your notice period?", "45", "")
+    form_qa.remember("Notice period (days)", "60", "")
+    edit(prof, lambda p: p["compensation"].update(notice_period_days=75) or p["screening"].update(notice_period_days=75))
+
+    assert form_qa.delete_question(qid("What is your notice period?"))
+    assert load()["compensation"]["notice_period_days"] == 75
+    assert form_qa.delete_question(qid("Notice period (days)"))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 75
+    assert p["screening"]["notice_period_days"] == 75
+
+
+def test_legacy_single_record_kv_still_reverts(prof):
+    q = "What is your notice period?"
+    form_qa.remember(q, "45", "")
+    qkey = form_qa.answer_key(q)
+    for fp in ("compensation.notice_period_days", "screening.notice_period_days"):
+        core.kv_set(f"profile_promotion:{fp}", {"absent": False, "prev": 30, "new": 45, "qkey": qkey})
+
+    assert form_qa.delete_question(qid(q))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 30
+    assert p["screening"]["notice_period_days"] == 30
+    assert core.kv_get("profile_promotion:compensation.notice_period_days") is None
+    assert core.kv_get("profile_promotion:screening.notice_period_days") is None
+
+
+def test_legacy_single_record_kv_under_second_promotion_reverts_to_owner_value(prof):
+    q1 = "What is your notice period?"
+    form_qa.remember(q1, "45", "")
+    qkey1 = form_qa.answer_key(q1)
+    for fp in ("compensation.notice_period_days", "screening.notice_period_days"):
+        core.kv_set(f"profile_promotion:{fp}", {"absent": False, "prev": 30, "new": 45, "qkey": qkey1})
+
+    form_qa.remember("Notice period (days)", "60", "")
+    assert form_qa.delete_question(qid(q1))
+    assert load()["compensation"]["notice_period_days"] == 60
+    assert form_qa.delete_question(qid("Notice period (days)"))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 30
+    assert p["screening"]["notice_period_days"] == 30
+
+
+@pytest.mark.parametrize("delete_order", ["top_then_bottom", "bottom_then_top"])
+def test_changing_first_answer_while_second_is_on_top_keeps_second_and_rebases(prof, delete_order):
+    form_qa.remember("What is your notice period?", "45", "")
+    form_qa.remember("Notice period (days)", "60", "")
+    assert form_qa.save_answer(qid("What is your notice period?"), "50")
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 60
+    assert p["screening"]["notice_period_days"] == 60
+
+    if delete_order == "top_then_bottom":
+        assert form_qa.delete_question(qid("Notice period (days)"))
+        p = load()
+        assert p["compensation"]["notice_period_days"] == 50
+        assert p["screening"]["notice_period_days"] == 50
+        assert form_qa.delete_question(qid("What is your notice period?"))
+    else:
+        assert form_qa.delete_question(qid("What is your notice period?"))
+        p = load()
+        assert p["compensation"]["notice_period_days"] == 60
+        assert p["screening"]["notice_period_days"] == 60
+        assert form_qa.delete_question(qid("Notice period (days)"))
+
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 30
+    assert p["screening"]["notice_period_days"] == 30
+
+
+def test_changing_first_answer_to_unparseable_while_second_is_on_top_keeps_second(prof):
+    form_qa.remember("What is your notice period?", "45", "")
+    form_qa.remember("Notice period (days)", "60", "")
+    assert form_qa.save_answer(qid("What is your notice period?"), "Two months, negotiable")
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 60
+    assert p["screening"]["notice_period_days"] == 60
+
+    assert form_qa.delete_question(qid("Notice period (days)"))
+    p = load()
+    assert p["compensation"]["notice_period_days"] == 30
+    assert p["screening"]["notice_period_days"] == 30
+
+
+@pytest.mark.parametrize("order", ["first_then_second", "second_then_first"])
+def test_two_answers_promoting_previously_absent_field_remove_field_when_both_deleted(prof, order):
+    edit(prof, lambda p: p["compensation"].pop("notice_period_days", None) and p["screening"].pop("notice_period_days", None))
+    form_qa.remember("What is your notice period?", "45", "")
+    form_qa.remember("Notice period (days)", "60", "")
+    if order == "first_then_second":
+        assert form_qa.delete_question(qid("What is your notice period?"))
+        assert load()["compensation"]["notice_period_days"] == 60
+        assert form_qa.delete_question(qid("Notice period (days)"))
+    else:
+        assert form_qa.delete_question(qid("Notice period (days)"))
+        assert load()["compensation"]["notice_period_days"] == 45
+        assert form_qa.delete_question(qid("What is your notice period?"))
+    p = load()
+    assert "notice_period_days" not in p["compensation"]
+    assert "notice_period_days" not in p["screening"]
 
 
 def test_delete_work_auth_removes_only_that_country(prof):

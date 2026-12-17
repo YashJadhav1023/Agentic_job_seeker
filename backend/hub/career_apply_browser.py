@@ -1141,7 +1141,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                 action = "selected_existing"
                 target_key = identity(chosen)
                 expected_name = chosen["name"]
-            elif blocked:
+            elif blocked and info["cards"]:
                 return fail(f"LinkedIn refused a resume upload earlier ({blocked}). Delete old resumes in LinkedIn's "
                             "job application settings, or pick the current one when the app asks")
             else:

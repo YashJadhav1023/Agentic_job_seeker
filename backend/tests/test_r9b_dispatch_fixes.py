@@ -346,3 +346,41 @@ def test_a5_global_search_rejects_a_bad_dry_run_value(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "spawn", lambda *a: pytest.fail("must not spawn"))
     monkeypatch.setattr(core, "load_profile", lambda: _profile(tmp_path))
     assert "error" in server_search.global_search({"auto_apply": True, "dry_run": "false"})
+
+
+# ---------------------------------------------------------------- review pass 3 (C1): legacy bots count uncertain sends
+def _add_unconfirmed_today(n=1):
+    with core.db() as c:
+        for i in range(n):
+            c.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?)",
+                      ("career", "Engineer", "Other", "", f"https://example.invalid/u{i}", "unconfirmed", core.now_iso()))
+
+
+def test_c1_queued_legacy_worker_counts_unconfirmed_submissions(monkeypatch):
+    launched = []
+    monkeypatch.setattr(core, "_launch", lambda rid, kind, argv, cwd, env, dry, args: launched.append(rid) or {})
+    monkeypatch.setattr(core, "running_runs", lambda: [])
+    monkeypatch.setattr(core, "applied_today", lambda: 0)
+    _add_unconfirmed_today()
+    _queue_row("q-unconfirmed", "apply-linkedin", {"JOBHUB_DAILY_CAP": "1"})
+    assert core.dispatch_queue() == []
+    assert launched == []
+
+
+def test_c1_apply_jobs_counts_unconfirmed_submissions(legacy_env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(core, "spawn", lambda *a, **kw: calls.append(a) or {"run_id": "r"})
+    _add_unconfirmed_today(2)  # applied_today is 1 in legacy_env, the cap is 3
+    out = server.apply_jobs({"platform": "linkedin", "dry_run": False})
+    assert out.get("error") == "daily application cap reached" and calls == []
+
+
+def test_c1_legacy_linkedin_counts_unconfirmed_before_submit(monkeypatch, tmp_path):
+    bot = _load_linkedin_bot(monkeypatch)
+    monkeypatch.setenv("JOBHUB_STOP_FILE", str(tmp_path / "no-stop"))
+    monkeypatch.setenv("JOBHUB_DB", str(core.DB_PATH))
+    monkeypatch.setenv("JOBHUB_DAILY_CAP", "1")
+    _add_unconfirmed_today()
+    driver = _Driver(bot)
+    assert bot.handle_easy_apply_modal(driver, "Engineer @ Example") is False
+    assert "submit" not in driver.clicks

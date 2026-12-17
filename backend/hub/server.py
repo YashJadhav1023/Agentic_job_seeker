@@ -207,7 +207,7 @@ def apply_jobs(a):
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):
         return {"error": f"no saved {platform} login session - call login_platform('{platform}') and log in first"}
-    remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today()
+    remaining = p["limits"]["max_applies_per_day_total"] - core.applied_today() - core.uncertain_today()
     if not dry:
         ok, why = core.real_actions_allowed(p)
         if not ok:

@@ -340,6 +340,14 @@ def applied_today() -> int:
                          (start_of_today_iso(),)).fetchone()[0]
 
 
+def uncertain_today() -> int:
+    """Today's live submissions with an unknown outcome. They hold a daily-cap slot until resolved, for the legacy bots
+    exactly as for the apply lanes (the same count as selected_apply's cap check)."""
+    import selected_apply
+    with db() as c:
+        return selected_apply._uncertain_today(c)
+
+
 
 # ---------------------------------------------------------------- background runner
 # Apply lanes (constants; no config/UI):
@@ -695,7 +703,7 @@ def _dispatch_queue_locked() -> list:
         env_extra = json.loads(r["env"])
         if not bool(r["dry_run"]) and r["kind"].startswith("apply-") and "JOBHUB_DAILY_CAP" in env_extra:
             # A queued legacy bot's allowance was computed when it was requested; count again now that it starts.
-            remaining = int(env_extra["JOBHUB_DAILY_CAP"]) - applied_today()
+            remaining = int(env_extra["JOBHUB_DAILY_CAP"]) - applied_today() - uncertain_today()
             if remaining <= 0:
                 log = RUNS / f"{r['id']}.log"
                 log.write_text("Daily application cap reached; this run did not start\n")

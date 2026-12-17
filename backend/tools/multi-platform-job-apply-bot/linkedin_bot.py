@@ -423,8 +423,9 @@ def _hub_submit_block():
         start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
         c = sqlite3.connect(os.getenv("JOBHUB_DB") or str(root / "data" / "hub.db"), timeout=10)
         try:
-            n = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
-                          (start,)).fetchone()[0]
+            # An unconfirmed submission holds its slot until resolved, as in the hub's own cap check.
+            n = c.execute("SELECT COUNT(*) FROM applications WHERE status IN ('applied','unconfirmed') "
+                          "AND julianday(at)>=julianday(?)", (start,)).fetchone()[0]
         finally:
             c.close()
         if n >= int(cap):

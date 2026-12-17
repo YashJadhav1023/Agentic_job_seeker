@@ -60,7 +60,14 @@ class ApplicationLaunch {
           }
         }
       }
-      if (fallbackRunId.isNotEmpty) {
+      // Fall back to run_id only when the server started one run: with several lane runs, guessing could open or
+      // cancel another job's run.
+      final serverRuns = <String>{
+        fallbackRunId,
+        if (data['run_ids'] is List)
+          for (final item in data['run_ids'] as List) item?.toString().trim() ?? '',
+      }..remove('');
+      if (fallbackRunId.isNotEmpty && serverRuns.length == 1) {
         for (final id in acceptedIds) {
           jobRunIds.putIfAbsent(id, () => fallbackRunId);
         }

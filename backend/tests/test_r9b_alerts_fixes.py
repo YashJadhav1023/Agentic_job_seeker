@@ -254,3 +254,32 @@ def test_partial_delivery_retries_only_the_failed_channel(monkeypatch):
     assert row["notify_state"] == "delivered" and row["notified"] == 1
     assert attention.notify_pending(now=lambda: time.time() + 600) == 0
     assert calls == {"ntfy": 2, "telegram": 1}
+
+
+# ---------------------------------------------------------------- review pass 3 (C4): two processes migrate at once
+def test_attention_migration_tolerates_a_column_added_by_another_process(env, monkeypatch):
+    import sqlite3
+    real_db = attention.core.db
+
+    class _Racing:
+        """A connection on which another process adds every new column between the column read and the ALTER."""
+
+        def __init__(self, c):
+            self.c = c
+
+        def execute(self, sql, *args):
+            if sql.startswith("ALTER TABLE attention ADD COLUMN"):
+                self.c.execute(sql, *args)  # the other process wins the race
+                raise sqlite3.OperationalError("duplicate column name: " + sql.split()[5])
+            return self.c.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self.c, name)
+
+    with real_db() as c:  # an existing database from before this change: no qkey/expect/notify_channels
+        c.execute("DROP TABLE IF EXISTS attention")
+        c.execute(attention._TABLE)
+    monkeypatch.setattr(attention.core, "db", lambda: _Racing(real_db()))
+    c = attention._db()  # must not raise
+    cols = {r[1] for r in c.execute("PRAGMA table_info(attention)")}
+    assert {"qkey", "expect", "notify_channels", "late_answered"} <= cols

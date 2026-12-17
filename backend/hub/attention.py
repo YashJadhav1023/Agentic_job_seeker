@@ -19,6 +19,7 @@ import hmac
 import json
 import os
 import re
+import sqlite3
 import time
 
 import core
@@ -75,7 +76,11 @@ def _db():
         ("notify_channels", "TEXT DEFAULT ''"),  # channels that already accepted the alert, comma separated
     ):
         if col not in cols:
-            c.execute(f"ALTER TABLE attention ADD COLUMN {col} {ddl}")
+            try:
+                c.execute(f"ALTER TABLE attention ADD COLUMN {col} {ddl}")
+            except sqlite3.OperationalError as e:  # another process added it between the read and the ALTER
+                if "duplicate column" not in str(e).lower():
+                    raise
     return c
 
 

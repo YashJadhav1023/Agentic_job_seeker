@@ -96,6 +96,8 @@ Future<void> _stopOpenRun(WidgetTester tester) async {
 }
 
 void main() {
+  c7Tests();
+
   test('ApplicationLaunch parses per-job run ids and falls back to run_id', () {
     final multi = ApplicationLaunch.fromResult(
       {
@@ -433,4 +435,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+}
+
+
+// Review pass 3 (C7): with several lane runs, a job the server did not map must not be linked to the first lane.
+void c7Tests() {
+  test('a job without a mapping gets no run when several lanes started', () {
+    final launch = ApplicationLaunch.fromResult({
+      'run_id': 'run-a',
+      'run_ids': ['run-a', 'run-b'],
+      'job_run_ids': {'1': 'run-a'},
+    }, [1, 2]);
+    expect(launch.runIdFor(1), 'run-a');
+    expect(launch.runIdFor(2), isNull);
+  });
+
+  test('an older server with one run still links every job to it', () {
+    final launch = ApplicationLaunch.fromResult({'run_id': 'run-a'}, [1, 2]);
+    expect(launch.runIdFor(1), 'run-a');
+    expect(launch.runIdFor(2), 'run-a');
+  });
 }

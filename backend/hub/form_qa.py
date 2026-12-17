@@ -22,7 +22,7 @@ _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|positi
 _CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|please (?:enter|provide)) )?(?:your )?(?:"
                             r"(?:first|last|full|given|family) name|name|e ?mail(?: address)?|phone(?: number)?|"
                             r"mobile(?: number)?|(?:linkedin|github|portfolio)(?: (?:profile|url|link))?|"
-                            r"notice period|(?:current|expected|desired) (?:ctc|salary)|"
+                            r"notice period|"
                             r"(?:total |overall |relevant )?experience|years of experience|"
                             r"(?:highest )?(?:education|qualification|degree)|university|college|graduation year|"
                             r"year of (?:passing|graduation)|(?:c?gpa)|(?:current )?(?:city|location)|"
@@ -186,12 +186,15 @@ def _db():
 
 def answers(company: str = "") -> dict:
     """Answers permitted for this company; omitting company returns stable candidate facts only."""
+    from career_apply_fields import SALARY_INTENTS, intent
     company_scope = key(company)
     with _db() as c:
-        rows = c.execute("SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+        rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                          "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope", (company_scope, company_scope))
+        # A salary amount is reused only for the employer it was given to, never as a global fact.
         return {answer_key(r["question"]): r["answer"] for r in rows
-                if not skill_question(r["question"]) or number(r["answer"], 50) is not None}
+                if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
+                and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
 
 
 def claim_skill_question(question: str, company: str = "") -> bool:

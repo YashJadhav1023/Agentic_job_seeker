@@ -128,7 +128,17 @@ _ENTITY_SUFFIX_RX = re.compile(r"\b(holdings?|group)\b\.?", re.I)
 _CITY_NOISE_RX = re.compile(r"\b(?:metropolitan\s+region|metropolitan\s+area|division|area)\b", re.I)
 # LinkedIn's "Greater Bengaluru Area": "greater" is noise only before an area or region ("Greater Noida" is a city)
 _GREATER_AREA_RX = re.compile(r"^\s*greater\s+(?=.*\b(?:area|region)\s*$)", re.I)
-_STATES_NAMED_LIKE_COUNTRIES = {"georgia"}  # "Atlanta, Georgia" names a US state, not the country
+_US_STATES = {
+    "al": "alabama", "ak": "alaska", "az": "arizona", "ar": "arkansas", "ca": "california", "co": "colorado",
+    "ct": "connecticut", "de": "delaware", "dc": "district of columbia", "fl": "florida", "ga": "georgia",
+    "hi": "hawaii", "id": "idaho", "il": "illinois", "in": "indiana", "ia": "iowa", "ks": "kansas",
+    "ky": "kentucky", "la": "louisiana", "me": "maine", "md": "maryland", "ma": "massachusetts", "mi": "michigan",
+    "mn": "minnesota", "ms": "mississippi", "mo": "missouri", "mt": "montana", "ne": "nebraska", "nv": "nevada",
+    "nh": "new hampshire", "nj": "new jersey", "nm": "new mexico", "ny": "new york", "nc": "north carolina",
+    "nd": "north dakota", "oh": "ohio", "ok": "oklahoma", "or": "oregon", "pa": "pennsylvania", "ri": "rhode island",
+    "sc": "south carolina", "sd": "south dakota", "tn": "tennessee", "tx": "texas", "ut": "utah", "vt": "vermont",
+    "va": "virginia", "wa": "washington", "wv": "west virginia", "wi": "wisconsin", "wy": "wyoming",
+}
 
 
 def _company_words(company: str) -> set:
@@ -145,32 +155,62 @@ _PLACE_SPLIT_RX = re.compile(r"\s*[/;|]\s*|\s+or\s+")
 
 
 def _places(location: str) -> list:
-    """Each place as its normalized parts, city first: 'Pune Division, Maharashtra, India' -> [['pune', 'maharashtra',
-    'india']]. Notes in brackets go; ' - ' separates parts like a comma ('Remote - India')."""
+    """City first, with a canonical country code last when known: 'Pune, MH, India' -> [['pune', 'maharashtra', 'IN']]."""
+    import unicodedata
+    from locale_options import _country
+    from posting_identity import _STATE_ABBR
+
     out = []
     for place in _PLACE_SPLIT_RX.split(re.sub(r"\([^)]*\)", " ", str(location or ""))):
-        parts = [" ".join(re.findall(r"[a-z0-9]+", _CITY_NOISE_RX.sub(" ", _GREATER_AREA_RX.sub("", p)).lower()))
-                 for p in re.split(r",|\s-\s", place)]
-        if any(parts):
-            out.append([p for p in parts if p])
+        parts = []
+        for p in re.split(r",|\s-\s", place):
+            p = _CITY_NOISE_RX.sub(" ", _GREATER_AREA_RX.sub("", p))
+            # Preserve vowel marks as well as letters in non-Latin names.
+            words = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in p)
+            if words.strip():
+                parts.append(" ".join(words.split()))
+        if not parts:
+            continue
+        country = _country(parts[-1])
+        parts = [p.casefold() for p in parts]
+        # A trailing MH or MA after a city is usually a state. Reserve IN for India unless followed by US.
+        if len(parts) == 2 and country != "IN" and (
+                parts[-1] in _STATE_ABBR or parts[-1] in _US_STATES or parts[-1] == "georgia"):
+            country = None
+        if country:
+            parts[-1] = country
+        if len(parts) > 1:
+            if country == "IN":
+                parts[-2] = _STATE_ABBR.get(parts[-2], parts[-2])
+            elif country == "US":
+                parts[-2] = _US_STATES.get(parts[-2], parts[-2])
+            elif not country:
+                parts[-1] = _US_STATES.get(parts[-1], _STATE_ABBR.get(parts[-1], parts[-1]))
+        out.append(parts)
     return out
 
 
 def _locations_match(job_loc: str, published_loc: str) -> bool:
-    """True when either side names no place, when two places name the same city (not in two different named
-    countries), or when one place is the other's wider area (its last parts: 'India' or 'Karnataka, India' for
-    'Bengaluru, Karnataka, India'). 'York' is not 'New York' and a state is not a city of the same name."""
-    from locale_options import _country
+    """Allow missing locations, a wider area, or the same city without conflicting states or countries."""
     a, b = _places(job_loc), _places(published_loc)
     if not a or not b:
         return True
+
+    def region(parts):
+        # Only canonical country codes retain uppercase in _places.
+        country = parts[-1] if parts[-1].isupper() else None
+        rest = parts[1:-1] if country else parts[1:]
+        return country, rest[-1] if rest else None
 
     def same(x, y):
         short, long_ = (x, y) if len(x) <= len(y) else (y, x)
         if long_[-len(short):] == short:
             return True
-        cx, cy = (_country(p[-1]) if len(p) > 1 and p[-1] not in _STATES_NAMED_LIKE_COUNTRIES else None for p in (x, y))
-        return x[0] == y[0] and not (cx and cy and cx != cy)  # one city name in two named countries is two places
+        if x[0] != y[0]:
+            return False
+        cx, sx = region(x)
+        cy, sy = region(y)
+        return not ((cx and cy and cx != cy) or (sx and sy and sx != sy))
     return any(same(x, y) for x in a for y in b)
 
 

@@ -1,10 +1,12 @@
-"""Closing a tab must never wait forever.
+"""Closing a tab must never wait forever, and normally the tab is gone when apply_one returns.
 
 Chromium can lose a close that arrives while the tab is switching documents (a redirect, or its own error page after a
-network error); Playwright's page.close() then waits for ever (microsoft/playwright#42366). CI hung on
-test_navigation_failure_retry_is_bounded on 16 and 17 Dec 2026, and a live worker could hang the same way after a site
-redirect. Tabs are closed with run_before_unload=True, which does not wait, and a "leave this page?" prompt is accepted.
+network error); Playwright's plain page.close() then waits forever (microsoft/playwright#42366). CI hung on
+test_navigation_failure_retry_is_bounded on 16 and 17 Dec 2026. Tabs are closed with run_before_unload=True (no endless
+wait inside Playwright), the close event is awaited for at most CLOSE_WAIT_MS, and a "leave this page?" prompt is accepted.
 """
+import contextlib
+
 import pytest
 
 import career_apply as ca
@@ -24,13 +26,24 @@ class _Dialog:
 
 
 class _FakePage:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, lost=False, closed=False):
         self.closes = []
+        self.waits = []
         self.handlers = {}
-        self.fail = fail
+        self.fail, self.lost, self.closed = fail, lost, closed
 
     def on(self, event, handler):
         self.handlers[event] = handler
+
+    def is_closed(self):
+        return self.closed
+
+    @contextlib.contextmanager
+    def expect_event(self, event, timeout=None):
+        self.waits.append((event, timeout))
+        yield
+        if self.lost:  # Chromium acknowledged the close but never closed the tab
+            raise TimeoutError(f"Timeout {timeout}ms exceeded while waiting for event \"{event}\"")
 
     def close(self, **kw):
         self.closes.append(kw)
@@ -38,18 +51,28 @@ class _FakePage:
             raise RuntimeError("Target page, context or browser has been closed")
 
 
-def test_close_page_does_not_wait_and_leaves_on_a_prompt():
+def test_close_page_waits_for_the_close_with_a_bound_and_leaves_on_a_prompt():
     page = _FakePage()
     cb._close_page(page)
     assert page.closes == [{"run_before_unload": True}]
+    assert page.waits == [("close", cb.CLOSE_WAIT_MS)] and 0 < cb.CLOSE_WAIT_MS <= 10000
     leave, other = _Dialog("beforeunload"), _Dialog("confirm")
     page.handlers["dialog"](leave)
     page.handlers["dialog"](other)
     assert leave.done == "accept" and other.done == "dismiss"
 
 
-def test_close_page_never_raises():
-    cb._close_page(_FakePage(fail=True))  # an already closed tab is fine
+def test_a_lost_close_only_waits_for_the_bound():
+    page = _FakePage(lost=True)
+    cb._close_page(page)  # returns after the bounded wait instead of hanging
+    assert page.closes == [{"run_before_unload": True}]
+
+
+def test_close_page_never_raises_and_skips_a_closed_tab():
+    cb._close_page(_FakePage(fail=True))  # a tab closed meanwhile is fine
+    done = _FakePage(closed=True)
+    cb._close_page(done)
+    assert done.closes == []
 
 
 @pytest.fixture
@@ -68,17 +91,17 @@ def browser():
     yield from launch_chromium()
 
 
-def test_apply_one_closes_its_tabs_without_waiting(browser, F, tmp_path, monkeypatch):
+def test_apply_one_closes_its_tab_before_it_returns(browser, F, tmp_path, monkeypatch):
+    # A normal page (no document switch at close time): the tab must be gone when apply_one returns, as callers and
+    # tests count ctx.pages right after it.
     monkeypatch.setattr(cb, "ROOT", tmp_path)
-    closed = []
-    monkeypatch.setattr(cb, "_close_page", lambda p: closed.append(p))
     ctx = browser.new_context()
-    url = "http://127.0.0.1:9/ok.html"
-    ctx.route(url, lambda r: r.abort("connectionreset"))
+    url = "http://127.0.0.1:9/job.html"
+    ctx.route(url, lambda r: r.fulfill(status=200, content_type="text/html", body="<h1>DevOps Engineer</h1><p>Closed.</p>"))
     try:
-        res = cb.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
-                           shot_dir=tmp_path / "shots", step_pause_ms=20)
+        cb.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer"}, F, True,
+                     shot_dir=tmp_path / "shots", step_pause_ms=20)
+        left = len(ctx.pages)
     finally:
         ctx.close()
-    assert res["status"] == "error" and res["network_error"] == "ERR_CONNECTION_RESET", res
-    assert len(closed) == 1  # the one tab apply_one opened went through _close_page
+    assert left == 0

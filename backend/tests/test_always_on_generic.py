@@ -169,6 +169,118 @@ def test_ollama_fallback_to_groq(monkeypatch):
     assert any("api.groq.com" in c for c in calls)
 
 
+def test_openai_key_groq_vs_generic(monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
+    (tmp_path / "secrets").mkdir()
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_groqonly123456")
+    monkeypatch.setenv("JOBHUB_LLM_API_KEY", "sk-generic123456789")
+    assert llm._openai_key({"base_url": "https://api.groq.com/openai/v1"}) == "gsk_groqonly123456"
+    assert llm._openai_key({"base_url": "https://api.deepseek.com/v1"}) == "sk-generic123456789"
+
+
+def test_http_json_captures_status_retry_after_and_redacts_body(monkeypatch):
+    import io
+    import urllib.error
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_supersecret12345")
+    err = urllib.error.HTTPError(
+        "https://api.groq.com/openai/v1/chat/completions",
+        429,
+        "Too Many Requests",
+        {"Retry-After": "3"},
+        io.BytesIO(b'{"error":"rate limit for gsk_supersecret12345"}'),
+    )
+    monkeypatch.setattr(llm.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(err))
+    with pytest.raises(llm.LLMError) as exc:
+        llm._http_json("https://api.groq.com/openai/v1/chat/completions", {}, {}, 5)
+    assert exc.value.status == 429
+    assert exc.value.retry_after == 3.0
+    assert "rate limit" in exc.value.body
+    assert "gsk_supersecret" not in str(exc.value)
+    assert "gsk_supersecret" not in exc.value.body
+
+
+def test_llm_chat_plain_text_and_groq_reasoning_payload(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test123456789012345")
+    seen = {}
+
+    def fake_http(url, payload, headers, timeout):
+        seen["url"] = url
+        seen["payload"] = payload
+        return {
+            "choices": [{"message": {"content": "<think>reasoning</think>Hello there, glad to connect!"}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 6},
+        }
+
+    monkeypatch.setattr(llm, "_http_json", fake_http)
+    reply = llm.chat("Write a friendly greeting", {
+        "provider": "openai",
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+        "reasoning_effort": "low",
+        "reasoning_format": "hidden",
+    })
+    assert reply == "Hello there, glad to connect!"
+    assert seen["payload"]["reasoning_effort"] == "low"
+    assert seen["payload"]["reasoning_format"] == "hidden"
+
+
+def test_groq_429_and_5xx_fallback_120b_to_20b_without_lockout_and_usage(monkeypatch):
+    import keys
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test123456789012345")
+    sleeps = []
+    monkeypatch.setattr(llm.time, "sleep", lambda s: sleeps.append(s))
+    models_seen = []
+
+    def fake_http(url, payload, headers, timeout):
+        models_seen.append(payload["model"])
+        if payload["model"] == "openai/gpt-oss-120b":
+            raise llm.LLMError("HTTPError 429: Too Many Requests tokens per minute", status=429, retry_after=30.0)
+        return {
+            "choices": [{"message": {"content": '{"ok": true}'}}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 30},
+        }
+
+    monkeypatch.setattr(llm, "_http_json", fake_http)
+    out = llm.chat_json("Classify", {
+        "provider": "openai",
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+        "fallback_provider": "",
+    })
+    assert out == {"ok": True}
+    assert models_seen == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert all(s <= 5 for s in sleeps)
+    assert keys.failed("groq") == "" and keys.failed("llm") == ""
+    st = llm.status({"llm": {"provider": "openai", "model": "openai/gpt-oss-120b"}})
+    assert st["usage"]["requests"] >= 1
+    assert st["usage"]["prompt_tokens"] >= 120
+    assert st["usage"]["completion_tokens"] >= 30
+    assert st["usage"]["rate_limits"] >= 1
+
+    # Also test short Retry-After <= 5s on a single model retries without 6h lockout
+    sleeps.clear()
+    calls = []
+
+    def fake_retry(url, payload, headers, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise llm.LLMError("HTTPError 429: rate limit", status=429, retry_after=2.0)
+        return {"choices": [{"message": {"content": "ok after retry"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+
+    monkeypatch.setattr(llm, "_http_json", fake_retry)
+    txt = llm.chat("hi", {"provider": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-20b"}, retries=1)
+    assert txt == "ok after retry"
+    assert sleeps == [2.0]
+    assert keys.failed("groq") == "" and keys.failed("llm") == ""
+
+
+def test_llm_defaults_use_groq_primary_and_20b_fallback():
+    assert llm.DEFAULTS["provider"] == "openai"
+    assert llm.DEFAULTS["base_url"] == "https://api.groq.com/openai/v1"
+    assert llm.DEFAULTS["model"] == "openai/gpt-oss-120b"
+    assert llm.DEFAULTS["fallback_model"] == "openai/gpt-oss-20b"
+
+
 def test_post_scanner_process_dedups_and_stores(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "ROOT", tmp_path)
     monkeypatch.setattr(post_scanner.contacts, "verify_email", lambda e, *a, **k: "valid")

@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "PROFILE_PATH", ROOT / "profile.example.yaml")
-    for v in ("JOBHUB_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", "KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN"):
+    for v in ("JOBHUB_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", "KIRO_API_KEY", "LLM_API_KEY",
+              "JOBHUB_LLM_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "TELEGRAM_BOT_TOKEN"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
     (tmp_path / "secrets").mkdir()
@@ -86,6 +87,55 @@ def test_cooldown_set_cleared_and_reported(monkeypatch):
 def test_expired_cooldown_is_ignored():
     core.kv_set("keyfail:firecrawl", {"until": (datetime.now() - timedelta(minutes=1)).isoformat(), "reason": "old"})
     assert keys.failed("firecrawl") == ""
+
+
+@pytest.mark.parametrize("status,text,kind", [
+    (429, "", "rate_limited"),
+    (429, "Rate limit exceeded; limit exceeded", "rate_limited"),
+    (429, "Rate limit exceeded (tokens 403)", "rate_limited"),
+    (401, "Unauthorized", "invalid"),
+    (403, "Forbidden", "invalid"),
+    (None, "Rate limit reached for model on tokens per minute (TPM): Limit 8000", "rate_limited"),
+    (None, "rate_limit_exceeded on requests per minute", "rate_limited"),
+    (None, "Too Many Requests", "rate_limited"),
+    (402, "Payment required", "credits"),
+    (None, "Out of credits; upgrade your plan", "credits"),
+    (None, "Billing issue on account", "credits"),
+])
+def test_classify_rate_limit_before_credits(status, text, kind):
+    assert keys.classify(status, text) == kind
+
+
+def test_mark_failed_never_locks_out_rate_limited(monkeypatch):
+    sent = []
+    monkeypatch.setattr("notify.telegram", lambda p, t: sent.append(t) or True)
+    keys.mark_failed("llm", "rate_limited", hours=6, profile={})
+    keys.mark_failed("groq", "rate_limited", hours=6, profile={})
+    assert keys.failed("llm") == ""
+    assert keys.failed("groq") == ""
+    assert sent == []
+    keys.mark_failed("groq", "auth", hours=6, profile={})
+    assert "rejected" in keys.failed("groq") and len(sent) == 1
+
+
+def test_groq_and_llm_consistency_and_redaction(monkeypatch):
+    f = core.SECRETS / "groq_api_key"
+    f.write_text("gsk_secretfromfile123456")
+    f.chmod(0o600)
+    assert keys.get("groq") == "gsk_secretfromfile123456"
+    assert keys.get("llm") == "gsk_secretfromfile123456"
+    monkeypatch.setenv("JOBHUB_LLM_API_KEY", "custom-llm-secret-value-xyz")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_envgroqsecret987654")
+    redacted = keys.redact("errs: gsk_envgroqsecret987654 custom-llm-secret-value-xyz gsk_secretfromfile123456")
+    assert "envgroqsecret" not in redacted
+    assert "custom-llm-secret" not in redacted
+    assert "secretfromfile" not in redacted
+    monkeypatch.delenv("JOBHUB_LLM_API_KEY")
+    monkeypatch.setattr("notify.telegram", lambda p, t: True)
+    keys.mark_failed("llm", "credits", hours=6, profile={})
+    assert keys.failed("groq") != ""
+    keys.clear("groq")
+    assert keys.failed("groq") == "" and keys.failed("llm") == ""
 
 
 # ---------------------------------------------------------------- Firecrawl
@@ -192,7 +242,8 @@ def test_kiro_subprocess_gets_only_the_key_it_needs(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- secrets never reach vendored bots
 def test_third_party_bot_env_has_no_secrets(monkeypatch, tmp_path):
-    for k, v in {"KIRO_API_KEY": "k", "JOBHUB_SECRET_GMAIL_APP_PASSWORD": "p", "JOBHUB_API_TOKEN": "t",
+    for k, v in {"KIRO_API_KEY": "k", "GROQ_API_KEY": "gsk_secret", "NVIDIA_API_KEY": "nvapi_secret",
+                 "JOBHUB_LLM_API_KEY": "llm_secret", "JOBHUB_SECRET_GMAIL_APP_PASSWORD": "p", "JOBHUB_API_TOKEN": "t",
                  "JOBHUB_FIRECRAWL_API_KEY": "f", "JOBHUB_DOMAIN": "keepme.example"}.items():
         monkeypatch.setenv(k, v)
     captured = {}
@@ -207,10 +258,17 @@ def test_third_party_bot_env_has_no_secrets(monkeypatch, tmp_path):
     core.spawn("apply-naukri", ["true"], tmp_path, {"JOBHUB_DRY_RUN": "1"}, True, {})
     env = captured["env"]
     assert env["JOBHUB_DRY_RUN"] == "1" and env["JOBHUB_DOMAIN"] == "keepme.example"
-    assert not {"KIRO_API_KEY", "JOBHUB_SECRET_GMAIL_APP_PASSWORD", "JOBHUB_API_TOKEN", "JOBHUB_FIRECRAWL_API_KEY"} & set(env)
+    assert not {"KIRO_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "JOBHUB_LLM_API_KEY",
+                "JOBHUB_SECRET_GMAIL_APP_PASSWORD", "JOBHUB_API_TOKEN", "JOBHUB_FIRECRAWL_API_KEY"} & set(env)
     captured.clear()
     core.spawn("career-apply", ["true"], tmp_path, {}, True, {})
     assert captured["env"]["KIRO_API_KEY"] == "k"  # our own code still gets what it needs
+    assert captured["env"]["GROQ_API_KEY"] == "gsk_secret"
+    assert captured["env"]["NVIDIA_API_KEY"] == "nvapi_secret"
+    captured.clear()
+    core.spawn("autopilot", ["true"], tmp_path, {}, True, {})
+    assert captured["env"]["GROQ_API_KEY"] == "gsk_secret"
+    assert captured["env"]["NVIDIA_API_KEY"] == "nvapi_secret"
 
 
 # ---------------------------------------------------------------- email search limit

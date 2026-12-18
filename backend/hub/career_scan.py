@@ -54,10 +54,10 @@ def _default_post(path: str, body: dict, timeout: int = 90) -> dict:
     for attempt in range(3):
         r = requests.post(FIRECRAWL_API + path, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
         kind = keys.classify(r.status_code, r.text[:300] if r.status_code >= 400 else "")
-        if kind:
+        if kind and kind != "rate_limited":
             keys.mark_failed("firecrawl", kind)
             raise FirecrawlUnavailable(keys.failed("firecrawl") or kind)
-        if r.status_code == 429 or r.status_code >= 500:
+        if r.status_code == 429 or r.status_code >= 500 or kind == "rate_limited":
             if attempt == 2:
                 raise FirecrawlUnavailable(f"Firecrawl busy (HTTP {r.status_code})")
             time.sleep(min(int(r.headers.get("Retry-After", 0) or 0) or 5 * (attempt + 1), 30))
@@ -113,10 +113,10 @@ def _get(target_url: str, json_format: bool = False, timeout: int = 40):
             continue
 
         kind = keys.classify(r.status_code, r.text[:300] if r.status_code >= 400 else "")
-        if kind:
+        if kind and kind != "rate_limited":
             keys.mark_failed("jina", kind)
             raise ScannerUnavailable(keys.failed("jina") or kind)
-        if r.status_code == 429 or r.status_code >= 500:
+        if r.status_code == 429 or r.status_code >= 500 or kind == "rate_limited":
             if attempt == 2:
                 raise ScannerUnavailable(f"Scanner busy (HTTP {r.status_code})")
             time.sleep(min(int(r.headers.get("Retry-After", 0) or 0) or 3 * (attempt + 1), 20))
@@ -185,7 +185,7 @@ def extract_jobs(url: str) -> list:
         "Extract every open job position listed on this careers page into a JSON object.\n"
         'Return this exact JSON shape: {"jobs": [{"title": "...", "location": "...", "url": "...", "description": "..."}]}\n'
         "Include all job titles and their links. If location or description is missing, use empty string.\n\n"
-        f"DATA:\n{markdown[:25000]}"
+        f"DATA:\n{markdown[:12000]}"
     )
     try:
         res = llm.chat_json(prompt)

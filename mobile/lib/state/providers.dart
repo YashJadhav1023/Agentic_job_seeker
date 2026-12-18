@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 
 import '../api/client.dart';
 import '../models/tool_spec.dart';
+import '../notifications/fcm_service.dart';
 
 /// Where the backend lives and how to authenticate. The token is kept in Android Keystore-backed secure storage.
 class ServerSettings {
@@ -54,11 +56,21 @@ final settingsProvider =
       SettingsNotifier.new,
     );
 
+final httpClientProvider = Provider<http.Client?>((ref) => null);
+
+final fcmClientProvider = Provider<FcmClient>(
+  (ref) => const NoopFcmClient(),
+);
+
 /// Null until the server is configured in Settings.
 final clientProvider = Provider<ApiClient?>((ref) {
   final s = ref.watch(settingsProvider).value;
   if (s == null || !s.configured) return null;
-  final client = ApiClient(baseUrl: s.baseUrl, token: s.token);
+  final client = ApiClient(
+    baseUrl: s.baseUrl,
+    token: s.token,
+    httpClient: ref.watch(httpClientProvider),
+  );
   ref.onDispose(client.close);
   return client;
 });

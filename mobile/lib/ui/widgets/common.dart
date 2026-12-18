@@ -19,11 +19,15 @@ String? stopRefusalMessage(Object? reason) {
   return 'STOP is on. Applications are paused. Resume automated runs in Autopilot controls before retrying.';
 }
 
-void showLaunchError(BuildContext context, Object error) {
+void showLaunchError(
+  BuildContext context,
+  Object error, {
+  ScaffoldMessengerState? messenger,
+}) {
   final stop = stopRefusalMessage(error);
-  final messenger = ScaffoldMessenger.of(context);
-  messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(
+  final target = messenger ?? ScaffoldMessenger.of(context);
+  target.hideCurrentSnackBar();
+  target.showSnackBar(
     SnackBar(
       content: Text(stop ?? '$error'),
       duration: Duration(seconds: stop == null ? 4 : 30),

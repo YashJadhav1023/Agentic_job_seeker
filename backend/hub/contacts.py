@@ -6,9 +6,9 @@ Sources, best first:
   3. a role inbox (careers@, hr@, ...) on the company domain that passes MX + SMTP probing  -> medium
   4. anything else we could not confirm (catch-all domain, probe blocked)                   -> low (never auto-sent)
 Every address is checked against the suppression list. Verification results are cached in the hub DB.
-An address the company published (1, 2, or a lead-finder HR inbox) may also be sent when its mailbox check cannot
-decide because port 25 is blocked, for example. See autopilot.fresh_valid_contact. Guesses and hiring posts still
-need a proven mailbox.
+An address published on a job listing, company site, lead-finder HR inbox, or public LinkedIn hiring post
+('public hiring post:' on a corporate domain with MX) may also be emailed when its mailbox check cannot decide
+because port 25 is blocked. Guesses (role_inbox, hr_person) and personal webmail still need a proven mailbox.
 Optional: set REACHER_URL (a self-hosted https://github.com/reacherhq/check-if-email-exists backend) in
 .secrets/reacher.env or the environment to use it instead of the built-in SMTP probe.
 """
@@ -104,8 +104,13 @@ def company_owns_domain(company: str, domain: str) -> bool:
 
 
 def is_published_contact(kind: str, note: str = "") -> bool:
-    """True for an address the company published itself, never for one the hub guessed."""
-    return kind in PUBLISHED_KINDS or (kind == "job" and (note or "").startswith("job listing:"))
+    """True for an employer-published address or public hiring post work email, never for one the hub guessed."""
+    note = note or ""
+    return (
+        kind in PUBLISHED_KINDS
+        or (kind == "job" and note.startswith("job listing:"))
+        or (kind == "post" and note.startswith("public hiring post:"))
+    )
 
 
 # ---------------------------------------------------------------- suppression

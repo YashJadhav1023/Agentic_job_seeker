@@ -149,9 +149,9 @@ def test_autopilot_summary_names_smtp_status(p, monkeypatch):
     assert out["smtp_port_25"] == "blocked"
 
 
-# ---- Owner's choice (15 Dec 2026): port 25 is blocked on the server, so most mailbox checks end "unknown". An address
-# the employer published itself (job description or company site) on a company domain with a mail server
-# may still be emailed. Hiring posts and guessed addresses still need a proven mailbox.
+# ---- Owner's choice (15 Dec / 18 Dec 2026): port 25 is blocked on the server, so most mailbox checks end "unknown".
+# An address published by the employer (job description, company site, hr_inbox) or a corporate-domain work email from a
+# public hiring post (Option 1) with an active company MX server may still be emailed; personal/guessed/unproven ones stay blocked.
 from datetime import datetime, timedelta  # noqa: E402
 
 MX = ["mx.acme.example.com"]
@@ -174,7 +174,8 @@ def check(email, result, days_old=0):
 
 
 @pytest.mark.parametrize("kind, note", [("hr_inbox", ""), ("site", ""), ("jd", ""),
-                                        ("job", "job listing: linkedin - Engineer")])
+                                        ("job", "job listing: linkedin - Engineer"),
+                                        ("post", "public hiring post: linkedin post by Recruiter")])
 @pytest.mark.parametrize("result", ["unknown", "catch_all"])
 def test_published_company_address_may_be_emailed_when_the_check_cannot_decide(p, monkeypatch, kind, note, result):
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
@@ -183,7 +184,7 @@ def test_published_company_address_may_be_emailed_when_the_check_cannot_decide(p
 
 
 @pytest.mark.parametrize("kind, note", [("role_inbox", ""), ("hr_person", ""), ("job", "job contact: linkedin - x"),
-                                        ("post", "public hiring post: x"), ("", "")])
+                                        ("post", ""), ("post", "untrusted post note"), ("", "")])
 def test_address_without_employer_publication_still_needs_a_proven_mailbox(p, monkeypatch, kind, note):
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
     store("hr@acme.example.com", kind, "unknown", note)
@@ -404,3 +405,31 @@ def test_job_listing_domain_requires_the_full_company_identity(p, monkeypatch, c
     monkeypatch.setattr(contacts, "mx_hosts", lambda d: MX)
     store(email, "job", "unknown", "job listing: linkedin - Engineer", company=company)
     assert autopilot.fresh_valid_contact(email) is allowed
+
+
+def test_public_hiring_post_option1_allows_verified_mx_company_emails_and_keeps_safeguards(p, monkeypatch):
+    monkeypatch.setattr(contacts, "mx_hosts", lambda d: [] if d == "nomx.example" else MX)
+    store("hr@acme.example.com", "post", "unknown", "public hiring post: linkedin post by Gunjan (hiring)", company="Acme")
+    store("recruiter@gmail.com", "post", "unknown", "public hiring post: linkedin post by Someone", company="Someone")
+    store("bad@acme.example.com", "post", "invalid", "public hiring post: linkedin post by Bad", company="Acme")
+    store("hr@notacme.example", "post", "unknown", "public hiring post: linkedin post by Wrong", company="Acme")
+    store("hr@nomx.example", "post", "unknown", "public hiring post: linkedin post by Nomx", company="Nomx")
+
+    assert autopilot.fresh_valid_contact("hr@acme.example.com") is True
+    assert autopilot.fresh_valid_contact("recruiter@gmail.com") is False
+    assert autopilot.fresh_valid_contact("bad@acme.example.com") is False
+    assert autopilot.fresh_valid_contact("hr@notacme.example") is False
+    assert autopilot.fresh_valid_contact("hr@nomx.example") is False
+
+    results = {
+        "hr@acme.example.com": "unknown",
+        "recruiter@gmail.com": "unknown",
+        "bad@acme.example.com": "invalid",
+        "hr@notacme.example": "unknown",
+        "hr@nomx.example": "unknown",
+    }
+    monkeypatch.setattr(contacts, "verify_email", lambda e, *a, **k: results[e])
+    monkeypatch.setattr(outreach.composer, "compose", lambda *a, **k: {"subject": "Hi", "body": "Body"})
+    out = outreach.send_hr_emails({"dry_run": True, "limit": 5})
+    assert [r["to"] for r in out["results"]] == ["hr@acme.example.com"]
+    assert out["eligibility"]["eligible"] == 1

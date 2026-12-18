@@ -140,6 +140,65 @@ def apply_limits(p: dict):
     return (total, career) if total and career else None
 
 
+def daily_cap_message(cap: int) -> str:
+    """Owner-facing notice when the profile's daily total application cap is reached."""
+    noun = "application" if cap == 1 else "applications"
+    return f"Daily cap reached: {cap} {noun} today. Sending resumes tomorrow. Change the cap in Profile > Limits."
+
+
+def _claim_daily_kv(c: sqlite3.Connection, key: str, today: str) -> bool:
+    """Atomically claim a once-per-day kv marker inside an open write transaction."""
+    row = c.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    if (json.loads(row[0]) if row else "") == today:
+        return False
+    c.execute(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, json.dumps(today)),
+    )
+    return True
+
+
+def notify_daily_cap(profile: dict | None = None) -> str:
+    """Send the daily cap phone alert at most once per local day and return the notice text."""
+    p = profile if profile is not None else load_profile()
+    caps = apply_limits(p)
+    if not caps:
+        return ""
+    msg = daily_cap_message(caps[0])
+    today = start_of_today_iso()[:10]
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        claimed = _claim_daily_kv(c, "daily_cap_notified_date", today)
+    if claimed:
+        sent = False
+        try:
+            import notify
+            sent = bool(notify.push(p, "Daily application cap reached", msg))
+        except Exception:  # noqa: BLE001 - a failed alert must never break a run
+            sent = False
+        if not sent:
+            with db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                c.execute(
+                    "DELETE FROM kv WHERE key='daily_cap_notified_date' AND value=?",
+                    (json.dumps(today),),
+                )
+    return msg
+
+
+def notify_daily_cap_if_reached(profile: dict | None = None) -> str:
+    """Notify once today and return the notice text only when today's used slots reached the profile's daily cap."""
+    p = profile if profile is not None else load_profile()
+    caps = apply_limits(p)
+    if not caps:
+        return ""
+    import selected_apply
+    with db() as c:
+        if selected_apply._used_today(c) < caps[0]:
+            return ""
+    return notify_daily_cap(p)
+
+
 def real_actions_allowed(p: dict) -> tuple:
     """Real applications/emails need: user confirmation flag + no missing mandatory profile fields."""
     if (p.get("safety") or {}).get("confirmed_by_user") is not True:
@@ -789,6 +848,8 @@ def _dispatch_queue_locked() -> list:
                 # A queued legacy bot's allowance was computed when it was requested; decide again now that it starts.
                 cap, remaining, why = _legacy_live_allowance(env_extra)
                 if why:
+                    if why == "The daily application cap was reached":
+                        notify_daily_cap_if_reached(load_profile())
                     _record_unstarted(r, why + "; this run did not start")
                     _NOT_STARTED[r["id"]] = ("refused", why + " before this run started; nothing was sent.")
                     continue
@@ -1011,7 +1072,7 @@ def run_origin(row) -> str:
 
 
 def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
-    """Persist only numeric, non-sensitive outcome counts for the current worker."""
+    """Persist numeric outcome counts and an optional short owner notice for the current worker."""
     rid = os.environ.get("JOBHUB_RUN_ID")
     if rid:
         safe = {k: v for k, v in summary.items()
@@ -1019,13 +1080,21 @@ def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
                          "applications_submitted", "applications_needing_review", "previewed",
                          "applications_retryable", "applications_closed", "applications_cancelled")
                 and type(v) is int and v >= 0}
+        notice = summary.get("notice")
+        notice_text = redact(notice.strip())[:300] if isinstance(notice, str) and notice.strip() else ""
         try:
-            if kind:
-                with db() as c:
+            with db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                if kind:
                     row = c.execute("SELECT kind FROM runs WHERE id=?", (rid,)).fetchone()
-                if not row or row["kind"] != kind:
-                    return  # a subprocess can inherit its parent's run ID
-            kv_set("run_summary:" + rid, safe)
+                    if not row or row["kind"] != kind:
+                        return  # a subprocess can inherit its parent's run ID
+                if notice_text and _claim_daily_kv(c, "daily_cap_notice_date", start_of_today_iso()[:10]):
+                    safe["notice"] = notice_text
+                c.execute(
+                    "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("run_summary:" + rid, json.dumps(safe)),
+                )
         except sqlite3.Error:
             print("Run outcome counts could not be stored; review the worker log.", flush=True)
 

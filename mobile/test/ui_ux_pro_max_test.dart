@@ -354,7 +354,9 @@ void main() {
               'result': {
                 'totals': {'applied': 4, 'sent_emails': 3},
                 'jobs_by_status': {'scored': 5, 'needs_review': 2},
-                'last_7_days': [],
+                'last_7_days': [
+                  {'day': '2026-12-18', 'emails': 3, 'applications': 4},
+                ],
               },
             }),
             200,
@@ -368,7 +370,7 @@ void main() {
 
     await tester.pumpWidget(testApp(const HomeScreen()));
     await tester.pumpAndSettle();
-    expect(find.text('Applications waiting for review'), findsOneWidget);
+    expect(find.text('Review applications & questions'), findsOneWidget);
     expect(
       find.ancestor(
         of: find.text('Review now'),

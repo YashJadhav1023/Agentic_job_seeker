@@ -314,12 +314,12 @@ class _ReviewQueueCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Applications waiting for review',
+                        'Review applications & questions',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        'Answer form questions, finish a site sign-in, or confirm applications before sending.',
+                        'Open Review to answer screening questions, check pending actions, or approve applications.',
                       ),
                     ],
                   ),

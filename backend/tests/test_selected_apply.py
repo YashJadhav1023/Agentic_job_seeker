@@ -668,3 +668,33 @@ def test_status_filter_includes_emailed_replied_error_and_inbox_skipped_jobs_aft
     assert [j["id"] for j in server.list_jobs({"status": "error"})["jobs"]] == [error_id]
     assert [j["id"] for j in server.list_jobs({"status": "skip"})["jobs"]] == [skipped_id]
     assert server.list_jobs({"status": "needs_review"})["total"] == 0
+
+
+def test_newer_selected_task_overrides_prior_error_or_skip_status_under_filters(candidate):
+    error_id = add_job("https://careers.example.com/jobs/21", source="career", status="error")
+    skipped_id = add_job("https://careers.example.com/jobs/22", source="career", status="skip")
+    emailed_id = add_job("https://careers.example.com/jobs/23", source="career", status="emailed")
+    replied_id = add_job("https://careers.example.com/jobs/24", source="career", status="replied")
+
+    q_err = selected_apply.enqueue(candidate, [error_id], True)
+    selected_apply.run(
+        q_err["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "dry_filled", "submission_attempted": False},
+        emit=lambda *a, **kw: None,
+    )
+    q_skip = selected_apply.enqueue(candidate, [skipped_id], True)
+    selected_apply.run(
+        q_skip["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "unresolved", "submission_attempted": False, "reason": "Missing answer"},
+        emit=lambda *a, **kw: None,
+    )
+
+    assert [j["id"] for j in server.list_jobs({"status": "previewed"})["jobs"]] == [error_id]
+    assert [j["id"] for j in server.list_jobs({"status": "requires_input"})["jobs"]] == [skipped_id]
+    assert [j["id"] for j in server.list_jobs({"needs_review": True})["jobs"]] == [skipped_id]
+    assert server.list_jobs({"status": "error"})["total"] == 0
+    assert server.list_jobs({"status": "skip"})["total"] == 0
+    assert [j["id"] for j in server.list_jobs({"status": "emailed"})["jobs"]] == [emailed_id]
+    assert [j["id"] for j in server.list_jobs({"status": "replied"})["jobs"]] == [replied_id]

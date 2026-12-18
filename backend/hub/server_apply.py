@@ -183,13 +183,17 @@ def list_jobs(a):
     selected_apply.reconcile()
     where, args = " WHERE 1=1", []
     latest_task = "(SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
+    latest_task_prev = "(SELECT previous_status FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
     latest_form = "(SELECT status FROM form_attempts WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
     # Legacy form records lack explicit submission flags. Do not classify an
     # old generic error as proven safe to retry.
     effective = (f"CASE WHEN status='applied' THEN status "
                  f"WHEN {latest_task}='already_applied' THEN {latest_task} "
                  f"WHEN status='form_unconfirmed' THEN status "
-                 f"WHEN status IN ('emailed','replied','error') THEN status "
+                 f"WHEN status IN ('emailed','replied') THEN status "
+                 f"WHEN status IN ('error','skip') AND COALESCE({latest_task},'') NOT IN ('','cancelled') "
+                 f"AND {latest_task_prev}=status THEN {latest_task} "
+                 f"WHEN status='error' THEN status "
                  f"WHEN status='skip' THEN CASE "
                  f"WHEN {latest_form}='closed' AND COALESCE({latest_task},'')!='cancelled' THEN 'closed' "
                  f"ELSE 'skip' END "

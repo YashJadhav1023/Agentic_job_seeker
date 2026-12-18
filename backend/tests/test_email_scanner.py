@@ -74,12 +74,13 @@ def test_build_ai_reply_draft_uses_llm_chat_and_guards_ungrounded_facts(monkeypa
     for bad_reply in (
         "Hi Priya, my expected CTC is 18.5 LPA and I look forward to hearing from you. Best, Yash Patel",
         "Hi Priya, I am available next Monday at 3:00 PM on March 15 to discuss. Best, Yash Patel",
+        "Hi Priya, thanks for the update today. I am available next Monday to discuss. Best, Yash Patel",
         "Hi Priya, my previous role at Google taught me cloud architecture. Best, Yash Patel",
     ):
         monkeypatch.setattr(llm, "chat", lambda prompt, c, r=bad_reply: r)
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="jobhub"):
-            fallback = es.build_ai_reply_draft(profile, "Priya Sharma", "Application status", "Your profile is under review.", "status_update")
+            fallback = es.build_ai_reply_draft(profile, "Priya Sharma", "Application status", "Your profile is under review today.", "status_update")
         assert "Thank you for the update." in fallback
         assert caplog.records
 

@@ -90,12 +90,18 @@ def redact(text) -> str:
 
 def classify(status: int | None = None, text: str = "") -> str:
     """"invalid" | "rate_limited" | "credits" | "" for an HTTP status and/or provider message."""
-    blob = f"{status or ''} {text or ''}"
-    if status in (401, 403) or _AUTH_RX.search(blob):
+    if status in (401, 403):
         return "invalid"
-    if status == 429 or _RATE_LIMIT_RX.search(blob):
+    if status == 429:
         return "rate_limited"
-    if status == 402 or _CREDIT_RX.search(blob):
+    if status == 402:
+        return "credits"
+    blob = f"{status or ''} {text or ''}"
+    if _AUTH_RX.search(blob):
+        return "invalid"
+    if _RATE_LIMIT_RX.search(blob):
+        return "rate_limited"
+    if _CREDIT_RX.search(blob):
         return "credits"
     return ""
 

@@ -172,9 +172,9 @@ def _ungrounded_reply_reason(profile: dict, from_name: str, subject: str, body: 
     reply_nums = {m.group(0).replace(",", "") for m in re.finditer(r"\d+(?:\.\d+)?", reply)}
     if reply_nums - ground_nums:
         return "ungrounded number or salary"
-    m = _DATE_TIME_RX.search(reply)
-    if m and m.group(0).lower() not in grounded:
-        return "ungrounded date or availability"
+    for m in _DATE_TIME_RX.finditer(reply):
+        if m.group(0).lower() not in grounded:
+            return "ungrounded date or availability"
     for m in _EMPLOYER_CLAIM_RX.finditer(reply):
         if m.group(1).strip().lower() not in grounded:
             return "ungrounded employer"

@@ -92,6 +92,9 @@ def test_expired_cooldown_is_ignored():
 @pytest.mark.parametrize("status,text,kind", [
     (429, "", "rate_limited"),
     (429, "Rate limit exceeded; limit exceeded", "rate_limited"),
+    (429, "Rate limit exceeded (tokens 403)", "rate_limited"),
+    (401, "Unauthorized", "invalid"),
+    (403, "Forbidden", "invalid"),
     (None, "Rate limit reached for model on tokens per minute (TPM): Limit 8000", "rate_limited"),
     (None, "rate_limit_exceeded on requests per minute", "rate_limited"),
     (None, "Too Many Requests", "rate_limited"),

@@ -26,6 +26,50 @@ except ImportError:  # helpers are also imported where playwright is absent
 
 FIRST_LOAD_MS = 45000  # a cold Naukri homepage on the small server can take longer than the 10 s default
 
+TRANSIENT_NETWORK_CODES = {"ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_ABORTED",
+                           "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_NETWORK_CHANGED",
+                           "ERR_INTERNET_DISCONNECTED", "ERR_EMPTY_RESPONSE", "ERR_TEMPORARILY_THROTTLED",
+                           "ERR_HTTP2_PROTOCOL_ERROR", "ERR_QUIC_PROTOCOL_ERROR", "ERR_CONNECTION_REFUSED"}
+
+
+def _nav_error(exc):
+    """ERR_* code from a Playwright navigation failure, 'PlaywrightTimeout' for a timeout, else None."""
+    if isinstance(exc, PlaywrightTimeout):
+        return "PlaywrightTimeout"
+    m = re.search(r"net::(ERR_[A-Z0-9_]+)\b", str(exc))
+    return m.group(1) if m else None
+
+
+async def safe_goto(page, url: str, *, wait_until: str = "domcontentloaded", timeout: int | None = None, attempts: int = 2):
+    """Navigate with bounded retries for transient transport errors (e.g. ERR_HTTP2_PROTOCOL_ERROR) and timeouts."""
+    attempts = max(1, attempts)
+    last_exc = None
+    last_code = None
+    for attempt in range(attempts):
+        try:
+            kwargs = {"wait_until": wait_until}
+            if timeout is not None:
+                kwargs["timeout"] = timeout
+            return await page.goto(url, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - re-raised below unless it is a transient navigation failure
+            code = _nav_error(exc)
+            if not isinstance(exc, PlaywrightTimeout) and code not in TRANSIENT_NETWORK_CODES:
+                raise
+            last_exc, last_code = exc, code
+            if attempt >= attempts - 1:
+                break
+            print(f"  ⚠ page load {code or 'transient error'}, retrying once", flush=True)
+            if str(getattr(page, "url", "")).startswith("chrome-error://"):
+                try:
+                    await page.goto("about:blank", wait_until="load", timeout=2000)
+                except Exception:  # noqa: BLE001 - best-effort clean slate before retrying
+                    pass
+                await page.wait_for_timeout(1000)
+    if last_code and str(last_code).startswith("ERR_"):
+        raise RuntimeError(f"Page navigation failed ({last_code}) for {url}; try again shortly") from last_exc
+    if last_exc is not None:
+        raise last_exc
+
 
 def PROFILE_DIR(platform: str) -> str:
     base = pathlib.Path(os.getenv("JOBHUB_PROFILES", str(pathlib.Path.home() / "Personal/job-hub/.profiles")))
@@ -116,11 +160,7 @@ async def fill_all(target, rules, cover=None, select_prefs=()):
 async def wait_for_login(page, url, is_logged_in, timeout=600):
     """Open url; if not logged in, ask the USER to log in in the visible window (phone notification with a link to the
     remote browser when the hub's human help is on) and wait. Headless runs cannot be logged into: they stop at once."""
-    try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=FIRST_LOAD_MS)
-    except PlaywrightTimeout:
-        print("  ⚠ first page load timed out, retrying once", flush=True)
-        await page.goto(url, wait_until="domcontentloaded", timeout=FIRST_LOAD_MS)
+    await safe_goto(page, url, wait_until="domcontentloaded", timeout=FIRST_LOAD_MS, attempts=2)
     await page.wait_for_timeout(3000)
     if not is_logged_in(page.url):
         if HEADLESS:

@@ -75,14 +75,19 @@ def login_platform(a):
     """Open the sign-in browser on the server. Returns a single-use link (remote_browser_url) that opens it directly."""
     import browser_access
     pl = a["platform"]
+    kind = "login-" + pl
     with core.db() as c:
-        recent = [r["id"] for r in c.execute("SELECT id FROM runs WHERE kind=? ORDER BY started DESC LIMIT 3", ("login-" + pl,))]
+        recent = [r["id"] for r in c.execute("SELECT id FROM runs WHERE kind=? ORDER BY started DESC LIMIT 3", (kind,))]
+        queued_row = c.execute("SELECT id FROM run_queue WHERE kind=? ORDER BY n LIMIT 1", (kind,)).fetchone()
     live = next((i for i in recent if core.run_status(i, 1).get("running")), None)
     if live:  # tapped twice: keep the open window instead of queueing a second one behind it
         r = {"run_id": live, "reused": True}
+    elif queued_row:
+        r = {"run_id": queued_row["id"], "queued": True, "reused": True, "position": core.queue_position(queued_row["id"])}
     else:
-        r = core.spawn("login-" + pl, [core.PY, str(core.ROOT / "hub" / "login_helper.py"), pl], core.ROOT,
-                       {"DISPLAY": os.environ.get("DISPLAY", ":0"), "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}, True, a)
+        r = core.spawn(kind, [core.PY, str(core.ROOT / "hub" / "login_helper.py"), pl], core.ROOT,
+                       {"DISPLAY": os.environ.get("DISPLAY", ":0"),
+                        "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(core.ROOT / ".browsers")}, True, a)
     origin = browser_access.public_origin()
     if origin:
         r["remote_browser_url"] = f"{origin}/api/v1/browser/enter?t={browser_access.new_ticket(pl)}"

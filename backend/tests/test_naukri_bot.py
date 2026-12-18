@@ -218,3 +218,85 @@ def test_wait_for_human_stops_when_done_but_never_clear(monkeypatch):
     async def go():
         return await asyncio.wait_for(g.wait_for_human(_Page(), "Naukri", "human_check", "check box", never_clear, poll=0), 2)
     assert asyncio.run(go()) is True
+
+
+def test_wait_for_login_retries_http2_protocol_error_and_leaves_error_page(monkeypatch):
+    import pytest
+    g = _guard(monkeypatch)
+    seen = []
+
+    class P:
+        url = "https://www.naukri.com/mnjuser/homepage"
+
+        async def goto(self, u, wait_until=None, timeout=None):
+            seen.append(u)
+            if u == "about:blank":
+                self.url = "about:blank"
+                return
+            if len(seen) == 1:
+                self.url = "chrome-error://chromewebdata/"
+                raise RuntimeError("Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.naukri.com/mnjuser/homepage")
+            self.url = u
+
+        async def wait_for_timeout(self, ms):
+            pass
+
+    asyncio.run(g.wait_for_login(P(), "https://www.naukri.com/mnjuser/homepage", lambda u: "mnjuser" in u))
+    assert seen == [
+        "https://www.naukri.com/mnjuser/homepage",
+        "about:blank",
+        "https://www.naukri.com/mnjuser/homepage",
+    ]
+
+
+def test_wait_for_login_http2_error_exhausted_raises_clean_runtime_error(monkeypatch):
+    import pytest
+    g = _guard(monkeypatch)
+    attempts = []
+
+    class P:
+        url = "about:blank"
+
+        async def goto(self, u, wait_until=None, timeout=None):
+            if u == "about:blank":
+                return
+            attempts.append(u)
+            self.url = "chrome-error://chromewebdata/"
+            raise RuntimeError("Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.naukri.com/mnjuser/homepage")
+
+        async def wait_for_timeout(self, ms):
+            pass
+
+    with pytest.raises(RuntimeError, match="navigation failed.*ERR_HTTP2_PROTOCOL_ERROR"):
+        asyncio.run(g.wait_for_login(P(), "https://www.naukri.com/mnjuser/homepage", lambda u: "mnjuser" in u))
+    assert len(attempts) == 2
+
+
+def test_safe_goto_does_not_retry_non_transient_errors(monkeypatch):
+    import pytest
+    g = _guard(monkeypatch)
+    calls = []
+
+    class P:
+        url = "about:blank"
+
+        async def goto(self, u, wait_until=None, timeout=None):
+            calls.append(u)
+            raise RuntimeError("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://naukri.invalid")
+
+        async def wait_for_timeout(self, ms):
+            pass
+
+    with pytest.raises(RuntimeError, match="ERR_NAME_NOT_RESOLVED"):
+        asyncio.run(g.safe_goto(P(), "https://naukri.invalid"))
+    assert calls == ["https://naukri.invalid"]
+
+
+def test_naukri_patch_uses_safe_goto_for_navigations():
+    naukri_file = Path(__file__).resolve().parent.parent / "tools" / "job-automation" / "platforms" / "naukri.py"
+    if naukri_file.exists():
+        text = naukri_file.read_text(encoding="utf-8")
+        assert "safe_goto" in text and "page.goto(" not in text
+    patch_text = (Path(__file__).resolve().parent.parent / "vendor-patches" / "job-automation.patch").read_text(encoding="utf-8")
+    assert "safe_goto" in patch_text
+

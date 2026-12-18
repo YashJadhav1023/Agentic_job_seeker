@@ -285,9 +285,14 @@ def create_app() -> FastAPI:
         if res["is_error"]:
             raise HTTPException(409, str(res["result"].get("error")))
         base = str(req.base_url).rstrip("/")
-        return {"platform": platform, "run_id": res["result"].get("run_id"), "queued": bool(res["result"].get("queued")),
+        r = res["result"]
+        return {"platform": platform, "run_id": r.get("run_id"), "queued": bool(r.get("queued")),
+                "reused": bool(r.get("reused")), "position": int(r.get("position") or 0),
                 "url": f"{base}/api/v1/browser/enter?t={browser_access.new_ticket(platform)}", "expires_in": browser_access.TICKET_TTL,
-                "note": f"Sign in to {platform} in the browser that opens. The window closes by itself once you are signed in."}
+                "note": (f"Waiting in queue — another browser task is active. Sign-in for {platform} opens "
+                         "automatically once Chrome starts; do not open the link yet."
+                         if r.get("queued") is True else
+                         f"Sign in to {platform} in the browser that opens. The window closes by itself once you are signed in.")}
 
     @app.get("/api/v1/browser/enter")
     def browser_enter(req: Request, t: str = ""):

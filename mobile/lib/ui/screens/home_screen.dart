@@ -17,7 +17,8 @@ import 'runs_screen.dart'
         runIsQueued,
         runTitle,
         runOriginLabel,
-        runOutcomeText;
+        runOutcomeText,
+        runNotice;
 import 'tool_run_screen.dart' show requireClientFrom;
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -464,50 +465,52 @@ class _RecentProgress extends ConsumerWidget {
                   child: Column(
                     children: [
                       for (final run in runs.take(3))
-                        ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 8,
-                          ),
-                          leading: Icon(
-                            runIsQueued(run)
-                                ? Icons.schedule_rounded
-                                : runIsRunning(run)
-                                ? Icons.timelapse_rounded
-                                : runIsFailed(run)
-                                ? Icons.error_outline_rounded
-                                : Icons.task_alt_rounded,
-                            color: runIsFailed(run)
-                                ? AppTheme.error
-                                : AppTheme.primaryLight,
-                          ),
-                          title: Text(
-                            runTitle('${run['kind'] ?? ''}'),
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          subtitle: Text(
-                            [
-                              statusLabel('${run['state'] ?? 'unknown'}'),
-                              if (run['dry_run'] == true) 'Preview',
-                              if (runOriginLabel(run).isNotEmpty)
-                                runOriginLabel(run),
-                              if (runOutcomeText(run).isNotEmpty)
-                                runOutcomeText(run),
-                            ].join(' · '),
-                          ),
-                          trailing: const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 20,
-                          ),
-                          onTap: () => context.push(
-                            '/runs/${Uri.encodeComponent('${run['run_id']}')}',
-                          ),
-                        ),
+                        _recentRunTile(context, run),
                     ],
                   ),
                 ),
         ),
       ],
+    );
+  }
+
+  Widget _recentRunTile(BuildContext context, Map<String, dynamic> run) {
+    final summaryLine = [
+      statusLabel('${run['state'] ?? 'unknown'}'),
+      if (run['dry_run'] == true) 'Preview',
+      if (runOriginLabel(run).isNotEmpty) runOriginLabel(run),
+      if (runOutcomeText(run).isNotEmpty) runOutcomeText(run),
+    ].join(' · ');
+    final notice = runNotice(run);
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      leading: Icon(
+        runIsQueued(run)
+            ? Icons.schedule_rounded
+            : runIsRunning(run)
+            ? Icons.timelapse_rounded
+            : runIsFailed(run)
+            ? Icons.error_outline_rounded
+            : Icons.task_alt_rounded,
+        color: runIsFailed(run) ? AppTheme.error : AppTheme.primaryLight,
+      ),
+      title: Text(
+        runTitle('${run['kind'] ?? ''}'),
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      subtitle: notice.isEmpty
+          ? Text(summaryLine)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(summaryLine),
+                const SizedBox(height: 8),
+                InfoNotice(attention: true, message: notice),
+              ],
+            ),
+      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+      onTap: () =>
+          context.push('/runs/${Uri.encodeComponent('${run['run_id']}')}'),
     );
   }
 }

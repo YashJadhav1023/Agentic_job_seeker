@@ -1871,7 +1871,20 @@ def make_account(profile: dict, F: dict, job: dict):
         return attention.ask_value(kind, site, url, reason, job=label, profile=profile, stop=_stop_requested)
 
     def wait_mail(host, since):  # N1: the STOP switch ends the mail wait, and a code found after STOP is dropped
-        return verify_mail.wait_for(profile, host, since, company=job.get("company", ""), stop=_stop_requested)
+        company = str(job.get("company", "") or "")
+        extra_companies = ()
+        try:
+            import form_qa
+            slug = form_qa.greenhouse_slug(str(job.get("url", "") or ""))
+        except Exception:
+            slug = ""
+        if slug and (not company.strip()
+                     or re.sub(r"[^a-z0-9]", "", company.lower()) == re.sub(r"[^a-z0-9]", "", slug.lower())):
+            board_name = form_qa.greenhouse_board_name(str(job.get("url", "") or ""))
+            if board_name:
+                extra_companies = (board_name,)
+        return verify_mail.wait_for(profile, host, since, company=company,
+                                     extra_companies=extra_companies, stop=_stop_requested)
 
     def account(page):
         host = urlparse(page.url).hostname or ""

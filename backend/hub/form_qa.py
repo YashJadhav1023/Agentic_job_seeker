@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from urllib.parse import unquote, urlparse
+
+import requests
 
 import core
 from screening_answers import NEGATION_RX, skill_question, number
@@ -184,13 +187,116 @@ def _db():
     return c
 
 
-def answers(company: str = "") -> dict:
-    """Answers permitted for this company; omitting company returns stable candidate facts only."""
+def greenhouse_slug(url: str) -> str:
+    """Board slug from a Greenhouse board URL, else '' (host must be greenhouse.io or a subdomain of it)."""
+    try:
+        parsed = urlparse(str(url or ""))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.username or parsed.password:
+            return ""
+    except ValueError:
+        return ""
+    if not (host == "greenhouse.io" or host.endswith(".greenhouse.io")):
+        return ""
+    parts = [unquote(p) for p in parsed.path.split("/") if p]
+    if not parts:
+        return ""
+    slug = parts[0].strip().lower()
+    return slug if re.fullmatch(r"[a-z0-9][a-z0-9_-]*", slug) else ""
+
+
+def _alnum(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+
+def greenhouse_board_name(url: str, http=None) -> str:
+    """Display name of the Greenhouse board in `url`, cached in kv; '' on any failure (fail closed, no cache poisoning)."""
+    slug = greenhouse_slug(url)
+    if not slug:
+        return ""
+    cache_key = f"greenhouse:board_name:{slug}"
+    try:
+        cached = core.kv_get(cache_key)
+    except Exception:
+        cached = None
+    if isinstance(cached, str) and cached.strip():
+        return cached
+    getter = http or requests.get
+    try:
+        resp = getter(f"https://boards-api.greenhouse.io/v1/boards/{slug}", timeout=8)
+    except Exception:
+        return ""
+    if getattr(resp, "status_code", None) != 200:
+        return ""
+    try:
+        data = resp.json()
+    except Exception:
+        return ""
+    name = data.get("name") if isinstance(data, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        return ""
+    name = name.strip()
+    try:
+        core.kv_set(cache_key, name)
+    except Exception:
+        pass
+    return name
+
+
+def _job_value(job, field: str) -> str:
+    try:
+        value = job.get(field, "") if hasattr(job, "get") else job[field]
+    except (KeyError, IndexError, TypeError):
+        return ""
+    return str(value or "")
+
+
+def greenhouse_company_aliases(job, http=None) -> tuple[str, ...]:
+    """(slug, board_name) when `job` is a Greenhouse URL whose company is that slug or board name, else ()."""
+    if job is None:
+        return ()
+    url = _job_value(job, "url")
+    slug = greenhouse_slug(url)
+    if not slug:
+        return ()
+    company = _job_value(job, "company")
+    company_key = _alnum(company)
+    board_name = greenhouse_board_name(url, http=http)
+    if not board_name:
+        return ()
+    if not company_key or company_key in {_alnum(slug), _alnum(board_name)}:
+        return (slug, board_name)
+    return ()
+
+
+def answers(company: str = "", aliases: tuple[str, ...] = ()) -> dict:
+    """Answers permitted for this company; omitting company returns stable candidate facts only.
+
+    `aliases` (e.g. the Greenhouse slug and board display name for one employer) widen the scope to those
+    alias scopes only; the primary company scope takes precedence over alias scopes, which take precedence
+    over global candidate facts. Unrelated companies never match."""
     from career_apply_fields import SALARY_INTENTS, intent
     company_scope = key(company)
+    alias_scopes = []
+    for alias in aliases or ():
+        scope = key(alias or "")
+        if scope and scope != "__unknown_company__" and scope != company_scope and scope not in alias_scopes:
+            alias_scopes.append(scope)
+    scopes = ([company_scope] if company_scope and company_scope != "__unknown_company__" else []) + alias_scopes
+    rank = {"": 0}
+    for i, scope in enumerate(alias_scopes):
+        rank[scope] = i + 1
+    if scopes and company_scope and company_scope != "__unknown_company__":
+        rank[company_scope] = len(alias_scopes) + 1
     with _db() as c:
-        rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
-                         "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope", (company_scope, company_scope))
+        if scopes:
+            placeholders = ",".join("?" for _ in scopes)
+            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                             f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
+        else:
+            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                             "AND scope='' ORDER BY scope")
+        rows = sorted(rows, key=lambda r: rank.get(r["scope"] or "", 0))
         # A salary amount is reused only for the employer it was given to, never as a global fact.
         return {answer_key(r["question"]): r["answer"] for r in rows
                 if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)

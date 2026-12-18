@@ -306,7 +306,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         if skill:
             if not form_qa.claim_skill_question(label):
                 # Already asked (possibly by another concurrent application).
-                F.setdefault("qa", {}).update(form_qa.answers(job.get("company", "")))
+                F.setdefault("qa", {}).update(form_qa.answers(
+                    job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job)))
                 continue
             label_for_user = f"How many years of experience with {skill}? (0-50)"
             opts = []

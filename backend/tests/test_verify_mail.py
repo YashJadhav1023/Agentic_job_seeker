@@ -161,3 +161,136 @@ def test_greenhouse_style_code_needs_its_subject_and_sender():
     assert verify_mail.extract("Your application", GH_BODY, "job-boards.greenhouse.io", sender=GH_SENDER)["code"] is None
     assert verify_mail.extract("Security code for your application to Acme", GH_BODY, "job-boards.greenhouse.io",
                                sender="Greenhouse <no-reply@evil.example.net>")["code"] is None
+
+
+def test_binding_extra_companies_keeps_strict_n13_matching():
+    subj = "Security code for your application to Madison Logic"
+    body = f"{subj}\n# Xr4tPq9L"
+    assert verify_mail._binding(subj, body, "madisonlogicinc") == "foreign"
+    assert verify_mail._binding(subj, body, "madisonlogicinc", extra_companies=("Madison Logic",)) == "bound"
+    assert verify_mail._binding(subj, body, "", extra_companies=("Madison Logic",)) == "bound"
+    assert verify_mail._binding(subj, body, "madisonlogicinc", extra_companies=("",)) == "foreign"
+
+    # N13 strictness: "Alpha" must never match "Alpha Labs", even when extra_companies is used.
+    alpha_subj = "Security code for your application to Alpha Labs"
+    assert verify_mail._binding(alpha_subj, f"{alpha_subj}\nWelcome to Alpha Labs", "Alpha") == "foreign"
+    assert verify_mail._binding(
+        alpha_subj, f"{alpha_subj}\nWelcome to Alpha Labs", "Alpha", extra_companies=("Alpha Inc.",)
+    ) == "foreign"
+    assert verify_mail._binding(
+        "Security code for your application to Alpha", "Welcome to Alpha", "Alpha Labs"
+    ) == "foreign"
+
+
+def _gh_mail(company: str, code: str, sent_at: float, msg_id: str) -> bytes:
+    m = EmailMessage()
+    m["From"] = GH_SENDER
+    m["Subject"] = f"Security code for your application to {company}"
+    m["Date"] = format_datetime(datetime.fromtimestamp(sent_at, timezone.utc))
+    m["Message-ID"] = msg_id
+    m.set_content(f"Copy and paste this code: # {code}", subtype="plain")
+    return m.as_bytes()
+
+
+def test_wait_for_extra_companies_binds_greenhouse_code(monkeypatch):
+    monkeypatch.setattr(core, "read_secret", lambda name: "pw")
+    since = time.time() - 5
+    madison = _gh_mail("Madison Logic", "ML12AB34", since + 1, "<madison@gh>")
+    alpha_labs = _gh_mail("Alpha Labs", "AL99ZZ00", since + 2, "<alphalabs@gh>")
+
+    got = verify_mail.wait_for(
+        PROFILE,
+        "job-boards.greenhouse.io",
+        since,
+        timeout=0,
+        company="madisonlogicinc",
+        extra_companies=("Madison Logic",),
+        imap_factory=lambda: FakeImap([madison, alpha_labs]),
+        sleep=lambda s: None,
+    )
+    assert got == {"code": "ML12AB34", "link": None}
+
+    # "Alpha" still does NOT claim "Alpha Labs".
+    assert verify_mail.wait_for(
+        PROFILE,
+        "job-boards.greenhouse.io",
+        since,
+        timeout=0,
+        company="Alpha",
+        imap_factory=lambda: FakeImap([alpha_labs]),
+        sleep=lambda s: None,
+    ) == {}
+
+
+def test_make_account_resolves_greenhouse_board_name_for_slug_company(monkeypatch):
+    from types import SimpleNamespace
+    import requests
+    import career_apply_browser
+
+    monkeypatch.setattr(core, "read_secret", lambda name: "pw")
+    since = time.time() - 5
+    madison = _gh_mail("Madison Logic", "ML88XY77", since + 1, "<madison2@gh>")
+    alpha_labs = _gh_mail("Alpha Labs", "AL77XY88", since + 2, "<alphalabs2@gh>")
+
+    api_calls = []
+
+    def fake_get(url, **kwargs):
+        api_calls.append((url, kwargs.get("timeout")))
+        if url == "https://boards-api.greenhouse.io/v1/boards/madisonlogicinc":
+            return SimpleNamespace(status_code=200, json=lambda: {"name": "Madison Logic"})
+        if url == "https://boards-api.greenhouse.io/v1/boards/alphalabs":
+            return SimpleNamespace(status_code=200, json=lambda: {"name": "Alpha Labs"})
+        return SimpleNamespace(status_code=404, json=lambda: {})
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr(verify_mail.imaplib, "IMAP4_SSL", lambda *a, **k: FakeImap([madison, alpha_labs]))
+
+    # 1. Existing DB row with company="madisonlogicinc" resolves board_name -> "Madison Logic" and binds mail.
+    account = career_apply_browser.make_account(
+        PROFILE,
+        {},
+        {
+            "title": "DevOps Engineer",
+            "company": "madisonlogicinc",
+            "url": "https://job-boards.greenhouse.io/madisonlogicinc/jobs/4620042008",
+        },
+    )
+    got = account.wait_mail("job-boards.greenhouse.io", since)
+    assert got == {"code": "ML88XY77", "link": None}
+    assert api_calls == [("https://boards-api.greenhouse.io/v1/boards/madisonlogicinc", 8)]
+    assert core.kv_get("greenhouse:board_name:madisonlogicinc") == "Madison Logic"
+
+    # 2. Cached KV hit + empty company on Greenhouse URL still binds "Madison Logic" without HTTP refetch.
+    account_empty = career_apply_browser.make_account(
+        PROFILE,
+        {},
+        {
+            "title": "DevOps Engineer",
+            "company": "",
+            "url": "https://boards.greenhouse.io/madisonlogicinc/jobs/4620042008",
+        },
+    )
+    madison2 = _gh_mail("Madison Logic", "ML55CC66", since + 3, "<madison3@gh>")
+    monkeypatch.setattr(verify_mail.imaplib, "IMAP4_SSL", lambda *a, **k: FakeImap([madison2, alpha_labs]))
+    assert account_empty.wait_mail("boards.greenhouse.io", since) == {"code": "ML55CC66", "link": None}
+    assert len(api_calls) == 1
+
+    # 3. Company "Alpha" on /alphalabs/ does NOT match slug and MUST NOT resolve or bind "Alpha Labs".
+    account_alpha = career_apply_browser.make_account(
+        PROFILE,
+        {},
+        {
+            "title": "DevOps Engineer",
+            "company": "Alpha",
+            "url": "https://job-boards.greenhouse.io/alphalabs/jobs/123",
+        },
+    )
+    monkeypatch.setattr(verify_mail.imaplib, "IMAP4_SSL", lambda *a, **k: FakeImap([alpha_labs]))
+    orig_wait_for = verify_mail.wait_for
+    monkeypatch.setattr(
+        verify_mail,
+        "wait_for",
+        lambda *a, **kw: orig_wait_for(*a, **{**kw, "timeout": 0, "sleep": lambda s: None}),
+    )
+    assert account_alpha.wait_mail("job-boards.greenhouse.io", since) == {}
+    assert len(api_calls) == 1

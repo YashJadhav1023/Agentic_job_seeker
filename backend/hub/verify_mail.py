@@ -120,18 +120,22 @@ def _employer_key(company: str) -> str:
     return " ".join(re.findall(r"[a-z0-9&]+", name.lower()))
 
 
-def _binding(subject: str, text: str, company: str) -> str:
+def _binding(subject: str, text: str, company: str, extra_companies: tuple[str, ...] = ()) -> str:
     """'bound' (the subject names this application's employer), 'foreign' (it names another employer's application)
     or 'unbound' (it names no employer, e.g. a vendor-wide sign-up code). N13: the complete normalized names are
     compared, so 'Alpha' never takes a mail for 'Alpha Labs'; a name only mentioned in the body proves nothing and
-    is unbound (taken only by the lane holding the platform's lock)."""
-    own = _employer_key(company)
-    if not own:
+    is unbound (taken only by the lane holding the platform's lock). `extra_companies` are additional complete
+    employer names for this application (e.g. a Greenhouse board display name for a slug-stored company) and
+    are compared with the same strict whole-name equality."""
+    candidates = {_employer_key(company)} | {_employer_key(c) for c in (extra_companies or ())}
+    candidates.discard("")
+    if not candidates:
         return "unbound"  # the caller did not say which employer: it can only be checked by the lock
     named = APPLICATION_TO_RX.search(subject or "")
     if not named:
         return "unbound"
-    return "bound" if _employer_key(named.group(1)) == own else "foreign"
+    named_key = _employer_key(named.group(1))
+    return "bound" if named_key and named_key in candidates else "foreign"
 
 
 def _message_key(msg, got: dict) -> str:
@@ -180,7 +184,8 @@ def challenge(host: str, timeout: float = CHALLENGE_WAIT_SEC):
             sites.discard(site)
 
 
-def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = True) -> dict:
+def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = True,
+          extra_companies: tuple[str, ...] = ()) -> dict:
     day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
     for box in BOXES:
         typ, _ = m.select(box, readonly=True)
@@ -203,7 +208,7 @@ def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = Tr
             key = _message_key(msg, got)
             if _claimed(key):
                 continue  # another application already used this mail
-            binding = _binding(subject, f"{subject}\n{body}", company)
+            binding = _binding(subject, f"{subject}\n{body}", company, extra_companies=extra_companies)
             if binding == "foreign" or (binding == "unbound" and not take_unbound):
                 continue
             if _claim(key):
@@ -252,7 +257,8 @@ def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100
 
 
 def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll: float = 10, imap_factory=None,
-             sleep=time.sleep, now=time.time, company: str = "", stop=None) -> dict:
+             sleep=time.sleep, now=time.time, company: str = "", extra_companies: tuple[str, ...] = (),
+             stop=None) -> dict:
     """Poll Gmail until the site's verification mail arrives. -> {"code", "link"} or {} (timeout / Gmail not set up).
 
     company: the employer of this application. Two lanes can wait on one recruiting platform at once (L9): a mail
@@ -283,7 +289,7 @@ def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll:
                 m = factory()
                 m.login(user, pw.replace(" ", ""))
                 try:
-                    got = _scan(m, host, since, company, take_unbound=locked)
+                    got = _scan(m, host, since, company, take_unbound=locked, extra_companies=extra_companies)
                 finally:
                     m.logout()
             except (imaplib.IMAP4.error, OSError):

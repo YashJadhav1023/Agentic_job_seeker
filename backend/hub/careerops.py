@@ -225,8 +225,19 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
             if is_live(url, http) is False:
                 out["dead"] += 1
                 continue
+            company = str(j.get("company") or "")
+            try:
+                import form_qa
+                slug = form_qa.greenhouse_slug(url)
+            except Exception:
+                slug = ""
+            if slug and (not company.strip()
+                         or re.sub(r"[^a-z0-9]", "", company.lower()) == re.sub(r"[^a-z0-9]", "", slug.lower())):
+                board_name = form_qa.greenhouse_board_name(url, http=http)
+                if board_name:
+                    company = board_name
             if autopilot.save_job({"source": "freehire", "ext_id": str(j.get("external_id") or ""), "url": url,
-                                   "title": j["title"].strip(), "company": j.get("company") or "",
+                                   "title": j["title"].strip(), "company": company,
                                    "location": j.get("location") or "", "posted": str(j.get("posted_at") or "")[:10],
                                    "description": j.get("description") or "", "apply_type": "external", "apply_url": url}):
                 saved += 1

@@ -216,7 +216,7 @@ def apply_jobs(a):
         with core.db() as db:
             remaining = cap - selected_apply._used_today(db)
         if remaining <= 0:
-            return {"error": "daily application cap reached"}
+            return {"error": "daily application cap reached", "notice": core.notify_daily_cap(p)}
     limit = max(1, min(a.get("limit", p["limits"]["max_applies_per_run_per_platform"]),
                        p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 100))
     headless = bool(a.get("headless", (p.get("browser") or {}).get("headless", True)))

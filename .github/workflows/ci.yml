@@ -27,7 +27,7 @@ jobs:
         with: {path: ~/.cache/job-seeker/fastembed, key: fastembed-BAAI-bge-small-en-v1.5}
       - run: python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-en-v1.5', cache_dir='$HOME/.cache/job-seeker/fastembed')"
       # A hung browser test must fail in minutes, with its stack, not block CI for hours (seen on main, 16 Dec 2026).
-      - run: python -m pytest -q -rs --timeout=240 --timeout-method=thread tests
+      - run: python -m pytest -q -rs -n auto --dist=loadfile --timeout=240 --timeout-method=thread tests
 
   docker:
     runs-on: ubuntu-latest

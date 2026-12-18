@@ -337,7 +337,7 @@ def main(params: dict) -> dict:
     def completed(j, r):
         record(j, r, dry)
     results = run_batch(profile, jobs, dry, on_result=completed)
-    if not dry and len(results) < len(jobs):
+    if not dry:
         notice = core.notify_daily_cap_if_reached(profile)
         if notice:
             summary["notice"] = notice

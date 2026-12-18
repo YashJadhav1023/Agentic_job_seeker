@@ -273,3 +273,210 @@ def test_autopilot_form_phase_cap_hit_notifies_and_sets_summary_notice(cap_env):
     assert len(reqs) == 1
     assert "5 applications today" in reqs[0].data.decode("utf-8")
     assert "5 applications today" in autopilot.outcome_summary(res).get("notice", "")
+
+
+def test_in_app_notice_attached_to_only_first_run_per_day_even_when_push_fails_or_unconfigured(cap_env, monkeypatch):
+    profile, reqs = cap_env
+    profile["notifications"] = {}  # no alert channel set up (push returns False)
+    _add_applied_today(7)
+    _add_job("https://www.linkedin.com/jobs/view/notice-once-1", source="linkedin")
+    _add_job("https://www.linkedin.com/jobs/view/notice-once-2", source="linkedin")
+
+    with core.db() as db:
+        for rid in ("run-notice-1", "run-notice-2"):
+            db.execute(
+                "INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
+                (rid, "autopilot", "{}", core.now_iso(), str(core.RUNS / f"{rid}.log"), 0, 0),
+            )
+
+    monkeypatch.setenv("JOBHUB_RUN_ID", "run-notice-1")
+    res1 = autopilot.run({
+        "dry_run": False, "discover": False, "posts": False, "career": False, "careerops": False,
+        "apply": True, "form": False, "email": False, "platforms": ["linkedin"],
+    })
+    core.save_run_summary(autopilot.outcome_summary(res1))
+
+    # Simulate an alert channel being configured later the same day after push failed/no channel on run 1.
+    profile["notifications"] = {"ntfy_topic": "ajs-synthetic-topic-123456"}
+    monkeypatch.setenv("JOBHUB_RUN_ID", "run-notice-2")
+    res2 = autopilot.run({
+        "dry_run": False, "discover": False, "posts": False, "career": False, "careerops": False,
+        "apply": True, "form": False, "email": False, "platforms": ["linkedin"],
+    })
+    core.save_run_summary(autopilot.outcome_summary(res2))
+
+    assert reqs  # push was not claimed on run 1 (no channel), so run 2 could still send the phone alert
+    s1 = core.run_status("run-notice-1", 0)["outcome_summary"]
+    s2 = core.run_status("run-notice-2", 0)["outcome_summary"]
+    assert "7 applications today" in s1.get("notice", "")
+    assert "notice" not in s2
+
+
+def test_selected_apply_filling_last_slot_sends_alert_and_sets_notice(cap_env, monkeypatch):
+    profile, reqs = cap_env
+    profile["limits"]["max_applies_per_day_total"] = 2
+    _add_applied_today(1)
+    j1 = _add_job("https://www.linkedin.com/jobs/view/last-slot-1", source="linkedin", company="Alpha")
+    j2 = _add_job("https://www.linkedin.com/jobs/view/last-slot-2", source="linkedin", company="Beta")
+    monkeypatch.setattr(core, "spawn", lambda *a, **kw: {"run_id": "run-sel-last-1", "dry_run": False})
+
+    queued = selected_apply.enqueue(profile, [j1, j2], False)
+    assert queued["jobs"] == 1
+    assert reqs == []
+
+    summary = selected_apply.run(
+        queued["task_id"],
+        profile=profile,
+        execute=lambda *a: {"status": "applied", "submission_attempted": True, "submission_confirmed": True, "filled": 2},
+        emit=lambda *a, **k: None,
+        session_ok=lambda *a: True,
+    )
+
+    assert summary["applied"] == 1
+    assert len(reqs) == 1
+    assert "2 applications today" in reqs[0].data.decode("utf-8")
+    assert "2 applications today" in summary.get("notice", "")
+
+
+def test_selected_apply_running_task_does_not_trigger_false_daily_cap_alert(cap_env):
+    profile, reqs = cap_env
+    profile["limits"]["max_applies_per_day_total"] = 2
+    _add_applied_today(1)
+    j1 = _add_job("https://www.linkedin.com/jobs/view/inflight-1", source="linkedin", company="Alpha")
+    j2 = _add_job("https://www.linkedin.com/jobs/view/inflight-2", source="linkedin", company="Beta")
+    other_batch = "a" * 32
+    this_batch = "b" * 32
+    now = core.now_iso()
+    with core.db() as db:
+        db.execute(
+            "INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'running','scored',?,?)",
+            (other_batch, j1, "run-inflight-1", "linkedin", "https://www.linkedin.com/jobs/view/inflight-1", now, now),
+        )
+        db.execute(
+            "INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'queued','scored',?,?)",
+            (this_batch, j2, "run-inflight-2", "linkedin", "https://www.linkedin.com/jobs/view/inflight-2", now, now),
+        )
+
+    summary = selected_apply.run(
+        this_batch,
+        profile=profile,
+        execute=lambda *a: {"status": "applied", "submission_attempted": True, "submission_confirmed": True},
+        emit=lambda *a, **k: None,
+        session_ok=lambda *a: True,
+    )
+
+    assert summary["cancelled"] == 1
+    assert reqs == []
+    assert "notice" not in summary
+
+
+def test_autopilot_apply_platform_running_task_does_not_trigger_false_daily_cap_alert(cap_env, monkeypatch):
+    profile, reqs = cap_env
+    profile["limits"]["max_applies_per_day_total"] = 2
+    _add_applied_today(1)
+    _add_job("https://www.linkedin.com/jobs/view/auto-false-1", source="linkedin", company="Gamma")
+    monkeypatch.setattr(selected_apply, "enqueue", lambda *a, **kw: {"run_id": "run-sel-false", "jobs": 1})
+    monkeypatch.setattr(
+        core,
+        "run_status",
+        lambda *a, **kw: {
+            "running": False,
+            "queued": False,
+            "state": "ok",
+            "application_outcomes": [{"reason": "The daily application cap has been reached."}],
+            "outcome_summary": {},
+        },
+    )
+
+    out = autopilot.apply_platform(profile, autopilot.cfg(profile), "linkedin", False)
+
+    assert reqs == []
+    assert "notice" not in out
+
+
+def test_dispatcher_running_task_does_not_trigger_false_daily_cap_alert(cap_env, monkeypatch):
+    profile, reqs = cap_env
+    profile["limits"]["max_applies_per_day_total"] = 2
+    _add_applied_today(1)
+    j1 = _add_job("https://www.linkedin.com/jobs/view/disp-inflight-1", source="linkedin", company="Delta")
+    now = core.now_iso()
+    with core.db() as db:
+        db.execute(
+            "INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,0,'running','scored',?,?)",
+            ("c" * 32, j1, "run-disp-other", "linkedin", "https://www.linkedin.com/jobs/view/disp-inflight-1", now, now),
+        )
+        db.execute(
+            "INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,?,?,?,?,0,?,?,?)",
+            (
+                "apply-linkedin-queued-1",
+                "apply-linkedin",
+                json.dumps(["python", "bot.py"]),
+                str(core.ROOT),
+                json.dumps({"JOBHUB_DAILY_CAP": "2"}),
+                json.dumps({"platform": "linkedin"}),
+                "",
+                now,
+            ),
+        )
+    monkeypatch.setattr(selected_apply, "reconcile", lambda *a, **kw: None)
+
+    core._dispatch_queue_locked()
+
+    assert reqs == []
+    assert core.kv_get("daily_cap_notified_date") is None
+
+
+def test_career_apply_visible_retry_skipped_by_cap_still_notifies(cap_env, monkeypatch):
+    profile, reqs = cap_env
+    profile["limits"]["max_applies_per_day_total"] = 2
+    j1 = _add_job("https://careers.example.com/jobs/retry-cap-1", source="career", company="RetryCo")
+    j2 = _add_job("https://careers.example.com/jobs/retry-cap-2", source="career", company="FillCo")
+
+    class _DummyCtx:
+        pages = []
+        def set_default_timeout(self, _ms): pass
+        def set_default_navigation_timeout(self, _ms): pass
+        def close(self): pass
+
+    class _DummyBrowser:
+        def new_context(self, **kw): return _DummyCtx()
+        def close(self): pass
+
+    class _DummyChromium:
+        def launch(self, **kw): return _DummyBrowser()
+
+    class _DummyPW:
+        chromium = _DummyChromium()
+
+    class _DummyPlaywright:
+        def __enter__(self): return _DummyPW()
+        def __exit__(self, *a): return False
+
+    import playwright.sync_api as pw_sync
+    monkeypatch.setattr(pw_sync, "sync_playwright", lambda: _DummyPlaywright())
+    monkeypatch.setattr("browser_runtime.executable", lambda *a: "")
+    monkeypatch.setattr(career_apply, "make_human", lambda *a, **kw: object())
+    monkeypatch.setattr(career_apply, "make_account", lambda *a, **kw: None)
+    monkeypatch.setattr(career_apply, "make_user_asker", lambda *a, **kw: None)
+    monkeypatch.setattr(career_apply, "tailored_cover", lambda *a, **kw: "")
+    monkeypatch.setattr(career_apply.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(career_apply, "alert", lambda *a, **kw: None)
+
+    def fake_apply_one(_ctx, j, *_a, **_kw):
+        if j["id"] == j1:
+            return {"job_id": j1, "status": "login", "submission_attempted": False, "submission_confirmed": False}
+        _add_applied_today(1, platform="linkedin")
+        return {"job_id": j2, "status": "applied", "submission_attempted": True, "submission_confirmed": True, "filled": 1}
+
+    monkeypatch.setattr(career_apply, "apply_one", fake_apply_one)
+
+    res = career_apply.main({"dry": False})
+
+    assert res["applied"] == 1
+    assert len(res["results"]) == 2
+    assert len(reqs) == 1
+    assert "2 applications today" in reqs[0].data.decode("utf-8")
+    assert "2 applications today" in res.get("notice", "")

@@ -1247,7 +1247,6 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     # slots. A failed or interrupted browser attempt still consumes a slot.
     career_started = sum(task["method"] == "career" for task in tasks) + career_reserved
     native_started = 0
-    hit_daily_cap = False
     last_attempt = None
     limit = job_time_limit_sec(profile)
     if session_ok is None and executor is not None:
@@ -1342,7 +1341,6 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     (core.now_iso(), task["id"]),
                                 )
                                 result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
-                                hit_daily_cap = True
             if result is None:
                 # Another serialized worker may have recorded an outcome while
                 # this batch was waiting, or while pacing between selected jobs.
@@ -1483,12 +1481,6 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             )
                                             if not dry:
                                                 if not can_apply:
-                                                    total_used, _ = _cap_usage(
-                                                        db, exclude_run_id=this_run_id, exclude_batch_id=task_id,
-                                                    )
-                                                    caps = core.apply_limits(profile)
-                                                    if caps and total_used >= caps[0]:
-                                                        hit_daily_cap = True
                                                     db.execute(
                                                         "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
                                                         (core.now_iso(), task["id"]),
@@ -1588,8 +1580,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     finally:
         if executor is not None:
             executor.close()
-    if hit_daily_cap:
-        notice = core.notify_daily_cap(profile)
+    if any(not t["dry_run"] for t in tasks):
+        notice = core.notify_daily_cap_if_reached(profile)
         if notice:
             summary["notice"] = notice
             emit(notice, flush=True)

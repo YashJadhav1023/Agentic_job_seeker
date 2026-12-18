@@ -136,6 +136,13 @@ String runOutcomeText(Map<String, dynamic> run) {
       .join(' · ');
 }
 
+String runNotice(Map<String, dynamic> run) {
+  final summary = run['outcome_summary'];
+  if (summary is! Map) return '';
+  final notice = summary['notice'];
+  return notice is String ? notice.trim() : '';
+}
+
 bool _isContactLookup(Map<String, dynamic> run) {
   final kind = '${run['kind'] ?? ''}';
   return kind.startsWith('hr-') ||
@@ -417,6 +424,10 @@ class _RunCard extends StatelessWidget {
             Text(_runDescription(run)),
             if (runOriginLabel(run).isNotEmpty) Text(runOriginLabel(run)),
             if (runOutcomeText(run).isNotEmpty) Text(runOutcomeText(run)),
+            if (runNotice(run) case final notice when notice.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              InfoNotice(attention: true, message: notice),
+            ],
             if (formatRunTime(run['started']) case final started
                 when started.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -569,6 +580,11 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                           Text(runOriginLabel(run)),
                         if (runOutcomeText(run).isNotEmpty)
                           Text(runOutcomeText(run)),
+                        if (runNotice(run) case final notice
+                            when notice.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          InfoNotice(attention: true, message: notice),
+                        ],
                         if (!active && _runModeLabel(run) == 'Preview')
                           const _PreviewOnlyNote(),
                         const SizedBox(height: 12),

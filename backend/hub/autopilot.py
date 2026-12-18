@@ -419,9 +419,10 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
            "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}
     if not dry:
         notice = (st.get("outcome_summary") or {}).get("notice") or ""
-        if not notice and any(o.get("reason") == "The daily application cap has been reached." for o in outcomes):
-            notice = core.notify_daily_cap(profile)
-        elif not notice and any(s.get("reason") == "The daily application limit has been reached." for s in r.get("skipped") or ()):
+        if not notice and (
+            any(o.get("reason") == "The daily application cap has been reached." for o in outcomes)
+            or any(s.get("reason") == "The daily application limit has been reached." for s in r.get("skipped") or ())
+        ):
             notice = core.notify_daily_cap_if_reached(profile)
         if notice:
             out["notice"] = notice

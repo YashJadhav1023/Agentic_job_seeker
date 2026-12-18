@@ -146,6 +146,18 @@ def daily_cap_message(cap: int) -> str:
     return f"Daily cap reached: {cap} {noun} today. Sending resumes tomorrow. Change the cap in Profile > Limits."
 
 
+def _claim_daily_kv(c: sqlite3.Connection, key: str, today: str) -> bool:
+    """Atomically claim a once-per-day kv marker inside an open write transaction."""
+    row = c.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    if (json.loads(row[0]) if row else "") == today:
+        return False
+    c.execute(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, json.dumps(today)),
+    )
+    return True
+
+
 def notify_daily_cap(profile: dict | None = None) -> str:
     """Send the daily cap phone alert at most once per local day and return the notice text."""
     p = profile if profile is not None else load_profile()
@@ -154,18 +166,9 @@ def notify_daily_cap(profile: dict | None = None) -> str:
         return ""
     msg = daily_cap_message(caps[0])
     today = start_of_today_iso()[:10]
-    claimed = False
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
-        row = c.execute("SELECT value FROM kv WHERE key='daily_cap_notified_date'").fetchone()
-        already = json.loads(row[0]) if row else ""
-        if already != today:
-            c.execute(
-                "INSERT INTO kv(key,value) VALUES('daily_cap_notified_date',?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (json.dumps(today),),
-            )
-            claimed = True
+        claimed = _claim_daily_kv(c, "daily_cap_notified_date", today)
     if claimed:
         sent = False
         try:
@@ -183,7 +186,7 @@ def notify_daily_cap(profile: dict | None = None) -> str:
     return msg
 
 
-def notify_daily_cap_if_reached(profile: dict | None = None, *, running: bool = False) -> str:
+def notify_daily_cap_if_reached(profile: dict | None = None) -> str:
     """Notify once today and return the notice text only when today's used slots reached the profile's daily cap."""
     p = profile if profile is not None else load_profile()
     caps = apply_limits(p)
@@ -191,7 +194,7 @@ def notify_daily_cap_if_reached(profile: dict | None = None, *, running: bool = 
         return ""
     import selected_apply
     with db() as c:
-        if selected_apply._used_today(c, running=running) < caps[0]:
+        if selected_apply._used_today(c) < caps[0]:
             return ""
     return notify_daily_cap(p)
 
@@ -846,7 +849,7 @@ def _dispatch_queue_locked() -> list:
                 cap, remaining, why = _legacy_live_allowance(env_extra)
                 if why:
                     if why == "The daily application cap was reached":
-                        notify_daily_cap_if_reached(load_profile(), running=True)
+                        notify_daily_cap_if_reached(load_profile())
                     _record_unstarted(r, why + "; this run did not start")
                     _NOT_STARTED[r["id"]] = ("refused", why + " before this run started; nothing was sent.")
                     continue
@@ -1078,15 +1081,20 @@ def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
                          "applications_retryable", "applications_closed", "applications_cancelled")
                 and type(v) is int and v >= 0}
         notice = summary.get("notice")
-        if isinstance(notice, str) and notice.strip():
-            safe["notice"] = redact(notice.strip())[:300]
+        notice_text = redact(notice.strip())[:300] if isinstance(notice, str) and notice.strip() else ""
         try:
-            if kind:
-                with db() as c:
+            with db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                if kind:
                     row = c.execute("SELECT kind FROM runs WHERE id=?", (rid,)).fetchone()
-                if not row or row["kind"] != kind:
-                    return  # a subprocess can inherit its parent's run ID
-            kv_set("run_summary:" + rid, safe)
+                    if not row or row["kind"] != kind:
+                        return  # a subprocess can inherit its parent's run ID
+                if notice_text and _claim_daily_kv(c, "daily_cap_notice_date", start_of_today_iso()[:10]):
+                    safe["notice"] = notice_text
+                c.execute(
+                    "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("run_summary:" + rid, json.dumps(safe)),
+                )
         except sqlite3.Error:
             print("Run outcome counts could not be stored; review the worker log.", flush=True)
 

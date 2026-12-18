@@ -362,4 +362,113 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('bottom NavigationBar gets no top system padding', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final router = buildRouter(initialLocation: '/jobs');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(testClient()),
+          statusProvider.overrideWith((ref) async => sampleStatus),
+          attentionProvider.overrideWith((ref) async => []),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+          runsProvider.overrideWith((ref) async => []),
+          jobsProvider.overrideWith(
+            (ref, filter) async => {
+              'jobs': [sampleJob],
+              'total': 1,
+              'offset': 0,
+              'limit': 30,
+              'has_more': false,
+            },
+          ),
+        ],
+        child: JobSeekerApp(router: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final navFinder = find.byType(NavigationBar);
+    final navContext = tester.element(navFinder);
+    expect(MediaQuery.paddingOf(navContext).top, 0);
+    expect(tester.getSize(navFinder).height, 80 + 24);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('keyboard leaves no shell gap below active Jobs screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+
+    final router = buildRouter(initialLocation: '/jobs');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(testClient()),
+          statusProvider.overrideWith((ref) async => sampleStatus),
+          attentionProvider.overrideWith((ref) async => []),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+          runsProvider.overrideWith((ref) async => []),
+          jobsProvider.overrideWith(
+            (ref, filter) async => {
+              'jobs': [sampleJob],
+              'total': 1,
+              'offset': 0,
+              'limit': 30,
+              'has_more': false,
+            },
+          ),
+        ],
+        child: JobSeekerApp(router: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+
+    final innerScaffold = find.descendant(
+      of: find.byType(JobsScreen),
+      matching: find.byType(Scaffold),
+    );
+    final selectionBar = find
+        .ancestor(
+          of: find.text('Review selected'),
+          matching: find.byType(SafeArea),
+        )
+        .first;
+    // With 300px keyboard inset on a 915px screen, the inner Scaffold and its
+    // selection bar end flush at 615 (not 615 - NavigationBar height).
+    expect(tester.getRect(innerScaffold).bottom, 615);
+    expect(tester.getRect(selectionBar).bottom, 615);
+    expect(MediaQuery.viewInsetsOf(tester.element(selectionBar)).bottom, 0);
+
+    await tester.pumpWidget(const SizedBox());
+  });
 }

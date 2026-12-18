@@ -218,13 +218,11 @@ class _Shell extends StatelessWidget {
             top: BorderSide(color: AppTheme.borderSubtle, width: 1),
           ),
         ),
-        child: MediaQuery(
-          // Keep short labels visible on narrow phones. The rest of the
+        child: MediaQuery.withClampedTextScaling(
+          // Keep short labels visible on narrow phones without clobbering
+          // Scaffold's top-padding removal on NavigationBar. The rest of the
           // application continues to honor the user's full text scale.
-          data: MediaQuery.of(context).copyWith(
-            textScaler: MediaQuery.textScalerOf(context)
-                .clamp(maxScaleFactor: 1.3),
-          ),
+          maxScaleFactor: 1.3,
           child: NavigationBar(
             selectedIndex: shell.currentIndex,
             labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,

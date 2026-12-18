@@ -329,7 +329,7 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
     try:
         import notify
         ok = bool(notify.push(p, "Job bot needs you: " + what, text, link, skip=tuple(done), sent=sent,
-                              answer_action=answer_action))
+                              answer_action=answer_action, kind=r["kind"]))
     except Exception:  # noqa: BLE001 - a failed alert must never break the run
         ok = False
     done += [ch for ch, accepted in sent.items() if accepted and ch not in done]

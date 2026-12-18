@@ -199,6 +199,51 @@ def test_plain_reasons_cover_known_codes():
         assert "_" not in item["reason"]  # plain language, no snake_case codes
 
 
+def test_answered_matching_form_qa_shown_when_pending_empty_and_truncated():
+    # Saved answer that did not satisfy a dropdown (Particle41 pattern)
+    form_qa.remember("When are you available to start working on a full-time basis?*", "15 days notice period", company="Particle41")
+    # Saved answer whose label is truncated in the task reason (Ivanti pattern)
+    form_qa.remember('If you answered "Yes" to either question above, please explain.', "No", company="Ivanti")
+    # Unrelated saved answer for Particle41 (must NOT be pulled in)
+    form_qa.remember("Are you willing to relocate?", "Yes", company="Particle41")
+    # Saved answer for another company with identical question text (must NOT leak)
+    form_qa.remember("When are you available to start working on a full-time basis?*", "Immediately", company="Other Co")
+
+    j_p = _add_job(80, company="Particle41")
+    _add_task(
+        j_p,
+        state="requires_input",
+        result={
+            "status": "unresolved",
+            "reason_code": "ats_unanswered",
+            "reason": "required Greenhouse fields not answerable: When are you available to start working on a full-time basis",
+        },
+    )
+    j_i = _add_job(81, company="Ivanti")
+    _add_task(
+        j_i,
+        state="requires_input",
+        result={
+            "status": "unresolved",
+            "reason_code": "ats_unanswered",
+            "reason": 'required Greenhouse fields not answerable: If you answered "Yes" to either que',
+        },
+    )
+
+    by_job = {i["job_id"]: i for i in review_inbox.items()}
+
+    p_qs = by_job[j_p]["questions"]
+    assert len(p_qs) == 1
+    assert p_qs[0]["question"] == "When are you available to start working on a full-time basis?*"
+    assert p_qs[0]["answer"] == "15 days notice period"
+    assert "saved answer" in by_job[j_p]["reason"].lower()
+
+    i_qs = by_job[j_i]["questions"]
+    assert len(i_qs) == 1
+    assert i_qs[0]["question"] == 'If you answered "Yes" to either question above, please explain.'
+    assert i_qs[0]["answer"] == "No"
+
+
 def test_skip_action_updates_job_and_closes_review_tasks():
     j1 = _add_job(30)
     _add_task(j1, state="needs_review", result={"status": "no_form", "reason_code": "company_site_manual"})

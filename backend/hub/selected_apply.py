@@ -1168,7 +1168,8 @@ class BrowserExecutor:
             self.method = method
         resume_path = (self.profile.get("applicant") or {}).get("resume_path", "")
         facts = career_apply.facts(self.profile, composer.resume_text(resume_path))
-        facts["qa"] = form_qa.answers(company=job.get("company", ""))
+        facts["qa"] = form_qa.answers(
+            company=job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job))
         facts["cover_note"] = career_apply.tailored_cover(facts, job)
         before = list(getattr(self.context, "pages", None) or [])
         result = career_apply.apply_one(

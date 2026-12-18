@@ -284,3 +284,89 @@ def test_decide_ask_missing_wires_greenhouse_aliases(monkeypatch):
     d = {"kind": "text", "label": "Years of experience with Python?", "required": True, "options": []}
     assert career_apply_decide._ask_missing([d], F, job, lambda *a: None, {"left": 3}) == 0
     assert F["qa"][form_qa.key("Why do you want to join us?")] == "Madison slug reason"
+
+
+def test_greenhouse_empty_company_aliases_and_initial_apply_loads(monkeypatch):
+    from types import SimpleNamespace
+    import requests
+    import career_apply
+    import selected_apply
+
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda url, **kw: SimpleNamespace(status_code=200, json=lambda: {"name": "Madison Logic"}),
+    )
+    form_qa.remember("Why do you want to join us?", "Madison slug reason", "madisonlogicinc")
+
+    empty_job = {"url": "https://job-boards.greenhouse.io/madisonlogicinc/jobs/4620042008", "company": ""}
+    assert form_qa.greenhouse_company_aliases(empty_job) == ("madisonlogicinc", "Madison Logic")
+
+    display_job = {
+        "id": "mem-1",
+        "url": "https://job-boards.greenhouse.io/madisonlogicinc/jobs/4620042008",
+        "company": "Madison Logic",
+    }
+    seen_qa = []
+
+    class _FakeCtx:
+        pages = []
+
+        def set_default_timeout(self, _ms):
+            pass
+
+        def set_default_navigation_timeout(self, _ms):
+            pass
+
+        def close(self):
+            pass
+
+    class _FakeBrowser:
+        def new_context(self, **kw):
+            return _FakeCtx()
+
+        def close(self):
+            pass
+
+    class _FakePW:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *exc):
+            return False
+
+    import sys
+    import types
+    fake_pw_mod = types.ModuleType("playwright.sync_api")
+    fake_pw_mod.sync_playwright = lambda: _FakePW()
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_pw_mod)
+    monkeypatch.setattr(career_apply, "make_human", lambda p, j: None)
+    monkeypatch.setattr(career_apply, "make_asker", lambda f, j: None)
+    monkeypatch.setattr(career_apply, "make_account", lambda p, f, j: None)
+    monkeypatch.setattr(career_apply, "make_user_asker", lambda p, j: None)
+    monkeypatch.setattr(career_apply, "tailored_cover", lambda f, j: "")
+    monkeypatch.setattr(career_apply, "facts", lambda p, r: {"qa": {}})
+    monkeypatch.setattr(career_apply, "apply_one", lambda ctx, j, f, *a, **k: seen_qa.append(dict(f.get("qa") or {})) or {"status": "unresolved"})
+
+    career_apply.run_batch(
+        {},
+        [display_job],
+        dry=True,
+        emit=lambda m: None,
+        pause=(0, 0),
+        launch_fn=lambda p, headless=True: _FakeBrowser(),
+    )
+    assert seen_qa[-1][form_qa.key("Why do you want to join us?")] == "Madison slug reason"
+
+    import ats_preflight
+    import composer
+    monkeypatch.setattr(ats_preflight, "check", lambda url: {"state": "ok"})
+    monkeypatch.setattr(composer, "resume_text", lambda path: "")
+    ex = selected_apply.BrowserExecutor(profile={})
+    ex.context = _FakeCtx()
+    ex.method = "career"
+    ex._retire_if_tab_left = lambda before: None
+    ex(display_job, method="career", dry=True)
+    assert len(seen_qa) == 2
+    assert seen_qa[-1][form_qa.key("Why do you want to join us?")] == "Madison slug reason"
+

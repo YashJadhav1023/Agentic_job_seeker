@@ -261,12 +261,10 @@ def greenhouse_company_aliases(job, http=None) -> tuple[str, ...]:
         return ()
     company = _job_value(job, "company")
     company_key = _alnum(company)
-    if not company_key:
-        return ()
     board_name = greenhouse_board_name(url, http=http)
     if not board_name:
         return ()
-    if company_key in {_alnum(slug), _alnum(board_name)}:
+    if not company_key or company_key in {_alnum(slug), _alnum(board_name)}:
         return (slug, board_name)
     return ()
 

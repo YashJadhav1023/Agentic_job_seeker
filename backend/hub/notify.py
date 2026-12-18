@@ -22,17 +22,29 @@ FCM_TOKENS_KEY = "fcm_tokens"
 FCM_MAX_TOKENS = 5
 FCM_DEFAULT_KEY_FILE = "/app/.secrets/fcm_service_account.json"
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
+FCM_MAX_BYTES = 4096
 _FCM_TOKENS_LOCK = threading.Lock()
 _FCM_CREDS_LOCK = threading.Lock()
 _FCM_CREDS_CACHE: dict[tuple[str, int], object] = {}
 
 
+def _update_fcm_tokens(transform) -> None:
+    with _FCM_TOKENS_LOCK:
+        with core.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT value FROM kv WHERE key=?", (FCM_TOKENS_KEY,)).fetchone()
+            raw = json.loads(row[0]) if row else []
+            existing = [t for t in (raw if isinstance(raw, list) else []) if isinstance(t, str) and t]
+            updated = transform(existing)
+            c.execute(
+                "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (FCM_TOKENS_KEY, json.dumps(updated)),
+            )
+
+
 def save_fcm_token(token: str) -> None:
     """Store a distinct FCM registration token newest-first, keeping at most 5."""
-    with _FCM_TOKENS_LOCK:
-        existing = core.kv_get(FCM_TOKENS_KEY) or []
-        kept = [t for t in existing if isinstance(t, str) and t and t != token]
-        core.kv_set(FCM_TOKENS_KEY, ([token] + kept)[:FCM_MAX_TOKENS])
+    _update_fcm_tokens(lambda existing: ([token] + [t for t in existing if t != token])[:FCM_MAX_TOKENS])
 
 
 def _fcm_key_path() -> Path:
@@ -40,7 +52,8 @@ def _fcm_key_path() -> Path:
 
 
 def _fcm_tokens() -> list[str]:
-    return [t for t in (core.kv_get(FCM_TOKENS_KEY) or []) if isinstance(t, str) and t]
+    raw = core.kv_get(FCM_TOKENS_KEY)
+    return [t for t in raw if isinstance(t, str) and t] if isinstance(raw, list) else []
 
 
 def _fcm_access_token(key_path: Path) -> tuple[str, str]:
@@ -62,9 +75,7 @@ def _fcm_access_token(key_path: Path) -> tuple[str, str]:
 def _remove_fcm_tokens(bad_tokens: set[str]) -> None:
     if not bad_tokens:
         return
-    with _FCM_TOKENS_LOCK:
-        existing = core.kv_get(FCM_TOKENS_KEY) or []
-        core.kv_set(FCM_TOKENS_KEY, [t for t in existing if isinstance(t, str) and t and t not in bad_tokens])
+    _update_fcm_tokens(lambda existing: [t for t in existing if t not in bad_tokens])
 
 
 def _is_bad_fcm_token_error(exc: urllib.error.HTTPError) -> bool:
@@ -77,49 +88,88 @@ def _is_bad_fcm_token_error(exc: urllib.error.HTTPError) -> bool:
     if not isinstance(err, dict):
         err = {}
     status = str(err.get("status") or "").upper()
-    codes = {
+    details = err.get("details")
+    if not isinstance(details, list):
+        details = []
+    fcm_codes = {
         str(d.get("errorCode") or "").upper()
-        for d in (err.get("details") or [])
-        if isinstance(d, dict)
+        for d in details
+        if isinstance(d, dict) and (not d.get("@type") or "FcmError" in str(d.get("@type")))
     }
-    if "UNREGISTERED" in codes or status == "UNREGISTERED" or "INVALID_ARGUMENT" in codes or status == "INVALID_ARGUMENT":
+    if "UNREGISTERED" in fcm_codes or status == "UNREGISTERED" or "INVALID_ARGUMENT" in fcm_codes:
         return True
-    return exc.code == 404 and not codes
+    if status != "INVALID_ARGUMENT":
+        return False
+    bad_fields = {
+        str(v.get("field") or "")
+        for d in details
+        if isinstance(d, dict) and isinstance(d.get("fieldViolations"), list)
+        for v in d["fieldViolations"]
+        if isinstance(v, dict)
+    }
+    if "message.token" in bad_fields or "token" in bad_fields:
+        return True
+    return "registration token" in str(err.get("message") or "").lower()
+
+
+def _clip_utf8(value, max_bytes: int) -> str:
+    text = "" if value is None else str(value)
+    if max_bytes <= 0:
+        return ""
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text
+    return raw[:max_bytes].decode("utf-8", "ignore")
+
+
+def _fcm_payload_bytes(token: str, title, text, data: dict[str, str]) -> bytes:
+    safe_title = _clip_utf8(title, 200)
+    current = _clip_utf8(text, 3000)
+    msg = {
+        "message": {
+            "token": token,
+            "notification": {"title": safe_title, "body": current},
+            "android": {"priority": "HIGH"},
+            "data": data,
+        }
+    }
+    while True:
+        encoded = json.dumps(msg, ensure_ascii=False).encode("utf-8")
+        if len(encoded) <= FCM_MAX_BYTES or not current:
+            return encoded
+        excess = len(encoded) - FCM_MAX_BYTES
+        current = _clip_utf8(current, max(0, len(current.encode("utf-8")) - excess))
+        msg["message"]["notification"]["body"] = current
 
 
 def fcm_ready(_profile: dict | None = None) -> bool:
-    return _fcm_key_path().is_file() and bool(_fcm_tokens())
+    try:
+        return _fcm_key_path().is_file() and bool(_fcm_tokens())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def fcm(title: str, text: str, kind: str = "alert", job_id: str | int = "") -> bool:
     """Send an alert to every registered FCM token using the Firebase HTTP v1 API. Never raises."""
-    key_path = _fcm_key_path()
-    tokens = _fcm_tokens()
-    if not key_path.is_file() or not tokens:
-        return False
     try:
+        key_path = _fcm_key_path()
+        tokens = _fcm_tokens()
+        if not key_path.is_file() or not tokens:
+            return False
         project_id, access_token = _fcm_access_token(key_path)
     except Exception:  # noqa: BLE001
         return False
     if not project_id or not access_token:
         return False
     url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
-    data = {"kind": str(kind or "alert"), "job_id": "" if job_id in (None, "") else str(job_id)}
+    data = {"kind": _clip_utf8(kind or "alert", 100), "job_id": "" if job_id in (None, "") else _clip_utf8(job_id, 100)}
     sent_any = False
     bad_tokens: set[str] = set()
     for tok in tokens:
-        payload = {
-            "message": {
-                "token": tok,
-                "notification": {"title": title, "body": text},
-                "android": {"priority": "HIGH"},
-                "data": data,
-            }
-        }
         try:
             req = urllib.request.Request(
                 url,
-                data=json.dumps(payload).encode("utf-8"),
+                data=_fcm_payload_bytes(tok, title, text, data),
                 headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
                 method="POST",
             )
@@ -131,7 +181,10 @@ def fcm(title: str, text: str, kind: str = "alert", job_id: str | int = "") -> b
                 bad_tokens.add(tok)
         except Exception:  # noqa: BLE001
             pass
-    _remove_fcm_tokens(bad_tokens)
+    try:
+        _remove_fcm_tokens(bad_tokens)
+    except Exception:  # noqa: BLE001
+        pass
     return sent_any
 
 
@@ -255,7 +308,13 @@ def push(profile: dict, title: str, text: str, url: str = "", skip: tuple = (), 
             c = False
     if sent is not None:
         for name, ok, ready in (("ntfy", a, ntfy_ready), ("telegram", b, telegram_ready), ("fcm", c, fcm_ready)):
-            if ok is not None and (ok or ready(profile)):
+            if ok is None:
+                continue
+            try:
+                is_ready = bool(ok) or bool(ready(profile))
+            except Exception:  # noqa: BLE001
+                is_ready = bool(ok)
+            if is_ready:
                 sent[name] = bool(ok)
     return bool(a or b or c)
 

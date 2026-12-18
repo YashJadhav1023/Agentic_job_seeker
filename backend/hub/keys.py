@@ -36,6 +36,8 @@ _AUTH_RX = re.compile(r"\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]*(ap
 _CREDIT_RX = re.compile(r"\b402\b|insufficient[ _-]*(credits?|funds|balance)|out of credits|credits? (exhausted|used up)|"
                         r"quota|usage limit|limit exceeded|payment required|billing|subscription (required|expired)|"
                         r"upgrade your plan", re.I)
+_RATE_LIMIT_RX = re.compile(r"rate[ _-]?limit(?:ed|s|ing)?|too many requests|tokens? per minute|"
+                            r"requests? per minute|\btpm\b|\brpm\b", re.I)
 
 
 def _clean(v) -> str:
@@ -51,9 +53,14 @@ def get(name: str) -> str:
         if v:
             return v
     try:
-        return _clean(core.read_secret(secret))
+        own = _clean(core.read_secret(secret))
     except PermissionError:  # the secret file has loose permissions: refuse it rather than use or print it
         return ""
+    if own:
+        return own
+    if name == "llm":  # Groq's key is the default LLM key, even when only the secret file is set
+        return get("groq")
+    return ""
 
 
 def present(name: str) -> bool:
@@ -68,18 +75,33 @@ def redact(text) -> str:
     """Text with every configured key value and every key-shaped token replaced by ***."""
     out = str(text or "")
     for n in KNOWN:
-        v = get(n)
-        if v and len(v) >= 6:
-            out = out.replace(v, "***")
+        envs, secret = KNOWN[n]
+        candidates = [_clean(os.environ.get(e)) for e in envs]
+        try:
+            candidates.append(_clean(core.read_secret(secret)))
+        except PermissionError:
+            pass
+        candidates.append(get(n))
+        for v in candidates:
+            if v and len(v) >= 6:
+                out = out.replace(v, "***")
     return _KEY_SHAPES.sub("***", out)
 
 
 def classify(status: int | None = None, text: str = "") -> str:
-    """"invalid" | "credits" | "" for an HTTP status and/or provider message."""
-    blob = f"{status or ''} {text or ''}"
-    if status in (401, 403) or _AUTH_RX.search(blob):
+    """"invalid" | "rate_limited" | "credits" | "" for an HTTP status and/or provider message."""
+    if status in (401, 403):
         return "invalid"
-    if status == 402 or _CREDIT_RX.search(blob):
+    if status == 429:
+        return "rate_limited"
+    if status == 402:
+        return "credits"
+    blob = f"{status or ''} {text or ''}"
+    if _AUTH_RX.search(blob):
+        return "invalid"
+    if _RATE_LIMIT_RX.search(blob):
+        return "rate_limited"
+    if _CREDIT_RX.search(blob):
         return "credits"
     return ""
 
@@ -93,13 +115,24 @@ def failed(name: str) -> str:
     return ""
 
 
+def _names(name: str) -> list:
+    """Groq and the generic LLM key are one operational credential: cooldowns and clears stay in sync."""
+    return ["llm", "groq"] if name in ("llm", "groq") else [name]
+
+
 def mark_failed(name: str, kind: str, hours: float = 6.0, profile: dict | None = None) -> None:
-    """Remember that the provider refused the key (kind: "invalid" | "credits"); alert the owner once per cooldown."""
+    """Remember that the provider refused the key (kind: "invalid" | "auth" | "credits"); alert the owner once per
+    cooldown. Rate limits are transient and never put a key on a 6-hour cooldown."""
+    if kind == "rate_limited" or kind not in ("invalid", "auth", "credits"):
+        return
     reason = {"invalid": f"{name} API key rejected by the provider (check the key)",
-              "credits": f"{name} credits exhausted"}.get(kind, f"{name} unusable")
-    first = not failed(name)
-    core.kv_set("keyfail:" + name, {"until": (datetime.now() + timedelta(hours=hours)).isoformat(), "reason": reason,
-                                    "at": core.now_iso()})
+              "auth": f"{name} API key rejected by the provider (check the key)",
+              "credits": f"{name} credits exhausted"}[kind]
+    targets = _names(name)
+    first = not any(failed(n) for n in targets)
+    until = (datetime.now() + timedelta(hours=hours)).isoformat()
+    for n in targets:
+        core.kv_set("keyfail:" + n, {"until": until, "reason": reason, "at": core.now_iso()})
     if first:
         try:
             import notify  # lazy: notify imports core only
@@ -109,7 +142,8 @@ def mark_failed(name: str, kind: str, hours: float = 6.0, profile: dict | None =
 
 
 def clear(name: str) -> None:
-    core.kv_set("keyfail:" + name, {"until": "", "reason": ""})
+    for n in _names(name):
+        core.kv_set("keyfail:" + n, {"until": "", "reason": ""})
 
 
 def report() -> dict:

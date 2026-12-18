@@ -208,3 +208,13 @@ def test_model_skill_choice_is_matched_to_actual_option_and_search_only_skills_a
     result = decide.decide(d, facts, {}, decide.make_asker(facts, {}))
     assert result == ("choose" if kind == "radio" else "select", 1, "llm")
     assert seen[0]["skills"] == ["Python", "Selenium"]
+
+
+def test_make_asker_approves_groq_20b_and_rejects_unapproved_models(model):
+    facts, config, seen, _ = model
+    config["model"] = "openai/gpt-oss-20b"
+    ask = decide.make_asker(facts, {"title": "Example"})
+    assert ask is not None
+    assert ask("Which testing tools are relevant?", [], "text") == "Selenium"
+    config["model"] = "llama-3.3-70b-versatile"
+    assert decide.make_asker(facts, {"title": "Example"}) is None

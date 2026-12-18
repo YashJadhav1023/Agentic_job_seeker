@@ -262,18 +262,21 @@ def polish_ok(original: str, polished: str) -> bool:
     return _facts(polished) <= _facts(original)
 
 
-def polish(body: str, url: str = "http://127.0.0.1:11434", model: str = "") -> str:
+def polish(body: str, url: str = "", model: str = "") -> str:
     if not model:
         return body
-    import requests
+    import llm
     try:
-        r = requests.post(url + "/api/generate", timeout=90, json={
-            "model": model, "stream": False,
-            "prompt": "Improve the tone and flow of this job application email. Keep every fact, number, name and link "
-                      "exactly as is; add nothing new; keep the same structure and bullet list. Return only the email body.\n\n" + body})
-        out = (r.json().get("response") or "").strip()
+        c = dict(llm.cfg())
+        c["model"] = model
+        if url:
+            c["ollama_url"] = url
+        out = str(llm.chat(
+            "Improve the tone and flow of this job application email. Keep every fact, number, name and link "
+            "exactly as is; add nothing new; keep the same structure and bullet list. Return only the email body.\n\n" + body,
+            c) or "").strip()
         return out if polish_ok(body, out) else body
-    except Exception:  # noqa: BLE001 - Ollama not running: keep the deterministic version
+    except Exception:  # noqa: BLE001 - provider unavailable: keep the deterministic version
         return body
 
 

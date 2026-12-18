@@ -44,5 +44,8 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Firebase config (provided via GOOGLE_SERVICES_JSON_B64 in CI, never committed)
+/android/app/google-services.json
+
 # Widget Preview related
 .widget_preview/

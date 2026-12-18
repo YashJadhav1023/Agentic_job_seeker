@@ -379,6 +379,15 @@ def create_app() -> FastAPI:
         import phone_alerts
         return phone_alerts.send_test(core.load_profile())
 
+    @app.post("/api/v1/notifications/fcm-token", dependencies=auth)
+    def register_fcm_token(body: dict = Body(...)):
+        import notify
+        token = body.get("token")
+        if not isinstance(token, str) or len(token) > 4096 or not token.strip():
+            raise HTTPException(422, "token must be a nonempty string of at most 4096 characters")
+        notify.save_fcm_token(token.strip())
+        return {"saved": True}
+
     @app.get("/internal/browser-auth")
     def browser_auth(req: Request):
         """Called by Caddy (forward_auth) before it serves /browser/*: 204 only with a valid ticket cookie."""

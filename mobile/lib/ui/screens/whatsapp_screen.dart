@@ -97,27 +97,9 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
 
   /// Same-phone linking: WhatsApp cannot scan a QR shown on its own screen, so ask for a pairing code instead.
   Future<void> _linkWithCode() async {
-    final ctl = TextEditingController(text: _phone);
     final phone = await showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Link with phone number'),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Use this when WhatsApp is on this same phone. Enter the WhatsApp number to link, with country code.',
-              style: TextStyle(fontSize: 13)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: ctl,
-            autofocus: true,
-            keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(labelText: 'WhatsApp number', hintText: '+91 98765 43210'),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: const Text('Get code')),
-        ],
-      ),
+      builder: (_) => _WhatsAppPhoneDialog(initialPhone: _phone),
     );
     if (phone == null || phone.isEmpty || !mounted) return;
     _poll?.cancel();
@@ -186,6 +168,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     setState(() => _busy = true);
     try {
       final r = await requireClientFrom(ref).uploadWhatsappNumbers(await file.readAsBytes(), file.name);
+      if (!mounted) return;
       _snack('${r['found']} numbers found: ${r['new']} new, ${r['already_known']} already in the list');
       ref.invalidate(whatsappProvider);
     } catch (e) {
@@ -198,7 +181,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   Future<void> _saveSettings(Map<String, dynamic> patch) async {
     try {
       await _tool('whatsapp_settings', patch);
-      ref.invalidate(whatsappProvider);
+      if (mounted) ref.invalidate(whatsappProvider);
     } catch (e) {
       _snack('$e');
     }
@@ -224,6 +207,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     setState(() => _busy = true);
     try {
       final r = await _tool('whatsapp_send', {'dry_run': !live, 'limit': 10});
+      if (!mounted) return;
       if (!live) {
         setState(() => _preview = r);
       } else {
@@ -245,21 +229,30 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('WhatsApp'),
-        actions: [IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => ref.invalidate(whatsappProvider))],
+        actions: [
+          IconButton(
+            tooltip: 'Refresh WhatsApp outreach',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(whatsappProvider),
+          ),
+        ],
       ),
-      body: AsyncBody<Map<String, dynamic>>(
-        value: st,
-        onRetry: () => ref.invalidate(whatsappProvider),
-        data: (s) {
-          final settings = ((s['settings'] as Map?) ?? const {}).cast<String, dynamic>();
-          if (!_templateLoaded) {
-            _template.text = '${settings['template'] ?? ''}';
-            _templateLoaded = true;
-          }
-          final linked = s['linked'] == true;
-          final configured = s['configured'] == true;
-          final counts = ((s['contacts'] as Map?) ?? const {}).cast<String, dynamic>();
-          final cap = s['daily_cap'] ?? 20;
+      body: ContentFrame(
+        maxWidth: 960,
+        child: AsyncBody<Map<String, dynamic>>(
+          value: st,
+          onRetry: () => ref.invalidate(whatsappProvider),
+          data: (s) {
+            final settings = ((s['settings'] as Map?) ?? const {}).cast<String, dynamic>();
+            if (!_templateLoaded) {
+              _template.text = '${settings['template'] ?? ''}';
+              _templateLoaded = true;
+            }
+            final linked = s['linked'] == true;
+            final configured = s['configured'] == true;
+            final counts = ((s['contacts'] as Map?) ?? const {}).cast<String, dynamic>();
+            final rawCap = s['daily_cap'];
+            final cap = (rawCap is num ? rawCap : 20).toInt();
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -335,11 +328,22 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                       ),
                     if (_qr != null)
                       Center(
-                        child: Container(
-                          margin: const EdgeInsets.only(top: 12),
-                          color: Colors.white,
-                          padding: const EdgeInsets.all(8),
-                          child: Image.memory(base64Decode(_qr!.split(',').last), width: 240, height: 240, gaplessPlayback: true),
+                        child: Semantics(
+                          label: 'WhatsApp QR code. Scan it with WhatsApp on another phone.',
+                          image: true,
+                          child: Container(
+                            margin: const EdgeInsets.only(top: 12),
+                            color: Colors.white,
+                            padding: const EdgeInsets.all(8),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 240, maxHeight: 240),
+                              child: Image.memory(
+                                base64Decode(_qr!.split(',').last),
+                                fit: BoxFit.contain,
+                                gaplessPlayback: true,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     if (_linkNote.isNotEmpty)
@@ -378,7 +382,10 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                       controller: _template,
                       minLines: 3,
                       maxLines: 6,
-                      decoration: const InputDecoration(helperText: 'Use {name} {candidate} {role} {company}. Your resume is attached and a "reply STOP" line is added.'),
+                      decoration: const InputDecoration(
+                        labelText: 'Your message',
+                        helperText: 'Use {name} {candidate} {role} {company}. Your resume is attached and a "reply STOP" line is added.',
+                      ),
                     ),
                     Align(
                       alignment: Alignment.centerRight,
@@ -394,10 +401,15 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                     Row(children: [
                       Expanded(child: Text('Daily cap: $cap (max 50) · sent today ${s['sent_today'] ?? 0}')),
                       IconButton(
+                        tooltip: 'Decrease daily cap',
                         icon: const Icon(Icons.remove_circle_outline),
-                        onPressed: () => _saveSettings({'daily_cap': (cap as int) - 5 < 1 ? 1 : cap - 5}),
+                        onPressed: () => _saveSettings({'daily_cap': cap - 5 < 1 ? 1 : cap - 5}),
                       ),
-                      IconButton(icon: const Icon(Icons.add_circle_outline), onPressed: () => _saveSettings({'daily_cap': (cap as int) + 5})),
+                      IconButton(
+                        tooltip: 'Increase daily cap',
+                        icon: const Icon(Icons.add_circle_outline),
+                        onPressed: () => _saveSettings({'daily_cap': cap + 5}),
+                      ),
                     ]),
                     const SizedBox(height: 4),
                     Row(children: [
@@ -444,7 +456,81 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
             ],
           );
         },
+        ),
       ),
+    );
+  }
+}
+
+class _WhatsAppPhoneDialog extends StatefulWidget {
+  const _WhatsAppPhoneDialog({required this.initialPhone});
+  final String initialPhone;
+
+  @override
+  State<_WhatsAppPhoneDialog> createState() => _WhatsAppPhoneDialogState();
+}
+
+class _WhatsAppPhoneDialogState extends State<_WhatsAppPhoneDialog> {
+  late final TextEditingController _ctl = TextEditingController(
+    text: widget.initialPhone,
+  );
+  String? _phoneError;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Link with phone number'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Use this when WhatsApp is on this same phone. Enter the WhatsApp number to link, with country code.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _ctl,
+              autofocus: true,
+              keyboardType: TextInputType.phone,
+              onChanged: (_) {
+                if (_phoneError != null) setState(() => _phoneError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'WhatsApp number',
+                hintText: '+91 98765 43210',
+                errorText: _phoneError,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final val = _ctl.text.trim();
+            if (val.isEmpty) {
+              setState(
+                () => _phoneError = 'Enter your WhatsApp number with country code.',
+              );
+              return;
+            }
+            Navigator.pop(context, val);
+          },
+          child: const Text('Get code'),
+        ),
+      ],
     );
   }
 }

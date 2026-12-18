@@ -144,11 +144,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   EmptyState(
                     icon: Icons.north_east_rounded,
                     title: 'Your next chapter starts here.',
-                    message: 'Connect your server, add your resume and build a job search around your experience.',
+                    message:
+                        'Connect your server, upload your resume, and start a focused job search.',
                     action: FilledButton.icon(
                       onPressed: () => context.go('/settings'),
                       icon: const Icon(Icons.link_rounded),
-                      label: const Text('Connect your account'),
+                      label: const Text('Connect your server'),
                     ),
                   ),
                 ],
@@ -163,6 +164,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                     children: [
                       const HomeQuickActions(),
+                      const SizedBox(height: 16),
+                      const _ReviewQueueCard(),
                       const SizedBox(height: 24),
                       _WelcomeCard(data),
                       const SizedBox(height: 24),
@@ -200,9 +203,9 @@ class _WelcomeCard extends StatelessWidget {
         .toList();
     final locations = (data['locations'] as List? ?? const []).join(' · ');
     return Container(
-      padding: const EdgeInsets.all(26),
+      padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
           colors: [AppTheme.heroGradientStart, AppTheme.card],
           begin: Alignment.topLeft,
@@ -274,6 +277,68 @@ class _WelcomeCard extends StatelessWidget {
   }
 }
 
+class _ReviewQueueCard extends StatelessWidget {
+  const _ReviewQueueCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: AppTheme.cardElevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.45)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.fact_check_outlined,
+                    color: AppTheme.primaryLight,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Review applications & questions',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Open Review to answer screening questions, check pending actions, or approve applications.',
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => context.push('/review'),
+              icon: const Icon(Icons.rate_review_outlined, size: 18),
+              label: const Text('Review now'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _NextStep extends StatelessWidget {
   const _NextStep(this.data);
   final Map<String, dynamic> data;
@@ -286,20 +351,20 @@ class _NextStep extends StatelessWidget {
     final (title, description, route, icon) = !resume
         ? (
             'Start with your resume',
-            'Add your resume so matches and applications reflect your experience.',
+            'Add your resume so job matches and applications use your experience.',
             '/settings/resume',
             Icons.upload_file_rounded,
           )
         : !profileReady
         ? (
             'Make your profile application-ready',
-            'Review your contact details, experience and saved answers.',
+            'Review your contact details, experience, and saved answers.',
             '/settings/profile',
             Icons.person_outline_rounded,
           )
         : (
             'Give your next application a thoughtful review',
-            'Check the role, your resume and any questions that need an answer.',
+            'Check the role, your resume, and any questions that need an answer.',
             '/review',
             Icons.fact_check_outlined,
           );
@@ -319,7 +384,7 @@ class _NextStep extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(icon, color: AppTheme.primaryLight, size: 24),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -335,8 +400,8 @@ class _NextStep extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            TextButton.icon(
+            const SizedBox(height: 16),
+            FilledButton.icon(
               onPressed: () =>
                   route == '/review' ? context.push(route) : context.go(route),
               icon: const Icon(Icons.arrow_forward_rounded, size: 18),
@@ -404,10 +469,13 @@ class _DailyProgress extends StatelessWidget {
                               color: AppTheme.primaryLight,
                               size: 22,
                             ),
-                            const SizedBox(height: 14),
+                            const SizedBox(height: 12),
                             Text(
-                              metric.$2 is num ? '${metric.$2}' : '—',
-                              style: Theme.of(context).textTheme.headlineMedium,
+                              metric.$2 is num ? '${metric.$2}' : 'No data yet',
+                              style: metric.$2 is num
+                                  ? Theme.of(context).textTheme.headlineMedium
+                                  : Theme.of(context).textTheme.titleMedium
+                                        ?.copyWith(color: AppTheme.textMuted),
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -458,8 +526,14 @@ class _RecentProgress extends ConsumerWidget {
             ),
           ),
           data: (runs) => runs.isEmpty
-              ? const InfoNotice(
-                  message: 'Your searches and application tasks will appear here when you start.',
+              ? InfoNotice(
+                  message:
+                      'Your searches and application tasks will appear here once you start.',
+                  action: TextButton.icon(
+                    onPressed: () => context.go('/search'),
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                    label: const Text('Discover jobs'),
+                  ),
                 )
               : Card(
                   child: Column(
@@ -508,7 +582,9 @@ class _RecentProgress extends ConsumerWidget {
                 InfoNotice(attention: true, message: notice),
               ],
             ),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+      trailing: const ExcludeSemantics(
+        child: Icon(Icons.chevron_right_rounded, size: 20),
+      ),
       onTap: () =>
           context.push('/runs/${Uri.encodeComponent('${run['run_id']}')}'),
     );
@@ -547,6 +623,20 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
     }
   }
 
+  String _friendlyPlatform(Object rawKey) {
+    final clean = '$rawKey'.trim().toLowerCase().replaceAll('_', ' ');
+    return switch (clean) {
+      'linkedin' => 'LinkedIn',
+      'linkedin search' => 'LinkedIn search',
+      'naukri' => 'Naukri',
+      'naukri search' => 'Naukri search',
+      'indeed' => 'Indeed',
+      _ => clean.isEmpty
+          ? 'Site'
+          : '${clean[0].toUpperCase()}${clean.substring(1)}',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final automation = widget.data['autopilot'] as Map? ?? const {};
@@ -564,14 +654,25 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Choose when searches run, review activity and control application automation.',
+              'Pause or resume automatic searches and scheduled applications. Preview mode checks matches without sending anything.',
             ),
             const SizedBox(height: 12),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              secondary: _busy
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : null,
               title: const Text('Allow automated runs'),
               subtitle: Text(
-                stopped ? 'The pause switch is on.' : 'Use Schedule to see when your configured tasks will run.',
+                _busy
+                    ? 'Updating pause setting…'
+                    : stopped
+                    ? 'STOP is on — scheduled searches and sending are paused.'
+                    : 'Scheduled tasks follow your Schedule settings.',
               ),
               value: !stopped,
               onChanged: _busy ? null : _toggle,
@@ -580,7 +681,7 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
               const Padding(
                 padding: EdgeInsets.only(top: 8),
                 child: Text(
-                  'Live actions are currently unavailable. You can still prepare previews.',
+                  'Real sending is turned off in your profile. You can still run previews without sending anything.',
                 ),
               ),
             for (final entry in cooldowns.entries)
@@ -588,11 +689,12 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
                 padding: const EdgeInsets.only(top: 8),
                 child: InfoNotice(
                   attention: true,
-                  message: '${entry.key}: ${entry.value}',
+                  message:
+                      'Paused for ${_friendlyPlatform(entry.key)}: ${entry.value}',
                   icon: Icons.schedule_rounded,
                 ),
               ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -628,7 +730,7 @@ class _Accounts extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: 'Your connections',
+          title: 'Job site sign-ins',
           trailing: TextButton(
             onPressed: () => context.go('/settings'),
             child: const Text('Manage'),
@@ -657,10 +759,12 @@ class _Accounts extends StatelessWidget {
                   title: Text(platform.$2),
                   subtitle: Text(
                     sessions[platform.$1] == true
-                        ? 'Session saved · checked when used'
-                        : 'Connect to use platform applications',
+                        ? 'Signed in — saved on your server'
+                        : 'Not signed in — tap to sign in once',
                   ),
-                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                  trailing: const ExcludeSemantics(
+                    child: Icon(Icons.chevron_right_rounded, size: 20),
+                  ),
                   onTap: () => context.push(
                     '/tools/login_platform',
                     extra: {'platform': platform.$1},

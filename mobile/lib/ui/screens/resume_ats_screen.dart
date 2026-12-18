@@ -12,9 +12,12 @@ class ResumeAtsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Resume ATS checker')),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: const [ResumeAtsPanel()],
+    body: ContentFrame(
+      maxWidth: 960,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: const [ResumeAtsPanel()],
+      ),
     ),
   );
 }
@@ -225,43 +228,51 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
         Text('Resume source', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         Card(
-          child: ListTile(
-            enabled: !_disabled,
-            leading: const Icon(Icons.description_outlined),
-            title: const Text('Use saved resume'),
-            subtitle: Text(
-              widget.savedResumeAvailable == false
-                  ? 'No resume saved on the server'
-                  : 'Check the PDF already uploaded to your account',
+          child: Semantics(
+            inMutuallyExclusiveGroup: true,
+            selected: _useSaved,
+            child: ListTile(
+              enabled: !_disabled,
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('Use saved resume'),
+              subtitle: Text(
+                widget.savedResumeAvailable == false
+                    ? 'No resume saved on the server'
+                    : 'Check the PDF already uploaded to your account',
+              ),
+              trailing: Icon(
+                _useSaved
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              onTap: _disabled
+                  ? null
+                  : () => setState(() {
+                      _useSaved = true;
+                      _report = null;
+                      _error = null;
+                    }),
             ),
-            trailing: Icon(
-              _useSaved
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-            ),
-            onTap: _disabled
-                ? null
-                : () => setState(() {
-                    _useSaved = true;
-                    _report = null;
-                    _error = null;
-                  }),
           ),
         ),
         Card(
-          child: ListTile(
-            enabled: !_disabled,
-            leading: const Icon(Icons.upload_file_outlined),
-            title: const Text('Upload a PDF'),
-            subtitle: Text(
-              _fileName ?? 'Choose a PDF for this check only (max 5 MB)',
+          child: Semantics(
+            inMutuallyExclusiveGroup: true,
+            selected: !_useSaved,
+            child: ListTile(
+              enabled: !_disabled,
+              leading: const Icon(Icons.upload_file_outlined),
+              title: const Text('Upload a PDF'),
+              subtitle: Text(
+                _fileName ?? 'Choose a PDF for this check only (max 5 MB)',
+              ),
+              trailing: Icon(
+                !_useSaved
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              onTap: _disabled ? null : _choosePdf,
             ),
-            trailing: Icon(
-              !_useSaved
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-            ),
-            onTap: _disabled ? null : _choosePdf,
           ),
         ),
         const SizedBox(height: 20),

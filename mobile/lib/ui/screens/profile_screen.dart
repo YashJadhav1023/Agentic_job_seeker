@@ -971,107 +971,35 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   }
 
   void _showAddCustomQaModal() {
-    final qCtrl = TextEditingController();
-    final aCtrl = TextEditingController();
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppTheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 20,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.help_outline_rounded,
-                  color: AppTheme.primaryLight,
-                  size: 22,
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  'Pre-Answer ATS Question',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Save reusable candidate facts, such as your notice period or total experience. Answer employer-specific screening questions from their pending request.',
-              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: qCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Question or Field Label',
-                hintText: 'e.g. Notice period (days)',
+      builder: (_) => _AddCustomQaSheet(
+        onSave: (question, answer) async {
+          final saved = await requireClientFrom(ref)
+              .addCustomFormQuestion(question, answer);
+          if (!saved) throw StateError('The answer was not saved.');
+          if (!mounted) return;
+          await _loadQa();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Screening answer saved!'),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: aCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Your Saved Answer',
-                hintText: 'e.g. 30',
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () async {
-                  if (qCtrl.text.trim().isEmpty || aCtrl.text.trim().isEmpty) {
-                    return;
-                  }
-                  Navigator.pop(ctx);
-                  try {
-                    final saved = await requireClientFrom(ref)
-                        .addCustomFormQuestion(
-                          qCtrl.text.trim(),
-                          aCtrl.text.trim(),
-                        );
-                    if (!saved) throw StateError('The answer was not saved.');
-                    if (!mounted) return;
-                    await _loadQa();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Screening answer saved!'),
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('Failed: $e')));
-                    }
-                  }
-                },
-                child: const Text('Save Answer'),
-              ),
-            ),
-          ],
-        ),
+            );
+          }
+        },
+        onError: (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('Failed: $error')));
+          }
+        },
       ),
     );
   }
@@ -1101,41 +1029,43 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppTheme.primaryLight),
-            )
-          : _loadFailed
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+      body: ContentFrame(
+        maxWidth: 960,
+        child: _loading
+            ? const Center(
+                child: CircularProgressIndicator(color: AppTheme.primaryLight),
+              )
+            : _loadFailed
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cloud_off_outlined, size: 40),
+                      const SizedBox(height: 12),
+                      Text(
+                        _msg ?? 'Could not load your profile.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry loading profile'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   children: [
-                    const Icon(Icons.cloud_off_outlined, size: 40),
-                    const SizedBox(height: 12),
-                    Text(
-                      _msg ?? 'Could not load your profile.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: _load,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Retry loading profile'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                children: [
                   if (_msg != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -1802,9 +1732,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   ),
 
                   const SizedBox(height: 32),
-                ],
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -2211,6 +2142,128 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AddCustomQaSheet extends StatefulWidget {
+  const _AddCustomQaSheet({required this.onSave, required this.onError});
+
+  final Future<void> Function(String question, String answer) onSave;
+  final void Function(Object error) onError;
+
+  @override
+  State<_AddCustomQaSheet> createState() => _AddCustomQaSheetState();
+}
+
+class _AddCustomQaSheetState extends State<_AddCustomQaSheet> {
+  final _qCtrl = TextEditingController();
+  final _aCtrl = TextEditingController();
+  String? _qError;
+  String? _aError;
+
+  @override
+  void dispose() {
+    _qCtrl.dispose();
+    _aCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final question = _qCtrl.text.trim();
+    final answer = _aCtrl.text.trim();
+    if (question.isEmpty || answer.isEmpty) {
+      setState(() {
+        _qError = question.isEmpty ? 'Enter a question or field label.' : null;
+        _aError = answer.isEmpty ? 'Enter your saved answer.' : null;
+      });
+      return;
+    }
+    final onSave = widget.onSave;
+    final onError = widget.onError;
+    Navigator.pop(context);
+    onSave(question, answer).catchError(onError);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.help_outline_rounded,
+                  color: AppTheme.primaryLight,
+                  size: 22,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Pre-Answer ATS Question',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Save reusable candidate facts, such as your notice period or total experience. Answer employer-specific screening questions from their pending request.',
+              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _qCtrl,
+              onChanged: (_) {
+                if (_qError != null) setState(() => _qError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Question or Field Label',
+                hintText: 'e.g. Notice period (days)',
+                errorText: _qError,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _aCtrl,
+              onChanged: (_) {
+                if (_aError != null) setState(() => _aError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Your Saved Answer',
+                hintText: 'e.g. 30',
+                errorText: _aError,
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _submit,
+                child: const Text('Save Answer'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -36,7 +36,8 @@ class AppTheme {
   static const card = Color(0xFF1D2531);
   static const cardElevated = Color(0xFF293344);
   static const border = Color(0xFF66758B);
-  static const borderSubtle = Color(0xFF344154);
+  // Raised for >= 3.0:1 non-text contrast against card (#1D2531) and surface (#171D27).
+  static const borderSubtle = Color(0xFF5B7090);
   static const textPrimary = Color(0xFFF1F5F9);
   static const textSecondary = Color(0xFFC1CBD9);
   static const textMuted = Color(0xFFA3B0C3);
@@ -80,6 +81,7 @@ class AppTheme {
       fontFamily: 'Roboto',
     );
     return base.copyWith(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       scaffoldBackgroundColor: background,
       canvasColor: background,
       textTheme: base.textTheme
@@ -197,6 +199,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
@@ -212,6 +215,7 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: textPrimary,
           minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
           side: const BorderSide(color: border),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -223,11 +227,18 @@ class AppTheme {
         style: TextButton.styleFrom(
           foregroundColor: primaryLight,
           minimumSize: const Size(48, 48),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           textStyle: const TextStyle(
             fontFamily: 'Roboto',
             fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.padded,
         ),
       ),
       chipTheme: ChipThemeData(
@@ -244,7 +255,8 @@ class AppTheme {
           color: primaryLight,
           fontSize: 13,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: const BorderSide(color: borderSubtle),

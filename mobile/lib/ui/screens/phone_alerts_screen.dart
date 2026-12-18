@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../theme.dart';
+import '../widgets/common.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 Future<bool> _launch(Uri u) =>
@@ -178,9 +179,11 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
     final setup = _setup;
     return Scaffold(
       appBar: AppBar(title: const Text('Phone alerts')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+      body: ContentFrame(
+        maxWidth: 960,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
           const Text(
             'Get a pop-up on this phone when the bot has a question.',
             style: TextStyle(color: AppTheme.textSecondary),
@@ -233,7 +236,8 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
             'Both send the same question at the same time.',
             style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

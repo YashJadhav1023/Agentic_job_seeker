@@ -14,6 +14,7 @@ import ats
 import career_apply as ca
 import career_apply_browser as cb
 import core
+import form_qa
 import notify
 from conftest import launch_chromium
 
@@ -621,3 +622,81 @@ def test_greenhouse_native_select_required_school_other_fallback(browser, tmp_pa
     assert res3["status"] == "unresolved" and res3.get("reason_code") == "ats_unanswered", res3
     assert "School*" in res3["reason"]
     assert not events3 and res3["submission_attempted"] is False
+
+
+def _track_native_select(html: str, field_id: str = "school") -> str:
+    hook = (
+        f"<script>window.__picked = {{{field_id}: document.getElementById('{field_id}').value}};"
+        f"document.getElementById('{field_id}').addEventListener('change', "
+        f"e => {{ window.__picked['{field_id}'] = e.target.value; }});</script>"
+    )
+    return html.replace("</body>", hook + "</body>")
+
+
+def test_greenhouse_saved_school_answer_stays_unresolved_on_combobox_over_other_fallback(browser, tmp_path):
+    """Saved owner answer on required School* combobox must not fall back to 'Other'."""
+    F = make_facts(tmp_path, university="STEMS, Solapur")
+    F["qa"] = {form_qa.answer_key("School*"): "V.V.P Institute of Technology, Solapur"}
+    html = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Stanford University", "Other"], "async_only": True},
+    ], delay_ms=300)
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", (res, picked)
+    assert "School*" in res["reason"]
+    assert picked == {} and not events and res["submission_attempted"] is False
+
+
+def test_greenhouse_saved_school_answer_never_picks_other_on_preselected_native_select(browser, tmp_path):
+    """Saved owner answer on preselected native School* <select> must not fall back to 'Other'."""
+    F = make_facts(tmp_path, university="STEMS, Solapur")
+    F["qa"] = {form_qa.answer_key("School*"): "V.V.P Institute of Technology, Solapur"}
+    html = _track_native_select(
+        gh_native_select_page([
+            {"id": "school", "label": "School", "options": ["MIT", "Stanford University", "Other"]},
+        ]).replace('<option value="MIT">MIT</option>', '<option value="MIT" selected>MIT</option>')
+    )
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved", (res, picked)
+    assert picked.get("school") != "Other", picked
+    assert not events and res["submission_attempted"] is False
+
+
+def test_greenhouse_saved_school_answer_never_picks_other_on_placeholder_native_select(browser, tmp_path):
+    """Saved owner answer on sentinel-placeholder native School* <select> must not fall back to 'Other'."""
+    F = make_facts(tmp_path, university="STEMS, Solapur")
+    F["qa"] = {form_qa.answer_key("School*"): "V.V.P Institute of Technology, Solapur"}
+    html = _track_native_select(
+        gh_native_select_page([
+            {"id": "school", "label": "School", "options": ["MIT", "Stanford University", "Other"]},
+        ]).replace('<option value="">Select...</option>', '<option value="-1" selected>Select...</option>')
+    )
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", (res, picked)
+    assert picked.get("school") != "Other", picked
+    assert not events and res["submission_attempted"] is False
+
+
+def test_greenhouse_saved_other_answer_selects_other_on_async_school_combobox(browser, tmp_path):
+    """Guard (job 452): saved answer 'Other' on async-only School* combobox selects 'Other'."""
+    F = make_facts(tmp_path, university="STEMS, Solapur")
+    F["qa"] = {form_qa.answer_key("School*"): "Other"}
+    html = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Stanford University", "Other"], "async_only": True},
+    ], delay_ms=300)
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["rs-school"] == "Other"
+
+
+def test_greenhouse_saved_other_folded_case_spaces_selects_other_even_without_profile_school(browser, tmp_path):
+    """Saved answer matching 'Other' after folding case and spaces authorizes 'Other' fallback."""
+    F = make_facts(tmp_path, university="")
+    F["qa"] = {form_qa.answer_key("School*"): "  oThEr  "}
+    html = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Stanford University", "Other"], "async_only": True},
+    ], delay_ms=300)
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["rs-school"] == "Other"

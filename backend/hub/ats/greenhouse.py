@@ -335,12 +335,16 @@ def _profile_value(field_kind: str, F: dict) -> str:
     return str(F.get(key) or "").strip() if key else ""
 
 
-def _has_saved_qa(label: str, F: dict) -> bool:
+def _saved_qa(label: str, F: dict) -> str:
     try:
         import form_qa
-        return bool((F.get("qa") or {}).get(form_qa.answer_key(label)))
+        return str((F.get("qa") or {}).get(form_qa.answer_key(label)) or "")
     except Exception:  # noqa: BLE001
-        return False
+        return ""
+
+
+def _has_saved_qa(label: str, F: dict) -> bool:
+    return bool(_saved_qa(label, F))
 
 
 def _valid_options(opts: list[str]) -> list[str]:
@@ -513,14 +517,19 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
     return None
 
 
-def _needs_school_other(field_kind: str | None, F: dict, required: bool) -> bool:
-    """True when a required School field has a profile university and may fall back to 'Other'."""
-    return field_kind == "university" and required and bool(_profile_value("university", F))
+def _needs_school_other(field_kind: str | None, F: dict, required: bool, label: str = "") -> bool:
+    """True when a required School field may fall back to 'Other' without overriding a saved answer."""
+    if field_kind != "university" or not required:
+        return False
+    saved = _saved_qa(label, F) if label else ""
+    if saved:
+        return " ".join(saved.casefold().split()) == "other"
+    return bool(_profile_value("university", F))
 
 
-def _match_school_other(field_kind: str | None, opts: list, F: dict, required: bool) -> int | None:
+def _match_school_other(field_kind: str | None, opts: list, F: dict, required: bool, label: str = "") -> int | None:
     """Fall back to 'Other' for a required School field when the owner's school is not listed."""
-    if _needs_school_other(field_kind, F, required):
+    if _needs_school_other(field_kind, F, required, label):
         return pick_combobox_option(opts, "Other")
     return None
 
@@ -642,7 +651,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                 ok = _answer_searchable_combo(scope, loc, field_kind, F)
                 if not ok and _has_saved_qa(w["label"], F):
                     ok = _answer_decide_combo(scope, loc, w, F, job, ask, ())
-                if not ok and _needs_school_other(field_kind, F, w["required"]):
+                if not ok and _needs_school_other(field_kind, F, w["required"], w["label"]):
                     ok = _pick_school_other_combo(scope, loc)
             else:
                 ok = _answer_decide_combo(scope, loc, w, F, job, ask, alt)
@@ -666,7 +675,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             sel_text = str(state.get("selectedText") or "").strip()
             idx = _match_profile_option(field_kind, opts, F) if use_profile_matcher else _answer_desc(w, opts, F, job, ask)
             if idx is None:
-                idx = _match_school_other(field_kind, opts, F, w["required"])
+                idx = _match_school_other(field_kind, opts, F, w["required"], w["label"])
             if idx is not None and (idx == sel_idx or _fold_alnum(opts[idx]["text"]) == _fold_alnum(sel_text)):
                 kit.mark(loc)
                 continue
@@ -694,7 +703,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             if state.get("selectedValue"):
                 idx = _answer_desc(w, opts, F, job, ask)
                 if idx is None:
-                    idx = _match_school_other(field_kind, opts, F, w["required"])
+                    idx = _match_school_other(field_kind, opts, F, w["required"], w["label"])
                 if idx is not None:
                     ok = _select_native_option(loc, idx, opts[idx]["text"])
                     kit.mark(loc)
@@ -712,7 +721,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         ok = False
         idx = _match_profile_option(field_kind, opts, F)
         if idx is None:
-            idx = _match_school_other(field_kind, opts, F, w["required"])
+            idx = _match_school_other(field_kind, opts, F, w["required"], w["label"])
         if idx is not None:
             ok = _select_native_option(loc, idx, opts[idx]["text"])
         kit.mark(loc)

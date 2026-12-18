@@ -41,7 +41,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   Uri? _pendingUrl;
   Timer? _queuePoll;
   int _opToken = 0;
-  bool _queueTickBusy = false;
   bool _openingPending = false;
 
   @override
@@ -67,7 +66,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     _queuePoll?.cancel();
     _poll = null;
     _queuePoll = null;
-    _queueTickBusy = false;
+    _openingPending = false;
     setState(() {
       _busy = platform;
       _activeRunId = null;
@@ -145,7 +144,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   void _watchQueue(String platform, String? runId, Uri url, int opToken) {
     _queuePoll?.cancel();
     _queuePoll = null;
-    _queueTickBusy = false;
     if (runId == null) {
       setState(() {
         _busy = null;
@@ -157,12 +155,13 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       return;
     }
     final client = requireClientFrom(ref);
+    var tickBusy = false;
     var transientErrors = 0;
     var queuePolls = 0;
     void finishStopped(String msg) {
+      if (!mounted || opToken != _opToken) return;
       _queuePoll?.cancel();
       _queuePoll = null;
-      if (!mounted || opToken != _opToken) return;
       setState(() {
         _busy = null;
         _activeRunId = null;
@@ -177,8 +176,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         t.cancel();
         return;
       }
-      if (_queueTickBusy) return;
-      _queueTickBusy = true;
+      if (tickBusy) return;
+      tickBusy = true;
       try {
         queuePolls++;
         Map<String, dynamic> run;
@@ -213,6 +212,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           }
           return;
         } catch (_) {
+          if (!mounted || opToken != _opToken) {
+            t.cancel();
+            return;
+          }
           transientErrors++;
           if (transientErrors >= 5 || queuePolls >= 150) {
             finishStopped('Lost connection while waiting for sign-in. Tap Link to try again.');
@@ -269,7 +272,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           finishStopped(linked ? '${_label(platform)} is linked.' : 'Sign-in stopped before the browser opened. Tap Link to try again.');
         }
       } finally {
-        _queueTickBusy = false;
+        tickBusy = false;
       }
     });
   }
@@ -295,7 +298,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (!mounted || opToken != _opToken) return;
       setState(() => _message = 'Could not open sign-in link: $e');
     } finally {
-      _openingPending = false;
+      if (opToken == _opToken) _openingPending = false;
     }
   }
 
@@ -306,7 +309,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     _queuePoll?.cancel();
     _poll = null;
     _queuePoll = null;
-    _queueTickBusy = false;
+    _openingPending = false;
     try {
       if (id != null) await requireClientFrom(ref).call('cancel_run', {'run_id': id});
     } catch (_) {

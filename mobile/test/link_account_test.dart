@@ -383,4 +383,99 @@ void main() {
       'tok_2',
     ]);
   });
+
+  testWidgets('restarted queued wait ignores stale error from prior run', (
+    tester,
+  ) async {
+    final staleError = Completer<http.Response>();
+    var sessionCalls = 0;
+    var secondRunPolls = 0;
+    final launched = <Uri>[];
+    final mock = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/api/v1/accounts') {
+        return http.Response(
+          jsonEncode({
+            'platforms': {'linkedin': false, 'naukri': false, 'indeed': false},
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/browser/session') {
+        sessionCalls++;
+        if (sessionCalls <= 2) {
+          return http.Response(
+            jsonEncode({
+              'platform': 'linkedin',
+              'run_id': sessionCalls == 1 ? 'run-old' : 'run-new',
+              'queued': true,
+              'position': 1,
+              'url': 'https://hub.example/api/v1/browser/enter?t=t_$sessionCalls',
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'platform': 'linkedin',
+            'run_id': 'run-new',
+            'queued': false,
+            'reused': true,
+            'url': 'https://hub.example/api/v1/browser/enter?t=t_fresh',
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/runs/run-old') return staleError.future;
+      if (p == '/api/v1/runs/run-new') {
+        secondRunPolls++;
+        return http.Response(
+          jsonEncode(
+            secondRunPolls == 1
+                ? {'run_id': 'run-new', 'queued': true, 'running': false, 'position': 1}
+                : {'run_id': 'run-new', 'queued': false, 'running': true},
+          ),
+          200,
+        );
+      }
+      if (p == '/api/v1/tools/cancel_run') {
+        return http.Response(
+          jsonEncode({'isError': false, 'result': {'cancelled': true}}),
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      _wrap(
+        mock,
+        launch: (u) async {
+          launched.add(u);
+          return true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Start first queued session and kick off poll in flight
+    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+
+    // Cancel and immediately start a second queued session while first poll is still pending
+    await tester.tap(find.text('Cancel wait'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.pump();
+
+    // Resolve stale poll with terminal 404 — must NOT cancel the new session's timer!
+    staleError.complete(http.Response('{"detail":"unknown"}', 404));
+    await tester.pump();
+
+    // New session polls normally and launches t_fresh when ready
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 2));
+    expect(launched.map((u) => u.queryParameters['t']).toList(), ['t_fresh']);
+  });
 }

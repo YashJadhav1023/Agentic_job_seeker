@@ -78,6 +78,20 @@ bool runNeedsReview(Map<String, dynamic> run) {
   });
 }
 
+String formatRunTime(Object? raw) {
+  final text = '${raw ?? ''}'.trim();
+  if (text.isEmpty) return '';
+  final parsed = DateTime.tryParse(text);
+  if (parsed == null) return text;
+  final local = parsed.toLocal();
+  final y = local.year.toString().padLeft(4, '0');
+  final m = local.month.toString().padLeft(2, '0');
+  final d = local.day.toString().padLeft(2, '0');
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
+  return '$y-$m-$d $hh:$mm';
+}
+
 String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
   'manual' => 'Manual',
   'interval' => 'Scheduled interval',
@@ -88,21 +102,37 @@ String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
 String runOutcomeText(Map<String, dynamic> run) {
   final summary = run['outcome_summary'];
   if (summary is! Map) return '';
-  const labels = {
-    'contacts_found': 'new contacts',
-    'emails_sent': 'emails sent',
-    'applications_submitted': 'confirmed applications',
-    'drafts': 'email drafts',
-    'previewed': 'application previews',
-    'applications_needing_review': 'need review / failed',
-    'applications_retryable': 'technical errors · retry later',
-    'applications_closed': 'closed postings',
-    'applications_cancelled': 'cancelled applications',
-    'email_failures': 'email failures',
+  const labels = <String, (String, String)>{
+    'contacts_found': ('new contact', 'new contacts'),
+    'emails_sent': ('email sent', 'emails sent'),
+    'applications_submitted': (
+      'confirmed application',
+      'confirmed applications',
+    ),
+    'drafts': ('email draft', 'email drafts'),
+    'previewed': ('application preview', 'application previews'),
+    'applications_needing_review': (
+      'needs review / failed',
+      'need review / failed',
+    ),
+    'applications_retryable': (
+      'technical error · retry later',
+      'technical errors · retry later',
+    ),
+    'applications_closed': ('closed posting', 'closed postings'),
+    'applications_cancelled': (
+      'cancelled application',
+      'cancelled applications',
+    ),
+    'email_failures': ('email failure', 'email failures'),
   };
   return labels.entries
       .where((entry) => summary[entry.key] is num)
-      .map((entry) => '${summary[entry.key]} ${entry.value}')
+      .map((entry) {
+        final count = summary[entry.key] as num;
+        final label = count == 1 ? entry.value.$1 : entry.value.$2;
+        return '$count $label';
+      })
       .join(' · ');
 }
 
@@ -387,10 +417,11 @@ class _RunCard extends StatelessWidget {
             Text(_runDescription(run)),
             if (runOriginLabel(run).isNotEmpty) Text(runOriginLabel(run)),
             if (runOutcomeText(run).isNotEmpty) Text(runOutcomeText(run)),
-            if (run['started'] != null) ...[
+            if (formatRunTime(run['started']) case final started
+                when started.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                '${run['started']}',
+                started,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -541,14 +572,16 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         if (!active && _runModeLabel(run) == 'Preview')
                           const _PreviewOnlyNote(),
                         const SizedBox(height: 12),
-                        if (run['started'] != null)
+                        if (formatRunTime(run['started']) case final started
+                            when started.isNotEmpty)
                           Text(
-                            'Started: ${run['started']}',
+                            'Started: $started',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
-                        if (run['finished'] != null)
+                        if (formatRunTime(run['finished']) case final finished
+                            when finished.isNotEmpty)
                           Text(
-                            'Finished: ${run['finished']}',
+                            'Finished: $finished',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         if (active) ...[

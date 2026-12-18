@@ -299,7 +299,7 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                 import selected_apply
                 if not page_ok:
                     dest = canonical_posting_url(page.url) or page.url
-                    blocked = selected_apply.reserve_redirect(job, dest)
+                    blocked = selected_apply.reserve_redirect(job, dest, dry=bool(res.get("dry_run")))
                     if blocked:
                         res["verified_url"] = dest
                         res.update(blocked)
@@ -309,7 +309,7 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                     res["verified_url"] = dest
                 if cross_scope:
                     dest_scope = canonical_posting_url(scope.url) or scope.url
-                    blocked = selected_apply.reserve_redirect(job, dest_scope)
+                    blocked = selected_apply.reserve_redirect(job, dest_scope, dry=bool(res.get("dry_run")))
                     if blocked:
                         res["verified_url"] = dest_scope
                         res.update(blocked)
@@ -368,6 +368,34 @@ def _passive_external_urls(button, source):
     return {_employer_url(_unwrap_linkedin_redirect(val), source) for val in raw}
 
 
+APPLY_PATH_SUFFIX_RX = re.compile(r"/(?:apply|application)/?$", re.I)
+
+
+def _apply_link(page, job, buttons):
+    """Career lane: the one employer destination this page's Apply controls declare (href / data-* URL), read from
+    markup only; nothing is clicked. -> (url, detail), detail in: ats | not_ats | none | undeclared_control |
+    ambiguous | title_mismatch. The URL loses its fragment and a trailing /apply or /application, so the bot lands
+    on the job page, where the exact-title check and the ATS adapter start."""
+    import ats
+    if not job.get("title") or not title_matches(job["title"], _body_text(page), need=1.0):
+        return "", "title_mismatch"
+    controls = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))
+                and not (b.get("form") and b.get("type") == "submit")]
+    if not controls:
+        return "", "none"
+    declared = [_passive_external_urls(b, page.url) for b in controls]
+    if any(d is None for d in declared):
+        return "", "undeclared_control"  # a control that names no destination is never clicked to find one
+    urls = set().union(*declared)
+    if "" in urls:
+        return "", "ambiguous"  # an unsafe, job-board or LinkedIn destination among them
+    urls = {APPLY_PATH_SUFFIX_RX.sub("", u.split("#", 1)[0]) for u in urls}
+    if len(urls) != 1:
+        return "", "ambiguous"
+    url = next(iter(urls))
+    return url, ("ats" if ats.detect(url) else "not_ats")
+
+
 def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True):
     """The employer URL a matched job detail advertises for applying, or "".
 
@@ -383,10 +411,16 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     LinkedIn tracking parameters (source=LinkedIn, trk, urlhash, refId, ...) are removed, so one destination
     repeated with and without them counts once and is handed off without them; any second distinct destination makes
     the result "". The caller re-verifies the route before any form is filled."""
+    def record(key: str, val: str) -> None:
+        if res is not None:
+            res[key] = val
+
     body = _body_text(page)
     if not job.get("title") or not title_matches(job["title"], body, need=1.0):
+        record("external_detail", "title_mismatch")
         return ""
     if job.get("company") and not title_matches(job["company"], body, need=1.0):
+        record("external_detail", "company_mismatch")
         return ""
     candidates = [b for b in buttons if not b["disabled"] and (_button_match(b, APPLY_RX) or _external_control(b))]
     # Do not hand off if another enabled Apply control points elsewhere or has no explicit destination.
@@ -395,17 +429,26 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
                         for b in candidates]
         if passive_sets and all(s is not None for s in passive_sets):
             urls = set().union(*passive_sets)
-            return next(iter(urls)) if len(urls) == 1 and "" not in urls else ""
+            if len(urls) == 1 and "" not in urls:
+                src = "data" if any(b.get("data_urls") or b["tag"] != "a" for b in candidates) else "href"
+                record("external_source", src)
+                return next(iter(urls))
+            record("external_detail", "ambiguous")
+            return ""
         if any(s is not None for s in passive_sets):
+            record("external_detail", "ambiguous")
             return ""
         # Naukri's company-site control has no passive URL: never click in preview, and in a live run click only
         # a single clearly external "apply on company site" button while recording a possible submission first.
         external = [b for b in candidates if _external_control(b) and b["tag"] != "a"
                     and not (b.get("form") and b.get("type") == "submit")]
         if dry or len(external) != len(candidates) or ctx is None:
+            record("external_detail", "preview_no_click" if dry else (
+                "ambiguous" if len(external) != len(candidates) else "popup_none_or_unsafe"))
             return ""
         unique = _unique_apply(external) if external else None
         if not unique or (ROOT / "data" / "STOP").exists():
+            record("external_detail", "ambiguous" if not unique else "popup_none_or_unsafe")
             return ""
         before_url = page.url
         before_body = body
@@ -423,6 +466,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
                 page.wait_for_timeout(2000)
             after_body = _body_text(page)
         except Exception:
+            record("external_detail", "popup_none_or_unsafe")
             return ""
         finally:
             page.remove_listener("request", record_request)
@@ -431,18 +475,28 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         if dest and same_page and not non_get and after_body.strip() and not submission_evidence(before_body, after_body):
             if res is not None:
                 res["submission_attempted"] = prior_attempt
+            record("external_source", "popup")
             return dest
+        record("external_detail", "popup_none_or_unsafe")
         return ""
     urls = {_employer_url(_unwrap_linkedin_redirect(b.get("href", "")), page.url) if b["tag"] == "a" else ""
             for b in candidates}
     if len(urls) == 1 and "" not in urls:
+        record("external_source", "href")
         return next(iter(urls))
     if platform != "linkedin":
+        record("external_detail", "ambiguous")
         return ""
     embedded = _embedded_apply_url(page)
     if embedded is not None:
+        record("external_source" if embedded else "external_detail", "embedded" if embedded else "embedded_unsafe")
         return embedded  # "" when the embedded data is unsafe or ambiguous: do not fall through to a click
-    return _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+    if dry:
+        record("external_detail", "preview_no_click")
+        return ""
+    popup = _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+    record("external_source" if popup else "external_detail", "popup" if popup else "popup_none_or_unsafe")
+    return popup
 
 
 # LinkedIn's offsite-apply data in the job page's <script>/<code> blocks / data attributes. Group 1: plain JSON
@@ -865,9 +919,21 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
         page.wait_for_timeout(800)
 
 
-def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None):
+def _report_stage(job: dict | None, stage: str) -> None:
+    if job is None:
+        return
+    cb = job.get("_emit_stage")
+    if callable(cb):
+        cb(stage)
+    else:
+        job["_last_stage"] = stage
+
+
+def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None, on_stage=None):
     """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why.
     drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
+    mark = on_stage or (lambda stage: _report_stage(job, stage))
+    mark("form_scan")
     platform = res.get("application_method", "career")
     if _route_changed(job, res, page):
         return page, None, []
@@ -891,6 +957,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             return page, None, []
         scope, descs = _find_form(page)
     hops = 0
+    link_hop = False
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
@@ -908,6 +975,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res.update(status="no_form", reason_code="posting_mismatch", reason=why)
             return page, None, []
     while scope is None and hops < 2:  # a job description page: go through its Apply button
+        if hops:
+            mark("form_scan")
         if _blocked(page, res):
             return page, None, []
         cands = _apply_candidates(page, platform)
@@ -917,6 +986,26 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if ats_clicked:
                 res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
             buttons = _buttons(page)
+            if (platform == "career" and not link_hop and not res["submission_attempted"] and not ats_clicked
+                    and not res.get("ats")):
+                link, detail = _apply_link(page, job, buttons)
+                res["apply_link_detail"] = detail
+                if link:
+                    res["apply_link"] = link
+                if detail == "ats":
+                    link_hop = True
+                    if not _navigate_initial(page, link, res):  # STOP checked first; one GET, never a click
+                        return page, None, []
+                    settle(page)
+                    _wait_render(page, job.get("title", ""))  # Workday renders the job after a shell
+                    if _route_changed(job, res, page):  # the redirect rules: own ATS, exact title, no wall, reserve
+                        return page, None, []
+                    res["apply_link_detail"] = "followed"
+                    _dismiss_cookies(page)
+                    if _blocked(page, res):
+                        return page, None, []
+                    scope, descs = _find_form(page)
+                    continue  # not an Apply action: Workday still needs both hops (Apply, then Apply Manually)
             external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")))
                         if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
@@ -927,7 +1016,16 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             elif platform in ("linkedin", "naukri") and any(_button_match(x, APPLY_RX) and not x["disabled"] for x in buttons):
                 res.update(status="no_form", reason_code="external_route_unresolved" if platform == "linkedin" else "unsupported_control",
-                           reason=f"no supported {platform.title()} Apply control; external destination not verified")
+                           reason=("LinkedIn external destination not verified in preview; requires a live run"
+                                   if platform == "linkedin" and res.get("external_detail") == "preview_no_click"
+                                   else f"no supported {platform.title()} Apply control; external destination not verified"))
+            elif res.get("apply_link_detail") == "not_ats":
+                apply_link = res.get("apply_link", "")
+                host = (urlparse(apply_link).hostname or "").lower()
+                res.update(
+                    status="no_form",
+                    reason=f"The company page sends applicants to {host}, which the bot cannot check; apply there yourself: {apply_link}",
+                )
             elif any(_button_match(x, APPLY_RX) for x in buttons):
                 res.update(status="no_form", reason="application control is disabled or requires manual review")
             else:
@@ -958,6 +1056,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             # is unclear, never retry it or hand off to a different route.
             # (Workday / Greenhouse / Lever / Ashby Apply only opens their form; they submit with an explicit Submit.)
             res["submission_attempted"] = True
+        mark("apply_click")
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")
@@ -986,6 +1085,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             while True:
                 evidence = submission_evidence(before_apply, _body_text(page))
                 if evidence:
+                    mark("confirmation")
                     res.update(status="applied", reason="new confirmation after Naukri Apply", submission_confirmed=True,
                                evidence=evidence, confirmation_url=page.url)
                     return page, None, []
@@ -993,10 +1093,12 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                     import naukri_questions
                     if naukri_questions.drawer_open(page):
                         drawer_done = True  # answered once; its outcome is never retried
+                        mark("drawer")
                         q = drawer(page, before_apply)
                         res["filled"] += q["answered"]
                         res["naukri_questions"] = [a for a, _ in q["planned"]]
                         if q["status"] == "applied":
+                            mark("confirmation")
                             res.update(status="applied", reason="Naukri confirmed the application after its questions",
                                        submission_confirmed=True, evidence=q["evidence"], confirmation_url=page.url)
                             return page, None, []
@@ -1019,6 +1121,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                             res.update(status="unconfirmed", reason="Naukri questions not finished: " + q["reason"])
                             return page, None, []
                         deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000  # drawer closed: wait for the confirmation
+                        mark("confirmation")
                         scope, descs = _find_form(page, in_progress=True)
                         continue
                 if scope is not None:
@@ -1031,6 +1134,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                     res.update(status="unconfirmed", reason="Naukri questions were answered but no confirmation appeared" if drawer_done
                                else "Naukri Apply was clicked but no confirmation or application form appeared")
                     return page, None, []
+                mark("confirmation")
                 page.wait_for_timeout(250)
                 scope, descs = _find_form(page, in_progress=True)
         if ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
@@ -1203,7 +1307,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                 action = "selected_existing"
                 target_key = identity(chosen)
                 expected_name = chosen["name"]
-            elif blocked:
+            elif blocked and info["cards"]:
                 return fail(f"LinkedIn refused a resume upload earlier ({blocked}). Delete old resumes in LinkedIn's "
                             "job application settings, or pick the current one when the app asks")
             else:
@@ -1316,6 +1420,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
            "screenshot": "", "dry_run": bool(dry), "application_method": platform, "submission_confirmed": False, "submission_attempted": False,
            "evidence": "", "field_failures": []}
     caller_job["_apply_progress"] = res  # read by selected_apply.timeout_outcome when the job limit interrupts this call
+    mark = lambda stage: _report_stage(caller_job, stage)
     kind = ats.detect(job.get("url", "")) if platform == "career" else None
     if kind:
         res["ats"] = kind
@@ -1374,6 +1479,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return "account"
         return "human" if hand_over("login", reason) else None
     try:
+        mark("navigation")
         page = ctx.new_page()
         opened_pages.add(page)
         if _navigate_initial(page, ats.entry_url(kind, job["url"]), res):
@@ -1381,7 +1487,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if _route_changed(job, res, page):
                 return res
             _dismiss_cookies(page)
-            page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer)
+            page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer, on_stage=mark)
         else:
             scope, descs = None, []
         if page not in opened_pages:
@@ -1392,7 +1498,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 settle(page)
                 _dismiss_cookies(page)
                 res.update(status="error", reason="")
-                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
+                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                 if page not in opened_pages:
                     opened_pages.add(page)
         if scope is None:
@@ -1403,6 +1509,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         resume_states = {}
         while step < MAX_STEPS:
             res["steps"] = step + 1
+            mark("form_scan")
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return res
@@ -1422,7 +1529,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 how = past_login("the form asks to create an account / log in")
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
                     res.update(status="error", reason="")
-                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer)
+                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                     if page not in opened_pages:
                         opened_pages.add(page)
                     if scope is None:
@@ -1616,7 +1723,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 before = _body_text(page)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
+                mark("apply_click")
                 _click_button(scope, submit)
+                mark("confirmation")
                 after = before
                 for round_ in range(2):  # round 2 only after an ATS post-Submit step (Greenhouse security code)
                     deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000

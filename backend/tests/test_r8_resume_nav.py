@@ -166,3 +166,36 @@ def test_owner_question_lists_at_most_ten_saved_resumes(browser, resume):
         assert page.evaluate("attempts") == 0
     finally:
         page.close()
+
+
+def test_blocked_upload_retries_once_when_no_saved_resume_exists(browser, resume):
+    page = browser.new_page()
+    try:
+        page.set_content(PAGE2)
+        page.evaluate("document.getElementById('cards').innerHTML = ''")
+        core.kv_set("linkedin_resume_upload_blocked", "Failed to upload resume. Please try again.")
+        result = {}
+        assert cb._linkedin_resume_step(page, resume, False, result) is True
+        assert result["resume_action"] == "uploaded"
+        assert page.evaluate("attempts") == 1
+        assert core.kv_get("linkedin_resume_upload_blocked") == ""
+    finally:
+        page.close()
+
+
+def test_blocked_upload_with_no_saved_resumes_fails_cleanly_on_second_refusal(browser, resume):
+    page = browser.new_page()
+    try:
+        page.set_content(PAGE2)
+        page.evaluate("document.getElementById('cards').innerHTML = ''; mode = 'fail';")
+        core.kv_set("linkedin_resume_upload_blocked", "Failed to upload resume. Please try again.")
+        result = {}
+        assert cb._linkedin_resume_step(page, resume, False, result) is False
+        assert page.evaluate("attempts") == 1
+        assert result["status"] == "unresolved"
+        assert result["reason_code"] == "resume_not_selected"
+        assert "LinkedIn did not accept the resume upload" in result["reason"]
+        assert core.kv_get("linkedin_resume_upload_blocked") == "Failed to upload resume. Please try again."
+    finally:
+        page.close()
+

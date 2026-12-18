@@ -111,7 +111,8 @@ def endpoint(url: str) -> str | None:
         host = parsed.hostname
     except ValueError:
         return None
-    if host in ("boards.greenhouse.io", "job-boards.greenhouse.io"):
+    if host in ("boards.greenhouse.io", "job-boards.greenhouse.io",
+                "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"):
         match = re.fullmatch(r"/([A-Za-z0-9_.-]+)/jobs/(\d+)/?", parsed.path)
         if match:
             return f"https://boards-api.greenhouse.io/v1/boards/{match[1]}/jobs/{match[2]}"

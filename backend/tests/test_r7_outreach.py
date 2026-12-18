@@ -53,8 +53,22 @@ def test_unverified_lookup_reports_the_verification_reason(p, monkeypatch):
     assert out["reasons"] == {"no_contact:below_confidence,verification_unknown": 1}
     assert out["jobs"] == [{"job_id": jid, "company": "Acme", "result": "no_contact",
                             "reason": "below_confidence,verification_unknown", "candidates": 2}]
-    assert "verification_unknown" in job_reason(jid)
+    assert "mailbox could not be verified" in job_reason(jid)
     assert "@" not in str(out["jobs"]) and "@" not in job_reason(jid)
+
+
+def test_no_contact_job_reason_uses_plain_words_without_raw_codes(p, monkeypatch):
+    jid = add_job()
+    monkeypatch.setattr(contacts, "find_contacts", lambda *a, **k: [
+        {"email": f"{x}@acme.example.com", "confidence": "low", "source": "role_inbox", "verify": "unknown"}
+        for x in ("careers", "hr")])
+    autopilot.email_phase(p, autopilot.cfg(p), True, [jid])
+    reason = job_reason(jid)
+    assert reason.startswith("No verified contact yet")
+    assert reason.endswith("The application route is unchanged.")
+    assert "below_confidence" not in reason
+    assert "verification_unknown" not in reason
+    assert "mailbox could not be verified" in reason
 
 
 def test_lookup_without_candidates_reports_no_candidates(p, monkeypatch):
@@ -88,7 +102,7 @@ def test_portal_job_counted_no_contact_says_no_lookup_was_made(p, monkeypatch):
     out = autopilot.email_phase(p, autopilot.cfg(p), True, [jid])
     assert out["lookups"] == 0 and out["no_contact"] == 1
     assert out["reasons"] == {"no_contact:no_lookup_for_route": 1}
-    assert "no_lookup_for_route" in job_reason(jid)
+    assert "no contact lookup" in job_reason(jid)
 
 
 def test_lookup_cap_and_duplicate_company_carry_reasons(p, monkeypatch):

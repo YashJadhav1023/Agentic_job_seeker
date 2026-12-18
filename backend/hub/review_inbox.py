@@ -89,6 +89,8 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
     code = str(result.get("reason_code") or "").strip()
     status = str(result.get("status") or "").strip()
     if code in _ANSWER_CODES or (not code and status in _ANSWER_CODES):
+        if questions and all(str(q.get("answer") or "").strip() for q in questions):
+            return f"Check your saved answer{'s' if len(questions) != 1 else ''} for this form, then retry."
         n = _answer_count(questions, detail)
         if not n:
             return "The bot needs your answers to finish this form."
@@ -99,7 +101,34 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
     return "Something went wrong while the bot tried to apply."
 
 
-def _questions_for(pending_rows: list[dict], company: str, detail: str) -> list[dict]:
+def _detail_parts(detail: str) -> list[str]:
+    text = str(detail or "").strip()
+    if ":" not in text:
+        return []
+    parts = []
+    for raw in text.split(":", 1)[1].split(";"):
+        cleaned = raw.split(" (experience unknown", 1)[0].split(" (answer in the app", 1)[0].strip()
+        pk = form_qa.key(cleaned)
+        if len(pk) >= 3:
+            parts.append(pk)
+    return parts
+
+
+def _scope_matches(q: dict, company_key: str) -> bool:
+    scope = q.get("scope") or ""
+    if not scope:
+        return True
+    return bool(company_key) and (scope == company_key or form_qa.key(q.get("company") or "") == company_key)
+
+
+def _questions_for(
+    pending_rows: list[dict],
+    company: str,
+    detail: str,
+    *,
+    need: str = "answer",
+    all_rows: list[dict] | None = None,
+) -> list[dict]:
     company_key = form_qa.key(company)
     detail_key = form_qa.key(detail)
     matched = []
@@ -118,6 +147,26 @@ def _questions_for(pending_rows: list[dict], company: str, detail: str) -> list[
             "options": q.get("options") or [],
             "answer": q.get("answer") or None,
         })
+    if matched or need != "answer" or not all_rows:
+        return matched
+    parts = _detail_parts(detail)
+    seen_ids = set()
+    for q in all_rows:
+        if not str(q.get("answer") or "").strip():
+            continue
+        if q["id"] in seen_ids or not _scope_matches(q, company_key):
+            continue
+        q_key = form_qa.key(q.get("question") or "")
+        if len(q_key) < 3:
+            continue
+        if q_key in detail_key or any(len(p) >= 12 and p in q_key for p in parts):
+            seen_ids.add(q["id"])
+            matched.append({
+                "id": q["id"],
+                "question": q["question"],
+                "options": q.get("options") or [],
+                "answer": q.get("answer") or None,
+            })
     return matched
 
 
@@ -136,12 +185,19 @@ def items() -> list[dict]:
     if not rows:
         return []
     pending_rows = form_qa.pending()
+    all_rows = form_qa.all_questions()
     out = []
     for row in rows:
         result = _parse_result(row["result"])
         detail = str(result.get("reason") or row["job_reason"] or "")
-        questions = _questions_for(pending_rows, row["company"] or "", detail)
         need = _need_for(row["state"], result)
+        questions = _questions_for(
+            pending_rows,
+            row["company"] or "",
+            detail,
+            need=need,
+            all_rows=all_rows,
+        )
         out.append({
             "job_id": row["job_id"],
             "task_id": row["id"],

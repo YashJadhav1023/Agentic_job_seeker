@@ -415,11 +415,7 @@ void main() {
       );
 
       // Fill text answer and select choice chip.
-      final textField = find.byWidgetPredicate(
-        (w) =>
-            w is TextField &&
-            w.decoration?.labelText == 'Notice period (days)',
-      );
+      final textField = find.byKey(const ValueKey('review-question-answer-31'));
       await tester.ensureVisible(textField);
       await tester.enterText(textField, '30');
 
@@ -576,6 +572,202 @@ void main() {
         'job_ids': [462],
       });
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'long free-text questions render full wrapped text above input and empty-question detail is visible without expanding',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const longQ =
+          'During this application process I agree to use only my own work and honest experience without assistance.';
+      const timeoutDetail =
+          'The form waited for your answer to "Device Type*" past the 360 s job limit. Answer it in the app, then retry this posting.';
+      final client = testClient(
+        handler: (request) async {
+          if (request.url.path == '/api/v1/review') {
+            return http.Response(
+              jsonEncode(
+                _reviewResponse(
+                  items: [
+                    {
+                      'job_id': 701,
+                      'task_id': 901,
+                      'title': 'Cloud Engineer',
+                      'company': 'Canonical',
+                      'platform': 'career',
+                      'url': 'https://example.com/701',
+                      'apply_url': 'https://example.com/701',
+                      'need': 'answer',
+                      'reason': 'The bot needs 1 answer to finish this form.',
+                      'detail': 'required Greenhouse fields not answerable: $longQ',
+                      'questions': [
+                        {
+                          'id': 5,
+                          'question': longQ,
+                          'options': <String>[],
+                          'answer': null,
+                        },
+                      ],
+                      'screenshot': null,
+                      'updated_at': '2026-12-18T18:00:00+05:30',
+                    },
+                    {
+                      'job_id': 702,
+                      'task_id': 902,
+                      'title': 'SRE',
+                      'company': 'NTT DATA',
+                      'platform': 'career',
+                      'url': 'https://example.com/702',
+                      'apply_url': null,
+                      'need': 'answer',
+                      'reason': 'The bot needs your answers to finish this form.',
+                      'detail': timeoutDetail,
+                      'questions': <Map<String, dynamic>>[],
+                      'screenshot': null,
+                      'updated_at': '2026-12-18T17:55:00+05:30',
+                    },
+                  ],
+                ),
+              ),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        },
+      );
+
+      await tester.pumpWidget(
+        testApp(const JobsScreen(reviewOnly: true), client: client),
+      );
+      await tester.pumpAndSettle();
+
+      // Open job 701: full question must be a Text widget above the TextField (not labelText).
+      await tester.tap(find.text('Cloud Engineer'));
+      await tester.pumpAndSettle();
+      expect(find.text(longQ), findsOneWidget);
+      final tf = tester.widget<TextField>(
+        find.byKey(const ValueKey('review-question-answer-5')),
+      );
+      expect(tf.decoration?.labelText, isNull);
+
+      // Dismiss and open job 702: detail text must be visible without tapping Details.
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SRE'));
+      await tester.pumpAndSettle();
+      expect(find.text(timeoutDetail), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'tapping a Needs an answer job in JobsScreen shows Review questions directly',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const qText = 'When are you available to start working on a full-time basis?*';
+      final client = testClient(
+        handler: (request) async {
+          if (request.url.path == '/api/v1/tools/list_jobs') {
+            return http.Response(
+              jsonEncode({
+                'tool': 'list_jobs',
+                'is_error': false,
+                'result': {
+                  'jobs': [
+                    {
+                      'id': 543,
+                      'title': 'Devops Engineer (Azure)',
+                      'company': 'Particle41',
+                      'location': 'Argentina - Remote',
+                      'status': 'requires_input',
+                      'application_state': 'requires_input',
+                      'source': 'careerops',
+                      'url': 'https://example.com/543',
+                    },
+                  ],
+                  'total': 1,
+                  'has_more': false,
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/api/v1/review') {
+            return http.Response(
+              jsonEncode(
+                _reviewResponse(
+                  items: [
+                    {
+                      'job_id': 543,
+                      'task_id': 885,
+                      'title': 'Devops Engineer (Azure)',
+                      'company': 'Particle41',
+                      'platform': 'career',
+                      'url': 'https://example.com/543',
+                      'apply_url': 'https://example.com/543',
+                      'need': 'answer',
+                      'reason': 'Check your saved answer for this form, then retry.',
+                      'detail': 'required Greenhouse fields not answerable: When are you available to start working on a full-time basis',
+                      'questions': [
+                        {
+                          'id': 58,
+                          'question': qText,
+                          'options': <String>[],
+                          'answer': '15 days notice period',
+                        },
+                      ],
+                      'screenshot': null,
+                      'updated_at': '2026-12-18T18:00:00+05:30',
+                    },
+                  ],
+                ),
+              ),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        },
+      );
+
+      await tester.pumpWidget(
+        testApp(
+          const JobsScreen(),
+          client: client,
+          jobs: (_) async => {
+            'jobs': [
+              {
+                'id': 543,
+                'title': 'Devops Engineer (Azure)',
+                'company': 'Particle41',
+                'location': 'Argentina - Remote',
+                'status': 'requires_input',
+                'application_state': 'requires_input',
+                'source': 'careerops',
+                'url': 'https://example.com/543',
+              },
+            ],
+            'total': 1,
+            'has_more': false,
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Devops Engineer (Azure)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.text(qText), findsOneWidget);
+      expect(find.text('15 days notice period'), findsOneWidget);
+      expect(find.text('Save and retry'), findsOneWidget);
     },
   );
 }

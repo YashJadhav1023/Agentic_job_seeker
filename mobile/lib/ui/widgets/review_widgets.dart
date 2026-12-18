@@ -277,6 +277,13 @@ class _ReviewWhatsNeededSectionState
           InfoNotice(message: reason, attention: true),
           const SizedBox(height: 16),
         ],
+        if (need == 'answer' && questions.isEmpty && detail.isNotEmpty) ...[
+          Text(
+            detail,
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 16),
+        ],
         if (need == 'answer' && questions.isNotEmpty) ...[
           for (final q in questions) ...[
             Builder(
@@ -325,10 +332,27 @@ class _ReviewWhatsNeededSectionState
                 }
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 14),
-                  child: TextField(
-                    controller: qId != null ? _controllers[qId] : null,
-                    enabled: !_busy,
-                    decoration: InputDecoration(labelText: questionText),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        questionText,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: qId != null
+                            ? ValueKey('review-question-answer-$qId')
+                            : null,
+                        controller: qId != null ? _controllers[qId] : null,
+                        enabled: !_busy,
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          hintText: 'Type your answer',
+                        ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -379,14 +403,16 @@ class _ReviewWhatsNeededSectionState
             ),
           ],
         ),
-        if (detail.isNotEmpty || screenshotWidget != null) ...[
+        if ((detail.isNotEmpty && !(need == 'answer' && questions.isEmpty)) ||
+            screenshotWidget != null) ...[
           const SizedBox(height: 12),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: const Text('Details'),
             childrenPadding: const EdgeInsets.only(bottom: 12),
             children: [
-              if (detail.isNotEmpty)
+              if (detail.isNotEmpty &&
+                  !(need == 'answer' && questions.isEmpty))
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
@@ -394,7 +420,9 @@ class _ReviewWhatsNeededSectionState
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
-              if (detail.isNotEmpty && screenshotWidget != null)
+              if (detail.isNotEmpty &&
+                  !(need == 'answer' && questions.isEmpty) &&
+                  screenshotWidget != null)
                 const SizedBox(height: 12),
               ?screenshotWidget,
             ],

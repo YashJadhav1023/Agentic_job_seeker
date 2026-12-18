@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -431,6 +432,62 @@ class JobCard extends StatelessWidget {
   }
 }
 
+class _JobReviewBridge extends ConsumerWidget {
+  const _JobReviewBridge({
+    required this.job,
+    required this.messenger,
+    required this.router,
+    required this.onActionDone,
+    required this.onOpenReview,
+  });
+
+  final Map<String, dynamic> job;
+  final ScaffoldMessengerState? messenger;
+  final GoRouter? router;
+  final VoidCallback onActionDone;
+  final VoidCallback? onOpenReview;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final targetId = jobId(job);
+    final reviewAsync = ref.watch(reviewProvider);
+    final match = reviewAsync.whenOrNull<Map<String, dynamic>?>(
+      data: (data) => (data['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((item) => item.cast<String, dynamic>())
+          .where((item) => jobId(item) == targetId)
+          .firstOrNull,
+    );
+    if (match != null) {
+      return ReviewWhatsNeededSection(
+        job: match,
+        messenger: messenger,
+        router: router,
+        onActionDone: onActionDone,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (reviewAsync.isLoading) ...[
+          const LinearProgressIndicator(),
+          const SizedBox(height: 12),
+        ],
+        if (jobText(job, 'reason').isNotEmpty) ...[
+          InfoNotice(message: jobText(job, 'reason'), attention: true),
+          const SizedBox(height: 12),
+        ],
+        if (onOpenReview != null)
+          FilledButton.tonalIcon(
+            onPressed: onOpenReview,
+            icon: const Icon(Icons.fact_check_outlined),
+            label: const Text('Open in Review'),
+          ),
+      ],
+    );
+  }
+}
+
 class _MetaLabel extends StatelessWidget {
   const _MetaLabel(this.icon, this.label);
   final IconData icon;
@@ -525,6 +582,20 @@ Future<void> showJobDetails(
             onActionDone: () => Navigator.pop(sheetContext),
           ),
           const SizedBox(height: 24),
+        ] else if (jobNeedsReview(job) && jobId(job) != null) ...[
+          _JobReviewBridge(
+            job: job,
+            messenger: messenger,
+            router: router,
+            onActionDone: () => Navigator.pop(sheetContext),
+            onOpenReview: router == null
+                ? null
+                : () {
+                    Navigator.pop(sheetContext);
+                    router.push('/review?job_id=${jobId(job)}');
+                  },
+          ),
+          const SizedBox(height: 24),
         ] else ...[
           Text(
             'Application path',
@@ -561,7 +632,9 @@ Future<void> showJobDetails(
           ),
           const SizedBox(height: 16),
         ],
-        if (!isReviewJob && jobText(job, 'reason').isNotEmpty) ...[
+        if (!isReviewJob &&
+            !jobNeedsReview(job) &&
+            jobText(job, 'reason').isNotEmpty) ...[
           InfoNotice(
             message: jobText(job, 'reason'),
             attention: jobNeedsReview(job),

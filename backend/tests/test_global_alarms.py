@@ -436,3 +436,51 @@ def test_signed_in_session_needs_the_sign_in_cookie(tmp_path, monkeypatch):
     con.commit()
     con.close()
     assert server._has_session("linkedin") is True
+
+
+def test_login_platform_reuses_queued_login_without_queuing_duplicate(client, monkeypatch):
+    with core.db() as c:
+        c.execute(
+            "INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("login-linkedin-queued-1", "login-linkedin", "[]", str(core.ROOT), "{}", 1, "{}", "", "2026-12-18T10:00:00+05:30"),
+        )
+    spawned = []
+    monkeypatch.setattr(core, "spawn", lambda *a, **k: spawned.append(a) or {"run_id": "should-not-spawn"})
+    r1 = client.post("/api/v1/browser/session", json={"platform": "linkedin"}, headers=H)
+    r2 = client.post("/api/v1/browser/session", json={"platform": "linkedin"}, headers=H)
+    assert r1.status_code == 200 and r2.status_code == 200
+    d1, d2 = r1.json(), r2.json()
+    assert d1["run_id"] == "login-linkedin-queued-1" and d1["queued"] is True and d1["reused"] is True and d1["position"] == 1
+    assert d2["run_id"] == "login-linkedin-queued-1" and d2["queued"] is True and d2["reused"] is True
+    assert spawned == []
+    with core.db() as c:
+        count = c.execute("SELECT COUNT(*) FROM run_queue WHERE kind='login-linkedin'").fetchone()[0]
+    assert count == 1
+
+
+def test_login_platform_preserves_existing_playwright_browsers_path(monkeypatch):
+    got = {}
+    monkeypatch.setattr(core, "spawn", lambda kind, argv, cwd, env, dry, args: got.update(env=env) or {"run_id": "login-naukri-1"})
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "/opt/pw-browsers")
+    server.login_platform({"platform": "naukri"})
+    assert got["env"]["PLAYWRIGHT_BROWSERS_PATH"] == "/opt/pw-browsers"
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    server.login_platform({"platform": "naukri"})
+    assert got["env"]["PLAYWRIGHT_BROWSERS_PATH"] == str(core.ROOT / ".browsers")
+
+
+def test_login_platform_rechecks_when_queued_row_disappears_mid_call(monkeypatch):
+    with core.db() as c:
+        c.execute(
+            "INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("login-linkedin-gone", "login-linkedin", "[]", str(core.ROOT), "{}", 1, "{}", "", "2026-12-18T10:00:00+05:30"),
+        )
+    # Simulate dispatch_queue/cancel_run removing the queued row right before queue_position is read
+    monkeypatch.setattr(core, "queue_position", lambda rid: 0)
+    spawned = []
+    monkeypatch.setattr(core, "spawn", lambda *a, **k: spawned.append(a[0]) or {"run_id": "login-linkedin-fresh"})
+    res = server.login_platform({"platform": "linkedin"})
+    assert res["run_id"] == "login-linkedin-fresh"
+    assert not res.get("queued")
+    assert spawned == ["login-linkedin"]
+

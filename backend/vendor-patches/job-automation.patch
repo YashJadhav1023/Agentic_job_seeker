@@ -115,18 +115,27 @@ index 37d5723..73089a0 100644
      print(f"\n✅ Indeed done — {count} applications")
      return count
 diff --git a/platforms/naukri.py b/platforms/naukri.py
-index ffc5f2d..89e540a 100644
+index ffc5f2d..ee8bb36 100644
 --- a/platforms/naukri.py
 +++ b/platforms/naukri.py
 @@ -5,6 +5,8 @@ import yaml
  from playwright.async_api import async_playwright, TimeoutError as PWTimeout
  from utils.logger import already_applied, log_applied
  from utils.browser import get_browser_options
-+from utils.hubguard import (title_ok, DRY_RUN, PROFILE_DIR, wait_for_login, single_page, fill_all, confirmed_applied,
++from utils.hubguard import (title_ok, DRY_RUN, PROFILE_DIR, wait_for_login, safe_goto, single_page, fill_all, confirmed_applied,
 +                            external_only, human_check, wait_for_human, unique_cards, NAUKRI_LOGIN_RX)
  
  with open("config.yaml") as f:
      cfg = yaml.safe_load(f)
+@@ -22,7 +24,7 @@ async def delay(base=None):
+ 
+ async def login(page, email, password):
+     print("🔐 Logging into Naukri...")
+-    await page.goto("https://www.naukri.com/nlogin/login", wait_until="domcontentloaded")
++    await safe_goto(page, "https://www.naukri.com/nlogin/login", wait_until="domcontentloaded")
+     await page.wait_for_timeout(2000)
+ 
+     await page.fill("#usernameField", email)
 @@ -32,14 +34,73 @@ async def login(page, email, password):
      print("✅ Naukri logged in")
  
@@ -163,7 +172,7 @@ index ffc5f2d..89e540a 100644
 +    ok = await wait_for_human(page, "Naukri", hit[0], hit[1], cleared, job)
 +    if ok and NAUKRI_LOGIN_RX.search(page.url or "") is None and page.url.split("?")[0] != target.split("?")[0]:
 +        try:
-+            await page.goto(target, wait_until="domcontentloaded")
++            await safe_goto(page, target, wait_until="domcontentloaded")
 +            await page.wait_for_timeout(2500)
 +        except Exception:
 +            pass
@@ -184,8 +193,9 @@ index ffc5f2d..89e540a 100644
          return False
  
      try:
-         await page.goto(url, wait_until="domcontentloaded")
+-        await page.goto(url, wait_until="domcontentloaded")
 -        await page.wait_for_timeout(2000)
++        await safe_goto(page, url, wait_until="domcontentloaded")
 +        await page.wait_for_timeout(2500)
 +        if not await clear_or_wait(page, f"{title} @ {company}"):
 +            return False
@@ -299,7 +309,7 @@ index ffc5f2d..89e540a 100644
  
          for keyword in cfg["keywords"]:
              if count >= LIMITS["max_per_platform"]:
-@@ -119,9 +186,10 @@ async def run(email, password):
+@@ -119,13 +186,14 @@ async def run(email, password):
                  loc = location.lower()
                  # Naukri URL: /react-developer-jobs-in-pune  or  /react-developer-jobs
                  if loc == "remote":
@@ -312,6 +322,11 @@ index ffc5f2d..89e540a 100644
  
                  print(f"\n🔍 Naukri: '{keyword}' in {location}")
                  try:
+-                    await page.goto(search_url, wait_until="domcontentloaded")
++                    await safe_goto(page, search_url, wait_until="domcontentloaded")
+                     await page.wait_for_timeout(3000)
+ 
+                     # Scroll to load listings
 @@ -133,30 +201,26 @@ async def run(email, password):
                          await page.keyboard.press("End")
                          await page.wait_for_timeout(1000)

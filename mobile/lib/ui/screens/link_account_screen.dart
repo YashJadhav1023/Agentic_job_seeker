@@ -362,7 +362,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     final accounts = ref.watch(accountsProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Link accounts')),
-      body: AsyncBody<Map<String, dynamic>>(
+      body: ContentFrame(
+        maxWidth: 960,
+        child: AsyncBody<Map<String, dynamic>>(
         value: accounts,
         onRetry: () => ref.invalidate(accountsProvider),
         data: (a) {
@@ -432,6 +434,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             ],
           );
         },
+      ),
       ),
     );
   }

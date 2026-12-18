@@ -135,9 +135,11 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
               icon: const Icon(Icons.alarm_add_rounded),
               label: const Text('New alarm'),
             ),
-      body: AsyncBody<Map<String, dynamic>>(
-        value: alarms,
-        onRetry: () => ref.invalidate(alarmsProvider),
+      body: ContentFrame(
+        maxWidth: 960,
+        child: AsyncBody<Map<String, dynamic>>(
+          value: alarms,
+          onRetry: () => ref.invalidate(alarmsProvider),
         data: (d) {
           final list = [
             ..._confirmedAlarms.values.toList().reversed,
@@ -291,9 +293,10 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                     ),
                   ),
               ],
-            ),
-          );
-        },
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -323,7 +326,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   }
 }
 
-class _AlarmCard extends ConsumerWidget {
+class _AlarmCard extends ConsumerStatefulWidget {
   const _AlarmCard({
     required this.al,
     required this.tasks,
@@ -340,6 +343,13 @@ class _AlarmCard extends ConsumerWidget {
     String,
   )
   onRun;
+
+  @override
+  ConsumerState<_AlarmCard> createState() => _AlarmCardState();
+}
+
+class _AlarmCardState extends ConsumerState<_AlarmCard> {
+  bool _toggling = false;
 
   Widget _buildTaskBadge(String task, String label) {
     final (icon, color) = switch (task) {
@@ -384,7 +394,9 @@ class _AlarmCard extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final al = widget.al;
+    final tasks = widget.tasks;
     final enabled = al['enabled'] == true;
     final days = ((al['days'] as List?) ?? const []).cast<String>();
     final last = (al['last'] as Map?)?.cast<String, dynamic>();
@@ -443,30 +455,70 @@ class _AlarmCard extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      dry == true
-                          ? '🛡️ Dry-run preview'
-                          : (dry == false
-                                ? '⚡ Live actions'
-                                : '⚙️ Profile safety'),
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppTheme.textSecondary,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ExcludeSemantics(
+                          child: Icon(
+                            dry == true
+                                ? Icons.shield_outlined
+                                : (dry == false
+                                      ? Icons.bolt_rounded
+                                      : Icons.tune_rounded),
+                            size: 15,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            dry == true
+                                ? 'Preview only (dry run)'
+                                : (dry == false
+                                      ? 'Live actions'
+                                      : 'Uses Safety settings'),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
               Switch(
                 value: enabled,
-                onChanged: (v) async {
-                  try {
-                    await requireClientFrom(ref)
-                        .call('alarm_set', {'id': al['id'], 'enabled': v});
-                  } finally {
-                    ref.invalidate(alarmsProvider);
-                  }
-                },
+                onChanged: _toggling
+                    ? null
+                    : (v) async {
+                        setState(() => _toggling = true);
+                        try {
+                          final r = await requireClientFrom(ref).call(
+                            'alarm_set',
+                            {'id': al['id'], 'enabled': v},
+                          );
+                          if (r.isError) {
+                            throw ApiException(
+                              r.error ?? 'Could not update alarm.',
+                            );
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not update alarm: $e'),
+                              ),
+                            );
+                          }
+                        } finally {
+                          if (mounted) {
+                            ref.invalidate(alarmsProvider);
+                            setState(() => _toggling = false);
+                          }
+                        }
+                      },
               ),
             ],
           ),
@@ -493,18 +545,11 @@ class _AlarmCard extends ConsumerWidget {
           const Divider(height: 16),
           Wrap(
             spacing: 8,
-            runSpacing: 4,
+            runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                ),
-                onPressed: () => onRun(context, ref, {
+                onPressed: () => widget.onRun(context, ref, {
                   'id': al['id'],
                   'dry_run': dry == true,
                 }, '“${al['label']}”'),
@@ -512,14 +557,7 @@ class _AlarmCard extends ConsumerWidget {
                 label: const Text('Run now'),
               ),
               OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                ),
-                onPressed: onEdit,
+                onPressed: widget.onEdit,
                 icon: const Icon(Icons.edit_outlined, size: 16),
                 label: const Text('Edit'),
               ),
@@ -546,7 +584,7 @@ class _AlarmCard extends ConsumerWidget {
                   if (ok == true) {
                     await requireClientFrom(ref)
                         .call('alarm_delete', {'id': al['id']});
-                    ref.invalidate(alarmsProvider);
+                    if (mounted) ref.invalidate(alarmsProvider);
                   }
                 },
               ),

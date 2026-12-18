@@ -77,12 +77,20 @@ class ReportScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Progress report'),
-        actions: [IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => ref.invalidate(trackerProvider))],
+        actions: [
+          IconButton(
+            tooltip: 'Refresh tracker report',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(trackerProvider),
+          ),
+        ],
       ),
-      body: AsyncBody<Map<String, dynamic>>(
-        value: rep,
-        onRetry: () => ref.invalidate(trackerProvider),
-        data: (r) {
+      body: ContentFrame(
+        maxWidth: 960,
+        child: AsyncBody<Map<String, dynamic>>(
+          value: rep,
+          onRetry: () => ref.invalidate(trackerProvider),
+          data: (r) {
           final totals = ((r['totals'] as Map?) ?? const {}).cast<String, dynamic>();
           final week = ((r['last_7_days'] as List?) ?? const []).cast<Map<String, dynamic>>();
           final jobs = ((r['jobs_by_status'] as Map?) ?? const {}).cast<String, dynamic>();
@@ -108,41 +116,69 @@ class ReportScreen extends ConsumerWidget {
                 ])),
                 if (r['automation_7d'] is Map)
                   AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
-                _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _title('Last 7 days'),
-                  SizedBox(
-                    height: 110,
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      for (final d in week)
-                        Expanded(
-                          child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                            Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                              _Bar(_n(d['emails']) / maxDay, AppTheme.secondary),
-                              const SizedBox(width: 3),
-                              _Bar(_n(d['applications']) / maxDay, AppTheme.success),
-                            ]),
-                            const SizedBox(height: 4),
-                            Text((d['day'] as String).substring(8), style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
-                          ]),
+                _card(
+                  Semantics(
+                    label:
+                        'Last 7 days chart. Emails total: ${week.fold<int>(0, (sum, d) => sum + _n(d['emails']))}. Applications total: ${week.fold<int>(0, (sum, d) => sum + _n(d['applications']))}.',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _title('Last 7 days'),
+                        SizedBox(
+                          height: 110,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              for (final d in week)
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          _Bar(_n(d['emails']) / maxDay, AppTheme.secondary),
+                                          const SizedBox(width: 3),
+                                          _Bar(_n(d['applications']) / maxDay, AppTheme.success),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        (d['day'] as String).substring(8),
+                                        style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                    ]),
+                        const SizedBox(height: 6),
+                        const Row(
+                          children: [
+                            ExcludeSemantics(
+                              child: Icon(Icons.square_rounded, size: 10, color: AppTheme.secondary),
+                            ),
+                            SizedBox(width: 4),
+                            Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                            SizedBox(width: 12),
+                            ExcludeSemantics(
+                              child: Icon(Icons.square_rounded, size: 10, color: AppTheme.success),
+                            ),
+                            SizedBox(width: 4),
+                            Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 6),
-                  const Row(children: [
-                    Icon(Icons.square_rounded, size: 10, color: AppTheme.secondary),
-                    SizedBox(width: 4),
-                    Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-                    SizedBox(width: 12),
-                    Icon(Icons.square_rounded, size: 10, color: AppTheme.success),
-                    SizedBox(width: 4),
-                    Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-                  ]),
-                ])),
+                ),
                 if (jobs.isNotEmpty || apps.isNotEmpty)
                   _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     _title('Jobs by stage'),
                     Wrap(spacing: 8, runSpacing: 6, children: [
-                      for (final e in jobs.entries) _CountChip(e.key, _n(e.value)),
+                      for (final e in jobs.entries) _CountChip(statusLabel(e.key), _n(e.value)),
                     ]),
                     if (apps.isNotEmpty) ...[
                       const SizedBox(height: 12),
@@ -179,6 +215,7 @@ class ReportScreen extends ConsumerWidget {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -235,12 +272,20 @@ class StatusScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('System status'),
-        actions: [IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => ref.invalidate(statusProvider))],
+        actions: [
+          IconButton(
+            tooltip: 'Refresh system status',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(statusProvider),
+          ),
+        ],
       ),
-      body: AsyncBody<Map<String, dynamic>>(
-        value: st,
-        onRetry: () => ref.invalidate(statusProvider),
-        data: (s) {
+      body: ContentFrame(
+        maxWidth: 960,
+        child: AsyncBody<Map<String, dynamic>>(
+          value: st,
+          onRetry: () => ref.invalidate(statusProvider),
+          data: (s) {
           final creds = ((s['credentials'] as Map?) ?? const {}).cast<String, dynamic>();
           final sessions = ((s['login_sessions_saved'] as Map?) ?? const {}).cast<String, dynamic>();
           final resume = ((s['resume'] as Map?) ?? const {}).cast<String, dynamic>();
@@ -270,9 +315,9 @@ class StatusScreen extends ConsumerWidget {
             _Check('Live actions', s['real_actions_allowed'] == true,
                 s['real_actions_allowed'] == true ? 'Allowed (emails and applications are real)' : '${s['real_actions_blocked_reason'] ?? 'blocked'}',
                 s['real_actions_allowed'] == true ? null : () => context.go('/settings'), optional: true),
-            _Check('Browser (Chromium)', s['chromium_installed'] == true, s['chromium_installed'] == true ? 'Installed' : 'Missing on the server', null),
-            _Check('Kill switch', ap['stopped'] != true, ap['stopped'] == true ? 'ON: everything is stopped' : 'Off', null),
-            _Check('Platform cooldowns', cool.isEmpty, cool.isEmpty ? 'None' : cool.entries.map((e) => '${e.key}: ${e.value}').join('; '), null),
+            _Check('Browser for job sites', s['chromium_installed'] == true, s['chromium_installed'] == true ? 'Installed' : 'Missing on the server', null),
+            _Check('Automatic sending pause (STOP)', ap['stopped'] != true, ap['stopped'] == true ? 'ON: everything is stopped' : 'Off', null),
+            _Check('Job site wait timers', cool.isEmpty, cool.isEmpty ? 'None' : cool.entries.map((e) => '${e.key}: ${e.value}').join('; '), null),
           ];
           return RefreshIndicator(
             onRefresh: () => ref.refresh(statusProvider.future),
@@ -293,6 +338,7 @@ class StatusScreen extends ConsumerWidget {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -314,7 +360,7 @@ class _Check extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       leading: Icon(ok ? Icons.check_circle_rounded : (optional ? Icons.info_rounded : Icons.error_rounded), color: color),
       title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(detail),
       trailing: !ok && fix != null ? TextButton(onPressed: fix, child: const Text('Fix')) : null,
     );
   }

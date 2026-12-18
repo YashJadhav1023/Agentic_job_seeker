@@ -142,161 +142,193 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppTheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warning.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.person_pin_rounded,
-                    color: AppTheme.warningLight,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        kind == 'login'
-                            ? 'Sign In / Account Required'
-                            : 'Security Check Required',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        site,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppTheme.secondaryLight,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (job.isNotEmpty) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.card,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.borderSubtle),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
                   children: [
-                    const Text(
-                      'Target Position:',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: AppTheme.textMuted,
-                        fontWeight: FontWeight.w600,
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.warning.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.person_pin_rounded,
+                        color: AppTheme.warningLight,
+                        size: 22,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      job,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            kind == 'login'
+                                ? 'Sign In / Account Required'
+                                : 'Security Check Required',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            site,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.secondaryLight,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(ctx),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            const Text(
-              'How it works:',
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 13.5,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _buildStep(
-              '1',
-              'Tap "Open Sign-In Browser" below to access the secure live browser session.',
-            ),
-            _buildStep(
-              '2',
-              'Create your account or log in with your credentials, or solve the captcha.',
-            ),
-            _buildStep(
-              '3',
-              'Return here and tap "I Have Logged In" — the AI bot will automatically resume and complete your application.',
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _skip(id);
-                    },
-                    child: const Text('Skip Job'),
+                const SizedBox(height: 16),
+                if (job.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.card,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Target Position:',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.textMuted,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          job,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                const Text(
+                  'How it works:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: AppTheme.textPrimary,
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                    label: const Text('Open Browser'),
-                    onPressed: openUrl.isEmpty
-                        ? null
-                        : () {
-                            launchUrl(
-                              Uri.parse(openUrl),
-                              mode: LaunchMode.externalApplication,
-                            );
-                          },
+                const SizedBox(height: 8),
+                _buildStep(
+                  '1',
+                  'Tap "Open Browser" below to open the live sign-in page for this site.',
+                ),
+                _buildStep(
+                  '2',
+                  'Sign in to your account or complete any security check shown on the site.',
+                ),
+                _buildStep(
+                  '3',
+                  'Return here and tap "I\'ve Logged In — Continue Application" so your application can resume.',
+                ),
+                const SizedBox(height: 20),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final stack =
+                        constraints.maxWidth < 340 ||
+                        MediaQuery.textScalerOf(context).scale(1) > 1.25;
+                    final skipButton = OutlinedButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _skip(id);
+                      },
+                      child: const Text(
+                        'Skip Job',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                    final openButton = FilledButton.icon(
+                      icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                      label: const Text(
+                        'Open Browser',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: openUrl.isEmpty
+                          ? null
+                          : () {
+                              launchUrl(
+                                Uri.parse(openUrl),
+                                mode: LaunchMode.externalApplication,
+                              );
+                            },
+                    );
+                    if (stack) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          openButton,
+                          const SizedBox(height: 10),
+                          skipButton,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: skipButton),
+                        const SizedBox(width: 10),
+                        Expanded(flex: 2, child: openButton),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 18,
+                    ),
+                    label: const Text("I've Logged In — Continue Application"),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _confirmResolved(id);
+                    },
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.tonalIcon(
-                icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                label: const Text("I've Logged In — Continue Application"),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _confirmResolved(id);
-                },
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -570,7 +602,6 @@ class _AnswerBoxState extends State<_AnswerBox> {
               ? const [AutofillHints.oneTimeCode]
               : null,
           decoration: InputDecoration(
-            isDense: true,
             labelText: widget.numeric ? 'Verification code' : 'Your answer',
             border: const OutlineInputBorder(),
           ),

@@ -140,9 +140,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     final tools = ref.watch(toolsProvider);
     return Scaffold(
       appBar: AppBar(title: Text(widget.name.replaceAll('_', ' '))),
-      body: AsyncBody<List<ToolSpec>>(
-        value: tools,
-        onRetry: () => ref.invalidate(toolsProvider),
+      body: ContentFrame(
+        maxWidth: 960,
+        child: AsyncBody<List<ToolSpec>>(
+          value: tools,
+          onRetry: () => ref.invalidate(toolsProvider),
         data: (list) {
           final t = list.where((x) => x.name == widget.name).firstOrNull;
           if (t == null) {
@@ -214,9 +216,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                   ),
                 ),
               if (_result != null) ..._resultWidgets(_result!),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

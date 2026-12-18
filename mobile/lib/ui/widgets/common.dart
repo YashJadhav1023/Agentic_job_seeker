@@ -122,11 +122,21 @@ class ErrorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final raw = '$error';
+    final lower = raw.toLowerCase();
     final unauth =
         error is ApiException && (error as ApiException).unauthorized;
-    final notConfigured = error.toString().contains('not configured');
+    final notConfigured = lower.contains('not configured');
+    final timedOut = lower.contains('timeout') || lower.contains('timed out');
+    final hint = notConfigured
+        ? 'Open Settings to enter your server address and access token.'
+        : unauth
+        ? 'Your API token does not match the server. Check or update it in Settings, then try again.'
+        : timedOut
+        ? 'The server took too long to respond. Make sure it is running and reachable on your network, then try again.'
+        : 'Check that your server is running and this device can reach it, then try again.';
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -150,6 +160,7 @@ class ErrorPanel extends StatelessWidget {
                   : unauth
                   ? 'The API token was rejected'
                   : 'Connection error',
+              textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: AppTheme.textPrimary,
@@ -157,11 +168,21 @@ class ErrorPanel extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '$error',
+              hint,
               textAlign: TextAlign.center,
               style: const TextStyle(
                 color: AppTheme.textSecondary,
-                fontSize: 13,
+                fontSize: 13.5,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              raw,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 12.5,
               ),
             ),
             const SizedBox(height: 20),

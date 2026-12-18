@@ -37,6 +37,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _obscure = true;
   bool _testing = false;
   String? _testMsg;
+  String? _urlError;
+  String? _tokenError;
   bool _testSuccess = false;
   bool _loaded = false;
   bool _uploadingResume = false;
@@ -70,20 +72,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final url = _validUrl(_url.text);
     if (url == null) {
       setState(() {
-        _testMsg = 'Please enter a valid https:// server address.';
+        _urlError = 'Please enter a valid https:// server address.';
+        _tokenError = null;
+        _testMsg = null;
         _testSuccess = false;
       });
       return;
     }
     if (_token.text.trim().length < 32) {
       setState(() {
-        _testMsg = 'The API token must be at least 32 characters.';
+        _urlError = null;
+        _tokenError = 'The API token must be at least 32 characters.';
+        _testMsg = null;
         _testSuccess = false;
       });
       return;
     }
     setState(() {
       _testing = true;
+      _urlError = null;
+      _tokenError = null;
       _testMsg = null;
     });
     final c = ApiClient(baseUrl: url, token: _token.text.trim());
@@ -225,50 +233,67 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _setSecret(String name, String title, String help) async {
     final ctl = TextEditingController();
+    String? valueError;
     final v = await showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              help,
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppTheme.textSecondary,
-                height: 1.4,
-              ),
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  help,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctl,
+                  obscureText: true,
+                  autofocus: true,
+                  onChanged: (_) {
+                    if (valueError != null) {
+                      setD(() => valueError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Value',
+                    errorText: valueError,
+                    prefixIcon: const Icon(Icons.key_rounded),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              obscureText: true,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Value',
-                prefixIcon: Icon(Icons.key_rounded),
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (ctl.text.trim().isEmpty) {
+                  setD(() => valueError = 'Enter a value before saving.');
+                  return;
+                }
+                Navigator.pop(c, ctl.text.trim());
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, ctl.text),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
     ctl.dispose();
-    if (v == null || v.trim().isEmpty) return;
+    if (v == null || v.isEmpty) return;
     try {
-      await requireClientFrom(ref).setSecret(name, v.trim());
+      await requireClientFrom(ref).setSecret(name, v);
       _snack('$title saved on the server');
       ref.invalidate(statusProvider);
     } catch (e) {
@@ -308,54 +333,76 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       text: currentUser.contains('example') ? '' : currentUser,
     );
     final pw = TextEditingController();
+    String? emailError;
     final v = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Link Gmail'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Applications and HR emails are sent from this Gmail account with your resume attached.\n'
-              'Create a 16-character App Password at myaccount.google.com → Security → App passwords '
-              '(2-step verification must be on). It is stored on your server only and never shown again.',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: AppTheme.textSecondary,
-                height: 1.4,
-              ),
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) => AlertDialog(
+          title: const Text('Link Gmail'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Applications and recruiter emails are sent from this Gmail account with your resume attached.\n'
+                  'Create a 16-character App Password at myaccount.google.com → Security → App passwords '
+                  '(2-step verification must be on). It is stored on your server only and never shown again.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: mail,
+                  keyboardType: TextInputType.emailAddress,
+                  onChanged: (_) {
+                    if (emailError != null) {
+                      setD(() => emailError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Gmail address',
+                    errorText: emailError,
+                    prefixIcon: const Icon(Icons.alternate_email_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pw,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'App password (16 characters)',
+                    prefixIcon: Icon(Icons.key_rounded),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: mail,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(
-                labelText: 'Gmail address',
-                prefixIcon: Icon(Icons.alternate_email_rounded),
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: pw,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'App password (16 characters)',
-                prefixIcon: Icon(Icons.key_rounded),
-              ),
+            FilledButton(
+              onPressed: () {
+                final trimmedEmail = mail.text.trim();
+                if (trimmedEmail.isEmpty) {
+                  setD(() => emailError = 'Enter your Gmail address.');
+                  return;
+                }
+                if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(trimmedEmail)) {
+                  setD(() => emailError = 'Enter a valid email address.');
+                  return;
+                }
+                Navigator.pop(c, true);
+              },
+              child: const Text('Test & Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Test & Save'),
-          ),
-        ],
       ),
     );
     final email = mail.text.trim(), pass = pw.text.trim();
@@ -410,9 +457,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       appBar: AppBar(
         title: Text(widget.resumeOnly ? 'Resume & ATS' : 'Settings'),
       ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        children: [
+      body: ContentFrame(
+        maxWidth: 960,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          children: [
           if (!widget.resumeOnly) ...[
             // Connection Status Card
             Container(
@@ -468,10 +517,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                             Text(
                               verified
-                                  ? 'Last status request succeeded'
+                                  ? 'Last status check succeeded'
                                   : connected
-                                  ? 'Use Save & Test to verify access'
-                                  : 'Enter URL and token below',
+                                  ? 'Tap Save & Test Connection to verify access'
+                                  : 'Enter your server URL and access token below',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: connected
@@ -497,10 +546,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     controller: _url,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
-                    decoration: const InputDecoration(
+                    onChanged: (_) {
+                      if (_urlError != null) setState(() => _urlError = null);
+                    },
+                    decoration: InputDecoration(
                       labelText: 'Server URL',
                       hintText: 'https://your-server.example.com',
-                      prefixIcon: Icon(Icons.dns_rounded),
+                      helperText: 'Web address of your Job Seeker server.',
+                      errorText: _urlError,
+                      prefixIcon: const Icon(Icons.dns_rounded),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -509,10 +563,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     obscureText: _obscure,
                     autocorrect: false,
                     enableSuggestions: false,
+                    onChanged: (_) {
+                      if (_tokenError != null) {
+                        setState(() => _tokenError = null);
+                      }
+                    },
                     decoration: InputDecoration(
                       labelText: 'API Token',
+                      helperText:
+                          'Private access code from your server setup (at least 32 characters).',
+                      errorText: _tokenError,
                       prefixIcon: const Icon(Icons.key_rounded),
                       suffixIcon: IconButton(
+                        tooltip: _obscure ? 'Show API token' : 'Hide API token',
                         icon: Icon(
                           _obscure
                               ? Icons.visibility_rounded
@@ -776,8 +839,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       subtitle: Text(
                         sessions[id] == true
-                            ? 'Linked · session saved on your server'
-                            : 'Not linked · sign in once in the remote browser',
+                            ? 'Signed in — saved on your server'
+                            : 'Not signed in — tap Link to sign in once',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondary,
@@ -817,7 +880,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       creds['gmail_app_password'] == true &&
                               gmailUser.isNotEmpty
                           ? 'Linked · $gmailUser'
-                          : 'Not linked · emails and applications are sent from here',
+                          : 'Not linked — emails and applications are sent from here',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppTheme.textSecondary,
@@ -835,7 +898,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 18),
             const SectionHeader(
-              title: 'AI Post Analysis & Alerts',
+              title: 'Smart Analysis & Alerts',
               icon: Icons.auto_awesome_rounded,
             ),
             Container(
@@ -886,7 +949,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           : AppTheme.textMuted,
                     ),
                     title: Text(
-                      'AI provider: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
+                      'Smart assistant: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
@@ -894,8 +957,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     subtitle: Text(
                       llm['ready'] == true
-                          ? 'Ready · hiring posts, career forms, and resumes are analysed by AI'
-                          : '${llm['reason'] ?? 'Not set'} · configured in profile.yaml',
+                          ? 'Ready — helps read job posts, forms, and resumes'
+                          : '${llm['reason'] ?? 'Not set up'} · Configured in your server profile',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppTheme.textSecondary,
@@ -912,14 +975,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         color: AppTheme.successLight,
                       ),
                       title: const Text(
-                        'Self-Hosted Ollama',
+                        'Local AI on server (Ollama)',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14,
                         ),
                       ),
                       subtitle: Text(
-                        'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Local execution on server · Zero token cost',
+                        'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Runs on your server with no API fee',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondary,
@@ -934,7 +997,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         color: AppTheme.primaryLight,
                       ),
                       title: const Text(
-                        'Cloud Fallback (Groq API key)',
+                        'Cloud backup key (Groq)',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14,
@@ -943,7 +1006,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       subtitle: Text(
                         creds['llm_api_key'] == true
                             ? 'Key saved on server'
-                            : 'Optional cloud fallback key (gsk_...)',
+                            : 'Optional cloud backup key',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondary,
@@ -952,7 +1015,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       onTap: () => _setSecret(
                         'llm_api_key',
                         'Groq API Key',
-                        'Key for fast cloud inference fallback.',
+                        'Optional key for fast cloud backup when needed.',
                       ),
                     ),
                   ] else if ((llm['provider'] ?? '').toString().toLowerCase() ==
@@ -973,7 +1036,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       subtitle: Text(
                         creds['kiro_api_key'] == true
                             ? 'Saved on server'
-                            : 'For llm.provider: kiro (Kiro Pro and above)',
+                            : 'Used when your server profile selects Kiro (Kiro Pro and above)',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondary,
@@ -1000,7 +1063,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                       subtitle: Text(
-                        creds['llm_api_key'] == true ? 'Saved on server' : 'API key for cloud inference (Groq / OpenRouter / OpenAI)',
+                        creds['llm_api_key'] == true
+                            ? 'Saved on server'
+                            : 'API key for cloud smart analysis (Groq / OpenRouter / OpenAI)',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondary,
@@ -1009,7 +1074,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       onTap: () => _setSecret(
                         'llm_api_key',
                         'AI API key',
-                        'Key for the fast cloud API set in llm.',
+                        'Key for the cloud assistant configured in your server profile.',
                       ),
                     ),
                   ],
@@ -1021,7 +1086,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       color: AppTheme.primaryLight,
                     ),
                     title: const Text(
-                      'Telegram Alerts & Human Verification',
+                      'Telegram Alerts & Check Prompts',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
@@ -1029,8 +1094,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     subtitle: Text(
                       creds['telegram_bot_token'] == true
-                          ? 'Bot active · Instant alerts for CAPTCHAs, recruiter replies & missing fields'
-                          : 'Set up bot token to get human-in-the-loop CAPTCHA notifications',
+                          ? 'Bot active — instant alerts for sign-in checks, recruiter replies & missing answers'
+                          : 'Add a bot token to get alerts when a site needs your input',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppTheme.textSecondary,
@@ -1039,7 +1104,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onTap: () => _setSecret(
                       'telegram_bot_token',
                       'Telegram bot token',
-                      'Create a bot with @BotFather and paste its token. Put your chat id in notifications.telegram_chat_id.',
+                      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
                     ),
                   ),
                 ],
@@ -1047,7 +1112,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 18),
             const SectionHeader(
-              title: 'Recruiter Email Intelligence',
+              title: 'Recruiter Email Inbox',
               icon: Icons.mark_email_read_rounded,
             ),
             Container(
@@ -1116,12 +1181,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '• Dry-run simulation by default on all tools\n'
-                    '• Daily caps on applications and emails (set in the profile)\n'
+                    '• Preview mode by default — tools check without sending unless you confirm\n'
+                    '• Daily limits on applications and emails (set in your profile)\n'
                     '• One email per company per 60 days, opt-outs and bounces respected\n'
                     '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
                     '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
-                    '• Instant kill-switch toggle from Home screen',
+                    '• Instant pause switch in Autopilot controls on Home',
                     style: const TextStyle(
                       fontSize: 12.5,
                       color: AppTheme.textSecondary,
@@ -1134,6 +1199,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
           const SizedBox(height: 24),
         ],
+        ),
       ),
     );
   }

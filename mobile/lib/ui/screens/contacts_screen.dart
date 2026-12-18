@@ -59,8 +59,10 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
-      body: Column(
-        children: [
+      body: ContentFrame(
+        maxWidth: 960,
+        child: Column(
+          children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: Column(
@@ -231,6 +233,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
@@ -375,82 +378,84 @@ class _ContactCard extends StatelessWidget {
           const SizedBox(height: 10),
           const Divider(height: 1),
           const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Copy email',
-                icon: const Icon(
-                  Icons.copy_rounded,
-                  size: 16,
-                  color: AppTheme.textSecondary,
-                ),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: email));
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(SnackBar(content: Text('Copied $email')));
-                },
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Verify deliverability',
-                icon: const Icon(
-                  Icons.verified_user_outlined,
-                  size: 16,
-                  color: AppTheme.secondaryLight,
-                ),
-                onPressed: () => context.push(
-                  '/tools/verify_email',
-                  extra: {'email': email},
-                ),
-              ),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => context.push(
-                  '/tools/send_email',
-                  extra: {'to': email, 'dry_run': true},
-                ),
-                icon: const Icon(Icons.mail_outline_rounded, size: 16),
-                label: const Text('Draft Email'),
-              ),
-              PopupMenuButton<String>(
-                icon: const Icon(
-                  Icons.more_vert_rounded,
-                  size: 18,
-                  color: AppTheme.textMuted,
-                ),
-                onSelected: (v) {
-                  if (v == 'suppress') {
-                    context.push(
-                      '/tools/suppress_contact',
-                      extra: {'email_or_domain': email},
-                    );
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
-                    value: 'suppress',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.block_rounded,
-                          size: 16,
-                          color: AppTheme.error,
-                        ),
-                        SizedBox(width: 8),
-                        Text(
-                          'Never email again',
-                          style: TextStyle(color: AppTheme.error),
-                        ),
-                      ],
-                    ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: 'Copy email',
+                  icon: const Icon(
+                    Icons.copy_rounded,
+                    size: 16,
+                    color: AppTheme.textSecondary,
                   ),
-                ],
-              ),
-            ],
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: email));
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(SnackBar(content: Text('Copied $email')));
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Verify deliverability',
+                  icon: const Icon(
+                    Icons.verified_user_outlined,
+                    size: 16,
+                    color: AppTheme.secondaryLight,
+                  ),
+                  onPressed: () => context.push(
+                    '/tools/verify_email',
+                    extra: {'email': email},
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => context.push(
+                    '/tools/send_email',
+                    extra: {'to': email, 'dry_run': true},
+                  ),
+                  icon: const Icon(Icons.mail_outline_rounded, size: 16),
+                  label: const Text('Draft Email'),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'More contact actions',
+                  icon: const Icon(
+                    Icons.more_vert_rounded,
+                    size: 18,
+                    color: AppTheme.textMuted,
+                  ),
+                  onSelected: (v) {
+                    if (v == 'suppress') {
+                      context.push(
+                        '/tools/suppress_contact',
+                        extra: {'email_or_domain': email},
+                      );
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'suppress',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.block_rounded,
+                            size: 16,
+                            color: AppTheme.error,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Never email again',
+                            style: TextStyle(color: AppTheme.error),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),

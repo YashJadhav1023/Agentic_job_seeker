@@ -918,3 +918,51 @@ def test_greenhouse_education_end_date_year_empty_graduation_year_stays_unresolv
     assert res_sel["status"] == "unresolved" and res_sel.get("reason_code") == "ats_unanswered", res_sel
     assert "End date year*" in res_sel["reason"], res_sel
     assert not events_sel and res_sel["submission_attempted"] is False
+
+
+def test_greenhouse_saved_end_date_year_answer_beats_profile_combobox(browser, tmp_path):
+    """Saved owner answer '2024' on Education End date year* combobox wins over profile graduation_year '2025'."""
+    F = make_facts(tmp_path, university="MIT", degree="B.S. Computer Science", graduation_year="2025")
+    F["qa"] = {form_qa.answer_key("End date year*"): "2024"}
+    combo_html = gh_react_select_page([
+        {"id": "school--0", "label": "School", "options": ["MIT", "Other"], "async_only": True},
+        {"id": "end-year--0", "label": "End date year", "options": ["2023", "2024", "2025", "2026"], "required": True, "async_only": False},
+    ], delay_ms=150).replace(
+        '<div class="field"><label for="school--0">',
+        '<section id="education"><h2>Education</h2><div class="field"><label for="school--0">',
+        1,
+    ).replace(
+        '<button type="button" onclick="doSubmit()">',
+        '</section><button type="button" onclick="doSubmit()">',
+        1,
+    )
+    res, events, picked, _ = run_gh(browser, F, tmp_path, combo_html, dry=False)
+    assert picked.get("end-year--0") == "2024", (res, picked)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+
+
+def test_greenhouse_saved_end_date_year_answer_beats_profile_native_select(browser, tmp_path):
+    """Guard: saved owner answer '2024' on Education End date year* native <select> wins over profile graduation_year '2025'."""
+    F = make_facts(tmp_path, university="MIT", degree="B.S. Computer Science", graduation_year="2025")
+    F["qa"] = {form_qa.answer_key("End date year*"): "2024"}
+    select_html = gh_native_select_page([
+        {"id": "school--0", "label": "School", "options": ["MIT", "Other"]},
+        {"id": "end-year--0", "label": "End date year", "options": ["2023", "2024", "2025", "2026"], "required": True},
+    ]).replace(
+        '<div><label for="school--0">',
+        '<section id="education"><h2>Education</h2><div><label for="school--0">',
+        1,
+    ).replace(
+        '<button type="button" onclick="doSubmit()">',
+        '</section><button type="button" onclick="doSubmit()">',
+        1,
+    ).replace(
+        "REQ.every(id => !!document.getElementById(id).value);",
+        "REQ.every(id => !!document.getElementById(id).value) "
+        "&& document.getElementById('end-year--0').value === '2024';",
+    )
+    res, events, _, _ = run_gh(browser, F, tmp_path, select_html, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], res
+    assert events == ["submitted"]
+

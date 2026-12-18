@@ -734,7 +734,8 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             handled, ok = _validate_preselected_combo(scope, loc, w, field_kind, cur_val, F, job, ask, alt)
         if not handled:
             if field_kind is not None:
-                ok = _answer_searchable_combo(scope, loc, field_kind, F)
+                skip_profile = field_kind == "grad_year" and _has_saved_qa(w["label"], F)
+                ok = False if skip_profile else _answer_searchable_combo(scope, loc, field_kind, F)
                 if not ok and _has_saved_qa(w["label"], F):
                     ok = _answer_decide_combo(scope, loc, w, F, job, ask, ())
                 if not ok and _needs_school_other(field_kind, F, w["required"], w["label"]):

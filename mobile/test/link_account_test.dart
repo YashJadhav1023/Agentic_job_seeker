@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
@@ -199,5 +200,187 @@ void main() {
       find.widgetWithText(FilledButton, 'Link').first,
     );
     expect(linkBtn.onPressed, isNotNull);
+  });
+
+  testWidgets('queued poll stops cleanly on HTTP 404 without infinite retries', (
+    tester,
+  ) async {
+    var pollCount = 0;
+    final mock = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/api/v1/accounts') {
+        return http.Response(
+          jsonEncode({
+            'platforms': {'linkedin': false, 'naukri': false, 'indeed': false},
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/browser/session') {
+        return http.Response(
+          jsonEncode({
+            'platform': 'linkedin',
+            'run_id': 'login-linkedin-404',
+            'queued': true,
+            'position': 1,
+            'url': 'https://hub.example/api/v1/browser/enter?t=t1',
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/runs/login-linkedin-404') {
+        pollCount++;
+        return http.Response('{"detail":"unknown run_id"}', 404);
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(_wrap(mock, launch: (_) async => true));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
+    expect(pollCount, 1);
+    await tester.pump(const Duration(seconds: 6));
+    expect(pollCount, 1);
+    expect(find.widgetWithText(FilledButton, 'Link').first, isNotNull);
+    final linkBtn = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Link').first,
+    );
+    expect(linkBtn.onPressed, isNotNull);
+  });
+
+  testWidgets('Cancel wait ignores late in-flight queue poll response', (
+    tester,
+  ) async {
+    final inflight = Completer<http.Response>();
+    final launched = <Uri>[];
+    final mock = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/api/v1/accounts') {
+        return http.Response(
+          jsonEncode({
+            'platforms': {'linkedin': false, 'naukri': false, 'indeed': false},
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/browser/session') {
+        return http.Response(
+          jsonEncode({
+            'platform': 'linkedin',
+            'run_id': 'login-linkedin-race',
+            'queued': true,
+            'position': 1,
+            'url': 'https://hub.example/api/v1/browser/enter?t=t1',
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/runs/login-linkedin-race') {
+        return inflight.future;
+      }
+      if (p == '/api/v1/tools/cancel_run') {
+        return http.Response(
+          jsonEncode({
+            'isError': false,
+            'result': {'cancelled': true},
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      _wrap(
+        mock,
+        launch: (u) async {
+          launched.add(u);
+          return true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.pump();
+    // Fire the first 2s poll so client.run() is in flight
+    await tester.pump(const Duration(seconds: 2));
+    // Cancel before the in-flight poll resolves
+    await tester.tap(find.text('Cancel wait'));
+    await tester.pump();
+
+    inflight.complete(
+      http.Response(
+        jsonEncode({
+          'run_id': 'login-linkedin-race',
+          'queued': false,
+          'running': true,
+        }),
+        200,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(launched, isEmpty);
+    expect(find.textContaining('cancelled'), findsOneWidget);
+  });
+
+  testWidgets('Open sign-in page requests a fresh single-use ticket', (
+    tester,
+  ) async {
+    var sessionCalls = 0;
+    final launched = <Uri>[];
+    final mock = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/api/v1/accounts') {
+        return http.Response(
+          jsonEncode({
+            'platforms': {'linkedin': false, 'naukri': false, 'indeed': false},
+          }),
+          200,
+        );
+      }
+      if (p == '/api/v1/browser/session') {
+        sessionCalls++;
+        return http.Response(
+          jsonEncode({
+            'platform': 'linkedin',
+            'run_id': 'login-linkedin-manual',
+            'queued': false,
+            'reused': sessionCalls > 1,
+            'url': 'https://hub.example/api/v1/browser/enter?t=tok_$sessionCalls',
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      _wrap(
+        mock,
+        launch: (u) async {
+          launched.add(u);
+          return true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.pump();
+
+    await tester.tap(find.text('Open sign-in page'));
+    await tester.pump();
+
+    expect(launched.map((u) => u.queryParameters['t']).toList(), [
+      'tok_1',
+      'tok_2',
+    ]);
   });
 }

@@ -468,3 +468,19 @@ def test_login_platform_preserves_existing_playwright_browsers_path(monkeypatch)
     server.login_platform({"platform": "naukri"})
     assert got["env"]["PLAYWRIGHT_BROWSERS_PATH"] == str(core.ROOT / ".browsers")
 
+
+def test_login_platform_rechecks_when_queued_row_disappears_mid_call(monkeypatch):
+    with core.db() as c:
+        c.execute(
+            "INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("login-linkedin-gone", "login-linkedin", "[]", str(core.ROOT), "{}", 1, "{}", "", "2026-12-18T10:00:00+05:30"),
+        )
+    # Simulate dispatch_queue/cancel_run removing the queued row right before queue_position is read
+    monkeypatch.setattr(core, "queue_position", lambda rid: 0)
+    spawned = []
+    monkeypatch.setattr(core, "spawn", lambda *a, **k: spawned.append(a[0]) or {"run_id": "login-linkedin-fresh"})
+    res = server.login_platform({"platform": "linkedin"})
+    assert res["run_id"] == "login-linkedin-fresh"
+    assert not res.get("queued")
+    assert spawned == ["login-linkedin"]
+

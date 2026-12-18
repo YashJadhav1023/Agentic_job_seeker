@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -39,6 +40,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   bool _queued = false;
   Uri? _pendingUrl;
   Timer? _queuePoll;
+  int _opToken = 0;
+  bool _queueTickBusy = false;
+  bool _openingPending = false;
 
   @override
   void initState() {
@@ -51,33 +55,43 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
   @override
   void dispose() {
+    _opToken++;
     _poll?.cancel();
     _queuePoll?.cancel();
     super.dispose();
   }
 
   Future<void> _link(String platform) async {
+    final opToken = ++_opToken;
+    _poll?.cancel();
+    _queuePoll?.cancel();
+    _poll = null;
+    _queuePoll = null;
+    _queueTickBusy = false;
     setState(() {
       _busy = platform;
+      _activeRunId = null;
+      _queued = false;
+      _pendingUrl = null;
       _message = 'Opening the sign-in browser…';
     });
     try {
       final client = requireClientFrom(ref);
       final r = await client.browserSession(platform);
+      if (!mounted || opToken != _opToken) return;
       final queued = r['queued'] == true;
       final runId = r['run_id'] as String?;
       final pos = (r['position'] as num?)?.toInt() ?? 0;
       final url = Uri.parse('${r['url']}');
-      if (!mounted) return;
       if (!queued) {
         setState(() {
           _activeRunId = runId;
           _queued = false;
           _pendingUrl = url;
         });
-        await _openBrowser(platform, url);
-        if (!mounted) return;
-        _waitForLink(platform);
+        await _openBrowser(platform, url, opToken);
+        if (!mounted || opToken != _opToken) return;
+        _waitForLink(platform, opToken);
       } else {
         // The sign-in run is queued behind another browser task: Chrome has not started yet, so opening the
         // link now would show a blank window. Wait for the run to start, then open a fresh ticket.
@@ -90,10 +104,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
               ? 'Waiting in queue — another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
               : 'Waiting in queue — another browser task is active. Sign-in opens automatically once Chrome starts.';
         });
-        _watchQueue(platform, runId, url);
+        _watchQueue(platform, runId, url, opToken);
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || opToken != _opToken) return;
       setState(() {
         _busy = null;
         _activeRunId = null;
@@ -110,108 +124,189 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     return launchUrl(url, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _openBrowser(String platform, Uri url) async {
-    if (mounted) {
-      setState(() {
-        _pendingUrl = url;
-        _queued = false;
-      });
-    }
+  Future<void> _openBrowser(String platform, Uri url, int opToken) async {
+    if (!mounted || opToken != _opToken) return;
+    setState(() {
+      _pendingUrl = url;
+      _queued = false;
+    });
     bool ok;
     try {
       ok = await _launchBrowser(url);
     } catch (_) {
       ok = false;
     }
-    if (!mounted) return;
+    if (!mounted || opToken != _opToken) return;
     setState(() => _message = ok
         ? 'Sign in to ${_label(platform)} in the browser that opened. It closes by itself when you are signed in; this page updates then.'
         : 'Could not open the browser. Open this link manually: $url');
   }
 
-  void _watchQueue(String platform, String? runId, Uri url) {
+  void _watchQueue(String platform, String? runId, Uri url, int opToken) {
     _queuePoll?.cancel();
     _queuePoll = null;
+    _queueTickBusy = false;
     if (runId == null) {
       setState(() {
         _busy = null;
+        _activeRunId = null;
         _queued = false;
+        _pendingUrl = null;
         _message = 'Sign-in stopped before the browser opened. Tap Link to try again.';
       });
       return;
     }
     final client = requireClientFrom(ref);
+    var transientErrors = 0;
+    var queuePolls = 0;
+    void finishStopped(String msg) {
+      _queuePoll?.cancel();
+      _queuePoll = null;
+      if (!mounted || opToken != _opToken) return;
+      setState(() {
+        _busy = null;
+        _activeRunId = null;
+        _queued = false;
+        _pendingUrl = null;
+        _message = msg;
+      });
+    }
+
     _queuePoll = Timer.periodic(const Duration(seconds: 2), (t) async {
-      Map<String, dynamic> run;
+      if (!mounted || opToken != _opToken) {
+        t.cancel();
+        return;
+      }
+      if (_queueTickBusy) return;
+      _queueTickBusy = true;
       try {
-        run = await client.run(runId, tail: 1);
-      } catch (_) {
-        return; // transient poll failure: keep waiting
-      }
-      if (!mounted) return;
-      if (run['queued'] == true) {
-        final pos = (run['position'] as num?)?.toInt() ?? 0;
-        setState(() {
-          _queued = true;
-          _message = pos > 0
-              ? 'Waiting in queue — another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
-              : 'Waiting in queue — another browser task is active. Sign-in opens automatically once Chrome starts.';
-        });
-        return;
-      }
-      if (run['running'] == true) {
-        t.cancel();
-        _queuePoll = null;
-        setState(() => _queued = false);
-        var freshUrl = url;
+        queuePolls++;
+        Map<String, dynamic> run;
         try {
-          final fresh = await client.browserSession(platform);
-          final freshRunId = fresh['run_id'] as String?;
-          final freshStr = fresh['url'] as String?;
-          if (freshRunId != null) _activeRunId = freshRunId;
-          if (freshStr != null && freshStr.isNotEmpty) freshUrl = Uri.parse(freshStr);
+          run = await client.run(runId, tail: 1);
+          transientErrors = 0;
+        } on ApiException catch (e) {
+          if (!mounted || opToken != _opToken) {
+            t.cancel();
+            return;
+          }
+          if (e.status == 404) {
+            t.cancel();
+            _queuePoll = null;
+            ref.invalidate(accountsProvider);
+            final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
+            if (!mounted || opToken != _opToken) return;
+            final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
+            if (linked) ref.invalidate(statusProvider);
+            finishStopped(linked ? '${_label(platform)} is linked.' : 'Sign-in was cancelled or stopped. Tap Link to try again.');
+            return;
+          }
+          if (e.status == 401 || e.status == 403) {
+            finishStopped(e.unauthorized
+                ? 'Server token rejected (HTTP 401). Check Settings and try again.'
+                : 'Sign-in check failed (HTTP ${e.status}). Tap Link to try again.');
+            return;
+          }
+          transientErrors++;
+          if (transientErrors >= 5 || queuePolls >= 150) {
+            finishStopped('Lost connection while waiting for sign-in (${e.message}). Tap Link to try again.');
+          }
+          return;
         } catch (_) {
-          // Keep the original URL if fetching a fresh ticket fails.
+          transientErrors++;
+          if (transientErrors >= 5 || queuePolls >= 150) {
+            finishStopped('Lost connection while waiting for sign-in. Tap Link to try again.');
+          }
+          return;
         }
-        if (!mounted) return;
-        await _openBrowser(platform, freshUrl);
-        if (!mounted) return;
-        _waitForLink(platform);
-        return;
-      }
-      if (run['exit_code'] != null || run['state'] == 'cancelled') {
-        t.cancel();
-        _queuePoll = null;
-        ref.invalidate(accountsProvider);
-        final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
-        if (!mounted) return;
-        final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
-        if (linked) ref.invalidate(statusProvider);
-        setState(() {
-          _busy = null;
-          _activeRunId = null;
-          _queued = false;
-          _pendingUrl = null;
-          _message = linked
-              ? '${_label(platform)} is linked.'
-              : 'Sign-in stopped before the browser opened. Tap Link to try again.';
-        });
+        if (!mounted || opToken != _opToken) {
+          t.cancel();
+          return;
+        }
+        if (run['queued'] == true) {
+          if (queuePolls >= 150) {
+            finishStopped('Timed out waiting in the queue. Tap Link to try again.');
+            return;
+          }
+          final pos = (run['position'] as num?)?.toInt() ?? 0;
+          setState(() {
+            _queued = true;
+            _message = pos > 0
+                ? 'Waiting in queue — another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
+                : 'Waiting in queue — another browser task is active. Sign-in opens automatically once Chrome starts.';
+          });
+          return;
+        }
+        if (run['running'] == true) {
+          t.cancel();
+          _queuePoll = null;
+          setState(() => _queued = false);
+          var freshUrl = url;
+          try {
+            final fresh = await client.browserSession(platform);
+            if (!mounted || opToken != _opToken) return;
+            final freshRunId = fresh['run_id'] as String?;
+            final freshStr = fresh['url'] as String?;
+            if (freshRunId != null) _activeRunId = freshRunId;
+            if (freshStr != null && freshStr.isNotEmpty) freshUrl = Uri.parse(freshStr);
+          } catch (_) {
+            // Keep the original URL if fetching a fresh ticket fails.
+          }
+          if (!mounted || opToken != _opToken) return;
+          await _openBrowser(platform, freshUrl, opToken);
+          if (!mounted || opToken != _opToken) return;
+          _waitForLink(platform, opToken);
+          return;
+        }
+        if (run['exit_code'] != null || run['state'] == 'cancelled') {
+          t.cancel();
+          _queuePoll = null;
+          ref.invalidate(accountsProvider);
+          final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
+          if (!mounted || opToken != _opToken) return;
+          final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
+          if (linked) ref.invalidate(statusProvider);
+          finishStopped(linked ? '${_label(platform)} is linked.' : 'Sign-in stopped before the browser opened. Tap Link to try again.');
+        }
+      } finally {
+        _queueTickBusy = false;
       }
     });
   }
 
-  void _openPending() {
-    final url = _pendingUrl;
-    if (url == null) return;
-    unawaited(_launchBrowser(url));
+  Future<void> _openPending() async {
+    final platform = _busy;
+    if (platform == null || _openingPending) return;
+    final opToken = _opToken;
+    _openingPending = true;
+    try {
+      // Single-use tickets (120s TTL) are consumed on first open, so always mint a fresh ticket on manual open.
+      final fresh = await requireClientFrom(ref).browserSession(platform);
+      if (!mounted || opToken != _opToken) return;
+      final freshRunId = fresh['run_id'] as String?;
+      final freshStr = fresh['url'] as String?;
+      if (freshRunId != null) _activeRunId = freshRunId;
+      if (freshStr != null && freshStr.isNotEmpty) {
+        final freshUrl = Uri.parse(freshStr);
+        setState(() => _pendingUrl = freshUrl);
+        await _launchBrowser(freshUrl);
+      }
+    } catch (e) {
+      if (!mounted || opToken != _opToken) return;
+      setState(() => _message = 'Could not open sign-in link: $e');
+    } finally {
+      _openingPending = false;
+    }
   }
 
   Future<void> _cancelWait() async {
     final id = _activeRunId;
+    _opToken++;
     _poll?.cancel();
     _queuePoll?.cancel();
     _poll = null;
     _queuePoll = null;
+    _queueTickBusy = false;
     try {
       if (id != null) await requireClientFrom(ref).call('cancel_run', {'run_id': id});
     } catch (_) {
@@ -227,15 +322,22 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     });
   }
 
-  void _waitForLink(String platform) {
+  void _waitForLink(String platform, int opToken) {
     _poll?.cancel();
     _polls = 0;
     _poll = Timer.periodic(const Duration(seconds: 3), (t) async {
+      if (!mounted || opToken != _opToken) {
+        t.cancel();
+        return;
+      }
       _polls++;
       ref.invalidate(accountsProvider);
       final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
       final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
-      if (!mounted) return;
+      if (!mounted || opToken != _opToken) {
+        t.cancel();
+        return;
+      }
       if (linked || _polls > 200) {
         t.cancel();
         ref.invalidate(statusProvider);

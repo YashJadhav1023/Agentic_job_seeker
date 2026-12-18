@@ -306,6 +306,21 @@ class ApiClient {
     () => _http.post(_u('/api/v1/notifications/test'), headers: _headers),
   )) as Map<String, dynamic>;
 
+  /// Registers this device's FCM token so the server can send phone alerts.
+  Future<bool> registerFcmToken(
+    String token, {
+    String platform = 'android',
+  }) async {
+    final res = (await _send(
+      () => _http.post(
+        _u('/api/v1/notifications/fcm-token'),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'token': token, 'platform': platform}),
+      ),
+    )) as Map<String, dynamic>;
+    return res['saved'] == true;
+  }
+
   /// Upload a PDF / Word / Excel / CSV / text file; every phone number in it joins the WhatsApp list.
   Future<Map<String, dynamic>> uploadWhatsappNumbers(
     List<int> bytes,

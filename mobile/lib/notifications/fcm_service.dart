@@ -50,10 +50,14 @@ class FcmController {
   FcmController({
     required this.fcm,
     required this.onOpenRoute,
+    this.permissionAlreadyPrompted = false,
+    this.onPermissionPrompted,
   });
 
   final FcmClient fcm;
   final void Function(String location) onOpenRoute;
+  bool permissionAlreadyPrompted;
+  final FutureOr<void> Function()? onPermissionPrompted;
   Future<void>? _initFuture;
   StreamSubscription<String>? _refreshSub;
   StreamSubscription<Map<String, dynamic>>? _openedSub;
@@ -109,9 +113,14 @@ class FcmController {
     if (_disposed || _client != client) return;
     if (!_permissionRequested) {
       _permissionRequested = true;
-      try {
-        await fcm.requestPermission();
-      } catch (_) {}
+      if (!permissionAlreadyPrompted) {
+        try {
+          await fcm.requestPermission();
+        } catch (_) {}
+        try {
+          await onPermissionPrompted?.call();
+        } catch (_) {}
+      }
     }
     if (_disposed || _client != client) return;
     try {

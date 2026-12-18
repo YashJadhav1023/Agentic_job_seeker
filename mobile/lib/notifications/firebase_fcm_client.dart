@@ -16,7 +16,10 @@ class FirebaseFcmClient implements FcmClient {
 
   @override
   Future<void> requestPermission() async {
-    await FirebaseMessaging.instance.requestPermission();
+    final settings = await FirebaseMessaging.instance.getNotificationSettings();
+    if (settings.authorizationStatus == AuthorizationStatus.notDetermined) {
+      await FirebaseMessaging.instance.requestPermission();
+    }
   }
 
   // Server sends notifications using standard FCM device registration tokens;

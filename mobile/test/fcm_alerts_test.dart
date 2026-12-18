@@ -479,4 +479,165 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'opening a review alert for a new job does not reuse the stale cached '
+    'review list',
+    (tester) async {
+      Map<String, dynamic> reviewJob(int id) => {
+        'job_id': id,
+        'task_id': 500 + id,
+        'title': id == 10 ? 'Job Ten Title' : 'Job Twenty Title',
+        'company': 'Example Co',
+        'platform': 'career',
+        'url': 'https://example.com/job/$id',
+        'need': 'answer',
+        'reason': 'The bot needs 1 answer to finish this form.',
+        'questions': [
+          {
+            'id': 100 + id,
+            'question': 'Notice period (days)',
+            'options': <String>[],
+            'answer': null,
+          },
+        ],
+      };
+
+      final fcm = _FakeFcmClient(token: 'fcm-token-1');
+      addTearDown(fcm.dispose);
+
+      final store = _MemorySettingsStore(
+        const ServerSettings(
+          baseUrl: 'https://jobs.example.com',
+          token: 'bearer-secret-token-1234567890123456',
+        ),
+      );
+
+      var reviewCalls = 0;
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/v1/notifications/fcm-token') {
+          return http.Response(jsonEncode({'saved': true}), 200);
+        }
+        if (req.url.path == '/api/v1/review') {
+          reviewCalls++;
+          final call = reviewCalls;
+          if (call > 1) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+          return http.Response(
+            jsonEncode({
+              'counts': {'answer': call == 1 ? 1 : 2},
+              'items': call == 1
+                  ? [reviewJob(10)]
+                  : [reviewJob(10), reviewJob(20)],
+            }),
+            200,
+          );
+        }
+        if (req.url.path.startsWith('/api/v1/jobs/')) {
+          return http.Response(jsonEncode({'score': 80}), 200);
+        }
+        return http.Response('{}', 200);
+      });
+
+      final router = buildRouter(initialLocation: '/');
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        _buildScopedApp(
+          store: store,
+          mockHttp: mockHttp,
+          fcm: fcm,
+          router: router,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      fcm.emitOpened({'kind': 'question', 'job_id': '10'});
+      await tester.pumpAndSettle();
+
+      expect(find.text("What's needed"), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.text('Job Ten Title'),
+        ),
+        findsOneWidget,
+      );
+
+      Navigator.of(tester.element(find.byType(DraggableScrollableSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text("What's needed"), findsNothing);
+
+      fcm.emitOpened({'kind': 'question', 'job_id': '20'});
+      await tester.pumpAndSettle();
+
+      expect(find.text("What's needed"), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.text('Job Twenty Title'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'does not re-request notification permission across app restarts',
+    (tester) async {
+      final fcm = _FakeFcmClient(token: 'fcm-token-1');
+      addTearDown(fcm.dispose);
+
+      final store = _MemorySettingsStore(
+        const ServerSettings(
+          baseUrl: 'https://jobs.example.com',
+          token: 'bearer-secret-token-1234567890123456',
+        ),
+      );
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/v1/notifications/fcm-token') {
+          return http.Response(jsonEncode({'saved': true}), 200);
+        }
+        return http.Response('{}', 200);
+      });
+
+      final router = buildRouter(initialLocation: '/');
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        _buildScopedApp(
+          store: store,
+          mockHttp: mockHttp,
+          fcm: fcm,
+          router: router,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(fcm.permissionCalls, 1);
+      expect(store.current.fcmPermissionPrompted, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+
+      final router2 = buildRouter(initialLocation: '/');
+      addTearDown(router2.dispose);
+
+      await tester.pumpWidget(
+        _buildScopedApp(
+          store: store,
+          mockHttp: mockHttp,
+          fcm: fcm,
+          router: router2,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(fcm.permissionCalls, 1);
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

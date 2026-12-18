@@ -50,6 +50,25 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.reviewOnly && widget.initialJobId != null) {
+      Future.microtask(() {
+        if (mounted) ref.invalidate(reviewProvider);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _JobsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialJobId != widget.initialJobId ||
+        oldWidget.reviewOnly != widget.reviewOnly) {
+      _openedInitialJob = false;
+    }
+  }
+
+  @override
   void dispose() {
     _search.dispose();
     super.dispose();
@@ -438,7 +457,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ref.listen(reviewProvider, (_, next) {
         if (next is AsyncData<Map<String, dynamic>>) {
           setState(() => _reconcileReviewSelection(next.value));
-          _maybeOpenInitialJob(next.value);
+          if (!next.isLoading) _maybeOpenInitialJob(next.value);
         }
       });
     } else {
@@ -450,9 +469,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     }
     final result = widget.reviewOnly ? null : ref.watch(jobsProvider(filter));
     final reviewResult = widget.reviewOnly ? ref.watch(reviewProvider) : null;
-    final reviewData = reviewResult?.value;
-    if (reviewData != null) {
-      _maybeOpenInitialJob(reviewData);
+    if (reviewResult is AsyncData<Map<String, dynamic>> &&
+        !reviewResult.isLoading) {
+      _maybeOpenInitialJob(reviewResult.value);
     }
     return Scaffold(
       appBar: AppBar(

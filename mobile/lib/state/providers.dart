@@ -8,11 +8,26 @@ import '../notifications/fcm_service.dart';
 
 /// Where the backend lives and how to authenticate. The token is kept in Android Keystore-backed secure storage.
 class ServerSettings {
-  const ServerSettings({this.baseUrl = '', this.token = ''});
+  const ServerSettings({
+    this.baseUrl = '',
+    this.token = '',
+    this.fcmPermissionPrompted = false,
+  });
   final String baseUrl;
   final String token;
+  final bool fcmPermissionPrompted;
 
   bool get configured => baseUrl.isNotEmpty && token.isNotEmpty;
+
+  ServerSettings copyWith({
+    String? baseUrl,
+    String? token,
+    bool? fcmPermissionPrompted,
+  }) => ServerSettings(
+    baseUrl: baseUrl ?? this.baseUrl,
+    token: token ?? this.token,
+    fcmPermissionPrompted: fcmPermissionPrompted ?? this.fcmPermissionPrompted,
+  );
 }
 
 /// Storage seam so widget tests can run without platform channels.
@@ -28,12 +43,18 @@ class SecureSettingsStore implements SettingsStore {
   Future<ServerSettings> load() async => ServerSettings(
     baseUrl: await _s.read(key: 'base_url') ?? '',
     token: await _s.read(key: 'api_token') ?? '',
+    fcmPermissionPrompted:
+        await _s.read(key: 'fcm_permission_prompted') == 'true',
   );
 
   @override
   Future<void> save(ServerSettings s) async {
     await _s.write(key: 'base_url', value: s.baseUrl);
     await _s.write(key: 'api_token', value: s.token);
+    await _s.write(
+      key: 'fcm_permission_prompted',
+      value: s.fcmPermissionPrompted ? 'true' : 'false',
+    );
   }
 }
 
@@ -48,6 +69,12 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   Future<void> save(ServerSettings s) async {
     await ref.read(settingsStoreProvider).save(s);
     state = AsyncData(s);
+  }
+
+  Future<void> markFcmPermissionPrompted() async {
+    final current = state.value;
+    if (current == null || current.fcmPermissionPrompted) return;
+    await save(current.copyWith(fcmPermissionPrompted: true));
   }
 }
 

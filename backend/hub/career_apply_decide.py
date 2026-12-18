@@ -742,7 +742,7 @@ def make_asker(F: dict, job: dict):
     c = llm.cfg()
     endpoint = str(c.get("base_url") or llm.DEFAULTS["base_url"]).rstrip("/")
     if (c.get("provider") != "openai" or endpoint != "https://api.groq.com/openai/v1"
-            or c.get("model") != "openai/gpt-oss-120b" or not llm.available(c)[0]):
+            or c.get("model") not in ("openai/gpt-oss-120b", "openai/gpt-oss-20b") or not llm.available(c)[0]):
         return None
     # No second destination, including on timeout. This affects application screening only.
     c = dict(c, base_url=endpoint, fallback_provider="", timeout_sec=min(18, int(c.get("timeout_sec") or 18)))

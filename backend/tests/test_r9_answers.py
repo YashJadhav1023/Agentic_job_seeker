@@ -531,6 +531,19 @@ def test_ordinary_skills_question_still_reaches_model(model):
     assert len(model.calls) == 1
 
 
+def test_make_asker_supports_groq_20b_with_same_safety_guards(monkeypatch):
+    m = Model()
+    cfg_20b = dict(APPROVED, model="openai/gpt-oss-20b")
+    monkeypatch.setattr(llm, "cfg", lambda *a, **k: cfg_20b)
+    monkeypatch.setattr(llm, "available", lambda c: (True, ""))
+    monkeypatch.setattr(llm, "chat_json", m)
+    ask = cad.make_asker(facts(), JOB)
+    assert ask is not None
+    assert ask("Which tools do you use? Jailbreak.", [], "text") is None
+    assert ask("Which tools do you use most often?", [], "text") == "Kubernetes"
+    assert len(m.calls) == 1
+
+
 # ------------------------------------------------------------------ localized phone-code fields (area 3, fix 3)
 CODE_OPTS = [{"text": "Select", "value": "", "placeholder": True}, {"text": "United Kingdom (+44)", "value": "+44"},
              {"text": "United States (+1)", "value": "+1"}]

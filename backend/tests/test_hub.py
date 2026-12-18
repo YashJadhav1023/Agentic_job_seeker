@@ -70,6 +70,38 @@ def test_polish_guard_rejects_invented_facts():
     assert not composer.polish_ok(orig, "")
 
 
+def test_polish_routes_through_llm_chat_and_respects_config(monkeypatch):
+    import llm
+    seen = {}
+    orig = "Dear Team,\n\nI built Kubernetes pipelines and cut costs by 35%. My resume is attached.\n\nKind regards,\nAsha"
+    good = "Dear Team,\n\nI designed Kubernetes pipelines and reduced costs by 35%. My resume is attached.\n\nKind regards,\nAsha"
+    bad = "Dear Team,\n\nI designed Kubernetes pipelines and reduced costs by 90%. My resume is attached.\n\nKind regards,\nAsha"
+
+    monkeypatch.setattr(llm, "cfg", lambda profile=None: {
+        "provider": "ollama", "ollama_url": "http://ollama:11434", "model": "qwen2.5:0.5b", "base_url": "https://api.groq.com/openai/v1",
+    })
+    monkeypatch.setattr(llm, "chat", lambda prompt, c: seen.update({"c": c, "prompt": prompt}) or good)
+    assert composer.polish(orig, model="qwen2.5:0.5b") == good
+    assert seen["c"]["ollama_url"] == "http://ollama:11434"
+
+    monkeypatch.setattr(llm, "chat", lambda prompt, c: bad)
+    assert composer.polish(orig, model="qwen2.5:0.5b") == orig
+
+
+def test_docker_compose_ollama_profile_and_groq_env():
+    import yaml
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent.parent
+    dc = yaml.safe_load((root / "deploy" / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert dc["services"]["ollama"]["profiles"] == ["ollama"]
+    env = dc["services"]["jobhub"]["environment"]
+    for var in ("GROQ_API_KEY", "JOBHUB_LLM_API_KEY", "JOBHUB_LLM_BASE_URL", "JOBHUB_FALLBACK_MODEL"):
+        assert var in env
+    env_example = (root / "deploy" / ".env.example").read_text(encoding="utf-8")
+    for var in ("GROQ_API_KEY", "JOBHUB_LLM_API_KEY", "JOBHUB_LLM_BASE_URL", "JOBHUB_FALLBACK_MODEL"):
+        assert var in env_example
+
+
 # ---- scoring / guards
 def test_score_rejects_senior_and_years_and_blocklist(profile):
     c = autopilot.cfg(profile)

@@ -614,7 +614,8 @@ def running_runs() -> list:
 
 # Env vars that only our own code may see. Runs of kinds in THIRD_PARTY_KINDS execute vendored upstream code.
 THIRD_PARTY_KINDS = ("apply-",)
-SECRET_ENV = {"KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN", "JOBHUB_API_TOKEN", "JOBHUB_FIRECRAWL_API_KEY",
+SECRET_ENV = {"KIRO_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "JOBHUB_LLM_API_KEY", "LLM_API_KEY",
+              "TELEGRAM_BOT_TOKEN", "JOBHUB_API_TOKEN", "JOBHUB_FIRECRAWL_API_KEY",
               "JOBHUB_VNC_PASSWORD", "JOBHUB_BROWSER_PASSWORD", "JOBHUB_BROWSER_HASH", "FIRECRAWL_API_KEY",
               "JOBHUB_JINA_API_KEY", "JINA_API_KEY"}
 
@@ -658,7 +659,7 @@ def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY",
                                                          "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "TZ", "SYSTEMROOT", "WINDIR",
                                                          "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PATHEXT", "COMSPEC",
-                                                         "KIRO_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN")
+                                                         "KIRO_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "LLM_API_KEY", "TELEGRAM_BOT_TOKEN")
            or k.startswith(("JOBHUB_", "PLAYWRIGHT_"))}
     if kind.startswith(THIRD_PARTY_KINDS):  # vendored upstream bots never get keys, the Gmail password or the API token
         env = {k: v for k, v in env.items() if k not in SECRET_ENV and not k.startswith("JOBHUB_SECRET_")}

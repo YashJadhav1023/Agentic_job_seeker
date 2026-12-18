@@ -20,6 +20,7 @@ from email.header import decode_header
 from email.utils import parseaddr
 import imaplib
 import json
+import logging
 import os
 import re
 import ssl
@@ -148,6 +149,41 @@ def classify_content(subject: str, body: str) -> str:
     return "status_update"
 
 
+_DATE_TIME_RX = re.compile(
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
+    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|"
+    r"tomorrow|today|tonight|next week|next month)\b|"
+    r"\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|\b\d{1,2}:\d{2}\b", re.I)
+_EMPLOYER_CLAIM_RX = re.compile(
+    r"\b(?:role|position|job|worked|working|work|experience|employment|internship|company|employer|team)\b"
+    r"[^.!?\n]{0,40}?\b(?:at|with|for|by)\s+([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,3})")
+_KNOWN_EMPLOYER_RX = re.compile(
+    r"\b(?:Google|Amazon|Microsoft|Meta|Facebook|Apple|Netflix|Infosys|TCS|Tata|Wipro|Accenture|IBM|Oracle|"
+    r"SAP|Deloitte|Cognizant|Capgemini|HCL|Tech Mahindra|Flipkart|Uber|Airbnb|Adobe|Salesforce)\b", re.I)
+
+
+def _ungrounded_reply_reason(profile: dict, from_name: str, subject: str, body: str, reply: str,
+                             fact_strings: list) -> str:
+    """Reject AI replies that add facts the candidate profile/recruiter message does not contain."""
+    grounded = " ".join(str(x) for x in [from_name, subject, body, *fact_strings,
+                                         json.dumps(profile, default=str)] if x).lower()
+    ground_nums = {m.group(0).replace(",", "") for m in re.finditer(r"\d+(?:\.\d+)?", grounded)}
+    reply_nums = {m.group(0).replace(",", "") for m in re.finditer(r"\d+(?:\.\d+)?", reply)}
+    if reply_nums - ground_nums:
+        return "ungrounded number or salary"
+    m = _DATE_TIME_RX.search(reply)
+    if m and m.group(0).lower() not in grounded:
+        return "ungrounded date or availability"
+    for m in _EMPLOYER_CLAIM_RX.finditer(reply):
+        if m.group(1).strip().lower() not in grounded:
+            return "ungrounded employer"
+    for m in _KNOWN_EMPLOYER_RX.finditer(reply):
+        if m.group(0).lower() not in grounded:
+            return "ungrounded employer"
+    return ""
+
+
 def build_ai_reply_draft(profile: dict, from_name: str, subject: str, body: str, classification: str) -> str:
     """Draft a professional, contextual reply using candidate profile facts and AI."""
     if classification == "ignored":
@@ -207,6 +243,8 @@ def build_ai_reply_draft(profile: dict, from_name: str, subject: str, body: str,
     if classification in ("ctc_inquiry", "interview_invite"):
         return deterministic_draft
     # Enhance generic replies with LLM if available
+    logger = logging.getLogger("jobhub")
+    fact_strings = [candidate_name, from_name, subject, body, city, phone, cur_ctc_str, exp_ctc_str, notice]
     try:
         c = llm.cfg(profile)
         ok, _ = llm.available(c)
@@ -228,13 +266,19 @@ def build_ai_reply_draft(profile: dict, from_name: str, subject: str, body: str,
             "3. Keep it professional, polite, and under 150 words.\n"
             "4. Output only the email body without subject line."
         )
-        ai_draft = llm.chat(prompt, c)
-        if ai_draft and len(ai_draft.strip()) > 20:
-            return ai_draft.strip()
-    except Exception:
-        pass
-
-    return deterministic_draft
+        ai_draft = str(llm.chat(prompt, c) or "").strip()
+        if not ai_draft or len(ai_draft) <= 20:
+            logger.warning("AI reply draft was empty or too short; using deterministic draft")
+            return deterministic_draft
+        reason = _ungrounded_reply_reason(profile, from_name, subject, body, ai_draft, fact_strings)
+        if reason:
+            logger.warning("AI reply draft rejected (%s); using deterministic draft", reason)
+            return deterministic_draft
+        return ai_draft
+    except Exception as e:  # noqa: BLE001 - AI drafting must fall back safely
+        logger.warning("AI reply draft failed (%s); using deterministic draft",
+                       keys.redact(f"{type(e).__name__}: {str(e)[:160]}"))
+        return deterministic_draft
 
 
 def scan_inbox(profile: dict | None = None, max_messages: int = 50) -> dict:

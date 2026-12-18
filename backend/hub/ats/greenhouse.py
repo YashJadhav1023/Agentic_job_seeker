@@ -513,6 +513,31 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
     return None
 
 
+def _needs_school_other(field_kind: str | None, F: dict, required: bool) -> bool:
+    """True when a required School field has a profile university and may fall back to 'Other'."""
+    return field_kind == "university" and required and bool(_profile_value("university", F))
+
+
+def _match_school_other(field_kind: str | None, opts: list, F: dict, required: bool) -> int | None:
+    """Fall back to 'Other' for a required School field when the owner's school is not listed."""
+    if _needs_school_other(field_kind, F, required):
+        return pick_combobox_option(opts, "Other")
+    return None
+
+
+def _pick_school_other_combo(scope, loc) -> bool:
+    """Search and select 'Other' in a School combobox when the profile's school is absent."""
+    try:
+        opts = _open_combo(scope, loc, typed="Other")
+        idx = pick_combobox_option(opts, "Other") if opts else None
+        if idx is not None and _select_combo_option(scope, loc, opts[idx], opts):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    _clear_combo(scope, loc)
+    return False
+
+
 def _answer_searchable_combo(scope, loc, field_kind: str, F: dict) -> bool:
     if field_kind == "phone_code":
         _, queries = _phone_code_answer(F)
@@ -617,6 +642,8 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                 ok = _answer_searchable_combo(scope, loc, field_kind, F)
                 if not ok and _has_saved_qa(w["label"], F):
                     ok = _answer_decide_combo(scope, loc, w, F, job, ask, ())
+                if not ok and _needs_school_other(field_kind, F, w["required"]):
+                    ok = _pick_school_other_combo(scope, loc)
             else:
                 ok = _answer_decide_combo(scope, loc, w, F, job, ask, alt)
             if not ok and cur_val:
@@ -638,6 +665,8 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             sel_idx = state.get("selectedIndex")
             sel_text = str(state.get("selectedText") or "").strip()
             idx = _match_profile_option(field_kind, opts, F) if use_profile_matcher else _answer_desc(w, opts, F, job, ask)
+            if idx is None:
+                idx = _match_school_other(field_kind, opts, F, w["required"])
             if idx is not None and (idx == sel_idx or _fold_alnum(opts[idx]["text"]) == _fold_alnum(sel_text)):
                 kit.mark(loc)
                 continue
@@ -664,6 +693,8 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             # Handle sentinel placeholders (like value="-1") that the generic collector would treat as prefilled.
             if state.get("selectedValue"):
                 idx = _answer_desc(w, opts, F, job, ask)
+                if idx is None:
+                    idx = _match_school_other(field_kind, opts, F, w["required"])
                 if idx is not None:
                     ok = _select_native_option(loc, idx, opts[idx]["text"])
                     kit.mark(loc)
@@ -680,6 +711,8 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             continue
         ok = False
         idx = _match_profile_option(field_kind, opts, F)
+        if idx is None:
+            idx = _match_school_other(field_kind, opts, F, w["required"])
         if idx is not None:
             ok = _select_native_option(loc, idx, opts[idx]["text"])
         kit.mark(loc)

@@ -360,7 +360,7 @@ def test_p9_end_to_end_contradicting_city_and_superset_school_stay_unanswered(br
     F = make_facts(tmp_path, city="Hyderabad", state="Telangana", country="India", university="University of York")
     html = gh_react_select_page([
         {"id": "rs-city", "label": "Location (City)", "options": ["Hyderabad, Sindh, Pakistan"], "async_only": True},
-        {"id": "rs-school", "label": "School", "options": ["State University of New York", "Other"], "async_only": True},
+        {"id": "rs-school", "label": "School", "options": ["State University of New York", "Not listed"], "async_only": True},
     ])
     res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=True)
     assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", (res, picked)

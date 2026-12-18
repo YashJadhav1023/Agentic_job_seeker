@@ -384,7 +384,7 @@ def test_greenhouse_several_equal_matches_stay_unanswered(browser, tmp_path):
         {
             "id": "rs-school",
             "label": "School",
-            "options": ["Springfield College", "Springfield University", "Other"],
+            "options": ["Springfield College", "Springfield University"],
             "async_only": True,
         },
         {
@@ -401,18 +401,24 @@ def test_greenhouse_several_equal_matches_stay_unanswered(browser, tmp_path):
 
 
 def test_greenhouse_no_match_stays_unanswered_and_never_picks_other(browser, tmp_path):
-    F = make_facts(tmp_path, university="Unknown Institute of Tech")
+    F = make_facts(tmp_path, university="Unknown Institute of Tech", branch="Aerospace Engineering")
     html = gh_react_select_page([
+        {
+            "id": "rs-discipline",
+            "label": "Discipline",
+            "options": ["Accounting", "Biology", "Other", "Not listed"],
+            "async_only": False,
+        },
         {
             "id": "rs-school",
             "label": "School",
-            "options": ["MIT", "Stanford University", "Other", "Not listed"],
+            "options": ["MIT", "Stanford University", "Not listed"],
             "async_only": False,
         },
     ])
     res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=False)
     assert res["status"] == "unresolved" and res.get("reason_code") == "ats_unanswered", res
-    assert "School*" in res["reason"]
+    assert "Discipline*" in res["reason"] and "School*" in res["reason"]
     assert picked == {} and not events and res["submission_attempted"] is False
 
 
@@ -558,3 +564,60 @@ def test_greenhouse_phone_country_dial_single_value_with_school_and_discipline(b
     assert picked["country"] == "India +91"
     assert picked["school--0"] == "STEMS, Solapur"
     assert picked["discipline--0"] == "Computer Science"
+
+
+def test_greenhouse_required_school_other_fallback(browser, tmp_path):
+    """Required School combobox: picks Other when school not listed; picks school when listed; unanswered if neither."""
+    # 1. School not listed, Other is listed -> picks Other.
+    F = make_facts(tmp_path, university="STEMS, Solapur")
+    html_other = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Stanford University", "Other"], "async_only": True},
+    ], delay_ms=300)
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html_other, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], (res, picked)
+    assert events == ["submitted"]
+    assert picked["rs-school"] == "Other"
+
+    # 2. School IS listed alongside Other -> picks the profile's school, not Other.
+    html_listed = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "STEMS, Solapur", "Other"], "async_only": True},
+    ], delay_ms=300)
+    res2, events2, picked2, _ = run_gh(browser, F, tmp_path, html_listed, dry=False)
+    assert res2["status"] == "applied" and res2["submission_confirmed"], (res2, picked2)
+    assert events2 == ["submitted"]
+    assert picked2["rs-school"] == "STEMS, Solapur"
+
+    # 3. Neither school nor Other is listed -> stays unanswerable.
+    html_neither = gh_react_select_page([
+        {"id": "rs-school", "label": "School", "options": ["MIT", "Stanford University", "Not listed"], "async_only": True},
+    ], delay_ms=300)
+    res3, events3, picked3, _ = run_gh(browser, F, tmp_path, html_neither, dry=False)
+    assert res3["status"] == "unresolved" and res3.get("reason_code") == "ats_unanswered", res3
+    assert "School*" in res3["reason"]
+    assert picked3 == {} and not events3 and res3["submission_attempted"] is False
+
+
+def test_greenhouse_native_select_required_school_other_fallback(browser, tmp_path):
+    """Required native School <select>: picks Other when not listed, school when listed, unanswered if neither."""
+    F = make_facts(tmp_path, university="STEMS, Solapur")
+    html_other = gh_native_select_page([
+        {"id": "school", "label": "School", "options": ["MIT", "Stanford University", "Other"]},
+    ])
+    res, events, _, _ = run_gh(browser, F, tmp_path, html_other, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"], res
+    assert events == ["submitted"]
+
+    html_listed = gh_native_select_page([
+        {"id": "school", "label": "School", "options": ["MIT", "STEMS, Solapur", "Other"]},
+    ])
+    res2, events2, _, _ = run_gh(browser, F, tmp_path, html_listed, dry=False)
+    assert res2["status"] == "applied" and res2["submission_confirmed"], res2
+    assert events2 == ["submitted"]
+
+    html_neither = gh_native_select_page([
+        {"id": "school", "label": "School", "options": ["MIT", "Stanford University", "Not listed"]},
+    ])
+    res3, events3, _, _ = run_gh(browser, F, tmp_path, html_neither, dry=False)
+    assert res3["status"] == "unresolved" and res3.get("reason_code") == "ats_unanswered", res3
+    assert "School*" in res3["reason"]
+    assert not events3 and res3["submission_attempted"] is False

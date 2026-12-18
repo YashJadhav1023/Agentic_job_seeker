@@ -183,14 +183,21 @@ def list_jobs(a):
     selected_apply.reconcile()
     where, args = " WHERE 1=1", []
     latest_task = "(SELECT state FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
+    latest_task_prev = "(SELECT previous_status FROM application_tasks WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
     latest_form = "(SELECT status FROM form_attempts WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
     # Legacy form records lack explicit submission flags. Do not classify an
     # old generic error as proven safe to retry.
     effective = (f"CASE WHEN status='applied' THEN status "
-                 f"WHEN {latest_task} IN ('already_applied','reviewed_not_submitted') THEN {latest_task} "
+                 f"WHEN {latest_task}='already_applied' THEN {latest_task} "
                  f"WHEN status='form_unconfirmed' THEN status "
+                 f"WHEN status IN ('emailed','replied') THEN status "
+                 f"WHEN status IN ('error','skip') AND COALESCE({latest_task},'') NOT IN ('','cancelled') "
+                 f"AND {latest_task_prev}=status THEN {latest_task} "
+                 f"WHEN status='error' THEN status "
+                 f"WHEN status='skip' THEN CASE "
+                 f"WHEN {latest_form}='closed' AND COALESCE({latest_task},'')!='cancelled' THEN 'closed' "
+                 f"ELSE 'skip' END "
                  f"WHEN {latest_task} IS NOT NULL THEN {latest_task} "
-                 f"WHEN {latest_form}='closed' AND status='skip' THEN 'closed' "
                  f"WHEN status IN ('new','scored','queued','no_contact') THEN CASE {latest_form} "
                  "WHEN 'unresolved' THEN 'requires_input' WHEN 'login' THEN 'login_required' "
                  "WHEN 'captcha' THEN 'requires_input' WHEN 'error' THEN 'failed' "
@@ -198,9 +205,7 @@ def list_jobs(a):
                  "WHEN 'preview_ready' THEN 'previewed' WHEN 'unconfirmed' THEN 'form_unconfirmed' "
                  "ELSE status END ELSE status END")
     if a.get("status"):
-        where += f" AND {effective}=?" if a["status"] in (
-            "retryable", "closed", "previewed", "requires_input", "login_required", "needs_review",
-            "form_unconfirmed", "already_applied", "reviewed_not_submitted", "failed") else " AND status=?"
+        where += f" AND {effective}=?"
         args.append(a["status"])
     if a.get("min_score") is not None:
         where += " AND score>=?"

@@ -609,6 +609,97 @@ def test_zero_career_cap_prevents_attempts(candidate):
     assert "error" in selected_apply.enqueue(candidate, [jid], True)
 
 
+def test_scored_filter_excludes_jobs_with_overriding_application_state(candidate):
+    ready_id = add_job("https://careers.example.com/jobs/1", source="career")
+    answer_id = add_job("https://careers.example.com/jobs/2", source="career")
+    review_id = add_job("https://careers.example.com/jobs/3", source="career")
+    legacy_answer_id = add_job("https://careers.example.com/jobs/4", source="career")
+
+    q_ans = selected_apply.enqueue(candidate, [answer_id], True)
+    selected_apply.run(
+        q_ans["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "unresolved", "submission_attempted": False, "reason": "Missing answer"},
+        emit=lambda *a, **k: None,
+    )
+    q_rev = selected_apply.enqueue(candidate, [review_id], True)
+    selected_apply.run(
+        q_rev["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "no_form", "submission_attempted": False, "reason": "Apply manually"},
+        emit=lambda *a, **k: None,
+    )
+    with core.db() as db:
+        db.execute(
+            "INSERT INTO form_attempts(job_id,at,status,reason,screenshot,dry) VALUES(?,?,?,?,?,?)",
+            (legacy_answer_id, core.now_iso(), "unresolved", "Missing answer", "", 1),
+        )
+
+    res = server.list_jobs({"status": "scored"})
+    assert res["total"] == 1
+    assert [job["id"] for job in res["jobs"]] == [ready_id]
+
+
+def test_status_filter_includes_emailed_replied_error_and_inbox_skipped_jobs_after_task(candidate):
+    import review_inbox
+
+    emailed_id = add_job("https://careers.example.com/jobs/11", source="career")
+    replied_id = add_job("https://careers.example.com/jobs/12", source="career")
+    error_id = add_job("https://careers.example.com/jobs/13", source="career")
+    skipped_id = add_job("https://careers.example.com/jobs/14", source="career")
+
+    for jid in (emailed_id, replied_id, error_id, skipped_id):
+        queued = selected_apply.enqueue(candidate, [jid], True)
+        selected_apply.run(
+            queued["task_id"],
+            profile=candidate,
+            execute=lambda *a: {"status": "no_form", "submission_attempted": False, "reason": "Apply manually"},
+            emit=lambda *a, **k: None,
+        )
+
+    with core.db() as db:
+        db.execute("UPDATE jobs SET status='emailed' WHERE id=?", (emailed_id,))
+        db.execute("UPDATE jobs SET status='replied' WHERE id=?", (replied_id,))
+        db.execute("UPDATE jobs SET status='error' WHERE id=?", (error_id,))
+    review_inbox.act("skip", [skipped_id])
+
+    assert [j["id"] for j in server.list_jobs({"status": "emailed"})["jobs"]] == [emailed_id]
+    assert [j["id"] for j in server.list_jobs({"status": "replied"})["jobs"]] == [replied_id]
+    assert [j["id"] for j in server.list_jobs({"status": "error"})["jobs"]] == [error_id]
+    assert [j["id"] for j in server.list_jobs({"status": "skip"})["jobs"]] == [skipped_id]
+    assert server.list_jobs({"status": "needs_review"})["total"] == 0
+
+
+def test_newer_selected_task_overrides_prior_error_or_skip_status_under_filters(candidate):
+    error_id = add_job("https://careers.example.com/jobs/21", source="career", status="error")
+    skipped_id = add_job("https://careers.example.com/jobs/22", source="career", status="skip")
+    emailed_id = add_job("https://careers.example.com/jobs/23", source="career", status="emailed")
+    replied_id = add_job("https://careers.example.com/jobs/24", source="career", status="replied")
+
+    q_err = selected_apply.enqueue(candidate, [error_id], True)
+    selected_apply.run(
+        q_err["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "dry_filled", "submission_attempted": False},
+        emit=lambda *a, **kw: None,
+    )
+    q_skip = selected_apply.enqueue(candidate, [skipped_id], True)
+    selected_apply.run(
+        q_skip["task_id"],
+        profile=candidate,
+        execute=lambda *a: {"status": "unresolved", "submission_attempted": False, "reason": "Missing answer"},
+        emit=lambda *a, **kw: None,
+    )
+
+    assert [j["id"] for j in server.list_jobs({"status": "previewed"})["jobs"]] == [error_id]
+    assert [j["id"] for j in server.list_jobs({"status": "requires_input"})["jobs"]] == [skipped_id]
+    assert [j["id"] for j in server.list_jobs({"needs_review": True})["jobs"]] == [skipped_id]
+    assert server.list_jobs({"status": "error"})["total"] == 0
+    assert server.list_jobs({"status": "skip"})["total"] == 0
+    assert [j["id"] for j in server.list_jobs({"status": "emailed"})["jobs"]] == [emailed_id]
+    assert [j["id"] for j in server.list_jobs({"status": "replied"})["jobs"]] == [replied_id]
+
+
 def test_selected_apply_timeout_records_last_stage_and_elapsed(candidate, monkeypatch):
     from datetime import datetime
     import time

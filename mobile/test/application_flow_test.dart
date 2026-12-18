@@ -1,15 +1,18 @@
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/models/application_launch.dart';
+import 'package:agentic_job_seeker/state/providers.dart';
+import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/application_outcome_review.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'ui_regression_test.dart' show sampleJob, testApp, testClient;
+import 'ui_regression_test.dart' show sampleJob, sampleStatus, testApp, testClient;
 
 final secondJob = <String, dynamic>{
   ...sampleJob,
@@ -272,4 +275,200 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets(
+    'Jobs selection bar stays tappable while Preview started snackbar shows',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final router = buildRouter(initialLocation: '/jobs');
+      addTearDown(router.dispose);
+      final client = testClient(
+        handler: (request) async {
+          if (request.url.path == '/api/v1/profile') {
+            return http.Response('{"profile":{}}', 200);
+          }
+          final tool = request.url.path.split('/').last;
+          final data = switch (tool) {
+            'apply_to_jobs' => {
+              'run_id': 'apply-partial',
+              'jobs': 1,
+              'routes': [
+                {'job_id': 17, 'application_method': 'linkedin'},
+              ],
+              'skipped': [
+                {'job_id': 18, 'reason': 'Session needs reconnecting'},
+              ],
+            },
+            _ => <String, dynamic>{},
+          };
+          return http.Response(
+            jsonEncode({'tool': tool, 'is_error': false, 'result': data}),
+            200,
+          );
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            clientProvider.overrideWithValue(client),
+            statusProvider.overrideWith((ref) async => sampleStatus),
+            attentionProvider.overrideWith((ref) async => []),
+            queueProvider.overrideWith(
+              (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+            ),
+            runsProvider.overrideWith((ref) async => []),
+            jobsProvider.overrideWith(
+              (ref, filter) async => {
+                'jobs': [sampleJob, secondJob],
+                'total': 2,
+                'offset': 0,
+                'limit': 30,
+                'has_more': false,
+              },
+            ),
+          ],
+          child: JobSeekerApp(router: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.tap(find.text('Review selected'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.drag(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.byType(ListView),
+        ),
+        const Offset(0, -400),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await confirmPreview(tester);
+
+      expect(find.textContaining('Preview started.'), findsOneWidget);
+      expect(find.text('Review skipped'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(find.text('Clear').hitTestable(), findsOneWidget);
+      expect(find.text('Review selected').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('bottom NavigationBar gets no top system padding', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final router = buildRouter(initialLocation: '/jobs');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(testClient()),
+          statusProvider.overrideWith((ref) async => sampleStatus),
+          attentionProvider.overrideWith((ref) async => []),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+          runsProvider.overrideWith((ref) async => []),
+          jobsProvider.overrideWith(
+            (ref, filter) async => {
+              'jobs': [sampleJob],
+              'total': 1,
+              'offset': 0,
+              'limit': 30,
+              'has_more': false,
+            },
+          ),
+        ],
+        child: JobSeekerApp(router: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final navFinder = find.byType(NavigationBar);
+    final navContext = tester.element(navFinder);
+    expect(MediaQuery.paddingOf(navContext).top, 0);
+    expect(tester.getSize(navFinder).height, 80 + 24);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('keyboard leaves no shell gap below active Jobs screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+
+    final router = buildRouter(initialLocation: '/jobs');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(testClient()),
+          statusProvider.overrideWith((ref) async => sampleStatus),
+          attentionProvider.overrideWith((ref) async => []),
+          queueProvider.overrideWith(
+            (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
+          ),
+          runsProvider.overrideWith((ref) async => []),
+          jobsProvider.overrideWith(
+            (ref, filter) async => {
+              'jobs': [sampleJob],
+              'total': 1,
+              'offset': 0,
+              'limit': 30,
+              'has_more': false,
+            },
+          ),
+        ],
+        child: JobSeekerApp(router: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+
+    final innerScaffold = find.descendant(
+      of: find.byType(JobsScreen),
+      matching: find.byType(Scaffold),
+    );
+    final selectionBar = find
+        .ancestor(
+          of: find.text('Review selected'),
+          matching: find.byType(SafeArea),
+        )
+        .first;
+    // With 300px keyboard inset on a 915px screen, the inner Scaffold and its
+    // selection bar end flush at 615 (not 615 - NavigationBar height).
+    expect(tester.getRect(innerScaffold).bottom, 615);
+    expect(tester.getRect(selectionBar).bottom, 615);
+    expect(MediaQuery.viewInsetsOf(tester.element(selectionBar)).bottom, 0);
+
+    await tester.pumpWidget(const SizedBox());
+  });
 }

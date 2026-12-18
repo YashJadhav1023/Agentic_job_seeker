@@ -58,29 +58,27 @@ String formatReviewActionResult(Map<String, dynamic> result) {
 
 void showReviewActionFeedback(
   BuildContext context,
-  Map<String, dynamic> result,
-) {
+  Map<String, dynamic> result, {
+  ScaffoldMessengerState? messenger,
+  GoRouter? router,
+}) {
   final runIds = ApplicationLaunch.fromResult(result, const []).runIds;
-  ScaffoldMessenger.of(context).showSnackBar(
+  final targetRouter = router ?? GoRouter.maybeOf(context);
+  final targetMessenger = messenger ?? ScaffoldMessenger.of(context);
+  targetMessenger.showSnackBar(
     SnackBar(
       content: Text(formatReviewActionResult(result)),
       action: runIds.length > 1
           ? SnackBarAction(
               label: 'View progress',
-              onPressed: () {
-                if (context.mounted) {
-                  context.go('/runs');
-                }
-              },
+              onPressed: () => targetRouter?.go('/runs'),
             )
           : runIds.length == 1
           ? SnackBarAction(
               label: 'View progress',
-              onPressed: () {
-                if (context.mounted) {
-                  context.push('/runs/${Uri.encodeComponent(runIds.single)}');
-                }
-              },
+              onPressed: () => targetRouter?.push(
+                '/runs/${Uri.encodeComponent(runIds.single)}',
+              ),
             )
           : null,
     ),
@@ -92,10 +90,14 @@ class ReviewWhatsNeededSection extends ConsumerStatefulWidget {
     super.key,
     required this.job,
     required this.onActionDone,
+    this.messenger,
+    this.router,
   });
 
   final Map<String, dynamic> job;
   final VoidCallback onActionDone;
+  final ScaffoldMessengerState? messenger;
+  final GoRouter? router;
 
   @override
   ConsumerState<ReviewWhatsNeededSection> createState() =>
@@ -144,6 +146,8 @@ class _ReviewWhatsNeededSectionState
   Future<void> _runAction(String action, {bool saveAnswers = false}) async {
     final id = jobId(widget.job);
     if (_busy || id == null) return;
+    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
+    final router = widget.router ?? GoRouter.maybeOf(context);
     bool? preview;
     if (action == 'retry') {
       // Same choice as the list's Retry: preview or a live application.
@@ -173,10 +177,21 @@ class _ReviewWhatsNeededSectionState
       ref.invalidate(attentionProvider);
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
-      showReviewActionFeedback(context, result);
+      showReviewActionFeedback(
+        context,
+        result,
+        messenger: messenger.mounted ? messenger : null,
+        router: router,
+      );
       widget.onActionDone();
     } catch (error) {
-      if (mounted) showLaunchError(context, error);
+      if (mounted) {
+        showLaunchError(
+          context,
+          error,
+          messenger: messenger.mounted ? messenger : null,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

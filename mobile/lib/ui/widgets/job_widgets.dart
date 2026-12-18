@@ -480,7 +480,10 @@ Future<void> showJobDetails(
   BuildContext context,
   Map<String, dynamic> job, {
   VoidCallback? onReview,
-}) => showModalBottomSheet<void>(
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final router = GoRouter.maybeOf(context);
+  return showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
@@ -517,6 +520,8 @@ Future<void> showJobDetails(
         if (isReviewJob) ...[
           ReviewWhatsNeededSection(
             job: job,
+            messenger: messenger,
+            router: router,
             onActionDone: () => Navigator.pop(sheetContext),
           ),
           const SizedBox(height: 24),
@@ -620,6 +625,7 @@ Future<void> showJobDetails(
           ApplicationOutcomeReview(
             jobId: jobId(job)!,
             taskId: int.parse(jobText(job, 'application_task_id')),
+            messenger: messenger,
             onRecorded: () => Navigator.pop(sheetContext),
           ),
           const SizedBox(height: 20),
@@ -678,6 +684,7 @@ Future<void> showJobDetails(
     },
   ),
 );
+}
 
 /// Returns the explicit dry-run choice, or null when the review is dismissed.
 Future<bool?> reviewApplications(

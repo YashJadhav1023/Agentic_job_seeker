@@ -12,11 +12,13 @@ class ApplicationOutcomeReview extends ConsumerStatefulWidget {
     required this.jobId,
     required this.taskId,
     this.onRecorded,
+    this.messenger,
   });
 
   final int jobId;
   final int taskId;
   final VoidCallback? onRecorded;
+  final ScaffoldMessengerState? messenger;
 
   @override
   ConsumerState<ApplicationOutcomeReview> createState() =>
@@ -38,6 +40,7 @@ class _ApplicationOutcomeReviewState
 
   Future<void> _record(String outcome) async {
     if (_busy || _recorded) return;
+    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
     setState(() {
       _busy = true;
       _error = null;
@@ -135,7 +138,10 @@ class _ApplicationOutcomeReviewState
       ref.invalidate(trackerProvider);
       ref.invalidate(statusProvider);
       ref.invalidate(runsProvider);
-      ScaffoldMessenger.of(context).showSnackBar(
+      final targetMessenger = messenger.mounted
+          ? messenger
+          : ScaffoldMessenger.of(context);
+      targetMessenger.showSnackBar(
         SnackBar(
           content: Text(
             applied

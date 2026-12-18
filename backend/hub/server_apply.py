@@ -187,10 +187,13 @@ def list_jobs(a):
     # Legacy form records lack explicit submission flags. Do not classify an
     # old generic error as proven safe to retry.
     effective = (f"CASE WHEN status='applied' THEN status "
-                 f"WHEN {latest_task} IN ('already_applied','reviewed_not_submitted') THEN {latest_task} "
+                 f"WHEN {latest_task}='already_applied' THEN {latest_task} "
                  f"WHEN status='form_unconfirmed' THEN status "
+                 f"WHEN status IN ('emailed','replied','error') THEN status "
+                 f"WHEN status='skip' THEN CASE "
+                 f"WHEN {latest_form}='closed' AND COALESCE({latest_task},'')!='cancelled' THEN 'closed' "
+                 f"ELSE 'skip' END "
                  f"WHEN {latest_task} IS NOT NULL THEN {latest_task} "
-                 f"WHEN {latest_form}='closed' AND status='skip' THEN 'closed' "
                  f"WHEN status IN ('new','scored','queued','no_contact') THEN CASE {latest_form} "
                  "WHEN 'unresolved' THEN 'requires_input' WHEN 'login' THEN 'login_required' "
                  "WHEN 'captcha' THEN 'requires_input' WHEN 'error' THEN 'failed' "

@@ -638,3 +638,33 @@ def test_scored_filter_excludes_jobs_with_overriding_application_state(candidate
     res = server.list_jobs({"status": "scored"})
     assert res["total"] == 1
     assert [job["id"] for job in res["jobs"]] == [ready_id]
+
+
+def test_status_filter_includes_emailed_replied_error_and_inbox_skipped_jobs_after_task(candidate):
+    import review_inbox
+
+    emailed_id = add_job("https://careers.example.com/jobs/11", source="career")
+    replied_id = add_job("https://careers.example.com/jobs/12", source="career")
+    error_id = add_job("https://careers.example.com/jobs/13", source="career")
+    skipped_id = add_job("https://careers.example.com/jobs/14", source="career")
+
+    for jid in (emailed_id, replied_id, error_id, skipped_id):
+        queued = selected_apply.enqueue(candidate, [jid], True)
+        selected_apply.run(
+            queued["task_id"],
+            profile=candidate,
+            execute=lambda *a: {"status": "no_form", "submission_attempted": False, "reason": "Apply manually"},
+            emit=lambda *a, **k: None,
+        )
+
+    with core.db() as db:
+        db.execute("UPDATE jobs SET status='emailed' WHERE id=?", (emailed_id,))
+        db.execute("UPDATE jobs SET status='replied' WHERE id=?", (replied_id,))
+        db.execute("UPDATE jobs SET status='error' WHERE id=?", (error_id,))
+    review_inbox.act("skip", [skipped_id])
+
+    assert [j["id"] for j in server.list_jobs({"status": "emailed"})["jobs"]] == [emailed_id]
+    assert [j["id"] for j in server.list_jobs({"status": "replied"})["jobs"]] == [replied_id]
+    assert [j["id"] for j in server.list_jobs({"status": "error"})["jobs"]] == [error_id]
+    assert [j["id"] for j in server.list_jobs({"status": "skip"})["jobs"]] == [skipped_id]
+    assert server.list_jobs({"status": "needs_review"})["total"] == 0

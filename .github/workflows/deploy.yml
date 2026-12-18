@@ -117,7 +117,7 @@ jobs:
           docker compose up -d --force-recreate --no-deps caddy
           for i in $(seq 1 30); do
             if docker compose exec -T jobhub curl -fsS http://127.0.0.1:8000/health; then
-              docker builder prune -af
+              docker builder prune -f --keep-storage=4GB
               docker image prune -af
               docker system df
               exit 0

@@ -4,7 +4,7 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/app/.browsers \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
     JOBHUB_BUN=/usr/local/bin/bun \
     JOBHUB_PROFILE=/app/data/profile.yaml \
     JOBHUB_PYTHON=/usr/local/bin/python \
@@ -23,6 +23,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt \
     && python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/pw-browsers \
     && rm -rf /var/lib/apt/lists/*
 
 # pdftotext reads the resume for job scoring (kept after the heavy layers so they stay cached).

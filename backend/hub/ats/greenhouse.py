@@ -310,7 +310,91 @@ def _search_queries(value: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _classify(w: dict) -> tuple[str | None, str | None]:
+_END_YEAR_LABEL_RX = re.compile(r"\bend\s*(?:date\s*[-–—(/]?\s*)?year\b", re.I)
+_END_YEAR_ID_RX = re.compile(r"(?:^|[-_\[])end[-_]?year(?:$|[-_\]])|\[end_date\]\[year\]", re.I)
+_NON_END_YEAR_RX = re.compile(r"\b(?:start|month|day)\b", re.I)
+
+IN_EDUCATION_BLOCK_JS = r"""e => {
+  const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const EMP_ATTR = /employ|work[-_ ]?(?:experience|history)|job[-_ ]?history/i;
+  const EDU_ATTR = /educat|schooling|academic/i;
+  const EMP_HEAD = /\b(?:employment(?:\s+history)?|work\s+experience|work\s+history|career\s+history|job\s+history|professional\s+experience|previous\s+employment)\b|^\s*experience\s*$/i;
+  const EDU_HEAD = /\b(?:education(?:\s+history)?|academic(?:\s+background|history)?|qualifications?|schooling)\b/i;
+  const DATE_LEGEND = /^(?:start|end)\s*date\b/i;
+  const EDU_FIELD = /^(?:school(?:\s+(?:or\s+university|name))?|university|college|degree|discipline|major|field\s+of\s+study)\b|^(?:school|degree|discipline)--|educations?_attributes/i;
+  const EMP_FIELD = /^(?:company(?:\s+name)?|employer(?:\s+name)?|job\s+title|title|role|position)\b|^(?:company|company-name|employer|title|job-title)--|employments?_attributes/i;
+  const fieldMeta = f => {
+    let flab = '';
+    if (f.id) { const l = document.querySelector('label[for="' + CSS.escape(f.id) + '"]'); if (l) flab = txt(l); }
+    return [flab, f.id || '', f.name || '', f.getAttribute('aria-label') || ''].join(' ').trim();
+  };
+  const own = (e.id || '') + ' ' + (e.name || '') + ' ' + (e.getAttribute('aria-label') || '');
+  if (EMP_ATTR.test(own)) return false;
+  if (EDU_ATTR.test(own)) return true;
+
+  let cur = e.parentElement;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (cur.tagName === 'FORM' || cur.id === 'app') break;
+    const attrs = [cur.id || '', typeof cur.className === 'string' ? cur.className : '',
+      cur.getAttribute('aria-label') || '', cur.getAttribute('data-testid') || ''].join(' ');
+    const heads = [...cur.querySelectorAll('h2, h3, h4, h5, h6, legend, [role=heading]')].map(txt).filter(t => t && !DATE_LEGEND.test(t));
+    const hasEmp = EMP_ATTR.test(attrs) || heads.some(h => EMP_HEAD.test(h));
+    const hasEdu = EDU_ATTR.test(attrs) || heads.some(h => EDU_HEAD.test(h));
+    if (hasEmp && !hasEdu) return false;
+    if (hasEdu && !hasEmp) return true;
+    if (!hasEmp && !hasEdu && cur.querySelectorAll('input, select').length >= 2) {
+      let sawEdu = false, sawEmp = false;
+      for (const f of cur.querySelectorAll('input, select')) {
+        if (f.type === 'hidden') continue;
+        const fm = fieldMeta(f);
+        if (EDU_FIELD.test(fm)) sawEdu = true;
+        if (EMP_FIELD.test(fm)) sawEmp = true;
+      }
+      if (sawEmp && !sawEdu) return false;
+      if (sawEdu && !sawEmp) return true;
+      if (sawEdu && sawEmp) break;
+    }
+    cur = cur.parentElement;
+  }
+
+  const root = e.closest('form') || document.body;
+  if (!root) return false;
+  let state = false;
+  for (const n of root.querySelectorAll('h2, h3, h4, h5, h6, legend, [role=heading], input, select')) {
+    if (n === e) return state;
+    if (n.matches('h2, h3, h4, h5, h6, legend, [role=heading]')) {
+      const t = txt(n);
+      if (t && !DATE_LEGEND.test(t)) state = EDU_HEAD.test(t) && !EMP_HEAD.test(t);
+    } else if (n.type !== 'hidden') {
+      const fm = fieldMeta(n);
+      if (EMP_FIELD.test(fm)) state = false;
+      else if (EDU_FIELD.test(fm)) state = true;
+    }
+  }
+  return false;
+}"""
+
+
+def _is_end_date_year(w: dict) -> bool:
+    label = norm(w.get("label"))
+    ident = norm(" ".join([w.get("name", ""), w.get("id", "")]))
+    if _NON_END_YEAR_RX.search(label):
+        return False
+    if _END_YEAR_LABEL_RX.search(label):
+        return True
+    return bool(_END_YEAR_ID_RX.search(ident) and not _NON_END_YEAR_RX.search(ident))
+
+
+def _in_education_block(loc) -> bool:
+    if loc is None:
+        return False
+    try:
+        return bool(loc.evaluate(IN_EDUCATION_BLOCK_JS))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _classify(w: dict, loc=None) -> tuple[str | None, str | None]:
     d = {"kind": "select", "type": "select", "label": w["label"], "name": w["name"], "id": w["id"], "autocomplete": ""}
     it = intent(d)
     b = norm(" ".join([w["label"], w["name"], w["id"]]))
@@ -326,12 +410,14 @@ def _classify(w: dict) -> tuple[str | None, str | None]:
         return "nationality", "nationality"
     if it == "branch":
         return "branch", "branch"
+    if it is None and _is_end_date_year(w) and _in_education_block(loc):
+        return "grad_year", "grad_year"
     return None, it
 
 
 def _profile_value(field_kind: str, F: dict) -> str:
     key = {"city": "city", "university": "university", "country": "country",
-           "nationality": "nationality", "branch": "branch"}.get(field_kind, "")
+           "nationality": "nationality", "branch": "branch", "grad_year": "grad_year"}.get(field_kind, "")
     return str(F.get(key) or "").strip() if key else ""
 
 
@@ -639,7 +725,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         if w["id"].startswith("iti"):  # the phone flag picker: leave the default country code
             continue
         loc = kit.at(scope, w)
-        field_kind, it = _classify(w)
+        field_kind, it = _classify(w, loc)
         alt = ("Highest education level",) if (it == "degree" or w["id"].startswith("degree--")) else ()
         cur_val = _selected_value(loc)
         ok = False
@@ -648,7 +734,8 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             handled, ok = _validate_preselected_combo(scope, loc, w, field_kind, cur_val, F, job, ask, alt)
         if not handled:
             if field_kind is not None:
-                ok = _answer_searchable_combo(scope, loc, field_kind, F)
+                skip_profile = field_kind == "grad_year" and _has_saved_qa(w["label"], F)
+                ok = False if skip_profile else _answer_searchable_combo(scope, loc, field_kind, F)
                 if not ok and _has_saved_qa(w["label"], F):
                     ok = _answer_decide_combo(scope, loc, w, F, job, ask, ())
                 if not ok and _needs_school_other(field_kind, F, w["required"], w["label"]):
@@ -668,7 +755,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         except Exception:  # noqa: BLE001
             continue
         opts = state.get("options") or []
-        field_kind, _ = _classify(w)
+        field_kind, _ = _classify(w, loc)
         use_profile_matcher = field_kind is not None and not _has_saved_qa(w["label"], F)
         if state.get("hasValue"):
             sel_idx = state.get("selectedIndex")
@@ -726,6 +813,39 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             ok = _select_native_option(loc, idx, opts[idx]["text"])
         kit.mark(loc)
         if not ok and w["required"]:
+            missing.append(w["label"])
+    for w in kit.widgets(
+        scope,
+        "input:not([role=combobox]):not([type=hidden]):not([type=checkbox]):not([type=radio])"
+        ":not([type=file]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image])",
+    ):
+        if w["id"].startswith("iti") or not _is_end_date_year(w) or str(w.get("value") or "").strip():
+            continue
+        if _has_saved_qa(w["label"], F):
+            continue
+        loc = kit.at(scope, w)
+        if not _in_education_block(loc):
+            continue
+        grad_year = _profile_value("grad_year", F)
+        if not grad_year:
+            continue
+        try:
+            info = loc.evaluate(
+                "e => ({disabled: !!e.disabled, readOnly: !!e.readOnly, maxLength: e.maxLength > 0 ? e.maxLength : 0})"
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        if info.get("disabled") or info.get("readOnly"):
+            continue
+        val = grad_year[:info["maxLength"]] if info.get("maxLength") else grad_year
+        try:
+            loc.fill(val, timeout=4000)
+            if norm(loc.input_value()) == norm(val):
+                kit.mark(loc)
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        if w["required"]:
             missing.append(w["label"])
     return missing
 

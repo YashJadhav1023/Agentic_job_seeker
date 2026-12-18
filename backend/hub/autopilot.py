@@ -390,7 +390,10 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         return out
     r = selected_apply.enqueue(profile, ids, dry)
     if "error" in r:
-        return {"platform": platform, "error": r["error"]}
+        out = {"platform": platform, "error": r["error"]}
+        if r.get("notice"):
+            out["notice"] = r["notice"]
+        return out
     deadline = time.time() + 40 * 60
     st = {}
     while time.time() < deadline:
@@ -414,6 +417,14 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         block_platform(platform, c["platform_cooldown_hours"], hit)
     out = {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],
            "application_outcomes": outcomes, "jobs": r.get("jobs", 0)}
+    if not dry:
+        notice = (st.get("outcome_summary") or {}).get("notice") or ""
+        if not notice and any(o.get("reason") == "The daily application cap has been reached." for o in outcomes):
+            notice = core.notify_daily_cap(profile)
+        elif not notice and any(s.get("reason") == "The daily application limit has been reached." for s in r.get("skipped") or ()):
+            notice = core.notify_daily_cap_if_reached(profile)
+        if notice:
+            out["notice"] = notice
     if held:
         out["held_jobs"] = held
     return out
@@ -429,7 +440,12 @@ def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -
     import career_apply
     jobs, why = career_apply.eligible(profile, job_ids or None, None, dry)
     if not jobs:
-        return {"skipped": why}
+        out = {"skipped": why}
+        if not dry and why == "daily application cap reached":
+            notice = core.notify_daily_cap_if_reached(profile)
+            if notice:
+                out["notice"] = notice
+        return out
     rid = os.environ.get("JOBHUB_RUN_ID", "")
     try:
         r = subprocess.run([core.PY, str(core.ROOT / "hub" / "career_apply.py"),
@@ -949,6 +965,13 @@ def run(opts: dict) -> dict:
             seen_held.add(key)
             held.append(item)
     summary["held_jobs"] = held
+    notices = [phase.get("notice") for phase in summary.get("platform_apply", []) if phase.get("notice")]
+    career_notice = (summary.get("career_apply") or {}).get("notice")
+    if career_notice:
+        notices.append(career_notice)
+    if notices:
+        summary["notice"] = notices[0]
+        log(notices[0])
     return summary
 
 
@@ -959,7 +982,7 @@ def outcome_summary(summary: dict) -> dict:
                 for x in phase.get("application_outcomes", [])]
     career = summary.get("career_apply") or {}
     mail = summary.get("email") or {}
-    return {
+    out = {
         "emails_sent": 0 if dry else int(mail.get("emailed", 0)),
         "drafts": len(mail.get("dry_drafts") or []),
         "applications_submitted": 0 if dry else int(career.get("applied", 0)) + sum(
@@ -979,6 +1002,9 @@ def outcome_summary(summary: dict) -> dict:
             x.get("status") in ("dry_filled", "preview_ready") for x in outcomes),
         "held_jobs": summary.get("held_jobs") or [],
     }
+    if summary.get("notice"):
+        out["notice"] = summary["notice"]
+    return out
 
 
 

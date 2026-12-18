@@ -871,6 +871,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
     method_limits = {"career": max(0, int(config.get("career_apply_max_per_run", 3))),
                      "linkedin": per_platform, "naukri": per_platform}
     routes, skipped, counts = [], [], Counter()
+    hit_daily_cap = False
     lane_batches: dict[str, str] = {}
     lane_routes: dict[str, list[dict]] = {}
     with core.db() as db:
@@ -894,6 +895,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 continue
             if len(routes) >= remaining:
                 reason = "The daily application limit has been reached."
+                hit_daily_cap = True
             elif counts[chosen["application_method"]] >= method_limits[chosen["application_method"]]:
                 reason = "The application limit for this route has been reached for this run."
             elif chosen["application_method"] == "career" and not career_cap_available(profile, db, dry):
@@ -915,7 +917,10 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
             lane_routes.setdefault(lane, []).append(chosen)
             counts[chosen["application_method"]] += 1
     if not routes:
-        return {"error": "None of the selected jobs is ready for a new application run.", "jobs": 0, "skipped": skipped}
+        out = {"error": "None of the selected jobs is ready for a new application run.", "jobs": 0, "skipped": skipped}
+        if not dry and remaining == 0 and hit_daily_cap:
+            out["notice"] = core.notify_daily_cap(profile)
+        return out
     active_lanes = [lane for lane in LANE_ORDER if lane in lane_routes]
     multi_lane = len(active_lanes) > 1
     env = {"PYTHONUNBUFFERED": "1", "DISPLAY": os.environ.get("DISPLAY", ":0")}
@@ -1242,6 +1247,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     # slots. A failed or interrupted browser attempt still consumes a slot.
     career_started = sum(task["method"] == "career" for task in tasks) + career_reserved
     native_started = 0
+    hit_daily_cap = False
     last_attempt = None
     limit = job_time_limit_sec(profile)
     if session_ok is None and executor is not None:
@@ -1336,6 +1342,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     (core.now_iso(), task["id"]),
                                 )
                                 result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+                                hit_daily_cap = True
             if result is None:
                 # Another serialized worker may have recorded an outcome while
                 # this batch was waiting, or while pacing between selected jobs.
@@ -1476,6 +1483,12 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             )
                                             if not dry:
                                                 if not can_apply:
+                                                    total_used, _ = _cap_usage(
+                                                        db, exclude_run_id=this_run_id, exclude_batch_id=task_id,
+                                                    )
+                                                    caps = core.apply_limits(profile)
+                                                    if caps and total_used >= caps[0]:
+                                                        hit_daily_cap = True
                                                     db.execute(
                                                         "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
                                                         (core.now_iso(), task["id"]),
@@ -1575,12 +1588,28 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     finally:
         if executor is not None:
             executor.close()
+    if hit_daily_cap:
+        notice = core.notify_daily_cap(profile)
+        if notice:
+            summary["notice"] = notice
+            emit(notice, flush=True)
     return summary
 
 
 if __name__ == "__main__":
     params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
-    print("SUMMARY " + json.dumps(run(params.get("task_id", ""),
-                                      fresh_preview=params.get("fresh_preview") is True,
-                                      lane=params.get("lane") or "",
-                                      career_reserved=params.get("career_reserved") or 0)), flush=True)
+    res = run(params.get("task_id", ""),
+              fresh_preview=params.get("fresh_preview") is True,
+              lane=params.get("lane") or "",
+              career_reserved=params.get("career_reserved") or 0)
+    if res.get("notice"):
+        core.save_run_summary({
+            "applications_submitted": res["applied"],
+            "applications_needing_review": res["needs_review"],
+            "applications_retryable": res["retryable"],
+            "applications_closed": res["closed"],
+            "applications_cancelled": res["cancelled"],
+            "previewed": res["previewed"],
+            "notice": res["notice"],
+        }, kind="applications-selected")
+    print("SUMMARY " + json.dumps(res), flush=True)

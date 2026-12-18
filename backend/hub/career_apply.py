@@ -327,11 +327,21 @@ def main(params: dict) -> dict:
         summary["career_resolve"] = resolution
     if not jobs:
         summary["skipped"] = why
+        if not dry and why == "daily application cap reached":
+            notice = core.notify_daily_cap_if_reached(profile)
+            if notice:
+                summary["notice"] = notice
+                print(notice, flush=True)
         return summary
     # Persist each outcome before progressing to another posting.
     def completed(j, r):
         record(j, r, dry)
     results = run_batch(profile, jobs, dry, on_result=completed)
+    if not dry and len(results) < len(jobs):
+        notice = core.notify_daily_cap_if_reached(profile)
+        if notice:
+            summary["notice"] = notice
+            print(notice, flush=True)
     by_id = {j["id"]: j for j in jobs}
     for r in results:
         j = by_id[r["job_id"]]
@@ -351,12 +361,15 @@ def main(params: dict) -> dict:
 if __name__ == "__main__":
     import core
     result = main(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {})
-    core.save_run_summary({
+    summary_data = {
         "applications_submitted": 0 if result["dry_run"] else result["applied"],
         "applications_needing_review": result["failed"],
         "applications_retryable": result["retryable"],
         "applications_closed": result["closed"],
         "applications_cancelled": result["cancelled"],
         "previewed": result["dry_filled"],
-    }, kind="career-apply")
+    }
+    if result.get("notice"):
+        summary_data["notice"] = result["notice"]
+    core.save_run_summary(summary_data, kind="career-apply")
     print("SUMMARY " + json.dumps(result, indent=2, default=str), flush=True)

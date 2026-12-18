@@ -1,6 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../api/client.dart';
+import '../notifications/fcm_service.dart';
+import '../state/providers.dart';
 
 import 'screens/contacts_screen.dart';
 import 'screens/feature_menu_screen.dart';
@@ -17,6 +23,7 @@ import 'screens/tool_run_screen.dart';
 import 'screens/whatsapp_screen.dart';
 import 'screens/tools_screen.dart';
 import 'theme.dart';
+import 'widgets/review_widgets.dart';
 
 GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
   initialLocation: initialLocation,
@@ -78,7 +85,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
     GoRoute(path: '/tools', builder: (_, _) => const ToolsScreen()),
     GoRoute(
       path: '/review',
-      builder: (_, _) => const JobsScreen(reviewOnly: true),
+      builder: (_, s) => JobsScreen(
+        reviewOnly: true,
+        initialJobId: int.tryParse(s.uri.queryParameters['job_id'] ?? ''),
+      ),
     ),
     GoRoute(path: '/inbox', builder: (_, _) => const RecruiterInboxScreen()),
     GoRoute(
@@ -245,15 +255,47 @@ class JobSeekerApp extends ConsumerStatefulWidget {
 
 class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
   late final GoRouter _router = widget.router ?? buildRouter();
+  late final FcmController _fcm = FcmController(
+    fcm: ref.read(fcmClientProvider),
+    onOpenRoute: (location) {
+      if (mounted) {
+        if (location.startsWith('/review')) ref.invalidate(reviewProvider);
+        _router.push(location);
+      }
+    },
+    permissionAlreadyPrompted:
+        ref.read(settingsProvider).value?.fcmPermissionPrompted ?? false,
+    onPermissionPrompted: () async {
+      await ref.read(settingsProvider.notifier).markFcmPermissionPrompted();
+    },
+  );
+
+  void _syncFcmPermissionPrompted() {
+    final prompted = ref.read(settingsProvider).value?.fcmPermissionPrompted;
+    if (prompted != null) _fcm.permissionAlreadyPrompted = prompted;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_fcm.start());
+    _syncFcmPermissionPrompted();
+    unawaited(_fcm.setClient(ref.read(clientProvider)));
+  }
 
   @override
   void dispose() {
+    _fcm.dispose();
     if (widget.router == null) _router.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<ApiClient?>(clientProvider, (_, next) {
+      _syncFcmPermissionPrompted();
+      unawaited(_fcm.setClient(next));
+    });
     return MaterialApp.router(
       title: 'Agentic Job Seeker',
       debugShowCheckedModeBanner: false,

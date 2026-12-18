@@ -232,68 +232,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _setSecret(String name, String title, String help) async {
-    final ctl = TextEditingController();
-    String? valueError;
     final v = await showDialog<String>(
       context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setD) => AlertDialog(
-          title: Text(title),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  help,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctl,
-                  obscureText: true,
-                  autofocus: true,
-                  onChanged: (_) {
-                    if (valueError != null) {
-                      setD(() => valueError = null);
-                    }
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'Value',
-                    errorText: valueError,
-                    prefixIcon: const Icon(Icons.key_rounded),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (ctl.text.trim().isEmpty) {
-                  setD(() => valueError = 'Enter a value before saving.');
-                  return;
-                }
-                Navigator.pop(c, ctl.text.trim());
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _SecretInputDialog(title: title, help: help),
     );
-    ctl.dispose();
-    if (v == null || v.isEmpty) return;
+    if (v == null || v.isEmpty || !mounted) return;
     try {
       await requireClientFrom(ref).setSecret(name, v);
+      if (!mounted) return;
       _snack('$title saved on the server');
       ref.invalidate(statusProvider);
     } catch (e) {
@@ -321,98 +267,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
     );
-    if (ok != true) return;
-    final r = await requireClientFrom(ref)
-        .call('unlink_platform', {'platform': platform});
-    _snack(r.isError ? (r.error ?? 'failed') : '$platform disconnected');
-    ref.invalidate(statusProvider);
+    if (ok != true || !mounted) return;
+    try {
+      final r = await requireClientFrom(ref)
+          .call('unlink_platform', {'platform': platform});
+      if (!mounted) return;
+      _snack(r.isError ? (r.error ?? 'failed') : '$platform disconnected');
+      ref.invalidate(statusProvider);
+    } catch (e) {
+      _snack('$e');
+    }
   }
 
   Future<void> _setGmail(String currentUser) async {
-    final mail = TextEditingController(
-      text: currentUser.contains('example') ? '' : currentUser,
-    );
-    final pw = TextEditingController();
-    String? emailError;
-    final v = await showDialog<bool>(
+    final res = await showDialog<({String email, String pass})>(
       context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setD) => AlertDialog(
-          title: const Text('Link Gmail'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Applications and recruiter emails are sent from this Gmail account with your resume attached.\n'
-                  'Create a 16-character App Password at myaccount.google.com → Security → App passwords '
-                  '(2-step verification must be on). It is stored on your server only and never shown again.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppTheme.textSecondary,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: mail,
-                  keyboardType: TextInputType.emailAddress,
-                  onChanged: (_) {
-                    if (emailError != null) {
-                      setD(() => emailError = null);
-                    }
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'Gmail address',
-                    errorText: emailError,
-                    prefixIcon: const Icon(Icons.alternate_email_rounded),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: pw,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'App password (16 characters)',
-                    prefixIcon: Icon(Icons.key_rounded),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final trimmedEmail = mail.text.trim();
-                if (trimmedEmail.isEmpty) {
-                  setD(() => emailError = 'Enter your Gmail address.');
-                  return;
-                }
-                if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(trimmedEmail)) {
-                  setD(() => emailError = 'Enter a valid email address.');
-                  return;
-                }
-                Navigator.pop(c, true);
-              },
-              child: const Text('Test & Save'),
-            ),
-          ],
-        ),
+      builder: (_) => _GmailLinkDialog(
+        initialEmail: currentUser.contains('example') ? '' : currentUser,
       ),
     );
-    final email = mail.text.trim(), pass = pw.text.trim();
-    mail.dispose();
-    pw.dispose();
-    if (v != true || email.isEmpty) return;
+    if (res == null || res.email.isEmpty || !mounted) return;
     try {
-      await requireClientFrom(ref).linkGmail(email, pass);
+      await requireClientFrom(ref).linkGmail(res.email, res.pass);
+      if (!mounted) return;
       _snack(
-        pass.isEmpty ? 'Gmail address saved' : 'Gmail linked and login tested',
+        res.pass.isEmpty ? 'Gmail address saved' : 'Gmail linked and login tested',
       );
       ref.invalidate(statusProvider);
     } catch (e) {
@@ -447,9 +326,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final runs = ((status?['runs'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final gmailUser = '${creds['gmail_user'] ?? ''}';
+    final uploadedAtRaw = res['uploaded_at'] != null ? '${res['uploaded_at']}' : '';
+    final uploadedAtShort = (uploadedAtRaw.length >= 16
+            ? uploadedAtRaw.substring(0, 16)
+            : uploadedAtRaw)
+        .replaceFirst('T', ' ');
     final resumeText = res['exists'] == true
         ? '${res['original_filename'] ?? res['attachment_name']} · ${(((res['bytes'] as num?) ?? 0) / 1024).toStringAsFixed(0)} KB'
-              '${res['uploaded_at'] != null ? ' · uploaded ${'${res['uploaded_at']}'.substring(0, 16).replaceFirst('T', ' ')}' : ''}'
+              '${uploadedAtShort.isNotEmpty ? ' · uploaded $uploadedAtShort' : ''}'
               '\nUsed for job search, scoring, emails and applications'
         : 'No resume on the server yet. Upload one to start.';
 
@@ -1235,4 +1119,169 @@ class _SettingsTile extends StatelessWidget {
       onTap: enabled ? onTap : null,
     ),
   );
+}
+
+class _SecretInputDialog extends StatefulWidget {
+  const _SecretInputDialog({required this.title, required this.help});
+  final String title;
+  final String help;
+
+  @override
+  State<_SecretInputDialog> createState() => _SecretInputDialogState();
+}
+
+class _SecretInputDialogState extends State<_SecretInputDialog> {
+  final _ctl = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.help,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppTheme.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _ctl,
+              obscureText: true,
+              autofocus: true,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Value',
+                errorText: _error,
+                prefixIcon: const Icon(Icons.key_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final v = _ctl.text.trim();
+            if (v.isEmpty) {
+              setState(() => _error = 'Enter a value before saving.');
+              return;
+            }
+            Navigator.pop(context, v);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _GmailLinkDialog extends StatefulWidget {
+  const _GmailLinkDialog({required this.initialEmail});
+  final String initialEmail;
+
+  @override
+  State<_GmailLinkDialog> createState() => _GmailLinkDialogState();
+}
+
+class _GmailLinkDialogState extends State<_GmailLinkDialog> {
+  late final TextEditingController _mail = TextEditingController(
+    text: widget.initialEmail,
+  );
+  final _pw = TextEditingController();
+  String? _emailError;
+
+  @override
+  void dispose() {
+    _mail.dispose();
+    _pw.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Link Gmail'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Applications and recruiter emails are sent from this Gmail account with your resume attached.\n'
+              'Create a 16-character App Password at myaccount.google.com → Security → App passwords '
+              '(2-step verification must be on). It is stored on your server only and never shown again.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _mail,
+              keyboardType: TextInputType.emailAddress,
+              onChanged: (_) {
+                if (_emailError != null) setState(() => _emailError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Gmail address',
+                errorText: _emailError,
+                prefixIcon: const Icon(Icons.alternate_email_rounded),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _pw,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'App password (16 characters)',
+                prefixIcon: Icon(Icons.key_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final trimmedEmail = _mail.text.trim();
+            if (trimmedEmail.isEmpty) {
+              setState(() => _emailError = 'Enter your Gmail address.');
+              return;
+            }
+            if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(trimmedEmail)) {
+              setState(() => _emailError = 'Enter a valid email address.');
+              return;
+            }
+            Navigator.pop(context, (email: trimmedEmail, pass: _pw.text.trim()));
+          },
+          child: const Text('Test & Save'),
+        ),
+      ],
+    );
+  }
 }

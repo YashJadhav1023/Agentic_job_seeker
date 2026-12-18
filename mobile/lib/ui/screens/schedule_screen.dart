@@ -581,10 +581,25 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                       ],
                     ),
                   );
-                  if (ok == true) {
-                    await requireClientFrom(ref)
-                        .call('alarm_delete', {'id': al['id']});
-                    if (mounted) ref.invalidate(alarmsProvider);
+                  if (ok == true && mounted) {
+                    try {
+                      final r = await requireClientFrom(ref)
+                          .call('alarm_delete', {'id': al['id']});
+                      if (r.isError) {
+                        throw ApiException(
+                          r.error ?? 'Could not delete alarm.',
+                        );
+                      }
+                      if (mounted) ref.invalidate(alarmsProvider);
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Could not delete alarm: $e'),
+                          ),
+                        );
+                      }
+                    }
                   }
                 },
               ),

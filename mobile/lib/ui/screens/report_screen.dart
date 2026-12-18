@@ -117,14 +117,16 @@ class ReportScreen extends ConsumerWidget {
                 if (r['automation_7d'] is Map)
                   AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
                 _card(
-                  Semantics(
-                    label:
-                        'Last 7 days chart. Emails total: ${week.fold<int>(0, (sum, d) => sum + _n(d['emails']))}. Applications total: ${week.fold<int>(0, (sum, d) => sum + _n(d['applications']))}.',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _title('Last 7 days'),
-                        SizedBox(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _title('Last 7 days'),
+                      Semantics(
+                        container: true,
+                        excludeSemantics: true,
+                        label:
+                            'Last 7 days chart. Emails total: ${week.fold<int>(0, (sum, d) => sum + _n(d['emails']))}. Applications total: ${week.fold<int>(0, (sum, d) => sum + _n(d['applications']))}.',
+                        child: SizedBox(
                           height: 110,
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
@@ -144,9 +146,17 @@ class ReportScreen extends ConsumerWidget {
                                         ],
                                       ),
                                       const SizedBox(height: 4),
-                                      Text(
-                                        (d['day'] as String).substring(8),
-                                        style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                                      Builder(
+                                        builder: (_) {
+                                          final dayStr = '${d['day'] ?? ''}';
+                                          final shortDay = dayStr.length > 8
+                                              ? dayStr.substring(8)
+                                              : dayStr;
+                                          return Text(
+                                            shortDay,
+                                            style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
@@ -154,24 +164,24 @@ class ReportScreen extends ConsumerWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        const Row(
-                          children: [
-                            ExcludeSemantics(
-                              child: Icon(Icons.square_rounded, size: 10, color: AppTheme.secondary),
-                            ),
-                            SizedBox(width: 4),
-                            Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-                            SizedBox(width: 12),
-                            ExcludeSemantics(
-                              child: Icon(Icons.square_rounded, size: 10, color: AppTheme.success),
-                            ),
-                            SizedBox(width: 4),
-                            Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-                          ],
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Row(
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.secondary),
+                          ),
+                          SizedBox(width: 4),
+                          Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                          SizedBox(width: 12),
+                          ExcludeSemantics(
+                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.success),
+                          ),
+                          SizedBox(width: 4),
+                          Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
                 if (jobs.isNotEmpty || apps.isNotEmpty)

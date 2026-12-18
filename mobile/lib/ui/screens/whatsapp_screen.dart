@@ -97,55 +97,9 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
 
   /// Same-phone linking: WhatsApp cannot scan a QR shown on its own screen, so ask for a pairing code instead.
   Future<void> _linkWithCode() async {
-    final ctl = TextEditingController(text: _phone);
-    String? phoneError;
     final phone = await showDialog<String>(
       context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setD) => AlertDialog(
-          title: const Text('Link with phone number'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Use this when WhatsApp is on this same phone. Enter the WhatsApp number to link, with country code.',
-                  style: TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctl,
-                  autofocus: true,
-                  keyboardType: TextInputType.phone,
-                  onChanged: (_) {
-                    if (phoneError != null) setD(() => phoneError = null);
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'WhatsApp number',
-                    hintText: '+91 98765 43210',
-                    errorText: phoneError,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () {
-                final val = ctl.text.trim();
-                if (val.isEmpty) {
-                  setD(() => phoneError = 'Enter your WhatsApp number with country code.');
-                  return;
-                }
-                Navigator.pop(c, val);
-              },
-              child: const Text('Get code'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _WhatsAppPhoneDialog(initialPhone: _phone),
     );
     if (phone == null || phone.isEmpty || !mounted) return;
     _poll?.cancel();
@@ -214,6 +168,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     setState(() => _busy = true);
     try {
       final r = await requireClientFrom(ref).uploadWhatsappNumbers(await file.readAsBytes(), file.name);
+      if (!mounted) return;
       _snack('${r['found']} numbers found: ${r['new']} new, ${r['already_known']} already in the list');
       ref.invalidate(whatsappProvider);
     } catch (e) {
@@ -226,7 +181,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   Future<void> _saveSettings(Map<String, dynamic> patch) async {
     try {
       await _tool('whatsapp_settings', patch);
-      ref.invalidate(whatsappProvider);
+      if (mounted) ref.invalidate(whatsappProvider);
     } catch (e) {
       _snack('$e');
     }
@@ -252,6 +207,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     setState(() => _busy = true);
     try {
       final r = await _tool('whatsapp_send', {'dry_run': !live, 'limit': 10});
+      if (!mounted) return;
       if (!live) {
         setState(() => _preview = r);
       } else {
@@ -502,6 +458,79 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
         },
         ),
       ),
+    );
+  }
+}
+
+class _WhatsAppPhoneDialog extends StatefulWidget {
+  const _WhatsAppPhoneDialog({required this.initialPhone});
+  final String initialPhone;
+
+  @override
+  State<_WhatsAppPhoneDialog> createState() => _WhatsAppPhoneDialogState();
+}
+
+class _WhatsAppPhoneDialogState extends State<_WhatsAppPhoneDialog> {
+  late final TextEditingController _ctl = TextEditingController(
+    text: widget.initialPhone,
+  );
+  String? _phoneError;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Link with phone number'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Use this when WhatsApp is on this same phone. Enter the WhatsApp number to link, with country code.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _ctl,
+              autofocus: true,
+              keyboardType: TextInputType.phone,
+              onChanged: (_) {
+                if (_phoneError != null) setState(() => _phoneError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'WhatsApp number',
+                hintText: '+91 98765 43210',
+                errorText: _phoneError,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final val = _ctl.text.trim();
+            if (val.isEmpty) {
+              setState(
+                () => _phoneError = 'Enter your WhatsApp number with country code.',
+              );
+              return;
+            }
+            Navigator.pop(context, val);
+          },
+          child: const Text('Get code'),
+        ),
+      ],
     );
   }
 }

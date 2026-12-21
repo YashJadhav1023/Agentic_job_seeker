@@ -161,7 +161,7 @@ def run(opts: dict, search=None, log=print) -> dict:
         }
         with core.db() as c:
             row = c.execute("SELECT kind FROM runs WHERE id=?", (rid,)).fetchone()
-            if row and str(row["kind"] or "") not in ("global_search", "global-search", "multi_board_search", "search"):
+            if row and str(row["kind"] or "") not in ("global_search", "global-search", "search-global", "multi_board_search", "search"):
                 row = False
             if row is not False:
                 c.execute(

@@ -975,7 +975,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: AppTheme.surfaceOf(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1032,8 +1032,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       body: ContentFrame(
         maxWidth: 960,
         child: _loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppTheme.primaryLight),
+            ? Center(
+                child: CircularProgressIndicator(color: AppTheme.primaryOf(context)),
               )
             : _loadFailed
             ? Center(
@@ -1072,11 +1072,13 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: _isError
-                            ? AppTheme.error.withValues(alpha: 0.15)
-                            : AppTheme.success.withValues(alpha: 0.15),
+                            ? AppTheme.errorSoftOf(context)
+                            : AppTheme.successSoftOf(context),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: _isError ? AppTheme.error : AppTheme.success,
+                          color: _isError
+                              ? AppTheme.errorOf(context)
+                              : AppTheme.successOf(context),
                         ),
                       ),
                       child: Row(
@@ -1085,7 +1087,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                             _isError
                                 ? Icons.error_outline_rounded
                                 : Icons.check_circle_outline_rounded,
-                            color: _isError ? AppTheme.error : AppTheme.success,
+                            color: _isError
+                                ? AppTheme.errorOf(context)
+                                : AppTheme.successOf(context),
                             size: 20,
                           ),
                           const SizedBox(width: 8),
@@ -1094,8 +1098,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                               _msg!,
                               style: TextStyle(
                                 color: _isError
-                                    ? AppTheme.errorLight
-                                    : AppTheme.successLight,
+                                    ? AppTheme.errorOf(context)
+                                    : AppTheme.successOf(context),
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -1138,18 +1142,18 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     margin: const EdgeInsets.only(bottom: 16),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: AppTheme.card,
+                      color: AppTheme.surfaceOf(context),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppTheme.borderSubtle),
+                      border: Border.all(color: AppTheme.borderOf(context)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Row(
+                        Row(
                           children: [
                             Icon(
                               Icons.auto_awesome_rounded,
-                              color: AppTheme.secondaryLight,
+                              color: AppTheme.textSecondaryOf(context),
                               size: 24,
                             ),
                             SizedBox(width: 12),
@@ -1162,7 +1166,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                                     style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
-                                      color: AppTheme.textPrimary,
+                                      color: AppTheme.textOf(context),
                                     ),
                                   ),
                                   SizedBox(height: 2),
@@ -1170,7 +1174,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                                     'Add facts you can confirm. Leave unknown details blank; forms that need them should ask you.',
                                     style: TextStyle(
                                       fontSize: 12.5,
-                                      color: AppTheme.textSecondary,
+                                      color: AppTheme.textSecondaryOf(context),
                                     ),
                                   ),
                                 ],
@@ -1184,12 +1188,12 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                               ? null
                               : _syncResume,
                           icon: _syncingResume
-                              ? const SizedBox(
+                              ? SizedBox(
                                   width: 16,
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: AppTheme.primaryLight,
+                                    color: AppTheme.primaryOf(context),
                                   ),
                                 )
                               : const Icon(Icons.sync_rounded, size: 18),
@@ -1204,8 +1208,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                               vertical: 12,
                               horizontal: 16,
                             ),
-                            backgroundColor: AppTheme.primaryContainer,
-                            foregroundColor: AppTheme.primaryLight,
+                            backgroundColor: AppTheme.primarySoftOf(context),
+                            foregroundColor: AppTheme.primaryOf(context),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -1218,7 +1222,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 1. Accordion: Compensation & Notice Period (PRIMARY FOCUS)
                   _buildAccordion(
                     icon: Icons.payments_outlined,
-                    iconColor: AppTheme.secondaryLight,
+                    iconColor: AppTheme.textSecondaryOf(context),
                     title: 'Compensation & Notice Period',
                     subtitle:
                         'Current CTC, expected salary, and notice days for ATS',
@@ -1302,7 +1306,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 2. Accordion: Role & Experience
                   _buildAccordion(
                     icon: Icons.work_outline_rounded,
-                    iconColor: AppTheme.primaryLight,
+                    iconColor: AppTheme.primaryOf(context),
                     title: 'Current Role & Experience',
                     subtitle: 'Current title, company, years, and target roles',
                     children: [
@@ -1370,7 +1374,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 3. Accordion: Location & Contact
                   _buildAccordion(
                     icon: Icons.location_on_outlined,
-                    iconColor: AppTheme.secondaryLight,
+                    iconColor: AppTheme.textSecondaryOf(context),
                     title: 'Location & Contact Details',
                     subtitle:
                         'Full name, email, phone, and relocation preferences',
@@ -1475,7 +1479,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 4. Accordion: Education & Work Eligibility (ATS EEO)
                   _buildAccordion(
                     icon: Icons.school_outlined,
-                    iconColor: AppTheme.info,
+                    iconColor: AppTheme.primaryOf(context),
                     title: 'Education & Work Eligibility',
                     subtitle: 'Education, eligibility and optional demographic answers',
                     children: [
@@ -1587,7 +1591,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 5. Accordion: Links & Portfolio
                   _buildAccordion(
                     icon: Icons.link_rounded,
-                    iconColor: AppTheme.secondaryLight,
+                    iconColor: AppTheme.textSecondaryOf(context),
                     title: 'Social & Portfolio Links',
                     subtitle:
                         'LinkedIn, GitHub, portfolio website, and cover note',
@@ -1628,7 +1632,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   _buildAccordion(
                     key: const ValueKey('screening-answers'),
                     icon: Icons.fact_check_outlined,
-                    iconColor: AppTheme.primaryLight,
+                    iconColor: AppTheme.primaryOf(context),
                     title: 'Screening answers',
                     subtitle:
                         'Reusable answers for common application questions',
@@ -1637,7 +1641,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   const SizedBox(height: 12),
                   _buildAccordion(
                     icon: Icons.quiz_outlined,
-                    iconColor: AppTheme.warningLight,
+                    iconColor: AppTheme.warnOf(context),
                     title: 'Pre-Answered ATS Questions',
                     subtitle: 'Questions encountered on previous forms that the AI remembers',
                     children: [
@@ -1646,10 +1650,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         children: [
                           Text(
                             '${_qaList.length} Saved Questions',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w600,
                               fontSize: 13,
-                              color: AppTheme.textSecondary,
+                              color: AppTheme.textSecondaryOf(context),
                             ),
                           ),
                           TextButton.icon(
@@ -1671,15 +1675,15 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: AppTheme.surface,
+                            color: AppTheme.surfaceOf(context),
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppTheme.borderSubtle),
+                            border: Border.all(color: AppTheme.borderOf(context)),
                           ),
-                          child: const Text(
+                          child: Text(
                             'No custom screening questions recorded yet. Tap "Add Answer" to pre-fill answers to tricky ATS screening questions.',
                             style: TextStyle(
                               fontSize: 12.5,
-                              color: AppTheme.textMuted,
+                              color: AppTheme.textMutedOf(context),
                             ),
                           ),
                         )
@@ -1693,7 +1697,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 7. Accordion: Raw YAML View
                   _buildAccordion(
                     icon: Icons.code_rounded,
-                    iconColor: AppTheme.textSecondary,
+                    iconColor: AppTheme.textSecondaryOf(context),
                     title: 'Advanced: Raw YAML File',
                     subtitle:
                         'View and manually edit profile.yaml directly on disk',
@@ -1701,11 +1705,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       TextField(
                         controller: _yamlCtrl,
                         maxLines: 15,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 12,
                           height: 1.4,
-                          color: AppTheme.textPrimary,
+                          color: AppTheme.textOf(context),
                         ),
                         decoration: const InputDecoration(
                           hintText: '# YAML profile contents',
@@ -1750,10 +1754,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   }) {
     return Card(
       key: key,
-      color: AppTheme.card,
+      color: AppTheme.surfaceOf(context),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: AppTheme.borderSubtle),
+        side: BorderSide(color: AppTheme.borderOf(context)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Theme(
@@ -1776,15 +1780,15 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           ),
           title: Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w700,
               fontSize: 15,
-              color: AppTheme.textPrimary,
+              color: AppTheme.textOf(context),
             ),
           ),
           subtitle: Text(
             subtitle,
-            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            style: TextStyle(fontSize: 12, color: AppTheme.textSecondaryOf(context)),
           ),
           children: children,
         ),
@@ -1811,7 +1815,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       },
       keyboardType: keyboardType,
       maxLines: maxLines,
-      style: const TextStyle(fontSize: 14, color: AppTheme.textPrimary),
+      style: TextStyle(fontSize: 14, color: AppTheme.textOf(context)),
       decoration: InputDecoration(
         labelText: label,
         errorText: _fieldErrors[controller],
@@ -1820,7 +1824,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         helperText: helperText,
         helperMaxLines: 2,
         prefixIcon: prefixIcon != null
-            ? Icon(prefixIcon, size: 18, color: AppTheme.textMuted)
+            ? Icon(prefixIcon, size: 18, color: AppTheme.textMutedOf(context))
             : null,
       ),
     );
@@ -1957,16 +1961,16 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         helperText: helperText,
         helperMaxLines: 4,
       ),
-      dropdownColor: AppTheme.surface,
+      dropdownColor: AppTheme.surfaceOf(context),
       items: options
           .map(
             (e) => DropdownMenuItem(
               value: e,
               child: Text(
                 e.isEmpty ? 'Not provided' : e,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
-                  color: AppTheme.textPrimary,
+                  color: AppTheme.textOf(context),
                 ),
               ),
             ),
@@ -2002,7 +2006,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     final edited = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
+        backgroundColor: AppTheme.surfaceOf(context),
         title: const Text('Update Answer'),
         content: Form(
           key: formKey,
@@ -2050,7 +2054,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
+        backgroundColor: AppTheme.surfaceOf(context),
         title: const Text('Delete saved question?'),
         content: Text('Remove the saved answer to "$question"?'),
         actions: [
@@ -2090,19 +2094,19 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: AppTheme.surfaceOf(context),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.borderSubtle),
+        border: Border.all(color: AppTheme.borderOf(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             question,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w600,
               fontSize: 13,
-              color: AppTheme.textPrimary,
+              color: AppTheme.textOf(context),
             ),
           ),
           const SizedBox(height: 4),
@@ -2120,8 +2124,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   ? FontWeight.normal
                   : FontWeight.w600,
               color: answer.isNotEmpty
-                  ? AppTheme.secondaryLight
-                  : AppTheme.warningLight,
+                  ? AppTheme.textSecondaryOf(context)
+                  : AppTheme.warnOf(context),
             ),
           ),
           Wrap(
@@ -2202,19 +2206,19 @@ class _AddCustomQaSheetState extends State<_AddCustomQaSheet> {
           children: [
             Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.help_outline_rounded,
-                  color: AppTheme.primaryLight,
+                  color: AppTheme.primaryOf(context),
                   size: 22,
                 ),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Pre-Answer ATS Question',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
+                      color: AppTheme.textOf(context),
                     ),
                   ),
                 ),
@@ -2226,9 +2230,9 @@ class _AddCustomQaSheetState extends State<_AddCustomQaSheet> {
               ],
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Save reusable candidate facts, such as your notice period or total experience. Answer employer-specific screening questions from their pending request.',
-              style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+              style: TextStyle(fontSize: 13, color: AppTheme.textSecondaryOf(context)),
             ),
             const SizedBox(height: 16),
             TextField(

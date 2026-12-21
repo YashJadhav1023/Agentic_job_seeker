@@ -211,79 +211,74 @@ class _WelcomeCard extends StatelessWidget {
         .toList();
     final locations = (data['locations'] as List? ?? const []).join(' · ');
     return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(
-          colors: [
-            Color(0xFF0369A1),
-            AppTheme.nextRoleBlue,
-            AppTheme.nextRoleIndigo,
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.nextRoleBlue.withValues(alpha: 0.25),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: AppTheme.heroDecoration(radius: 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            candidate.isEmpty
-                ? 'YOUR JOB SEARCH, WITH DIRECTION'
-                : 'WELCOME BACK, ${candidate.toUpperCase()}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              letterSpacing: 1.5,
-              fontWeight: FontWeight.w700,
-            ),
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: (data['autopilot'] as Map?)?['stopped'] == true
+                      ? const Color(0xFFFCD34D)
+                      : const Color(0xFF6EE7B7),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  (data['autopilot'] as Map?)?['stopped'] == true
+                      ? 'Autopilot Paused (STOP)'
+                      : candidate.isEmpty
+                      ? 'NextRole Autopilot Ready'
+                      : 'Welcome back, $candidate',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            'Job search overview',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineMedium?.copyWith(color: Colors.white),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           Text(
             keywords.isEmpty
-                ? 'Turn your experience into a focused search. Start with the roles that matter to you.'
+                ? 'Searching, scoring & preparing applications across LinkedIn, Naukri & Indeed.'
                 : 'Looking for ${keywords.join(', ')}.',
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: Colors.white.withValues(alpha: 0.92),
             ),
           ),
           if (locations.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
                   Icons.place_outlined,
-                  size: 18,
+                  size: 16,
                   color: Colors.white.withValues(alpha: 0.85),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     locations,
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.9),
+                      color: Colors.white.withValues(alpha: 0.88),
+                      fontSize: 12.5,
                     ),
                   ),
                 ),
               ],
             ),
           ],
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           Wrap(
             spacing: 10,
             runSpacing: 8,
@@ -291,16 +286,22 @@ class _WelcomeCard extends StatelessWidget {
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.white,
-                  foregroundColor: AppTheme.nextRoleIndigo,
+                  foregroundColor: AppTheme.nextRoleBlue,
                 ),
                 onPressed: () => context.go('/search'),
-                icon: const Icon(Icons.search_rounded),
+                icon: const Icon(Icons.search_rounded, size: 18),
                 label: const Text('Discover jobs'),
               ),
               TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                style: TextButton.styleFrom(
+                  backgroundColor: Colors.white.withValues(alpha: 0.16),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
                 onPressed: () => context.go('/jobs'),
-                icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 17),
                 label: const Text('My applications'),
               ),
             ],
@@ -316,14 +317,16 @@ class _ReviewQueueCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: AppTheme.cardElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.45)),
+    return Container(
+      decoration: AppTheme.cardDecoration(
+        context,
+        radius: 20,
+        border: Border.all(
+          color: AppTheme.warnOf(context).withValues(alpha: 0.35),
+        ),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -333,12 +336,12 @@ class _ReviewQueueCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryContainer,
+                    color: AppTheme.warnSoftOf(context),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
-                    Icons.fact_check_outlined,
-                    color: AppTheme.primaryLight,
+                  child: Icon(
+                    Icons.notifications_active_outlined,
+                    color: AppTheme.warnOf(context),
                     size: 22,
                   ),
                 ),
@@ -352,15 +355,16 @@ class _ReviewQueueCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Open Review to answer screening questions, check pending actions, or approve applications.',
+                      Text(
+                        'Answer once — saved in AI Memory Vault and reused on future forms.',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             FilledButton.icon(
               onPressed: () => context.push('/review'),
               icon: const Icon(Icons.rate_review_outlined, size: 18),
@@ -410,14 +414,17 @@ class _NextStep extends StatelessWidget {
           children: [
             Text(
               'YOUR NEXT STEP',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(letterSpacing: 1.2, color: AppTheme.primaryLight),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                letterSpacing: 1.2,
+                color: AppTheme.primaryTextOf(context),
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, color: AppTheme.primaryLight, size: 24),
+                Icon(icon, color: AppTheme.primaryOf(context), size: 24),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -492,37 +499,63 @@ class _DailyProgress extends StatelessWidget {
                 ])
                   SizedBox(
                     width: width,
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              metric.$4,
-                              color: AppTheme.primaryLight,
-                              size: 22,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              metric.$2 is num ? '${metric.$2}' : 'No data yet',
-                              style: metric.$2 is num
-                                  ? Theme.of(context).textTheme.headlineMedium
-                                  : Theme.of(context).textTheme.titleMedium
-                                        ?.copyWith(color: AppTheme.textMuted),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              metric.$1,
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                            if (metric.$3 is num)
-                              Text(
-                                'Daily limit: ${metric.$3}',
-                                style: Theme.of(context).textTheme.bodySmall,
+                    child: Container(
+                      decoration: AppTheme.cardDecoration(context, radius: 20),
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  metric.$1,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
                               ),
+                              Icon(
+                                metric.$4,
+                                color: AppTheme.primaryOf(context),
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            metric.$2 is num ? '${metric.$2}' : '—',
+                            style: metric.$2 is num
+                                ? Theme.of(context).textTheme.headlineMedium
+                                : Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(
+                                        color: AppTheme.textMutedOf(context),
+                                      ),
+                          ),
+                          if (metric.$3 is num && (metric.$3 as num) > 0) ...[
+                            Text(
+                              'Daily limit: ${metric.$3}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 10),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: metric.$2 is num
+                                    ? ((metric.$2 as num) / (metric.$3 as num))
+                                          .clamp(0.0, 1.0)
+                                          .toDouble()
+                                    : 0.0,
+                                minHeight: 6,
+                                backgroundColor: AppTheme.softOf(context),
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  metric.$4 == Icons.mail_outline_rounded
+                                      ? AppTheme.successOf(context)
+                                      : AppTheme.primaryOf(context),
+                                ),
+                              ),
+                            ),
                           ],
-                        ),
+                        ],
                       ),
                     ),
                   ),
@@ -600,7 +633,9 @@ class _RecentProgress extends ConsumerWidget {
             : runIsFailed(run)
             ? Icons.error_outline_rounded
             : Icons.task_alt_rounded,
-        color: runIsFailed(run) ? AppTheme.error : AppTheme.primaryLight,
+        color: runIsFailed(run)
+            ? AppTheme.errorOf(context)
+            : AppTheme.primaryOf(context),
       ),
       title: Text(
         runTitle('${run['kind'] ?? ''}'),
@@ -788,7 +823,9 @@ class _Accounts extends StatelessWidget {
                     sessions[platform.$1] == true
                         ? Icons.link_rounded
                         : Icons.link_off_rounded,
-                    color: AppTheme.primaryLight,
+                    color: sessions[platform.$1] == true
+                        ? AppTheme.successOf(context)
+                        : AppTheme.textMutedOf(context),
                   ),
                   title: Text(platform.$2),
                   subtitle: Text(

@@ -38,14 +38,18 @@ void main() {
 
   testWidgets('FeatureMenuScreen shows AI Memory Vault and key real features', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        themeMode: ThemeMode.dark,
-        home: const FeatureMenuScreen(),
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: ThemeMode.light,
+          home: const FeatureMenuScreen(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('theme-mode-toggle')), findsOneWidget);
 
     for (final label in [
       'AI Memory Vault',
@@ -130,11 +134,11 @@ void main() {
     expect(find.byKey(const ValueKey('runs-mode:schedule')), findsOneWidget);
   });
 
-  test('themeModeProvider defaults to dark and toggles cleanly', () {
+  test('themeModeProvider defaults to light and toggles cleanly', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);
-    expect(container.read(themeModeProvider), ThemeMode.dark);
-    container.read(themeModeProvider.notifier).toggle();
     expect(container.read(themeModeProvider), ThemeMode.light);
+    container.read(themeModeProvider.notifier).toggle();
+    expect(container.read(themeModeProvider), ThemeMode.dark);
   });
 }

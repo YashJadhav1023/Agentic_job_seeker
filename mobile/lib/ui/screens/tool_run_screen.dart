@@ -278,8 +278,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
             color: rejected
                 ? Theme.of(context).colorScheme.error
                 : uncertain
-                ? AppTheme.warningLight
-                : AppTheme.primaryLight,
+                ? AppTheme.warnOf(context)
+                : AppTheme.primaryOf(context),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -400,8 +400,8 @@ class _AutopilotAccountsCard extends StatelessWidget {
                         : Icons.error_outline_rounded,
                     size: 16,
                     color: linked
-                        ? AppTheme.successLight
-                        : AppTheme.warningLight,
+                        ? AppTheme.successOf(context)
+                        : AppTheme.warnOf(context),
                   ),
                   label: Text(
                     '${entry.$2}: ${linked ? 'Linked' : 'Not linked'}',

@@ -114,7 +114,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
   }
 
   Widget _row(IconData icon, String text, bool on) => ListTile(
-    leading: Icon(icon, color: on ? AppTheme.successLight : AppTheme.textMuted),
+    leading: Icon(icon, color: on ? AppTheme.successOf(context) : AppTheme.textMutedOf(context)),
     title: Text(text),
   );
 
@@ -184,13 +184,13 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-          const Text(
+          Text(
             'Get a pop-up on this phone when the bot has a question.',
-            style: TextStyle(color: AppTheme.textSecondary),
+            style: TextStyle(color: AppTheme.textSecondaryOf(context)),
           ),
           const SizedBox(height: 8),
           if (_error != null)
-            Text(_error!, style: const TextStyle(color: AppTheme.errorLight)),
+            Text(_error!, style: TextStyle(color: AppTheme.errorOf(context))),
           if (_status != null) ...[
             _row(
               Icons.notifications_active_rounded,
@@ -221,7 +221,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
             Text(
               _testMsg!,
               style: TextStyle(
-                color: _testOk ? AppTheme.successLight : AppTheme.errorLight,
+                color: _testOk ? AppTheme.successOf(context) : AppTheme.errorOf(context),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -231,10 +231,10 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
             Text(_testChannels!),
           ],
           const SizedBox(height: 16),
-          const Text(
+          Text(
             'Telegram alerts also work if a Telegram chat is linked. '
             'Both send the same question at the same time.',
-            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondaryOf(context)),
           ),
           ],
         ),

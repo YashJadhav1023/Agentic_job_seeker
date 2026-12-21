@@ -163,7 +163,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      colors: [AppTheme.card, AppTheme.cardElevated],
+                      colors: [AppTheme.surfaceOf(context), AppTheme.softOf(context)],
                       begin: AlignmentDirectional.topStart,
                       end: AlignmentDirectional.bottomEnd,
                     ),
@@ -180,14 +180,14 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                           color: AppTheme.primary.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.bolt_rounded,
-                          color: AppTheme.secondaryLight,
+                          color: AppTheme.textSecondaryOf(context),
                           size: 22,
                         ),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -201,7 +201,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                                   style: TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14,
-                                    color: AppTheme.textPrimary,
+                                    color: AppTheme.textOf(context),
                                   ),
                                 ),
                                 StatusChip('6 Slots Max', isMini: true),
@@ -212,7 +212,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                               'Alarms dispatch tasks simultaneously in parallel without blocking each other.',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: AppTheme.textSecondary,
+                                color: AppTheme.textSecondaryOf(context),
                               ),
                             ),
                           ],
@@ -223,8 +223,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 ),
                 Text(
                   'Server time ${'${d['server_time']}'.replaceFirst('T', ' ')}',
-                  style: const TextStyle(
-                    color: AppTheme.textMuted,
+                  style: TextStyle(
+                    color: AppTheme.textMutedOf(context),
                     fontSize: 12,
                   ),
                 ),
@@ -237,9 +237,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         color: AppTheme.primary.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.play_circle_fill_rounded,
-                        color: AppTheme.primaryLight,
+                        color: AppTheme.primaryOf(context),
                         size: 22,
                       ),
                     ),
@@ -268,12 +268,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (list.isEmpty)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.all(24),
                     child: Text(
                       'No alarms yet. Tap New alarm, pick a time and the tasks, and the server runs them every day by itself.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textSecondary),
+                      style: TextStyle(color: AppTheme.textSecondaryOf(context)),
                     ),
                   ),
                 for (final al in list)
@@ -353,18 +353,18 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
 
   Widget _buildTaskBadge(String task, String label) {
     final (icon, color) = switch (task) {
-      'send_emails' => (Icons.mark_email_read_rounded, AppTheme.primaryLight),
-      'find_emails' => (Icons.person_search_rounded, AppTheme.secondaryLight),
-      'bulk_email' => (Icons.forward_to_inbox_rounded, AppTheme.primaryLight),
+      'send_emails' => (Icons.mark_email_read_rounded, AppTheme.primaryOf(context)),
+      'find_emails' => (Icons.person_search_rounded, AppTheme.textSecondaryOf(context)),
+      'bulk_email' => (Icons.forward_to_inbox_rounded, AppTheme.primaryOf(context)),
       'linkedin_apply' => (
         Icons.business_center_rounded,
-        AppTheme.secondaryLight,
+        AppTheme.textSecondaryOf(context),
       ),
-      'naukri_apply' => (Icons.work_history_rounded, AppTheme.warning),
-      'scan_posts' => (Icons.feed_rounded, AppTheme.secondaryLight),
-      'global_search' => (Icons.travel_explore_rounded, AppTheme.info),
-      'whatsapp_send' => (Icons.chat_bubble_rounded, AppTheme.success),
-      _ => (Icons.task_alt_rounded, AppTheme.primaryLight),
+      'naukri_apply' => (Icons.work_history_rounded, AppTheme.warnOf(context)),
+      'scan_posts' => (Icons.feed_rounded, AppTheme.textSecondaryOf(context)),
+      'global_search' => (Icons.travel_explore_rounded, AppTheme.primaryTextOf(context)),
+      'whatsapp_send' => (Icons.chat_bubble_rounded, AppTheme.successOf(context)),
+      _ => (Icons.task_alt_rounded, AppTheme.primaryOf(context)),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -409,12 +409,12 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: AppTheme.surfaceOf(context),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: enabled
               ? AppTheme.primary.withValues(alpha: 0.3)
-              : AppTheme.borderSubtle,
+              : AppTheme.borderOf(context),
         ),
       ),
       padding: const EdgeInsets.all(16),
@@ -433,7 +433,7 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                 style: TextStyle(
                   fontSize: 34,
                   fontWeight: FontWeight.w800,
-                  color: enabled ? AppTheme.textPrimary : AppTheme.textMuted,
+                  color: enabled ? AppTheme.textOf(context) : AppTheme.textMutedOf(context),
                   letterSpacing: -0.5,
                 ),
               ),
@@ -450,8 +450,8 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: enabled
-                            ? AppTheme.textPrimary
-                            : AppTheme.textMuted,
+                            ? AppTheme.textOf(context)
+                            : AppTheme.textMutedOf(context),
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -466,7 +466,7 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                                       ? Icons.bolt_rounded
                                       : Icons.tune_rounded),
                             size: 15,
-                            color: AppTheme.textSecondary,
+                            color: AppTheme.textSecondaryOf(context),
                           ),
                         ),
                         const SizedBox(width: 4),
@@ -477,9 +477,9 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                                 : (dry == false
                                       ? 'Live actions'
                                       : 'Uses Safety settings'),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
-                              color: AppTheme.textSecondary,
+                              color: AppTheme.textSecondaryOf(context),
                             ),
                           ),
                         ),
@@ -539,7 +539,7 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
               if (last != null)
                 'Last run: ${'${last['at']}'.replaceFirst('T', ' ')}${failed > 0 ? ' ($failed failed)' : ''}',
             ].join('  ·  '),
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
+            style: TextStyle(color: AppTheme.textMutedOf(context), fontSize: 11.5),
           ),
           const SizedBox(height: 8),
           const Divider(height: 16),
@@ -754,7 +754,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                   vertical: 12,
                 ),
                 decoration: BoxDecoration(
-                  color: AppTheme.card,
+                  color: AppTheme.surfaceOf(context),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(
@@ -769,11 +769,11 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    const Flexible(
+                    Flexible(
                       child: Text(
                         'Tap to change',
                         style: TextStyle(
-                          color: AppTheme.textMuted,
+                          color: AppTheme.textMutedOf(context),
                           fontSize: 12,
                         ),
                       ),
@@ -796,9 +796,9 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                   ),
               ],
             ),
-            const Text(
+            Text(
               'No day selected = every day',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: TextStyle(color: AppTheme.textMutedOf(context), fontSize: 12),
             ),
             const SizedBox(height: 14),
             Row(

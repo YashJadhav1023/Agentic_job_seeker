@@ -143,7 +143,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: AppTheme.surfaceOf(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -164,9 +164,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                         color: AppTheme.warning.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.person_pin_rounded,
-                        color: AppTheme.warningLight,
+                        color: AppTheme.warnOf(context),
                         size: 22,
                       ),
                     ),
@@ -179,17 +179,17 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                             kind == 'login'
                                 ? 'Sign In / Account Required'
                                 : 'Security Check Required',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 16,
-                              color: AppTheme.textPrimary,
+                              color: AppTheme.textOf(context),
                             ),
                           ),
                           Text(
                             site,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.5,
-                              color: AppTheme.secondaryLight,
+                              color: AppTheme.textSecondaryOf(context),
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -209,28 +209,28 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: AppTheme.card,
+                      color: AppTheme.surfaceOf(context),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.borderSubtle),
+                      border: Border.all(color: AppTheme.borderOf(context)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'Target Position:',
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: AppTheme.textMuted,
+                            color: AppTheme.textMutedOf(context),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           job,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: AppTheme.textPrimary,
+                            color: AppTheme.textOf(context),
                           ),
                         ),
                       ],
@@ -238,12 +238,12 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                   ),
                   const SizedBox(height: 16),
                 ],
-                const Text(
+                Text(
                   'How it works:',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13.5,
-                    color: AppTheme.textPrimary,
+                    color: AppTheme.textOf(context),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -345,16 +345,16 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
             height: 18,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: AppTheme.primaryContainer,
+              color: AppTheme.primarySoftOf(context),
               shape: BoxShape.circle,
-              border: Border.all(color: AppTheme.primaryLight, width: 1),
+              border: Border.all(color: AppTheme.primaryOf(context), width: 1),
             ),
             child: Text(
               num,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
-                color: AppTheme.primaryLight,
+                color: AppTheme.primaryOf(context),
               ),
             ),
           ),
@@ -362,9 +362,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: AppTheme.textSecondary,
+                color: AppTheme.textSecondaryOf(context),
               ),
             ),
           ),
@@ -402,7 +402,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
             child: Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppTheme.card,
+                color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: AppTheme.warning.withValues(alpha: 0.5),
@@ -427,9 +427,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                           color: AppTheme.warning.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.front_hand_rounded,
-                          color: AppTheme.warningLight,
+                          color: AppTheme.warnOf(context),
                           size: 18,
                         ),
                       ),
@@ -440,17 +440,17 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                           children: [
                             Text(
                               _title(r),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13.5,
-                                color: AppTheme.textPrimary,
+                                color: AppTheme.textOf(context),
                               ),
                             ),
                             if ('${r['job'] ?? ''}'.isNotEmpty)
                               Text(
                                 '${r['job']}',
-                                style: const TextStyle(
-                                  color: AppTheme.textSecondary,
+                                style: TextStyle(
+                                  color: AppTheme.textSecondaryOf(context),
                                   fontSize: 12,
                                 ),
                                 maxLines: 1,
@@ -472,8 +472,8 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                           r['minutes_left'] == null
                               ? 'Awaiting input'
                               : '${r['minutes_left']}m left',
-                          style: const TextStyle(
-                            color: AppTheme.warningLight,
+                          style: TextStyle(
+                            color: AppTheme.warnOf(context),
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                           ),
@@ -498,9 +498,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                       children: [
                         TextButton(
                           onPressed: () => _skip(r['id'] as int),
-                          child: const Text(
+                          child: Text(
                             'Skip',
-                            style: TextStyle(color: AppTheme.textMuted),
+                            style: TextStyle(color: AppTheme.textMutedOf(context)),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -585,9 +585,9 @@ class _AnswerBoxState extends State<_AnswerBox> {
         if (widget.reason.isNotEmpty) ...[
           Text(
             widget.reason,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
-              color: AppTheme.textSecondary,
+              color: AppTheme.textSecondaryOf(context),
             ),
           ),
           const SizedBox(height: 8),
@@ -613,9 +613,9 @@ class _AnswerBoxState extends State<_AnswerBox> {
           children: [
             TextButton(
               onPressed: widget.onSkip,
-              child: const Text(
+              child: Text(
                 'Skip',
-                style: TextStyle(color: AppTheme.textMuted),
+                style: TextStyle(color: AppTheme.textMutedOf(context)),
               ),
             ),
             const SizedBox(width: 8),

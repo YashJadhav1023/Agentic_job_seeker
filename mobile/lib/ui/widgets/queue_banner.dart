@@ -65,9 +65,9 @@ class _QueueBannerState extends ConsumerState<QueueBanner>
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
+                Icon(
                   Icons.timelapse_rounded,
-                  color: AppTheme.primaryLight,
+                  color: AppTheme.primaryOf(context),
                   size: 24,
                 ),
                 const SizedBox(width: 12),
@@ -95,9 +95,9 @@ class _QueueBannerState extends ConsumerState<QueueBanner>
                     ],
                   ),
                 ),
-                const Icon(
+                Icon(
                   Icons.chevron_right_rounded,
-                  color: AppTheme.textMuted,
+                  color: AppTheme.textMutedOf(context),
                   size: 20,
                 ),
               ],

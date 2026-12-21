@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -269,14 +271,14 @@ const featureGroups = <String, List<FeatureEntry>>{
   ],
 };
 
-class FeatureMenuScreen extends StatefulWidget {
+class FeatureMenuScreen extends ConsumerStatefulWidget {
   const FeatureMenuScreen({super.key});
 
   @override
-  State<FeatureMenuScreen> createState() => _FeatureMenuScreenState();
+  ConsumerState<FeatureMenuScreen> createState() => _FeatureMenuScreenState();
 }
 
-class _FeatureMenuScreenState extends State<FeatureMenuScreen> {
+class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
   final _search = TextEditingController();
   String _query = '';
 
@@ -288,6 +290,8 @@ class _FeatureMenuScreenState extends State<FeatureMenuScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mode = ref.watch(themeModeProvider);
+    final isDark = mode == ThemeMode.dark;
     final sections = <String, List<FeatureEntry>>{
       for (final group in featureGroups.entries)
         group.key: group.value
@@ -299,12 +303,121 @@ class _FeatureMenuScreenState extends State<FeatureMenuScreen> {
             .toList(),
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('Feature menu')),
+      appBar: AppBar(title: const Text('Menu & Memory')),
       body: ContentFrame(
         maxWidth: 960,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
           children: [
+            // Theme switcher card (NextRole Light / Dark pill)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: AppTheme.cardDecoration(context, radius: 20),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: AppTheme.primarySoftOf(context),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      isDark
+                          ? Icons.dark_mode_rounded
+                          : Icons.light_mode_rounded,
+                      color: AppTheme.primaryOf(context),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Appearance',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          isDark ? 'NextRole Dark' : 'NextRole Light',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SegmentedButton<ThemeMode>(
+                    key: const ValueKey('theme-mode-toggle'),
+                    showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        icon: Icon(Icons.light_mode_rounded, size: 16),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        icon: Icon(Icons.dark_mode_rounded, size: 16),
+                      ),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (sel) => ref
+                        .read(themeModeProvider.notifier)
+                        .setMode(sel.first),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            // AI Memory Vault highlight card
+            InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => context.push('/settings/profile'),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: AppTheme.cardDecoration(context, radius: 20),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: AppTheme.lavenderSoftOf(context),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.psychology_outlined,
+                        color: AppTheme.lavenderOf(context),
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'AI Memory Vault',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Text(
+                            'Answered once · reused automatically across forms',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
             TextField(
               controller: _search,
               decoration: InputDecoration(
@@ -340,20 +453,39 @@ class _FeatureMenuScreenState extends State<FeatureMenuScreen> {
                         if (i > 0) const Divider(height: 1),
                         ListTile(
                           key: ValueKey('feature:${section.value[i].title}'),
-                          leading: Icon(
-                            section.value[i].icon,
-                            color: AppTheme.primaryLight,
+                          leading: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: AppTheme.primarySoftOf(context),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              section.value[i].icon,
+                              color: AppTheme.primaryOf(context),
+                              size: 18,
+                            ),
                           ),
-                          title: Text(section.value[i].title),
-                          subtitle: Text(section.value[i].subtitle),
-                          trailing: const Icon(Icons.chevron_right_rounded),
+                          title: Text(
+                            section.value[i].title,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontSize: 14.5),
+                          ),
+                          subtitle: Text(
+                            section.value[i].subtitle,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right_rounded,
+                            color: AppTheme.textMutedOf(context),
+                          ),
                           onTap: () => section.value[i].open(context),
                         ),
                       ],
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
               ],
           ],
         ),

@@ -7,20 +7,27 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/queue_banner.dart';
 
-Widget _card(Widget child) => Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.borderSubtle),
+Widget _card(Widget child) => Builder(
+      builder: (context) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: AppTheme.cardDecoration(context, radius: 20),
+        child: child,
       ),
-      child: child,
     );
 
-Widget _title(String t) => Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text(t, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: AppTheme.textPrimary)),
+Widget _title(String t) => Builder(
+      builder: (context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          t,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 14.5,
+            color: AppTheme.textOf(context),
+          ),
+        ),
+      ),
     );
 
 int _n(dynamic v) => v is num ? v.round() : 0;
@@ -41,28 +48,28 @@ class AutomationProgress extends StatelessWidget {
       _title('Hands-free applications'),
       Text(
         total > 0 ? '$percent%  ·  98% target' : '98% target',
-        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppTheme.primaryLight),
+        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppTheme.primaryOf(context)),
       ),
       const SizedBox(height: 8),
       if (total > 0) ...[
-        LinearProgressIndicator(value: ratio, color: AppTheme.primaryLight, backgroundColor: AppTheme.borderSubtle),
+        LinearProgressIndicator(value: ratio, color: AppTheme.primaryOf(context), backgroundColor: AppTheme.borderOf(context)),
         const SizedBox(height: 8),
         Text('$confirmed of $total jobs confirmed without a prompt for help',
-            style: const TextStyle(color: AppTheme.textPrimary)),
+            style: TextStyle(color: AppTheme.textOf(context))),
         const SizedBox(height: 6),
         Text(
           '${_n(data['blocked'])} blocked  ·  ${_n(data['review'])} need review  ·  ${_n(data['unconfirmed'])} unconfirmed\n'
           '${_n(data['assisted'])} assisted  ·  ${_n(data['unknown'])} unknown  ·  ${_n(data['other'])} other',
-          style: const TextStyle(color: AppTheme.textSecondary, height: 1.55),
+          style: TextStyle(color: AppTheme.textSecondaryOf(context), height: 1.55),
         ),
         const SizedBox(height: 6),
         Text('Model returned an answer for ${_n(data['model_answered'])} of $total jobs.',
-            style: const TextStyle(color: AppTheme.textSecondary)),
+            style: TextStyle(color: AppTheme.textSecondaryOf(context))),
       ] else
-        const Text('No completed live attempts in the last 7 days.', style: TextStyle(color: AppTheme.textSecondary)),
+        Text('No completed live attempts in the last 7 days.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
       const SizedBox(height: 6),
-      const Text('First completed live attempt per job in the last 7 days. Previews are excluded.',
-          style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+      Text('First completed live attempt per job in the last 7 days. Previews are excluded.',
+          style: TextStyle(fontSize: 12, color: AppTheme.textMutedOf(context))),
     ]));
   }
 }
@@ -104,15 +111,15 @@ class ReportScreen extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               children: [
                 _card(Row(children: [
-                  _Stat('Emails sent', _n(totals['emails_sent']), AppTheme.secondaryLight),
-                  _Stat('Applications', _n(totals['applications']), AppTheme.successLight),
-                  _Stat('Jobs found', _n(totals['jobs_found']), AppTheme.primaryLight),
-                  _Stat('HR contacts', _n(totals['hr_contacts']), AppTheme.warningLight),
+                  _Stat('Emails sent', _n(totals['emails_sent']), AppTheme.textSecondaryOf(context)),
+                  _Stat('Applications', _n(totals['applications']), AppTheme.successOf(context)),
+                  _Stat('Jobs found', _n(totals['jobs_found']), AppTheme.primaryOf(context)),
+                  _Stat('HR contacts', _n(totals['hr_contacts']), AppTheme.warnOf(context)),
                 ])),
                 _card(Row(children: [
-                  _Stat('Emails today', _n(r['emails_sent_today']), AppTheme.secondaryLight),
-                  _Stat('Applied today', _n(r['applications_today']), AppTheme.successLight),
-                  _Stat('Send failures', _n(totals['emails_failed']), AppTheme.error),
+                  _Stat('Emails today', _n(r['emails_sent_today']), AppTheme.textSecondaryOf(context)),
+                  _Stat('Applied today', _n(r['applications_today']), AppTheme.successOf(context)),
+                  _Stat('Send failures', _n(totals['emails_failed']), AppTheme.errorOf(context)),
                 ])),
                 if (r['automation_7d'] is Map)
                   AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
@@ -140,9 +147,9 @@ class ReportScreen extends ConsumerWidget {
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
-                                          _Bar(_n(d['emails']) / maxDay, AppTheme.secondary),
+                                          _Bar(_n(d['emails']) / maxDay, AppTheme.primaryOf(context)),
                                           const SizedBox(width: 3),
-                                          _Bar(_n(d['applications']) / maxDay, AppTheme.success),
+                                          _Bar(_n(d['applications']) / maxDay, AppTheme.successOf(context)),
                                         ],
                                       ),
                                       const SizedBox(height: 4),
@@ -154,7 +161,7 @@ class ReportScreen extends ConsumerWidget {
                                               : dayStr;
                                           return Text(
                                             shortDay,
-                                            style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                                            style: TextStyle(fontSize: 10.5, color: AppTheme.textMutedOf(context)),
                                           );
                                         },
                                       ),
@@ -166,19 +173,19 @@ class ReportScreen extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: 6),
-                      const Row(
+                      Row(
                         children: [
                           ExcludeSemantics(
-                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.secondary),
+                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.primaryOf(context)),
                           ),
-                          SizedBox(width: 4),
-                          Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
-                          SizedBox(width: 12),
+                          const SizedBox(width: 4),
+                          Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
+                          const SizedBox(width: 12),
                           ExcludeSemantics(
-                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.success),
+                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.successOf(context)),
                           ),
                           SizedBox(width: 4),
-                          Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+                          Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
                         ],
                       ),
                     ],
@@ -211,7 +218,7 @@ class ReportScreen extends ConsumerWidget {
                   ])),
                 _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _title('Recent emails'),
-                  if (emails.isEmpty) const Text('No emails sent yet.', style: TextStyle(color: AppTheme.textSecondary)),
+                  if (emails.isEmpty) Text('No emails sent yet.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
                   for (final m in emails)
                     ListTile(
                       dense: true,
@@ -242,7 +249,7 @@ class _Stat extends StatelessWidget {
         child: Column(children: [
           Text('$value', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color)),
           const SizedBox(height: 2),
-          Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary)),
+          Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
         ]),
       );
 }
@@ -338,9 +345,9 @@ class StatusScreen extends ConsumerWidget {
                 _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _title('Today'),
                   Row(children: [
-                    _Stat('Applications  (cap ${_n(caps['applications'])})', _n(today['applications']), AppTheme.successLight),
-                    _Stat('Emails  (cap ${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.secondaryLight),
-                    _Stat('Running now  (max ${_n(runs['max_parallel'])})', ((runs['running'] as List?) ?? const []).length, AppTheme.primaryLight),
+                    _Stat('Applications  (cap ${_n(caps['applications'])})', _n(today['applications']), AppTheme.successOf(context)),
+                    _Stat('Emails  (cap ${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.textSecondaryOf(context)),
+                    _Stat('Running now  (max ${_n(runs['max_parallel'])})', ((runs['running'] as List?) ?? const []).length, AppTheme.primaryOf(context)),
                   ]),
                 ])),
                 _card(Column(children: [for (final c in rows) c])),
@@ -364,7 +371,9 @@ class _Check extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = ok ? AppTheme.success : (optional ? AppTheme.warning : AppTheme.error);
+    final color = ok
+        ? AppTheme.successOf(context)
+        : (optional ? AppTheme.warnOf(context) : AppTheme.errorOf(context));
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,

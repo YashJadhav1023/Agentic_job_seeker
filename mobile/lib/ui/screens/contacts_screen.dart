@@ -73,9 +73,9 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                   icon: const Icon(Icons.person_search_rounded),
                   label: const Text('Discover HR Contacts'),
                 ),
-                const Text(
+                Text(
                   'Enter a country, state and/or city. Leave industry blank for All Industries.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondaryOf(context)),
                 ),
               ],
             ),
@@ -119,10 +119,10 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                   onSelected: (_) => setState(() => _filterConfidence = null),
                 ),
                 ChoiceChip(
-                  avatar: const Icon(
+                  avatar: Icon(
                     Icons.verified_rounded,
                     size: 14,
-                    color: AppTheme.primaryLight,
+                    color: AppTheme.primaryOf(context),
                   ),
                   label: const Text('High Fit'),
                   selected: _filterConfidence == 'high',
@@ -181,16 +181,16 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                             Container(
                               padding: const EdgeInsets.all(16),
                               decoration: BoxDecoration(
-                                color: AppTheme.card,
+                                color: AppTheme.surfaceOf(context),
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: AppTheme.borderSubtle,
+                                  color: AppTheme.borderOf(context),
                                 ),
                               ),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.people_outline_rounded,
                                 size: 40,
-                                color: AppTheme.textMuted,
+                                color: AppTheme.textMutedOf(context),
                               ),
                             ),
                             const SizedBox(height: 16),
@@ -198,19 +198,19 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                               _query.isNotEmpty || _filterConfidence != null
                                   ? 'No recruiters match your search'
                                   : 'No HR contacts yet',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary,
+                                color: AppTheme.textOf(context),
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
+                            Text(
                               'Discover HR and talent acquisition contacts. Confidence and mailbox verification are separate.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13,
-                                color: AppTheme.textSecondary,
+                                color: AppTheme.textSecondaryOf(context),
                               ),
                             ),
                           ],
@@ -265,9 +265,9 @@ class _ContactCard extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: AppTheme.surfaceOf(context),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.borderSubtle),
+        border: Border.all(color: AppTheme.borderOf(context)),
       ),
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -279,10 +279,10 @@ class _ContactCard extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: AppTheme.primaryContainer,
+                  color: AppTheme.primarySoftOf(context),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: AppTheme.primaryLight.withValues(alpha: 0.3),
+                    color: AppTheme.primaryOf(context).withValues(alpha: 0.3),
                   ),
                 ),
                 alignment: Alignment.center,
@@ -302,10 +302,10 @@ class _ContactCard extends StatelessWidget {
                   children: [
                     Text(
                       email,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: AppTheme.textPrimary,
+                        color: AppTheme.textOf(context),
                         letterSpacing: -0.2,
                       ),
                       maxLines: 1,
@@ -315,10 +315,10 @@ class _ContactCard extends StatelessWidget {
                     if (company.isNotEmpty)
                       Text(
                         company,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -334,18 +334,18 @@ class _ContactCard extends StatelessWidget {
             Row(
               children: [
                 if (role.isNotEmpty) ...[
-                  const Icon(
+                  Icon(
                     Icons.badge_outlined,
                     size: 13,
-                    color: AppTheme.textMuted,
+                    color: AppTheme.textMutedOf(context),
                   ),
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
                       role,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textMuted,
+                        color: AppTheme.textMutedOf(context),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -354,18 +354,18 @@ class _ContactCard extends StatelessWidget {
                 ],
                 if (city.isNotEmpty) ...[
                   const SizedBox(width: 8),
-                  const Icon(
+                  Icon(
                     Icons.location_on_outlined,
                     size: 13,
-                    color: AppTheme.textMuted,
+                    color: AppTheme.textMutedOf(context),
                   ),
                   const SizedBox(width: 2),
                   Flexible(
                     child: Text(
                       city,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textMuted,
+                        color: AppTheme.textMutedOf(context),
                       ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -388,10 +388,10 @@ class _ContactCard extends StatelessWidget {
               children: [
                 IconButton(
                   tooltip: 'Copy email',
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.copy_rounded,
                     size: 16,
-                    color: AppTheme.textSecondary,
+                    color: AppTheme.textSecondaryOf(context),
                   ),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: email));
@@ -401,10 +401,10 @@ class _ContactCard extends StatelessWidget {
                 ),
                 IconButton(
                   tooltip: 'Verify deliverability',
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.verified_user_outlined,
                     size: 16,
-                    color: AppTheme.secondaryLight,
+                    color: AppTheme.textSecondaryOf(context),
                   ),
                   onPressed: () => context.push(
                     '/tools/verify_email',
@@ -421,10 +421,10 @@ class _ContactCard extends StatelessWidget {
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'More contact actions',
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.more_vert_rounded,
                     size: 18,
-                    color: AppTheme.textMuted,
+                    color: AppTheme.textMutedOf(context),
                   ),
                   onSelected: (v) {
                     if (v == 'suppress') {
@@ -434,7 +434,7 @@ class _ContactCard extends StatelessWidget {
                       );
                     }
                   },
-                  itemBuilder: (_) => const [
+                  itemBuilder: (_) => [
                     PopupMenuItem(
                       value: 'suppress',
                       child: Row(
@@ -442,12 +442,12 @@ class _ContactCard extends StatelessWidget {
                           Icon(
                             Icons.block_rounded,
                             size: 16,
-                            color: AppTheme.error,
+                            color: AppTheme.errorOf(context),
                           ),
-                          SizedBox(width: 8),
+                          const SizedBox(width: 8),
                           Text(
                             'Never email again',
-                            style: TextStyle(color: AppTheme.error),
+                            style: TextStyle(color: AppTheme.errorOf(context)),
                           ),
                         ],
                       ),

@@ -15,7 +15,9 @@ class MatchRing extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final ringColor = clamped >= 75
         ? (dark ? AppTheme.nextRoleSky : AppTheme.nextRoleBlue)
-        : (clamped >= 45 ? AppTheme.warning : AppTheme.textMuted);
+        : (clamped >= 45
+              ? (dark ? AppTheme.warning : const Color(0xFFB45309))
+              : (dark ? AppTheme.textMuted : AppTheme.lightTextMuted));
     final trackColor = dark
         ? AppTheme.cardElevated
         : const Color(0xFFE5EBF3);

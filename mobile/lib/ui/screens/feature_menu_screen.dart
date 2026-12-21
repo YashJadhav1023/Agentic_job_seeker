@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -286,20 +285,8 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
             )
             .toList(),
     };
-    final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Feature menu'),
-        actions: [
-          IconButton(
-            tooltip: isDark ? 'Switch to light theme' : 'Switch to dark theme',
-            icon: Icon(
-              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-            ),
-            onPressed: () => ref.read(themeModeProvider.notifier).toggle(),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Feature menu')),
       body: ContentFrame(
         maxWidth: 960,
         child: ListView(

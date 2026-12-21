@@ -215,6 +215,34 @@ def list_jobs(a):
     if a.get("needs_review"):
         where += (f" AND {effective} IN ('form_unconfirmed','requires_input','login_required',"
                   "'needs_review','error','no_contact','failed','blocked')")
+    filter_ids: list[int] | None = None
+    if a.get("job_ids") is not None:
+        raw_ids = a.get("job_ids") or []
+        filter_ids = [int(x) for x in raw_ids if isinstance(x, (int, str)) and str(x).isdigit()][:200]
+    if a.get("run_id"):
+        rid = str(a["run_id"]).strip()
+        run_ids: list[int] = []
+        kv_sum = core.kv_get("run_summary:" + rid)
+        if isinstance(kv_sum, dict) and isinstance(kv_sum.get("job_ids"), list):
+            for x in kv_sum["job_ids"]:
+                if isinstance(x, int) and x not in run_ids:
+                    run_ids.append(x)
+        with core.db() as c:
+            for row in c.execute("SELECT DISTINCT job_id FROM application_tasks WHERE run_id=?", (rid,)).fetchall():
+                if row["job_id"] is not None and row["job_id"] not in run_ids:
+                    run_ids.append(int(row["job_id"]))
+        filter_ids = run_ids if filter_ids is None else [x for x in filter_ids if x in run_ids]
+    if filter_ids is not None:
+        if not filter_ids:
+            limit = max(1, min(100, int(a.get("limit", 30))))
+            offset = max(0, int(a.get("offset", 0)))
+            with core.db() as c:
+                counts = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
+            return {"counts": counts, "jobs": [], "total": 0, "offset": offset, "limit": limit,
+                    "has_more": False, "next_offset": None}
+        placeholders = ",".join("?" for _ in filter_ids)
+        where += f" AND id IN ({placeholders})"
+        args.extend(filter_ids)
     limit = max(1, min(100, int(a.get("limit", 30))))
     offset = max(0, int(a.get("offset", 0)))
     with core.db() as c:

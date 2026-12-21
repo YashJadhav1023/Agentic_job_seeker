@@ -110,7 +110,8 @@ TOOLS = {
                          email={"type": "boolean", "default": True}, max_discover={"type": "integer", "minimum": 1, "maximum": 80})),
     "list_jobs": ("Jobs discovered by the autopilot with score, matched skills, status, chosen contact.",
                   _s("", status={"type": "string"}, min_score={"type": "number"}, limit={"type": "integer", "minimum": 1, "maximum": 100},
-                     offset={"type": "integer", "minimum": 0}, needs_review={"type": "boolean"})),
+                     offset={"type": "integer", "minimum": 0}, needs_review={"type": "boolean"},
+                     run_id={"type": "string"}, job_ids={"type": "array", "items": {"type": "integer"}})),
     "job_match": ("Explain resume evidence, recognized skill gaps and stated experience for a saved job. Local analysis; no application is sent.",
                   _s("", job_id={"type": "integer"})),
     "find_contact": ("Find the best email to apply to for a company / job (address in the JD, company site, or SMTP-verified role "

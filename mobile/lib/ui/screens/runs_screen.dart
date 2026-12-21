@@ -539,6 +539,17 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
           data: (run) {
             final active = runIsRunning(run) || runIsQueued(run);
             final outcomes = runOutcomes(run);
+            final summary = run['outcome_summary'] is Map
+                ? (run['outcome_summary'] as Map).cast<String, dynamic>()
+                : const <String, dynamic>{};
+            final discovered = (summary['discovered_jobs'] as List? ?? const [])
+                .whereType<Map>()
+                .map((j) => j.cast<String, dynamic>())
+                .toList();
+            final hasRunJobs =
+                discovered.isNotEmpty ||
+                (summary['job_ids'] as List? ?? const []).isNotEmpty ||
+                outcomes.isNotEmpty;
             final logs = (run['log_tail'] as List? ?? const [])
                 .map((line) => '$line')
                 .toList();
@@ -727,14 +738,62 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                     ),
                   const SizedBox(height: 8),
                 ],
+                if (discovered.isNotEmpty) ...[
+                  Text(
+                    'Discovered jobs (${discovered.length})',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'These jobs were discovered and scored for review. Auto-apply only runs when explicitly enabled.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  for (final job in discovered)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        child: ListTile(
+                          title: Text('${job['title'] ?? 'Untitled role'}'),
+                          subtitle: Text(
+                            [
+                              if ('${job['company'] ?? ''}'.isNotEmpty)
+                                '${job['company']}',
+                              if ('${job['location'] ?? ''}'.isNotEmpty)
+                                '${job['location']}',
+                              if ('${job['source'] ?? ''}'.isNotEmpty)
+                                '${job['source']}',
+                            ].join(' · '),
+                          ),
+                          trailing: job['score'] is num
+                              ? Chip(
+                                  label: Text(
+                                    '${(job['score'] as num).round()}',
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                ],
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
                     FilledButton.tonalIcon(
-                      onPressed: () => context.go('/jobs'),
+                      onPressed: () => context.go(
+                        hasRunJobs
+                            ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}'
+                            : '/jobs',
+                      ),
                       icon: const Icon(Icons.work_outline_rounded),
-                      label: const Text('View applications'),
+                      label: Text(
+                        hasRunJobs
+                            ? 'View jobs from this run'
+                            : 'View applications',
+                      ),
                     ),
                     if (runNeedsReview(run))
                       OutlinedButton.icon(

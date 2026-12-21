@@ -138,6 +138,30 @@ def run(opts: dict, search=None, log=print) -> dict:
     rid = os.environ.get("JOBHUB_RUN_ID") or f"search-{int(time.time())}"
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{rid}.json").write_text(json.dumps(out, default=str))
+    try:
+        job_ids = [int(j["id"]) for j in jobs if j.get("id") is not None][:200]
+        discovered_jobs = [
+            {
+                "id": j.get("id"),
+                "title": str(j.get("title") or "")[:120],
+                "company": str(j.get("company") or "")[:100],
+                "location": str(j.get("location") or "")[:80],
+                "source": str(j.get("source") or ""),
+                "score": j.get("score") or 0,
+                "status": str(j.get("status") or ""),
+            }
+            for j in jobs[:15]
+        ]
+        summary_payload = {
+            "found": len(jobs),
+            "good": len(good),
+            "search_status": status,
+            "job_ids": job_ids,
+            "discovered_jobs": discovered_jobs,
+        }
+        core.kv_set("run_summary:" + rid, summary_payload)
+    except Exception:  # noqa: BLE001 - summary metadata must not abort search
+        pass
     log(f"[done] {status}: {len(jobs)} jobs, {len(good)} good matches (results saved)")
     if opts.get("auto_apply"):
         if autopilot.stopped():

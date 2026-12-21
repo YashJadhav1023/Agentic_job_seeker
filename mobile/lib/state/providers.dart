@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -5,6 +6,21 @@ import 'package:http/http.dart' as http;
 import '../api/client.dart';
 import '../models/tool_spec.dart';
 import '../notifications/fcm_service.dart';
+
+/// Runtime Light / Dark theme mode (defaults to Dark for existing contrast baseline).
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() => ThemeMode.dark;
+
+  void toggle() =>
+      state = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+
+  void setMode(ThemeMode mode) => state = mode;
+}
+
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);
 
 /// Where the backend lives and how to authenticate. The token is kept in Android Keystore-backed secure storage.
 class ServerSettings {

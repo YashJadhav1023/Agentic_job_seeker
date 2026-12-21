@@ -7,6 +7,7 @@ import '../../models/application_launch.dart';
 import '../theme.dart';
 import 'application_outcome_review.dart';
 import 'common.dart';
+import 'match_ring.dart';
 import 'resume_match_panel.dart';
 import 'review_widgets.dart';
 
@@ -332,6 +333,10 @@ class JobCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (score != null) ...[
+                    MatchRing(score: score, size: 40),
+                    const SizedBox(width: 6),
+                  ],
                   if (onSelect != null)
                     Checkbox(
                       semanticLabel: 'Select $title at $company',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../theme.dart';
@@ -182,6 +183,13 @@ const featureGroups = <String, List<FeatureEntry>>{
   'Resume & profile': [
     resumeAndAts,
     FeatureEntry(
+      'AI Memory Vault',
+      'Manage saved and pending screening answers reused across forms.',
+      Icons.psychology_outlined,
+      '/settings/profile',
+      keywords: 'qa questions answers memory vault screening',
+    ),
+    FeatureEntry(
       'Candidate Profile',
       'Edit job preferences, experience, saved answers and live permission.',
       Icons.badge_outlined,
@@ -248,14 +256,14 @@ const featureGroups = <String, List<FeatureEntry>>{
   ],
 };
 
-class FeatureMenuScreen extends StatefulWidget {
+class FeatureMenuScreen extends ConsumerStatefulWidget {
   const FeatureMenuScreen({super.key});
 
   @override
-  State<FeatureMenuScreen> createState() => _FeatureMenuScreenState();
+  ConsumerState<FeatureMenuScreen> createState() => _FeatureMenuScreenState();
 }
 
-class _FeatureMenuScreenState extends State<FeatureMenuScreen> {
+class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
   final _search = TextEditingController();
   String _query = '';
 

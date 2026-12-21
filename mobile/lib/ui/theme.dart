@@ -5,6 +5,17 @@ class AppTheme {
   AppTheme._();
 
   static const primary = Color(0xFF315FC4);
+  static const nextRoleSky = Color(0xFF0EA5E9);
+  static const nextRoleBlue = Color(0xFF2563EB);
+  static const nextRoleIndigo = Color(0xFF4F46E5);
+  static const lightBackground = Color(0xFFF5F8FC);
+  static const lightSurface = Color(0xFFFFFFFF);
+  static const lightSurfaceSoft = Color(0xFFF0F4FA);
+  static const lightBorder = Color(0xFFCBD5E1);
+  static const lightTextPrimary = Color(0xFF0F172A);
+  static const lightTextSecondary = Color(0xFF334155);
+  static const lightTextMuted = Color(0xFF475569);
+
   static const primaryLight = Color(0xFF9BB8F5);
   static const primaryContainer = Color(0xFF233653);
   static const heroGradientStart = Color(0xFF1A263A);
@@ -318,6 +329,99 @@ class AppTheme {
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+    );
+  }
+
+  /// NextRole crisp light theme with WCAG-friendly slate/sky-blue contrast.
+  static ThemeData get lightTheme {
+    final scheme = ColorScheme.light(
+      primary: nextRoleBlue,
+      onPrimary: Colors.white,
+      primaryContainer: const Color(0xFFE0F2FE),
+      onPrimaryContainer: const Color(0xFF0369A1),
+      secondary: const Color(0xFF475569),
+      onSecondary: Colors.white,
+      secondaryContainer: lightSurfaceSoft,
+      onSecondaryContainer: lightTextPrimary,
+      tertiary: nextRoleSky,
+      onTertiary: Colors.white,
+      tertiaryContainer: const Color(0xFFE0F2FE),
+      onTertiaryContainer: const Color(0xFF0369A1),
+      surface: lightSurface,
+      onSurface: lightTextPrimary,
+      onSurfaceVariant: lightTextSecondary,
+      surfaceContainerLowest: lightBackground,
+      surfaceContainerLow: lightSurface,
+      surfaceContainer: lightSurface,
+      surfaceContainerHigh: lightSurfaceSoft,
+      surfaceContainerHighest: lightSurfaceSoft,
+      surfaceTint: Colors.transparent,
+      outline: lightBorder,
+      outlineVariant: const Color(0xFFE5EBF3),
+      error: const Color(0xFFB91C1C),
+      onError: Colors.white,
+      errorContainer: const Color(0xFFFEE2E2),
+      onErrorContainer: const Color(0xFF7F1D1D),
+    );
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      fontFamily: 'Roboto',
+    );
+    return base.copyWith(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+      scaffoldBackgroundColor: lightBackground,
+      canvasColor: lightBackground,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: lightBackground,
+        foregroundColor: lightTextPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardThemeData(
+        color: lightSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: Color(0xFFE5EBF3)),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: lightSurface,
+        elevation: 0,
+        height: 80,
+        indicatorColor: const Color(0xFFE0F2FE),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            color: states.contains(WidgetState.selected)
+                ? nextRoleBlue
+                : lightTextMuted,
+            fontSize: 11,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w600,
+          ),
+        ),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? nextRoleBlue
+                : lightTextMuted,
+            size: 23,
+          ),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: lightSurface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),

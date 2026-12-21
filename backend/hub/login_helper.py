@@ -67,6 +67,7 @@ def main(platform: str) -> int:
     t0 = time.time()
     args = [exe, f"--user-data-dir={d}", "--password-store=basic", "--no-first-run",
             "--no-default-browser-check", "--window-position=0,0", "--window-size=1280,880", "--new-window"]
+    args += browser_runtime.launch_args(platform, base=())
     if in_container():
         # Docker's default seccomp profile blocks the user namespaces Chrome's sandbox needs, so Chrome aborts with
         # "No usable sandbox" and the remote browser shows an empty desktop. The container is the isolation boundary

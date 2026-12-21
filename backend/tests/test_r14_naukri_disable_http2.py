@@ -59,3 +59,38 @@ def test_session_check_passes_disable_http2_for_naukri(monkeypatch, tmp_path):
     assert out["status"] == 200
     assert "--disable-http2" in (captured.get("args") or [])
     assert "--password-store=basic" in (captured.get("args") or [])
+
+
+def test_login_helper_passes_disable_http2_for_naukri(monkeypatch, tmp_path):
+    import login_helper
+    captured = {}
+
+    class FakeProc:
+        returncode = 0
+        def poll(self):
+            return 0
+        def wait(self, timeout=None):
+            return 0
+
+    class FakePW:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            pass
+
+    import playwright.sync_api as pw_sync
+    monkeypatch.setattr(pw_sync, "sync_playwright", lambda: FakePW())
+    monkeypatch.setattr(browser_runtime, "executable", lambda p: "/usr/bin/chromium")
+    monkeypatch.setattr(login_helper, "ROOT", tmp_path)
+    monkeypatch.setattr(login_helper, "has_cookie", lambda *a, **k: True)
+    monkeypatch.setattr(login_helper, "saved", lambda d: True)
+    monkeypatch.setattr(
+        login_helper.subprocess,
+        "Popen",
+        lambda args, **kw: (captured.setdefault("args", list(args)), FakeProc())[1],
+    )
+
+    rc = login_helper.main("naukri")
+    assert rc == 0
+    assert "--disable-http2" in captured["args"]
+    assert login_helper.URLS["naukri"] in captured["args"]

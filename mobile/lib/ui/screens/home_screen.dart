@@ -216,7 +216,7 @@ class _WelcomeCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
           colors: [
-            Color(0xFF0284C7),
+            Color(0xFF0369A1),
             AppTheme.nextRoleBlue,
             AppTheme.nextRoleIndigo,
           ],
@@ -239,7 +239,7 @@ class _WelcomeCard extends StatelessWidget {
                 ? 'YOUR JOB SEARCH, WITH DIRECTION'
                 : 'WELCOME BACK, ${candidate.toUpperCase()}',
             style: const TextStyle(
-              color: Color(0xFFE0F2FE),
+              color: Colors.white,
               fontSize: 11,
               letterSpacing: 1.5,
               fontWeight: FontWeight.w700,

@@ -558,8 +558,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                       widget.reviewOnly
                           ? 'Resolve missing answers, sign-in requests and uncertain outcomes before continuing.'
                           : 'Review your matches, choose where to apply and follow confirmed outcomes.',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 6),
                     TextField(

@@ -688,22 +688,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                         NrScreenHeader(
                           title: 'Jobs Pipeline',
                           subtitle: 'Answer once — future matches autofill automatically',
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Discover jobs',
-                                visualDensity: VisualDensity.compact,
-                                icon: LucideIcon(
-                                  'plus',
-                                  size: 18,
-                                  color: AppTheme.textSecondaryOf(context),
-                                ),
-                                onPressed: () => context.go('/search'),
-                              ),
-                              _refreshButton(filter),
-                            ],
-                          ),
                         ),
                         const SizedBox(height: 14),
                         _stagePills(),
@@ -742,44 +726,66 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                         ),
                         const SizedBox(height: 10),
                       ],
-                      TextField(
-                        controller: _search,
-                        style: nrText(context, size: 13),
-                        decoration:
-                            nrInputDecoration(
-                              context,
-                              hintText: 'Filter this page by role, company or location',
-                              fillColor: AppTheme.surfaceOf(context),
-                              prefixIcon: Padding(
-                                padding: const EdgeInsets.only(
-                                  left: 12,
-                                  right: 6,
-                                ),
-                                child: LucideIcon(
-                                  'search',
-                                  size: 15,
-                                  color: AppTheme.textMutedOf(context),
-                                ),
-                              ),
-                              suffixIcon: _search.text.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: 'Clear search',
-                                      icon: const Icon(Icons.close_rounded),
-                                      onPressed: () =>
-                                          _searchChanged(_search.clear),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _search,
+                              style: nrText(context, size: 13),
+                              decoration:
+                                  nrInputDecoration(
+                                    context,
+                                    hintText: 'Filter this page by role, company or location',
+                                    fillColor: AppTheme.surfaceOf(context),
+                                    prefixIcon: Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 12,
+                                        right: 6,
+                                      ),
+                                      child: LucideIcon(
+                                        'search',
+                                        size: 15,
+                                        color: AppTheme.textMutedOf(context),
+                                      ),
                                     ),
-                            ).copyWith(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 9,
-                              ),
-                              prefixIconConstraints: const BoxConstraints(
-                                minWidth: 34,
-                                minHeight: 18,
-                              ),
+                                    suffixIcon: _search.text.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            tooltip: 'Clear search',
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                            ),
+                                            onPressed: () =>
+                                                _searchChanged(_search.clear),
+                                          ),
+                                  ).copyWith(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 9,
+                                    ),
+                                    prefixIconConstraints: const BoxConstraints(
+                                      minWidth: 34,
+                                      minHeight: 18,
+                                    ),
+                                  ),
+                              onChanged: (_) => _searchChanged(),
                             ),
-                        onChanged: (_) => _searchChanged(),
+                          ),
+                          if (!widget.reviewOnly) ...[
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: 'Discover jobs',
+                              visualDensity: VisualDensity.compact,
+                              icon: LucideIcon(
+                                'plus',
+                                size: 18,
+                                color: AppTheme.textSecondaryOf(context),
+                              ),
+                              onPressed: () => context.go('/search'),
+                            ),
+                            _refreshButton(filter),
+                          ],
+                        ],
                       ),
                       if (!_reviewOnly)
                         Theme(
@@ -911,7 +917,12 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                         },
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
+                          padding: const EdgeInsets.fromLTRB(
+                            nrGutter,
+                            0,
+                            nrGutter,
+                            28,
+                          ),
                           children: [
                             if (_reviewOnly) const AttentionBanner(),
                             if (_lastRuns.isNotEmpty) ...[

@@ -234,17 +234,15 @@ class ApplicationRunsNotice extends StatelessWidget {
               children: [
                 for (var i = 0; i < runIds.length; i++)
                   TextButton(
-                    onPressed: () => context.push(
-                      '/runs/${Uri.encodeComponent(runIds[i])}',
-                    ),
+                    onPressed: () =>
+                        context.push('/runs/${Uri.encodeComponent(runIds[i])}'),
                     child: Text('View task ${i + 1}'),
                   ),
               ],
             )
           : TextButton(
-              onPressed: () => context.push(
-                '/runs/${Uri.encodeComponent(runIds.single)}',
-              ),
+              onPressed: () =>
+                  context.push('/runs/${Uri.encodeComponent(runIds.single)}'),
               child: Text(singleActionLabel),
             ),
     );
@@ -267,15 +265,15 @@ String jobNeedMessage(Map<String, dynamic> job) {
       questions.isEmpty
           ? 'Needed: answer the screening questions once.'
           : 'Needed: answer ${questions.length == 1 ? '"${questions.first}"' : '${questions.length} questions, starting with "${questions.first}"'} once.',
-    'check_sent' =>
-      'Needed: check on the employer site whether it was sent.',
+    'check_sent' => 'Needed: check on the employer site whether it was sent.',
     'company_site' => 'Needed: apply on the company site.',
     'human_check' => 'Needed: complete a human check on the site.',
     'sign_in' => 'Needed: sign in to the job site again.',
     'error' => 'Needed: review the error, then retry or skip.',
     _ when state == 'requires_input' =>
       'Needed: answer the open screening questions once.',
-    _ when state == 'login_required' => 'Needed: sign in to the job site again.',
+    _ when state == 'login_required' =>
+      'Needed: sign in to the job site again.',
     _ when state == 'form_unconfirmed' || state == 'form_submitted' =>
       'Needed: check the original posting before trying again.',
     _ => 'Needed: open the details to resolve the next step.',
@@ -292,7 +290,10 @@ String jobNeedMessage(Map<String, dynamic> job) {
 }
 
 /// Pipeline stage of a job card: badge text and colours.
-(String, Color, Color) jobStageBadge(BuildContext context, Map<String, dynamic> job) {
+(String, Color, Color) jobStageBadge(
+  BuildContext context,
+  Map<String, dynamic> job,
+) {
   final state = jobState(job);
   final need = jobText(job, 'need');
   final warn = (AppTheme.warnAccentOf(context), AppTheme.warnSoftOf(context));
@@ -351,8 +352,7 @@ String _jobCardMessage(Map<String, dynamic> job) {
       .take(4)
       .toList();
   return switch (state) {
-    'previewed' =>
-      'Filled in preview with your saved answers. Nothing was submitted; approve it to apply for real.',
+    'previewed' => 'Filled in preview with your saved answers. Nothing was submitted; approve it to apply for real.',
     'emailed' =>
       'Autopilot emailed this application to a recruiter${jobText(job, 'contact').isEmpty ? '' : ' (${jobText(job, 'contact')})'}.',
     'applied' || 'already_applied' =>
@@ -383,7 +383,9 @@ class NrFilledGradientButton extends StatelessWidget {
     final style = FilledButton.styleFrom(
       minimumSize: const Size.fromHeight(42),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      backgroundColor: soft ? AppTheme.primarySoftOf(context) : Colors.transparent,
+      backgroundColor: soft
+          ? AppTheme.primarySoftOf(context)
+          : Colors.transparent,
       disabledBackgroundColor: soft
           ? AppTheme.primarySoftOf(context)
           : Colors.transparent,
@@ -458,7 +460,11 @@ class JobCard extends StatelessWidget {
       onReview: eligible && !busy ? onReview : null,
     );
     final failed = const {'failed', 'error'}.contains(state);
-    final done = const {'applied', 'already_applied', 'emailed'}.contains(state);
+    final done = const {
+      'applied',
+      'already_applied',
+      'emailed',
+    }.contains(state);
     final (String ctaLabel, VoidCallback? ctaAction, bool ctaSoft) = review
         ? (
             jobText(job, 'need') == 'answer' || state == 'requires_input'
@@ -666,222 +672,226 @@ Future<void> showJobDetails(
   final messenger = ScaffoldMessenger.maybeOf(context);
   final router = GoRouter.maybeOf(context);
   return showModalBottomSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  showDragHandle: true,
-  useSafeArea: true,
-  builder: (sheetContext) => DraggableScrollableSheet(
-    expand: false,
-    initialChildSize: 0.8,
-    minChildSize: 0.4,
-    maxChildSize: 0.95,
-    builder: (_, controller) {
-      final isReviewJob = jobText(job, 'need').isNotEmpty;
-      return ListView(
-      controller: controller,
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-      children: [
-        Text(
-          jobText(job, 'title', 'Untitled role'),
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          [
-            jobText(job, 'company'),
-            jobText(job, 'location'),
-          ].where((s) => s.isNotEmpty).join(' · '),
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [StatusChip(jobState(job)), StatusChip(jobSource(job))],
-        ),
-        const SizedBox(height: 24),
-        if (isReviewJob) ...[
-          ReviewWhatsNeededSection(
-            job: job,
-            messenger: messenger,
-            router: router,
-            onActionDone: () => Navigator.pop(sheetContext),
-          ),
-          const SizedBox(height: 24),
-        ] else if (jobNeedsReview(job) && jobId(job) != null) ...[
-          _JobReviewBridge(
-            job: job,
-            messenger: messenger,
-            router: router,
-            onActionDone: () => Navigator.pop(sheetContext),
-            onOpenReview: router == null
-                ? null
-                : () {
-                    Navigator.pop(sheetContext);
-                    router.push('/review?job_id=${jobId(job)}');
-                  },
-          ),
-          const SizedBox(height: 24),
-        ] else ...[
-          Text(
-            'Application path',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 6),
-          Text(jobMethod(job)),
-          const SizedBox(height: 16),
-        ],
-        if (job['score'] is num) ...[
-          Text(
-            'Match score: ${(job['score'] as num).round()} / 100',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'A match score helps prioritize your review. It is not a guarantee of eligibility or an interview.',
-          ),
-          const SizedBox(height: 16),
-        ],
-        if ((job['matched'] as List? ?? const []).isNotEmpty) ...[
-          Text(
-            'Matching skills',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final skill in job['matched'] as List)
-                Chip(label: Text('$skill')),
-            ],
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (!isReviewJob &&
-            !jobNeedsReview(job) &&
-            jobText(job, 'reason').isNotEmpty) ...[
-          InfoNotice(
-            message: jobText(job, 'reason'),
-            attention: jobNeedsReview(job),
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (jobId(job) != null) ...[
-          ResumeMatchPanel(jobId: jobId(job)!),
-          const SizedBox(height: 16),
-        ],
-        if (!isReviewJob && job['application_outcome'] is Map) ...[
-          Text(
-            'Latest attempt',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          if (job['application_dry_run'] is bool)
-            Text(
-              job['application_dry_run'] == true
-                  ? 'Preview attempt — nothing submitted'
-                  : 'Live attempt',
-            ),
-          for (final entry in (job['application_outcome'] as Map).entries)
-            if (const {
-                  'status',
-                  'state',
-                  'reason',
-                  'message',
-                  'evidence',
-                  'method',
-                }.contains(entry.key) &&
-                entry.value != null &&
-                entry.value.toString().trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text('${entry.key}: ${entry.value}'),
-              ),
-          const SizedBox(height: 16),
-        ],
-        if (!isReviewJob && jobState(job) == 'retryable') ...[
-          const InfoNotice(
-            message: 'A technical error occurred before submission. Retry after the route cooldown. No application was confirmed.',
-            attention: true,
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (!isReviewJob &&
-            (jobState(job) == 'form_unconfirmed' ||
-                jobState(job) == 'form_submitted')) ...[
-          const InfoNotice(
-            attention: true,
-            message: 'Submission was not confirmed. Check the employer site before repeating this application.',
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (!isReviewJob &&
-            jobId(job) != null &&
-            int.tryParse(jobText(job, 'application_task_id')) != null &&
-            jobText(job, 'active_run_id').isEmpty &&
-            jobHasUncertainOutcome(job)) ...[
-          ApplicationOutcomeReview(
-            jobId: jobId(job)!,
-            taskId: int.parse(jobText(job, 'application_task_id')),
-            messenger: messenger,
-            onRecorded: () => Navigator.pop(sheetContext),
-          ),
-          const SizedBox(height: 20),
-        ],
-        if (!isReviewJob && onReview != null) ...[
-          FilledButton.icon(
-            onPressed: () {
-              Navigator.pop(sheetContext);
-              onReview();
-            },
-            icon: const Icon(Icons.fact_check_outlined),
-            label: const Text('Review application'),
-          ),
-          const SizedBox(height: 10),
-        ],
-        if (!isReviewJob)
-          OutlinedButton.icon(
-            onPressed: () => openJobPosting(context, jobText(job, 'url')),
-            icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: const Text('Open original posting'),
-          ),
-        const SizedBox(height: 20),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('More ways to reach out'),
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (sheetContext) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.8,
+      minChildSize: 0.4,
+      maxChildSize: 0.95,
+      builder: (_, controller) {
+        final isReviewJob = jobText(job, 'need').isNotEmpty;
+        return ListView(
+          controller: controller,
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
           children: [
-            for (final action in const [
-              (
-                'compose_email',
-                'Draft application email',
-                Icons.edit_note_rounded,
+            Text(
+              jobText(job, 'title', 'Untitled role'),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              [
+                jobText(job, 'company'),
+                jobText(job, 'location'),
+              ].where((s) => s.isNotEmpty).join(' · '),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [StatusChip(jobState(job)), StatusChip(jobSource(job))],
+            ),
+            const SizedBox(height: 24),
+            if (isReviewJob) ...[
+              ReviewWhatsNeededSection(
+                job: job,
+                messenger: messenger,
+                router: router,
+                onActionDone: () => Navigator.pop(sheetContext),
               ),
-              ('find_contact', 'Find a contact', Icons.alternate_email_rounded),
-              (
-                'generate_linkedin_pitch',
-                'Draft LinkedIn introduction',
-                Icons.handshake_outlined,
+              const SizedBox(height: 24),
+            ] else if (jobNeedsReview(job) && jobId(job) != null) ...[
+              _JobReviewBridge(
+                job: job,
+                messenger: messenger,
+                router: router,
+                onActionDone: () => Navigator.pop(sheetContext),
+                onOpenReview: router == null
+                    ? null
+                    : () {
+                        Navigator.pop(sheetContext);
+                        router.push('/review?job_id=${jobId(job)}');
+                      },
               ),
-            ])
-              ListTile(
-                leading: Icon(action.$3),
-                title: Text(action.$2),
-                enabled: jobId(job) != null,
-                onTap: () {
+              const SizedBox(height: 24),
+            ] else ...[
+              Text(
+                'Application path',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(jobMethod(job)),
+              const SizedBox(height: 16),
+            ],
+            if (job['score'] is num) ...[
+              Text(
+                'Match score: ${(job['score'] as num).round()} / 100',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'A match score helps prioritize your review. It is not a guarantee of eligibility or an interview.',
+              ),
+              const SizedBox(height: 16),
+            ],
+            if ((job['matched'] as List? ?? const []).isNotEmpty) ...[
+              Text(
+                'Matching skills',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final skill in job['matched'] as List)
+                    Chip(label: Text('$skill')),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (!isReviewJob &&
+                !jobNeedsReview(job) &&
+                jobText(job, 'reason').isNotEmpty) ...[
+              InfoNotice(
+                message: jobText(job, 'reason'),
+                attention: jobNeedsReview(job),
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (jobId(job) != null) ...[
+              ResumeMatchPanel(jobId: jobId(job)!),
+              const SizedBox(height: 16),
+            ],
+            if (!isReviewJob && job['application_outcome'] is Map) ...[
+              Text(
+                'Latest attempt',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              if (job['application_dry_run'] is bool)
+                Text(
+                  job['application_dry_run'] == true
+                      ? 'Preview attempt — nothing submitted'
+                      : 'Live attempt',
+                ),
+              for (final entry in (job['application_outcome'] as Map).entries)
+                if (const {
+                      'status',
+                      'state',
+                      'reason',
+                      'message',
+                      'evidence',
+                      'method',
+                    }.contains(entry.key) &&
+                    entry.value != null &&
+                    entry.value.toString().trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('${entry.key}: ${entry.value}'),
+                  ),
+              const SizedBox(height: 16),
+            ],
+            if (!isReviewJob && jobState(job) == 'retryable') ...[
+              const InfoNotice(
+                message: 'A technical error occurred before submission. Retry after the route cooldown. No application was confirmed.',
+                attention: true,
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (!isReviewJob &&
+                (jobState(job) == 'form_unconfirmed' ||
+                    jobState(job) == 'form_submitted')) ...[
+              const InfoNotice(
+                attention: true,
+                message: 'Submission was not confirmed. Check the employer site before repeating this application.',
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (!isReviewJob &&
+                jobId(job) != null &&
+                int.tryParse(jobText(job, 'application_task_id')) != null &&
+                jobText(job, 'active_run_id').isEmpty &&
+                jobHasUncertainOutcome(job)) ...[
+              ApplicationOutcomeReview(
+                jobId: jobId(job)!,
+                taskId: int.parse(jobText(job, 'application_task_id')),
+                messenger: messenger,
+                onRecorded: () => Navigator.pop(sheetContext),
+              ),
+              const SizedBox(height: 20),
+            ],
+            if (!isReviewJob && onReview != null) ...[
+              FilledButton.icon(
+                onPressed: () {
                   Navigator.pop(sheetContext);
-                  context.push(
-                    '/tools/${action.$1}',
-                    extra: {'job_id': jobId(job)},
-                  );
+                  onReview();
                 },
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Review application'),
               ),
+              const SizedBox(height: 10),
+            ],
+            if (!isReviewJob)
+              OutlinedButton.icon(
+                onPressed: () => openJobPosting(context, jobText(job, 'url')),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open original posting'),
+              ),
+            const SizedBox(height: 20),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('More ways to reach out'),
+              children: [
+                for (final action in const [
+                  (
+                    'compose_email',
+                    'Draft application email',
+                    Icons.edit_note_rounded,
+                  ),
+                  (
+                    'find_contact',
+                    'Find a contact',
+                    Icons.alternate_email_rounded,
+                  ),
+                  (
+                    'generate_linkedin_pitch',
+                    'Draft LinkedIn introduction',
+                    Icons.handshake_outlined,
+                  ),
+                ])
+                  ListTile(
+                    leading: Icon(action.$3),
+                    title: Text(action.$2),
+                    enabled: jobId(job) != null,
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      context.push(
+                        '/tools/${action.$1}',
+                        extra: {'job_id': jobId(job)},
+                      );
+                    },
+                  ),
+              ],
+            ),
           ],
-        ),
-      ],
-    );
-    },
-  ),
-);
+        );
+      },
+    ),
+  );
 }
 
 /// Returns the explicit dry-run choice, or null when the review is dismissed.

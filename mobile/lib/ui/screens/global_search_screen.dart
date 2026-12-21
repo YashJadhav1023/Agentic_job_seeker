@@ -249,8 +249,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         result.isError &&
         result.error == 'no results yet') {
       setState(() {
-        _error =
-            'Search failed before saving results. Open Progress for details, then try again.';
+        _error = 'Search failed before saving results. Open Progress for details, then try again.';
         _phase = _Phase.form;
       });
       return;
@@ -291,9 +290,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           .whereType<Map>()
           .map((j) => j.cast<String, dynamic>())
           .toList();
-      _picked.retainAll(
-        _jobs.where(canSelectJob).map(jobId).whereType<int>(),
-      );
+      _picked.retainAll(_jobs.where(canSelectJob).map(jobId).whereType<int>());
       _phase = _Phase.results;
       _error = refusalMessage;
       _searchWarning = status == 'partial'
@@ -618,10 +615,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                     ),
                 ],
               ),
-            ] else
-              _helper(
-                'Your profile locations will be used when available. Add a location to make the search specific.',
-              ),
+            ],
             const SizedBox(height: 18),
             Text(
               'Search these boards',
@@ -700,8 +694,15 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     return FilterChip(
       label: Text(name),
       selected: on,
-      showCheckmark: true,
-      checkmarkColor: AppTheme.primaryTextOf(context),
+      showCheckmark: false,
+      avatar: on
+          ? LucideIcon(
+              'check',
+              size: 14,
+              color: AppTheme.primaryTextOf(context),
+            )
+          : null,
+      labelPadding: EdgeInsets.only(left: on ? 2 : 4, right: 4),
       labelStyle: nrText(
         context,
         size: 11.5,
@@ -730,36 +731,40 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               ? 'Prepare matching applications in preview'
               : 'Apply to matching jobs live')
         : 'Review matches before applying';
-    Widget row(String title, String subtitle, bool value, ValueChanged<bool> on) =>
-        InkWell(
-          onTap: () => on(!value),
-          borderRadius: BorderRadius.circular(10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: nrText(context, size: 12, weight: FontWeight.w700),
-                    ),
-                    Text(
-                      subtitle,
-                      style: nrText(
-                        context,
-                        size: 10.5,
-                        color: AppTheme.textMutedOf(context),
-                      ),
-                    ),
-                  ],
+    Widget row(
+      String title,
+      String subtitle,
+      bool value,
+      ValueChanged<bool> on,
+    ) => InkWell(
+      onTap: () => on(!value),
+      borderRadius: BorderRadius.circular(10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: nrText(context, size: 12, weight: FontWeight.w700),
                 ),
-              ),
-              const SizedBox(width: 12),
-              NrSwitch(value: value, onChanged: on, semanticLabel: title),
-            ],
+                Text(
+                  subtitle,
+                  style: nrText(
+                    context,
+                    size: 10.5,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ),
+              ],
+            ),
           ),
-        );
+          const SizedBox(width: 12),
+          NrSwitch(value: value, onChanged: on, semanticLabel: title),
+        ],
+      ),
+    );
     return NrCard(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -837,8 +842,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       context.push('/tools/find_hr_emails');
       return;
     }
-    final isDomain = RegExp(r'^[^\s/]+\.[a-z]{2,}$', caseSensitive: false)
-        .hasMatch(text);
+    final isDomain = RegExp(
+      r'^[^\s/]+\.[a-z]{2,}$',
+      caseSensitive: false,
+    ).hasMatch(text);
     context.push(
       '/tools/find_company_emails',
       extra: {isDomain ? 'domain' : 'company': text},
@@ -940,7 +947,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             padding: EdgeInsets.all(24),
             child: Center(child: CircularProgressIndicator()),
           ),
-          error: (error, _) => _hrEmpty('HR contacts could not be loaded: $error'),
+          error: (error, _) =>
+              _hrEmpty('HR contacts could not be loaded: $error'),
           data: (rows) {
             final verified = rows
                 .where(
@@ -957,16 +965,16 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Verified contacts (${verified.length})',
-                        style: nrText(
-                          context,
-                          size: 12.5,
-                          weight: FontWeight.w800,
-                        ),
+                    Text(
+                      'Verified contacts (${verified.length})',
+                      style: nrText(
+                        context,
+                        size: 12.5,
+                        weight: FontWeight.w800,
                       ),
                     ),
                     TextButton(
@@ -1137,7 +1145,11 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         Text(
           queued ? 'It will begin when the server is ready.' : 'Searching selected boards and comparing results with your profile.',
           textAlign: TextAlign.center,
-          style: nrText(context, size: 12, color: AppTheme.textMutedOf(context)),
+          style: nrText(
+            context,
+            size: 12,
+            color: AppTheme.textMutedOf(context),
+          ),
         ),
         const SizedBox(height: 24),
         NrCard(
@@ -1223,7 +1235,11 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           ),
           Text(
             'Review the original posting and your match details before applying. Pull down to refresh application outcomes.',
-            style: nrText(context, size: 12, color: AppTheme.textMutedOf(context)),
+            style: nrText(
+              context,
+              size: 12,
+              color: AppTheme.textMutedOf(context),
+            ),
           ),
           if (_runId != null) ...[
             const SizedBox(height: 8),
@@ -1291,8 +1307,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             const SizedBox(height: 16),
             ApplicationRunsNotice(
               runIds: _applyRuns,
-              singleMessage:
-                  'An application task has started. Each job will show its actual outcome when confirmed.',
+              singleMessage: 'An application task has started. Each job will show its actual outcome when confirmed.',
               singleActionLabel: 'Follow application progress',
             ),
           ],

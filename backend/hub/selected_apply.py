@@ -228,6 +228,9 @@ def release_qa_holds(company: str = "", scope: str = "") -> int:
                 continue
             if not isinstance(hold, dict):
                 continue
+            rc = str(hold.get("reason_code") or "")
+            if rc and rc not in ("ats_unanswered", "input_required", "naukri_question", "answer_pending"):
+                continue
             hold_comp = form_qa.key(hold.get("company") or "")
             if not comp_key or not scope or hold_comp == comp_key:
                 db.execute("DELETE FROM kv WHERE key=?", (r["key"],))

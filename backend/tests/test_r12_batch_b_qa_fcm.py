@@ -133,15 +133,15 @@ def test_bug10_greenhouse_collects_options_and_affirmative_match(monkeypatch):
     )
     assert any(q["question"].startswith("During this application") and q["options"] == ["Acknowledge/Confirm"] for q in matched)
 
-    # Verify affirmative answer "Yes I agree" matches Greenhouse "Acknowledge/Confirm" option
+    # Verify affirmative answer "Yes I agree" matches Greenhouse "Acknowledge/Confirm" and skips negated option
     idx = ats._module("greenhouse")._answer_desc(
         {"label": long_q, "required": True},
-        [{"text": "Acknowledge/Confirm", "value": "1"}],
+        [{"text": "I do not agree", "value": "0"}, {"text": "Acknowledge/Confirm", "value": "1"}],
         {"qa": {form_qa.answer_key(long_q): "Yes I agree"}},
         {"company": "Canonical"},
         None,
     )
-    assert idx == 0
+    assert idx == 1
 
 
 def test_bug10_answering_question_releases_matching_company_hold(monkeypatch):
@@ -153,8 +153,13 @@ def test_bug10_answering_question_releases_matching_company_hold(monkeypatch):
     with core.db() as db:
         selected_apply.remember_route(
             "career", "https://boards.greenhouse.io/canonical/jobs/1", False,
-            {"status": "unresolved", "reason": "required Greenhouse fields not answerable: Mathematics performance"},
+            {"status": "unresolved", "reason_code": "ats_unanswered", "reason": "required Greenhouse fields not answerable: Mathematics performance"},
             profile=core.load_profile(), company="Canonical", job_id=492,
+        )
+        selected_apply.remember_route(
+            "career", "https://boards.greenhouse.io/canonical/jobs/999", False,
+            {"status": "unresolved", "reason_code": "step_stuck", "reason": "Next/Review did not advance"},
+            profile=core.load_profile(), company="Canonical", job_id=499,
         )
         assert selected_apply._active_hold(db, "career", "https://boards.greenhouse.io/canonical/jobs/1", False,
                                            profile=core.load_profile(), job={"company": "Canonical"}) is not None
@@ -167,5 +172,5 @@ def test_bug10_answering_question_releases_matching_company_hold(monkeypatch):
     )
     assert r.status_code == 200
     with core.db() as db:
-        assert selected_apply._active_hold(db, "career", "https://boards.greenhouse.io/canonical/jobs/1", False,
-                                           profile=core.load_profile(), job={"company": "Canonical"}) is None
+        assert db.execute("SELECT 1 FROM kv WHERE key=?", (selected_apply._hold_key("career", "https://boards.greenhouse.io/canonical/jobs/1", False),)).fetchone() is None
+        assert db.execute("SELECT 1 FROM kv WHERE key=?", (selected_apply._hold_key("career", "https://boards.greenhouse.io/canonical/jobs/999", False),)).fetchone() is not None

@@ -607,6 +607,7 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
             i for i, o in enumerate(desc_opts)
             if not o.get("placeholder")
             and re.search(r"\b(?:acknowledge|confirm|i agree|agree|yes)\b", o.get("text", ""), re.I)
+            and not re.search(r"\b(?:do not|don't|not|never|decline|disagree)\b", o.get("text", ""), re.I)
         ]
         if len(ack_hits) == 1:
             return ack_hits[0]

@@ -741,6 +741,58 @@ class _LiveRunCard extends StatelessWidget {
   }
 }
 
+/// Standard compact receipt pills built strictly from real server
+/// `outcome_summary` counts (never invented numbers).
+List<Widget> runReceiptPills(BuildContext context, Map<String, dynamic> run) {
+  final summary = run['outcome_summary'];
+  if (summary is! Map) return const [];
+  final pills = <Widget>[];
+  void addPill(String label, Object? raw, Color fg, Color bg) {
+    if (raw is! num) return;
+    pills.add(
+      NrBadge(
+        '$label: ${raw.toInt()}',
+        background: bg,
+        foreground: fg,
+        fontSize: 9.5,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      ),
+    );
+  }
+
+  addPill(
+    'Discovered',
+    summary['found'],
+    AppTheme.primaryTextOf(context),
+    AppTheme.primarySoftOf(context),
+  );
+  addPill(
+    'Applied',
+    summary['applications_submitted'],
+    AppTheme.successOf(context),
+    AppTheme.successSoftOf(context),
+  );
+  addPill(
+    'Emails',
+    summary['emails_sent'],
+    AppTheme.successOf(context),
+    AppTheme.successSoftOf(context),
+  );
+  addPill(
+    'Needs review',
+    summary['applications_needing_review'],
+    AppTheme.warnOf(context),
+    AppTheme.warnSoftOf(context),
+  );
+  addPill(
+    'Retryable',
+    summary['applications_retryable'],
+    AppTheme.textSecondaryOf(context),
+    AppTheme.softOf(context),
+  );
+  return pills;
+}
+
 class _RunCard extends StatelessWidget {
   const _RunCard(this.run);
   final Map<String, dynamic> run;
@@ -860,8 +912,21 @@ class _RunCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(_runDescription(run), style: muted),
+                if (runReceiptPills(context, run) case final receipt
+                    when receipt.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    key: ValueKey('run-receipt:${run['run_id']}'),
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: receipt,
+                  ),
+                ],
                 if (runOutcomeText(run).isNotEmpty)
-                  Text(runOutcomeText(run), style: muted),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(runOutcomeText(run), style: muted),
+                  ),
                 if (runOriginLabel(run).isNotEmpty)
                   Text(runOriginLabel(run), style: muted),
                 if (runNotice(run) case final notice

@@ -376,7 +376,11 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 const SizedBox(height: 10),
                 NrSoftRow(
                   key: ValueKey('menu-tab-home:${home.label}'),
-                  onTap: () => context.go(home.route),
+                  // Tabs switch with go; screens outside the tab shell
+                  // (/review) are pushed so Back returns to the Menu.
+                  onTap: () => home.route == '/review'
+                      ? context.push(home.route)
+                      : context.go(home.route),
                   trailing: LucideIcon(
                     'chevron-right',
                     size: 16,

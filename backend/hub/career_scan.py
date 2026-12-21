@@ -1,9 +1,12 @@
 """Career-page scan via Jina Reader / Firecrawl / direct open-source."""
 
+import ipaddress
 import json
 import re
+import socket
 import sys
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -19,9 +22,9 @@ import llm  # noqa: E402
 FIRECRAWL_API = "https://api.firecrawl.dev/v2"
 JINA_API = "https://r.jina.ai"
 
-SOCIAL_DOMAINS = ("twitter.com", "x.com", "linkedin.com", "facebook.com", "instagram.com", "youtube.com")
-
 CAREER_RX = re.compile(r"/(careers?|jobs?|join-us|work-with-us|openings?|opportunities)(/|$|\?)", re.I)
+MAX_DIRECT_BYTES = 2 * 1024 * 1024
+MAX_DIRECT_REDIRECTS = 5
 
 SCHEMA = {
     "type": "object",
@@ -52,6 +55,15 @@ FirecrawlUnavailable = ScannerUnavailable
 OutOfCredits = ScannerUnavailable
 
 
+def _retry_delay(response, default: int, maximum: int) -> int:
+    # Retry-After can also be an HTTP date; keep the bounded default in that case.
+    try:
+        delay = int(response.headers.get("Retry-After", 0) or 0)
+    except (TypeError, ValueError):
+        delay = 0
+    return min(delay if delay > 0 else default, maximum)
+
+
 def _default_post(path: str, body: dict, timeout: int = 90) -> dict:
     key = keys.get("firecrawl")
     if not key:
@@ -68,7 +80,7 @@ def _default_post(path: str, body: dict, timeout: int = 90) -> dict:
         if r.status_code == 429 or r.status_code >= 500 or kind == "rate_limited":
             if attempt == 2:
                 raise FirecrawlUnavailable(f"Firecrawl busy (HTTP {r.status_code})")
-            time.sleep(min(int(r.headers.get("Retry-After", 0) or 0) or 5 * (attempt + 1), 30))
+            time.sleep(_retry_delay(r, 5 * (attempt + 1), 30))
             continue
         r.raise_for_status()
         return r.json()
@@ -82,8 +94,9 @@ def _is_post_mocked() -> bool:
 
 
 def scanner_provider() -> str:
+    """Return the active scanning provider: 'firecrawl', 'jina', or 'direct' (open-source)."""
     if _is_post_mocked():
-        return "jina" if keys.get("jina") else "firecrawl"
+        return "firecrawl"
     if keys.get("jina"):
         return "jina"
     if keys.get("firecrawl"):
@@ -97,114 +110,213 @@ def api_key() -> str:
     return keys.get("jina") or keys.get("firecrawl")
 
 
+def _get(target_url: str, json_format: bool = False, timeout: int = 40):
+    key = api_key()
+    headers = {
+        "Accept": "application/json" if json_format else "text/plain",
+        "X-Timeout": "30",
+    }
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    cooling = keys.failed("jina")
+    if cooling:
+        raise ScannerUnavailable(cooling)
+
+    # Do not treat lookalike hosts as the Jina API and send our bearer token to them.
+    url = target_url if target_url.startswith(JINA_API + "/") else f"{JINA_API}/{target_url}"
+    for attempt in range(3):
+        try:
+            r = requests.get(url, headers=headers, timeout=timeout)
+        except Exception as e:
+            if attempt == 2:
+                raise ScannerUnavailable(f"Scanner connection error: {str(e)[:100]}") from e
+            time.sleep(2 * (attempt + 1))
+            continue
+
+        kind = keys.classify(r.status_code, r.text[:300] if r.status_code >= 400 else "")
+        if kind and kind != "rate_limited":
+            keys.mark_failed("jina", kind)
+            raise ScannerUnavailable(keys.failed("jina") or kind)
+        if r.status_code == 429 or r.status_code >= 500 or kind == "rate_limited":
+            if attempt == 2:
+                raise ScannerUnavailable(f"Scanner busy (HTTP {r.status_code})")
+            time.sleep(_retry_delay(r, 3 * (attempt + 1), 20))
+            continue
+        r.raise_for_status()
+        return r.json() if json_format else r.text
+    raise ScannerUnavailable("Scanner unavailable")
+
+
+def _http_url(url: str):
+    """Parse an HTTP URL without credentials or ambiguous URL delimiters."""
+    try:
+        if not url or "\\" in url or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+            return None
+        parsed = urlparse(url)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None):
+            return None
+        # Accessing .port also rejects malformed and out-of-range ports.
+        if parsed.port == 0:
+            return None
+        return parsed
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_safe_public_url(url: str) -> bool:
+    """Allow only URLs whose DNS results are all publicly routable addresses."""
+    parsed = _http_url(url)
+    if parsed is None:
+        return False
+    try:
+        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
+                                       type=socket.SOCK_STREAM)
+        if not addresses:
+            return False
+        for entry in addresses:
+            ip = ipaddress.ip_address(entry[4][0])
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            if (not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local
+                    or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
+                return False
+        return True
+    except (OSError, ValueError, UnicodeError):
+        return False
+
+
+class _CareerHTMLParser(HTMLParser):
+    """Collect readable text and links without loading scripts or parsing raw HTML by hand."""
+
+    def __init__(self, url: str):
+        super().__init__(convert_charrefs=True)
+        self.url = url
+        self.parts: list[str] = []
+        self.links: list[str] = []
+        self._href: str | None = None
+        self._anchor: list[str] = []
+        self._ignored: str | None = None
+
+    def _finish_anchor(self):
+        if self._href:
+            text = " ".join("".join(self._anchor).split())
+            self.parts.append(f"[{text}]({self._href})" if text else "")
+        self._href = None
+        self._anchor = []
+
+    def handle_starttag(self, tag, attrs):
+        if self._ignored:
+            return
+        if tag in ("script", "style"):
+            self._ignored = tag
+        elif tag == "a":
+            self._finish_anchor()
+            href = dict(attrs).get("href")
+            if href:
+                try:
+                    candidate = urljoin(self.url, href.strip())
+                    if _http_url(candidate):
+                        self._href = candidate
+                        self.links.append(candidate)
+                except ValueError:
+                    pass
+        elif tag in ("br", "p", "div", "li", "section", "h1", "h2", "h3"):
+            self.handle_data("\n")
+
+    def handle_endtag(self, tag):
+        if self._ignored:
+            if tag == self._ignored:
+                self._ignored = None
+        elif tag == "a":
+            self._finish_anchor()
+            self.parts.append("\n")
+        elif tag in ("p", "div", "li", "section", "h1", "h2", "h3"):
+            self.handle_data("\n")
+
+    def handle_data(self, data):
+        if not self._ignored:
+            (self._anchor if self._href else self.parts).append(data)
+
+    def close(self):
+        super().close()
+        self._finish_anchor()
+
+
+class _DirectSession(requests.Session):
+    def __init__(self):
+        super().__init__()
+        # Do not let an environment proxy resolve the URL differently than our DNS check.
+        self.trust_env = False
+
+    def resolve_redirects(self, *args, **kwargs):
+        # Requests normally reads the redirect body to prepare Response.next even
+        # with allow_redirects=False. We handle the Location header ourselves.
+        return iter(())
+
+
 def _fetch_direct(url: str, timeout: int = 25) -> tuple[str, list[str]]:
+    """Fetch a bounded public HTML page, checking DNS again before each redirect."""
     ua = "Mozilla/5.0 (compatible; JobHubCareerScanner/1.0)"
     try:
-        r = requests.get(url, headers={"User-Agent": ua}, timeout=timeout)
-        r.raise_for_status()
+        with _DirectSession() as session:
+            for hop in range(MAX_DIRECT_REDIRECTS + 1):
+                if not _is_safe_public_url(url):
+                    return "", []
+                with session.get(url, headers={"User-Agent": ua}, timeout=timeout,
+                                 allow_redirects=False, stream=True) as response:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location")
+                        if not location or hop == MAX_DIRECT_REDIRECTS:
+                            return "", []
+                        url = urljoin(url, location)
+                        continue
+                    if not 200 <= response.status_code < 300:
+                        return "", []
+                    body = bytearray()
+                    for chunk in response.iter_content(chunk_size=65536):
+                        if len(body) + len(chunk) > MAX_DIRECT_BYTES:
+                            return "", []
+                        body.extend(chunk)
+                    html = body.decode(response.encoding or "utf-8", errors="replace")
+                    parser = _CareerHTMLParser(url)
+                    parser.feed(html)
+                    parser.close()
+                    return "".join(parser.parts).strip(), list(dict.fromkeys(parser.links))
     except Exception:
-        return "", ""
+        return "", []
+    return "", []
 
-    html = r.text
 
-    abs_links: list[str] = []
-    for m in re.finditer(r'href=["\']?(https?://[^\s"\' >]+)', html, re.I):
-        abs_links.append(m.group(1).strip())
+def _on_target_host(target: str, url: str) -> bool:
+    """Conservatively crawl the same host (including its www alias), not shared hosting tenants."""
+    origin, candidate = _http_url(target), _http_url(url)
+    if not origin or not candidate:
+        return False
+    return origin.hostname.lower().rstrip(".").removeprefix("www.") == candidate.hostname.lower().rstrip(".").removeprefix("www.")
 
-    parts: list[str] = []
-    in_a = False
-    a_href: str | None = None
-    a_text_chars: list[str] = []
 
-    i = 0
-    n = len(html)
-    while i < n:
-        if html[i:i+1].lower() == "<a" and i + 1 < n and html[i+1] != "/":
-            j = html.find(">", i + 1)
-            if j == -1:
-                j = n
-            tag_body = html[i+1:j].strip()
-            href_m = re.search(r'href=["\']([^"\']*)["\']', tag_body, re.I)
-            if href_m:
-                a_href = href_m.group(1)
-                in_a = True
-                k = j + 1
-                while k < n and html[k] in " \t\n\r":
-                    k += 1
-                while k < n:
-                    close = html[k:k+4].lower()
-                    if close == "</a":
-                        text = "".join(a_text_chars).strip()
-                        href = a_href
-                        if href and not href.startswith("http"):
-                            href = urljoin(url, href)
-                        if text:
-                            parts.append(f"[{text}]({href})")
-                        else:
-                            parts.append(f"({href})")
-                        in_a = False
-                        a_href = None
-                        a_text_chars = []
-                        k += 4
-                        while k < n and html[k] in " \t\n\r":
-                            k += 1
-                        continue
-                    if html[k] == "<":
-                        parts.append("".join(a_text_chars))
-                        a_text_chars = []
-                        j2 = html.find(">", k + 1)
-                        if j2 == -1:
-                            j2 = n
-                        k = j2 + 1
-                        continue
-                    a_text_chars.append(html[k])
-                    k += 1
-                if in_a:
-                    text = "".join(a_text_chars).strip()
-                    if text:
-                        parts.append(f"[{text}]({a_href})" if a_href else text)
-                    in_a = False
-                    a_href = None
-                    a_text_chars = []
-            else:
-                j = html.find(">", i + 1)
-                if j == -1:
-                    j = n
-                i = j + 1
-                continue
-        else:
-            if in_a:
-                if html[i] not in " \t\n\r":
-                    a_text_chars.append(html[i])
-            else:
-                parts.append(html[i])
-            i += 1
-
-    markdown = "".join(parts)
-
-    seen_links: set[str] = set()
-    links: list[str] = []
-    for u in abs_links:
-        if u not in seen_links:
-            seen_links.add(u)
-            links.append(u)
-
-    return markdown, links
+def _career_links(target: str, links) -> list[str]:
+    return sorted({u for u in links if u and _on_target_host(target, u) and CAREER_RX.search(urlparse(u).path)},
+                  key=lambda u: (len(u), u))
 
 
 def find_career_url(domain: str) -> str:
+    """Find the shortest career/index URL for *domain*."""
     prov = scanner_provider()
+    target = domain if domain.startswith(("https://", "http://")) else f"https://{domain}"
 
     if prov == "firecrawl":
-        data = _post("/map", {"url": f"https://{domain}", "search": "careers jobs openings", "limit": 15})
+        data = _post("/map", {"url": target, "search": "careers jobs openings", "limit": 15})
         urls = [(item.get("url") if isinstance(item, dict) else item) for item in (data.get("links") or [])]
-        urls = [u for u in urls if u and CAREER_RX.search(u)]
-        return min(urls, key=len) if urls else ""
+        urls = _career_links(target, urls)
+        return urls[0] if urls else ""
 
     if prov == "jina":
-        target = f"https://{domain}" if not domain.startswith("http") else domain
         try:
             data = _get(target, json_format=True)
+        except ScannerUnavailable:
+            raise
         except Exception:
             return ""
         content = data.get("data", {}).get("content", "") if isinstance(data, dict) else str(data)
@@ -217,52 +329,18 @@ def find_career_url(domain: str) -> str:
                 for lk in links_dict.values():
                     if isinstance(lk, str):
                         found_urls.append(urljoin(target, lk) if lk.startswith("/") else lk)
-        exclude_domains = ("twitter.com", "x.com", "linkedin.com", "facebook.com", "instagram.com", "youtube.com")
-        clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
-        urls = []
-        for u in set(found_urls):
-            if not u or not CAREER_RX.search(u):
-                continue
-            u_domain = urlparse(u).netloc.lower()
-            if any(ex in u_domain for ex in exclude_domains) and clean_domain not in u_domain:
-                continue
-            urls.append(u)
-        return min(urls, key=len) if urls else ""
+        urls = _career_links(target, found_urls)
+        return urls[0] if urls else ""
 
     # direct
-    target = f"https://{domain}" if not domain.startswith("http") else domain
     markdown, links = _fetch_direct(target)
-
-    probed: list[str] = []
-    for u in links:
-        if CAREER_RX.search(u):
-            probed.append(u)
-
-    for m in re.finditer(r'\[[^\]]*\]\((/(careers|jobs|join-us|work-with-us|openings?|opportunities)([/\s]|$))', markdown, re.I):
-        rel = m.group(1)
-        full = urljoin(target, rel)
-        if CAREER_RX.search(full):
-            probed.append(full)
-
-    if not probed:
-        for probe in ("/careers", "/jobs", "/openings", "/work-with-us"):
-            p = target.rstrip("/") + probe
-            probed.append(p)
-
-    clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
-    urls = []
-    for u in set(probed):
-        if not CAREER_RX.search(u):
-            continue
-        u_domain = urlparse(u).netloc.lower()
-        if any(ex in u_domain for ex in SOCIAL_DOMAINS) and clean_domain not in u_domain:
-            continue
-        urls.append(u)
-
-    return min(urls, key=len) if urls else ""
+    links += [urljoin(target, rel) for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', markdown)]
+    urls = _career_links(target, links)
+    return urls[0] if urls else ""
 
 
 def extract_jobs(url: str) -> list:
+    """Extract job listings from a career page."""
     prov = scanner_provider()
 
     if prov == "firecrawl":
@@ -274,6 +352,8 @@ def extract_jobs(url: str) -> list:
     if prov == "jina":
         try:
             markdown = _get(url, json_format=False)
+        except ScannerUnavailable:
+            raise
         except Exception:
             return []
         if not markdown or len(markdown) < 50:
@@ -345,6 +425,7 @@ def extract_jobs(url: str) -> list:
 
 
 def scan_company(profile: dict, company: str, per_company: int = 10) -> int:
+    """Save relevant open roles of one company (name or domain). Returns how many new jobs were saved."""
     domain = company if "." in company else contacts.resolve_domain(company)
     if not domain:
         return 0
@@ -368,6 +449,7 @@ def scan_company(profile: dict, company: str, per_company: int = 10) -> int:
 
 
 def default_companies(limit: int) -> list:
+    """Companies we already know (from HR contacts) whose career page has not been scanned yet."""
     with core.db() as c:
         rows = c.execute(
             "SELECT DISTINCT domain FROM hr_contacts WHERE domain NOT IN (SELECT company_site FROM jobs WHERE source='career') "
@@ -383,9 +465,11 @@ def run(opts: dict) -> dict:
             return {"error": "JOBHUB_FIRECRAWL_API_KEY is not set"}
         if keys.failed("firecrawl"):
             return {"error": keys.failed("firecrawl")}
-    else:
-        if prov == "jina" and not api_key():
+    elif prov == "jina":
+        if not api_key():
             return {"error": "JOBHUB_JINA_API_KEY is not set"}
+        if keys.failed("jina"):
+            return {"error": keys.failed("jina")}
     p = core.load_profile()
     limit = int(opts.get("limit", 10))
     companies = opts.get("companies") or default_companies(limit)

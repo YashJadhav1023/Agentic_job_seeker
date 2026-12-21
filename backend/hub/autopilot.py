@@ -412,6 +412,9 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         selected_apply.reconcile(r["run_id"])
         return {"platform": platform, "state": "needs_review", "run_id": r["run_id"], "error": "Application run timed out; review its recorded results before retrying."}
     outcomes = st.get("application_outcomes") or []
+    if not outcomes:
+        # A run that died before its task results were flushed must not look like a silent empty run.
+        outcomes = core.application_outcomes(r["run_id"])
     hit = next((str(item.get("reason") or item.get("status")) for item in outcomes
                 if item.get("status") in ("captcha", "login", "restricted")
                 or item.get("reason_code") in ("human_verification", "rate_limited", "access_denied")), "")

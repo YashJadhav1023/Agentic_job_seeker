@@ -56,16 +56,19 @@ def test_p13_stale_upload_meta_for_other_content_is_not_picked(browser, tmp_path
     assert core.kv_get("linkedin_resume_sha256") != DIGEST
 
 
-def test_p13_current_upload_name_is_picked_and_remembered(browser, tmp_path):
-    _history(tmp_path, "20261217-090000_Applicant_Custom_CV.pdf")
+def test_p13_current_upload_name_is_picked_without_remembering_unverified_digest(browser, tmp_path):
+    history = tmp_path / "data" / "resumes"
+    history.mkdir(parents=True, exist_ok=True)
+    (history / "20261217-090000_Applicant_Custom_CV.pdf").write_bytes(PDF)
     core.kv_set("resume:meta", {"original_filename": "Applicant_Custom_CV.pdf", "sha256": DIGEST})
     cards = [("Another_Resume.pdf", "doc-1", True), ("Applicant_Custom_CV.pdf", "doc-2", False)]
     res, m = _run(browser, _facts_with_generic_path(tmp_path), tmp_path, cards, job_id="513003")
     assert res["status"] == "applied", res
     assert res["resume_action"] == "selected_existing"
     assert m["selectedCardName"] == "Applicant_Custom_CV.pdf" and m["submitted"] == 1
-    assert core.kv_get("linkedin_resume_sha256") == DIGEST
-    assert core.kv_get("linkedin_resume_card")["value"] == "doc-2"
+    assert core.kv_get("linkedin_resume_sha256") != DIGEST
+    card = core.kv_get("linkedin_resume_card") or {}
+    assert card.get("sha256") != DIGEST and not card.get("pending")
 
 
 def test_p13_pick_by_resume_path_name_alone_does_not_store_digest(browser, F, tmp_path):

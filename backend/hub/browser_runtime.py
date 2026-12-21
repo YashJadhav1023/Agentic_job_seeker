@@ -48,9 +48,6 @@ def installed_executable() -> str:
         return executable(playwright)
 
 
-_OPT_PW_BROWSERS = Path("/opt/pw-browsers")
-
-
 def subprocess_browsers_path(root: Path | None = None) -> str:
     """Preserve PLAYWRIGHT_BROWSERS_PATH when set (or /opt/pw-browsers in containers) instead of hardcoding .browsers."""
     configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()

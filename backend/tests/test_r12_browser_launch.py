@@ -47,6 +47,15 @@ def test_naukri_discover_chrome_major_globs_the_subprocess_browsers_path(tmp_pat
     assert calls and calls[0][0] == str(exe)
 
 
+def test_naukri_discover_chrome_major_does_not_execute_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(browser_runtime, "subprocess_browsers_path", lambda *a: str(tmp_path))
+    def missing():
+        raise RuntimeError("no browser")
+    monkeypatch.setattr(browser_runtime, "installed_executable", missing)
+    monkeypatch.setattr(naukri_discover.subprocess, "run", lambda *a, **k: pytest.fail("no executable"))
+    assert naukri_discover.chrome_major() == "156"
+
+
 def test_naukri_discover_sets_playwright_browsers_path_from_the_helper(tmp_path, monkeypatch):
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
     opt = tmp_path / "opt" / "pw-browsers"
@@ -65,7 +74,9 @@ def test_clear_stale_browser_locks_with_profile_dir_removes_stale_locks(tmp_path
     for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
         (prof / name).write_text("stale")
     (prof / "Cookies").write_text("session")
-    monkeypatch.setattr(core, "_active_browser_profile_dirs", lambda: set())
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    monkeypatch.setattr(core, "_PROC_ROOT", proc)
     cleared = core.clear_stale_browser_locks(prof)
     assert set(cleared) == {str(prof / n) for n in ("SingletonLock", "SingletonSocket", "SingletonCookie")}
     assert not any(os.path.lexists(prof / n) for n in ("SingletonLock", "SingletonSocket", "SingletonCookie"))
@@ -76,9 +87,55 @@ def test_clear_stale_browser_locks_with_profile_dir_keeps_locks_of_a_running_bro
     prof = tmp_path / ".profiles" / "career-2"
     prof.mkdir(parents=True)
     (prof / "SingletonLock").write_text("live")
-    monkeypatch.setattr(core, "_active_browser_profile_dirs", lambda: {str(prof)})
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    monkeypatch.setattr(core, "_PROC_ROOT", proc)
+    (prof.parent / "other").mkdir()
+    monkeypatch.setattr(core, "_active_browser_profile_dirs",
+                        lambda: {str(prof.parent / "other" / ".." / prof.name)})
     assert core.clear_stale_browser_locks(prof) == []
     assert (prof / "SingletonLock").exists()
+
+
+def test_clear_stale_browser_locks_does_nothing_without_proc(tmp_path, monkeypatch):
+    prof = tmp_path / ".profiles" / "career"
+    prof.mkdir(parents=True)
+    lock = prof / "SingletonLock"
+    lock.write_text("possibly active")
+    monkeypatch.setattr(core, "_PROC_ROOT", tmp_path / "missing-proc")
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    assert core.clear_stale_browser_locks(prof) == []
+    assert core.clear_stale_browser_locks() == []
+    assert lock.read_text() == "possibly active"
+
+
+@pytest.mark.parametrize("separate_arg", [False, True])
+def test_active_browser_profile_dirs_parses_both_flag_forms(tmp_path, monkeypatch, separate_arg):
+    prof = tmp_path / "profile with spaces"
+    prof.mkdir()
+    (tmp_path / "other").mkdir()
+    spelling = str(tmp_path / "other" / ".." / prof.name)
+    proc = tmp_path / "proc"
+    pid = proc / "123"
+    pid.mkdir(parents=True)
+    flag = ["--user-data-dir", spelling] if separate_arg else ["--user-data-dir=" + spelling]
+    (pid / "cmdline").write_bytes(os.fsencode("\0".join(["chrome", *flag, ""])))
+    monkeypatch.setattr(core, "_PROC_ROOT", proc)
+    assert core._active_browser_profile_dirs() == {str(prof.resolve())}
+
+
+def test_clear_stale_browser_locks_preserves_locks_if_active_path_cannot_be_resolved(tmp_path, monkeypatch):
+    prof = tmp_path / "profile"
+    prof.mkdir()
+    lock = prof / "SingletonLock"
+    lock.write_text("possibly active")
+    proc = tmp_path / "proc"
+    pid = proc / "123"
+    pid.mkdir(parents=True)
+    (pid / "cmdline").write_bytes(b"chrome\0--user-data-dir\0profile\0")
+    monkeypatch.setattr(core, "_PROC_ROOT", proc)
+    assert core.clear_stale_browser_locks(prof) == []
+    assert lock.exists()
 
 
 # ---------------------------------------------------------------- Bug 6 part two: BrowserExecutor launch retry + diagnostic
@@ -158,7 +215,7 @@ def test_browser_start_failure_logs_a_redacted_diagnostic(candidate, monkeypatch
     import attention
 
     def always_fails(*a, **kw):
-        raise RuntimeError("profile /tmp/x password=supersecret123 token=abcdef123456")
+        raise RuntimeError("profile https://user:privatepass@example.test/?sig=private-signature password=supersecret123 token=abcdef123456")
 
     executor = selected_apply.BrowserExecutor(candidate)
     executor.playwright = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=always_fails))
@@ -169,6 +226,7 @@ def test_browser_start_failure_logs_a_redacted_diagnostic(candidate, monkeypatch
     out = capsys.readouterr().out
     assert result["status"] == "error"
     assert "supersecret123" not in out and "abcdef123456" not in out
+    assert "privatepass" not in out and "private-signature" not in out
     assert "RuntimeError" in out
 
 
@@ -180,6 +238,8 @@ def test_apply_platform_preserves_browser_start_failure_outcomes(candidate, monk
     monkeypatch.setattr("session_check.gate", lambda *a: True)
     monkeypatch.setattr(autopilot, "stopped", lambda: False)
     monkeypatch.setattr(autopilot, "platform_blocked", lambda *a: "")
+    monkeypatch.setattr(selected_apply, "route", lambda job: {"application_method": "linkedin", "target_url": job["url"]})
+    monkeypatch.setattr(selected_apply, "job_ineligible_reason", lambda *a, **k: ("", None))
     monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry: {"run_id": "rid-1", "jobs": len(ids)})
     task_result = {"status": "error",
                    "reason": "The browser could not start (RuntimeError). Check Chromium installation and close any other window using this account.",

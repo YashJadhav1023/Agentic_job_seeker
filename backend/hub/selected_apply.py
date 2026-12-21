@@ -1091,6 +1091,17 @@ def executor_profile_dir(method: str, lane: str = "") -> Path:
     return core.ROOT / ".profiles" / name
 
 
+def _log_browser_launch_failure(exc: BaseException) -> None:
+    """Sanitized diagnostic for a browser that failed to start twice: exception type + first line, redacted."""
+    import keys
+    text = str(exc or "").strip()
+    first = text.splitlines()[0] if text else ""
+    msg = f"{type(exc).__name__}: {first}".strip()
+    msg = re.sub(r"(?i)(https?://)[^/\s@]+@", r"\1<redacted>@", msg)
+    safe = keys.redact(core.redact(core.redact_url(msg)))
+    print(f"[browser_start] {safe[:180]}", flush=True)
+
+
 class BrowserExecutor:
     """One saved platform context at a time; close it before switching platforms."""
     def __init__(self, profile: dict, lane: str = ""):
@@ -1157,28 +1168,25 @@ class BrowserExecutor:
             profile_dir.mkdir(parents=True, exist_ok=True)
             headless = (not os.environ.get("DISPLAY")) if method == "naukri" else not (attention.available(self.profile) and not dry)
             core.clear_stale_browser_locks(profile_dir)
-            last_exc = None
-            for attempt in range(2):
+
+            def _launch_persistent() -> object:
+                return self.playwright.chromium.launch_persistent_context(
+                    str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
+                    headless=headless,
+                    viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
+                    args=["--password-store=basic"])
+
+            try:
+                self.context = _launch_persistent()
+            except Exception:
+                # a stale lock or a transient start failure: clear it and retry once
+                core.clear_stale_browser_locks(profile_dir)
                 try:
-                    self.context = self.playwright.chromium.launch_persistent_context(
-                        str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
-                        headless=headless,
-                        viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
-                        args=["--password-store=basic"])
-                    last_exc = None
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last_exc = exc
-                    if attempt == 0:
-                        core.clear_stale_browser_locks(profile_dir)
-            if last_exc is not None:
-                import keys
-                detail = keys.redact(str(last_exc).splitlines()[0][:140]) if str(last_exc) else ""
-                reason = (f"The browser could not start ({type(last_exc).__name__}"
-                          + (f": {detail}" if detail else "")
-                          + "). Check Chromium installation and close any other window using this account.")
-                return {"status": "error", "reason": reason,
-                        "filled": 0, "submission_attempted": False, "submission_confirmed": False}
+                    self.context = _launch_persistent()
+                except Exception as exc:
+                    _log_browser_launch_failure(exc)
+                    return {"status": "error", "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
+                            "filled": 0, "submission_attempted": False, "submission_confirmed": False}
             self.context.set_default_timeout(15000)
             self.context.set_default_navigation_timeout(45000)
             self.method = method

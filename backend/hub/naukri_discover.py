@@ -24,6 +24,8 @@ def chrome_major() -> str:
             exe = Path(browser_runtime.installed_executable())
         except Exception:  # noqa: BLE001
             exe = None
+    if exe is None:
+        return "156"
     try:
         return re.search(r"(\d+)\.", subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=10).stdout).group(1)
     except Exception:  # noqa: BLE001

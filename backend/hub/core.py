@@ -620,17 +620,33 @@ SECRET_ENV = {"KIRO_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "JOBHUB_LLM_API_
               "JOBHUB_JINA_API_KEY", "JINA_API_KEY"}
 
 
+_PROC_ROOT = Path("/proc")
+
+
 def _active_browser_profile_dirs() -> set[str]:
-    proc = Path("/proc")
+    proc = _PROC_ROOT
     if not proc.is_dir():
         return set()
     in_use: set[str] = set()
     for f in proc.glob("[0-9]*/cmdline"):
         try:
-            raw = f.read_bytes().decode(errors="ignore")
+            args = os.fsdecode(f.read_bytes()).split("\0")
         except OSError:
             continue
-        in_use.update(m.rstrip("/") for m in re.findall(r"--user-data-dir=([^\0]+)", raw))
+        for i, arg in enumerate(args):
+            if arg.startswith("--user-data-dir="):
+                value = arg.split("=", 1)[1]
+            elif arg == "--user-data-dir" and i + 1 < len(args):
+                value = args[i + 1]
+            else:
+                continue
+            if not value:
+                continue
+            path = Path(value)
+            if not path.is_absolute():
+                path = (f.parent / "cwd").resolve(strict=True) / path
+            # If a live argument cannot be resolved, the caller skips cleanup.
+            in_use.add(str(path.resolve()))
     return in_use
 
 
@@ -640,20 +656,30 @@ def clear_stale_browser_locks(profile_dir: Path | str | None = None) -> list:
     A killed browser, or a redeploy (the container hostname changes while the profile volume persists), leaves a lock
     that makes Chrome refuse to open the profile ("Failed to create a ProcessSingleton"). That silently broke
     login_platform and every browser run until the lock was deleted by hand."""
+    # Without a process table we cannot distinguish stale and live locks.
+    if not _PROC_ROOT.is_dir():
+        return []
     if profile_dir is not None:
         pdir = Path(profile_dir)
         targets = [pdir] if pdir.is_dir() else []
     else:
         base = ROOT / ".profiles"
-        if not base.is_dir() or not Path("/proc").is_dir():
+        if not base.is_dir():
             return []
         targets = [d for d in sorted(base.iterdir()) if d.is_dir()]
     if not targets:
         return []
-    in_use = _active_browser_profile_dirs()
+    try:
+        in_use = {Path(p).resolve() for p in _active_browser_profile_dirs()}
+    except (OSError, RuntimeError):
+        return []
     cleared = []
     for d in targets:
-        if str(d).rstrip("/") in in_use:
+        try:
+            resolved = d.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if resolved in in_use:
             continue
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
             f = d / name

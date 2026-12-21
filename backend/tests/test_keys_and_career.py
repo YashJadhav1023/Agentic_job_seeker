@@ -151,10 +151,11 @@ class FakeResp:
             raise RuntimeError(f"HTTP {self.status_code}")
 
 
-def test_firecrawl_without_key_does_nothing(monkeypatch):
+def test_firecrawl_without_key_uses_direct_without_posting(monkeypatch):
     called = []
     monkeypatch.setattr(career_scan.requests, "post", lambda *a, **k: called.append(1))
-    assert career_scan.run({}) == {"error": "JOBHUB_FIRECRAWL_API_KEY is not set"} and not called
+    out = career_scan.run({})
+    assert "error" not in out and out["scanned"] == 0 and not called
 
 
 def test_firecrawl_402_puts_key_on_cooldown_and_stops_the_scan(monkeypatch):

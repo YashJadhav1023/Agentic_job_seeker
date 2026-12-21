@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import sys
 
+ROOT = Path(__file__).resolve().parent.parent
+
+_OPT_PW_BROWSERS = Path("/opt/pw-browsers")
+
 
 def executable(playwright) -> str:
     explicit = os.environ.get("JOBHUB_CHROME")
@@ -42,3 +46,17 @@ def installed_executable() -> str:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
         return executable(playwright)
+
+
+_OPT_PW_BROWSERS = Path("/opt/pw-browsers")
+
+
+def subprocess_browsers_path(root: Path | None = None) -> str:
+    """Preserve PLAYWRIGHT_BROWSERS_PATH when set (or /opt/pw-browsers in containers) instead of hardcoding .browsers."""
+    configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
+    if configured:
+        return configured
+    if _OPT_PW_BROWSERS.is_dir():
+        return str(_OPT_PW_BROWSERS)
+    base = root if root is not None else ROOT
+    return str(Path(base) / ".browsers")

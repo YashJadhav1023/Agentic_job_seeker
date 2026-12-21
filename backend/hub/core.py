@@ -620,26 +620,40 @@ SECRET_ENV = {"KIRO_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "JOBHUB_LLM_API_
               "JOBHUB_JINA_API_KEY", "JINA_API_KEY"}
 
 
-def clear_stale_browser_locks() -> list:
-    """Remove Chromium Singleton* locks from saved browser profiles that no running browser uses.
-
-    A killed browser, or a redeploy (the container hostname changes while the profile volume persists), leaves a lock
-    that makes Chrome refuse to open the profile ("Failed to create a ProcessSingleton"). That silently broke
-    login_platform and every browser run until the lock was deleted by hand."""
-    base = ROOT / ".profiles"
+def _active_browser_profile_dirs() -> set[str]:
     proc = Path("/proc")
-    if not base.is_dir() or not proc.is_dir():
-        return []
-    in_use = set()
+    if not proc.is_dir():
+        return set()
+    in_use: set[str] = set()
     for f in proc.glob("[0-9]*/cmdline"):
         try:
             raw = f.read_bytes().decode(errors="ignore")
         except OSError:
             continue
         in_use.update(m.rstrip("/") for m in re.findall(r"--user-data-dir=([^\0]+)", raw))
+    return in_use
+
+
+def clear_stale_browser_locks(profile_dir: Path | str | None = None) -> list:
+    """Remove Chromium Singleton* locks from saved browser profiles that no running browser uses.
+
+    A killed browser, or a redeploy (the container hostname changes while the profile volume persists), leaves a lock
+    that makes Chrome refuse to open the profile ("Failed to create a ProcessSingleton"). That silently broke
+    login_platform and every browser run until the lock was deleted by hand."""
+    if profile_dir is not None:
+        pdir = Path(profile_dir)
+        targets = [pdir] if pdir.is_dir() else []
+    else:
+        base = ROOT / ".profiles"
+        if not base.is_dir() or not Path("/proc").is_dir():
+            return []
+        targets = [d for d in sorted(base.iterdir()) if d.is_dir()]
+    if not targets:
+        return []
+    in_use = _active_browser_profile_dirs()
     cleared = []
-    for d in sorted(base.iterdir()):
-        if not d.is_dir() or str(d).rstrip("/") in in_use:
+    for d in targets:
+        if str(d).rstrip("/") in in_use:
             continue
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
             f = d / name

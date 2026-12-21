@@ -213,10 +213,11 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
     params = {"queries": queries, "per_query": c["per_query"], "max_total": budget,
               "include": s["title_include"], "exclude": s["title_exclude"], "age": int(c["job_age_days"]),
               "experience": int(nums[0]) if nums else 0}
+    import browser_runtime
     try:
         r = subprocess.run([core.PY, str(core.ROOT / "hub" / "naukri_discover.py"), "-"], input=json.dumps(params),
-                           capture_output=True, text=True, timeout=1500, env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()),
-                                                                         "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")})
+                           capture_output=True, text=True, timeout=1500, env={"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "HOME": str(Path.home()),
+                                                                         "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)})
     except subprocess.TimeoutExpired:
         log("naukri discovery timed out")
         return 0

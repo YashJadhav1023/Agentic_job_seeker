@@ -1,9 +1,5 @@
-"""Career-page scan: open roles on company career pages (via Jina Reader) feed the normal job pipeline.
+"""Career-page scan via Jina Reader / Firecrawl / direct open-source."""
 
-For each company: find its careers page (Jina Reader link discovery), read the listed jobs (Jina Reader markdown + LLM extraction),
-keep titles that pass the profile filter and save them as jobs(source='career', apply_type='external'). Scoring and the
-email phase of autopilot then handle them like any other job. Uses JOBHUB_JINA_API_KEY (Parameter Store secret or .secrets).
-"""
 import json
 import re
 import sys
@@ -22,26 +18,38 @@ import llm  # noqa: E402
 
 FIRECRAWL_API = "https://api.firecrawl.dev/v2"
 JINA_API = "https://r.jina.ai"
-API = JINA_API
+
+SOCIAL_DOMAINS = ("twitter.com", "x.com", "linkedin.com", "facebook.com", "instagram.com", "youtube.com")
 
 CAREER_RX = re.compile(r"/(careers?|jobs?|join-us|work-with-us|openings?|opportunities)(/|$|\?)", re.I)
+
 SCHEMA = {
     "type": "object",
-    "properties": {"jobs": {"type": "array", "items": {
-        "type": "object",
-        "properties": {"title": {"type": "string"}, "location": {"type": "string"},
-                       "url": {"type": "string"}, "description": {"type": "string"}},
-        "required": ["title", "url"]}}},
+    "properties": {
+        "jobs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "location": {"type": "string"},
+                    "url": {"type": "string"},
+                    "description": {"type": "string"},
+                },
+                "required": ["title", "url"],
+            },
+        }
+    },
     "required": ["jobs"],
 }
 
 
 class ScannerUnavailable(Exception):
-    """The key is missing, rejected, out of credits or rate limited: stop the scan, do not retry in a loop."""
+    pass
 
 
 FirecrawlUnavailable = ScannerUnavailable
-OutOfCredits = ScannerUnavailable  # kept for backward compatibility
+OutOfCredits = ScannerUnavailable
 
 
 def _default_post(path: str, body: dict, timeout: int = 90) -> dict:
@@ -64,7 +72,6 @@ def _default_post(path: str, body: dict, timeout: int = 90) -> dict:
             continue
         r.raise_for_status()
         return r.json()
-    raise FirecrawlUnavailable("Firecrawl unavailable")
 
 
 _post = _default_post
@@ -76,12 +83,12 @@ def _is_post_mocked() -> bool:
 
 def scanner_provider() -> str:
     if _is_post_mocked():
-        return "firecrawl"
+        return "jina" if keys.get("jina") else "firecrawl"
     if keys.get("jina"):
         return "jina"
     if keys.get("firecrawl"):
         return "firecrawl"
-    return "jina"
+    return "direct"
 
 
 def api_key() -> str:
@@ -90,97 +97,228 @@ def api_key() -> str:
     return keys.get("jina") or keys.get("firecrawl")
 
 
-def _get(target_url: str, json_format: bool = False, timeout: int = 40):
-    key = api_key()
-    headers = {
-        "Accept": "application/json" if json_format else "text/plain",
-        "X-Timeout": "30",
-    }
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    cooling = keys.failed("jina")
-    if cooling:
-        raise ScannerUnavailable(cooling)
-
-    url = f"{JINA_API}/{target_url}" if not target_url.startswith(JINA_API) else target_url
-    for attempt in range(3):
-        try:
-            r = requests.get(url, headers=headers, timeout=timeout)
-        except Exception as e:
-            if attempt == 2:
-                raise ScannerUnavailable(f"Scanner connection error: {str(e)[:100]}") from e
-            time.sleep(2 * (attempt + 1))
-            continue
-
-        kind = keys.classify(r.status_code, r.text[:300] if r.status_code >= 400 else "")
-        if kind and kind != "rate_limited":
-            keys.mark_failed("jina", kind)
-            raise ScannerUnavailable(keys.failed("jina") or kind)
-        if r.status_code == 429 or r.status_code >= 500 or kind == "rate_limited":
-            if attempt == 2:
-                raise ScannerUnavailable(f"Scanner busy (HTTP {r.status_code})")
-            time.sleep(min(int(r.headers.get("Retry-After", 0) or 0) or 3 * (attempt + 1), 20))
-            continue
+def _fetch_direct(url: str, timeout: int = 25) -> tuple[str, list[str]]:
+    ua = "Mozilla/5.0 (compatible; JobHubCareerScanner/1.0)"
+    try:
+        r = requests.get(url, headers={"User-Agent": ua}, timeout=timeout)
         r.raise_for_status()
-        return r.json() if json_format else r.text
-    raise ScannerUnavailable("Scanner unavailable")
+    except Exception:
+        return "", ""
+
+    html = r.text
+
+    abs_links: list[str] = []
+    for m in re.finditer(r'href=["\']?(https?://[^\s"\' >]+)', html, re.I):
+        abs_links.append(m.group(1).strip())
+
+    parts: list[str] = []
+    in_a = False
+    a_href: str | None = None
+    a_text_chars: list[str] = []
+
+    i = 0
+    n = len(html)
+    while i < n:
+        if html[i:i+1].lower() == "<a" and i + 1 < n and html[i+1] != "/":
+            j = html.find(">", i + 1)
+            if j == -1:
+                j = n
+            tag_body = html[i+1:j].strip()
+            href_m = re.search(r'href=["\']([^"\']*)["\']', tag_body, re.I)
+            if href_m:
+                a_href = href_m.group(1)
+                in_a = True
+                k = j + 1
+                while k < n and html[k] in " \t\n\r":
+                    k += 1
+                while k < n:
+                    close = html[k:k+4].lower()
+                    if close == "</a":
+                        text = "".join(a_text_chars).strip()
+                        href = a_href
+                        if href and not href.startswith("http"):
+                            href = urljoin(url, href)
+                        if text:
+                            parts.append(f"[{text}]({href})")
+                        else:
+                            parts.append(f"({href})")
+                        in_a = False
+                        a_href = None
+                        a_text_chars = []
+                        k += 4
+                        while k < n and html[k] in " \t\n\r":
+                            k += 1
+                        continue
+                    if html[k] == "<":
+                        parts.append("".join(a_text_chars))
+                        a_text_chars = []
+                        j2 = html.find(">", k + 1)
+                        if j2 == -1:
+                            j2 = n
+                        k = j2 + 1
+                        continue
+                    a_text_chars.append(html[k])
+                    k += 1
+                if in_a:
+                    text = "".join(a_text_chars).strip()
+                    if text:
+                        parts.append(f"[{text}]({a_href})" if a_href else text)
+                    in_a = False
+                    a_href = None
+                    a_text_chars = []
+            else:
+                j = html.find(">", i + 1)
+                if j == -1:
+                    j = n
+                i = j + 1
+                continue
+        else:
+            if in_a:
+                if html[i] not in " \t\n\r":
+                    a_text_chars.append(html[i])
+            else:
+                parts.append(html[i])
+            i += 1
+
+    markdown = "".join(parts)
+
+    seen_links: set[str] = set()
+    links: list[str] = []
+    for u in abs_links:
+        if u not in seen_links:
+            seen_links.add(u)
+            links.append(u)
+
+    return markdown, links
 
 
 def find_career_url(domain: str) -> str:
-    if scanner_provider() == "firecrawl":
+    prov = scanner_provider()
+
+    if prov == "firecrawl":
         data = _post("/map", {"url": f"https://{domain}", "search": "careers jobs openings", "limit": 15})
         urls = [(item.get("url") if isinstance(item, dict) else item) for item in (data.get("links") or [])]
         urls = [u for u in urls if u and CAREER_RX.search(u)]
         return min(urls, key=len) if urls else ""
 
-    target = f"https://{domain}" if not domain.startswith("http") else domain
-    try:
-        data = _get(target, json_format=True)
-    except Exception:
-        return ""
-    content = data.get("data", {}).get("content", "") if isinstance(data, dict) else str(data)
-    # Find all http/https links in the markdown
-    found_urls = re.findall(r'https?://[^\s)"]+', content)
-    # Capture relative markdown links like [Careers](/careers)
-    for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', content):
-        found_urls.append(urljoin(target, rel))
-    # Also check structured links if Jina returned them
-    if isinstance(data, dict):
-        links_dict = data.get("data", {}).get("links") or {}
-        if isinstance(links_dict, dict):
-            for lk in links_dict.values():
-                if isinstance(lk, str):
-                    found_urls.append(urljoin(target, lk) if lk.startswith("/") else lk)
+    if prov == "jina":
+        target = f"https://{domain}" if not domain.startswith("http") else domain
+        try:
+            data = _get(target, json_format=True)
+        except Exception:
+            return ""
+        content = data.get("data", {}).get("content", "") if isinstance(data, dict) else str(data)
+        found_urls = re.findall(r'https?://[^\s)"]+', content)
+        for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', content):
+            found_urls.append(urljoin(target, rel))
+        if isinstance(data, dict):
+            links_dict = data.get("data", {}).get("links") or {}
+            if isinstance(links_dict, dict):
+                for lk in links_dict.values():
+                    if isinstance(lk, str):
+                        found_urls.append(urljoin(target, lk) if lk.startswith("/") else lk)
+        exclude_domains = ("twitter.com", "x.com", "linkedin.com", "facebook.com", "instagram.com", "youtube.com")
+        clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
+        urls = []
+        for u in set(found_urls):
+            if not u or not CAREER_RX.search(u):
+                continue
+            u_domain = urlparse(u).netloc.lower()
+            if any(ex in u_domain for ex in exclude_domains) and clean_domain not in u_domain:
+                continue
+            urls.append(u)
+        return min(urls, key=len) if urls else ""
 
-    # Exclude external third-party social domains that match /jobs or /careers
-    exclude_domains = ("twitter.com", "x.com", "linkedin.com", "facebook.com", "instagram.com", "youtube.com")
+    # direct
+    target = f"https://{domain}" if not domain.startswith("http") else domain
+    markdown, links = _fetch_direct(target)
+
+    probed: list[str] = []
+    for u in links:
+        if CAREER_RX.search(u):
+            probed.append(u)
+
+    for m in re.finditer(r'\[[^\]]*\]\((/(careers|jobs|join-us|work-with-us|openings?|opportunities)([/\s]|$))', markdown, re.I):
+        rel = m.group(1)
+        full = urljoin(target, rel)
+        if CAREER_RX.search(full):
+            probed.append(full)
+
+    if not probed:
+        for probe in ("/careers", "/jobs", "/openings", "/work-with-us"):
+            p = target.rstrip("/") + probe
+            probed.append(p)
+
     clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
     urls = []
-    for u in set(found_urls):
-        if not u or not CAREER_RX.search(u):
+    for u in set(probed):
+        if not CAREER_RX.search(u):
             continue
         u_domain = urlparse(u).netloc.lower()
-        if any(ex in u_domain for ex in exclude_domains) and clean_domain not in u_domain:
+        if any(ex in u_domain for ex in SOCIAL_DOMAINS) and clean_domain not in u_domain:
             continue
         urls.append(u)
-    return min(urls, key=len) if urls else ""  # shortest path is the index page
+
+    return min(urls, key=len) if urls else ""
 
 
 def extract_jobs(url: str) -> list:
-    if scanner_provider() == "firecrawl":
+    prov = scanner_provider()
+
+    if prov == "firecrawl":
         data = _post("/scrape", {"url": url, "onlyMainContent": True, "timeout": 60000, "formats": [
             {"type": "json", "schema": SCHEMA,
              "prompt": "List every open job on this page with its title, location, absolute link and a short description."}]})
         return (((data.get("data") or {}).get("json")) or {}).get("jobs") or []
 
+    if prov == "jina":
+        try:
+            markdown = _get(url, json_format=False)
+        except Exception:
+            return []
+        if not markdown or len(markdown) < 50:
+            return []
+        prompt = (
+            "Extract every open job position listed on this careers page into a JSON object.\n"
+            'Return this exact JSON shape: {"jobs": [{"title": "...", "location": "...", "url": "...", "description": "..."}]}\n'
+            "Include all job titles and their links. If location or description is missing, use empty string.\n\n"
+            f"DATA:\n{markdown[:12000]}"
+        )
+        try:
+            res = llm.chat_json(prompt)
+            if isinstance(res, dict) and "jobs" in res and isinstance(res["jobs"], list):
+                return res["jobs"]
+        except Exception:
+            pass
+        jobs = []
+        seen = set()
+        for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown):
+            title, link = m.group(1).strip(), m.group(2).strip()
+            t_lower = title.lower()
+            if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
+                if link not in seen:
+                    seen.add(link)
+                    jobs.append({"title": title, "url": link, "location": "", "description": ""})
+        return jobs
+
+    # direct
     try:
-        markdown = _get(url, json_format=False)
+        markdown, links = _fetch_direct(url)
     except Exception:
         return []
-    if not markdown or len(markdown) < 50:
-        return []
 
-    # Use existing LLM layer to extract structured jobs from markdown
+    if not markdown or len(markdown) < 50:
+        jobs: list = []
+        seen = set()
+        for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown or ""):
+            title, link = m.group(1).strip(), m.group(2).strip()
+            t_lower = title.lower()
+            if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
+                if link not in seen:
+                    seen.add(link)
+                    jobs.append({"title": title, "url": link, "location": "", "description": ""})
+        return jobs
+
     prompt = (
         "Extract every open job position listed on this careers page into a JSON object.\n"
         'Return this exact JSON shape: {"jobs": [{"title": "...", "location": "...", "url": "...", "description": "..."}]}\n'
@@ -194,7 +332,6 @@ def extract_jobs(url: str) -> list:
     except Exception:
         pass
 
-    # Heuristic fallback: extract markdown links that look like job titles
     jobs = []
     seen = set()
     for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown):
@@ -208,7 +345,6 @@ def extract_jobs(url: str) -> list:
 
 
 def scan_company(profile: dict, company: str, per_company: int = 10) -> int:
-    """Save relevant open roles of one company (name or domain). Returns how many new jobs were saved."""
     domain = company if "." in company else contacts.resolve_domain(company)
     if not domain:
         return 0
@@ -232,7 +368,6 @@ def scan_company(profile: dict, company: str, per_company: int = 10) -> int:
 
 
 def default_companies(limit: int) -> list:
-    """Companies we already know (from HR contacts) whose career page has not been scanned yet."""
     with core.db() as c:
         rows = c.execute(
             "SELECT DISTINCT domain FROM hr_contacts WHERE domain NOT IN (SELECT company_site FROM jobs WHERE source='career') "
@@ -249,13 +384,8 @@ def run(opts: dict) -> dict:
         if keys.failed("firecrawl"):
             return {"error": keys.failed("firecrawl")}
     else:
-        if not api_key():
-            return {"error": "JOBHUB_FIRECRAWL_API_KEY is not set" if not keys.get("firecrawl") and not keys.get("jina") else "JOBHUB_JINA_API_KEY is not set"}
-        if keys.get("jina") and keys.failed("jina"):
-            return {"error": keys.failed("jina")}
-        elif keys.failed("firecrawl"):
-            return {"error": keys.failed("firecrawl")}
-
+        if prov == "jina" and not api_key():
+            return {"error": "JOBHUB_JINA_API_KEY is not set"}
     p = core.load_profile()
     limit = int(opts.get("limit", 10))
     companies = opts.get("companies") or default_companies(limit)
@@ -270,7 +400,7 @@ def run(opts: dict) -> dict:
             print(f"[career] stopped: {keys.redact(e)}", flush=True)
             out["stopped"] = keys.redact(e)
             break
-        except Exception as e:  # noqa: BLE001 - one broken site must not stop the rest
+        except Exception as e:
             out["failed"] += 1
             print(f"[career] {name}: failed ({keys.redact(e)[:100]})", flush=True)
     return out

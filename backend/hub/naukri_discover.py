@@ -10,12 +10,20 @@ import json, os, random, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".browsers"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import browser_runtime  # noqa: E402
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(ROOT))
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 
 def chrome_major() -> str:
-    exe = next((ROOT / ".browsers").glob("chromium-*/chrome-linux*/chrome"), None)
+    bpath = Path(browser_runtime.subprocess_browsers_path(ROOT))
+    exe = next(bpath.glob("chromium-*/chrome-linux*/chrome"), None)
+    if exe is None:
+        try:
+            exe = Path(browser_runtime.installed_executable())
+        except Exception:  # noqa: BLE001
+            exe = None
     try:
         return re.search(r"(\d+)\.", subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=10).stdout).group(1)
     except Exception:  # noqa: BLE001

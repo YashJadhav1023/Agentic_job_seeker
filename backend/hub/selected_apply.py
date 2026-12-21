@@ -397,6 +397,8 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
 
 def result_state(result):
     if result.get("status") == "error" and result.get("submission_attempted") is False:
+        if result.get("application_method") == "career" and result.get("reason_code") == "access_denied":
+            return "failed"
         return "retryable"
     if result.get("status") == "restricted":
         return "requires_input"
@@ -1154,14 +1156,28 @@ class BrowserExecutor:
             profile_dir = executor_profile_dir(method, self.lane)
             profile_dir.mkdir(parents=True, exist_ok=True)
             headless = (not os.environ.get("DISPLAY")) if method == "naukri" else not (attention.available(self.profile) and not dry)
-            try:
-                self.context = self.playwright.chromium.launch_persistent_context(
-                    str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
-                    headless=headless,
-                    viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
-                    args=["--password-store=basic"])
-            except Exception as exc:
-                return {"status": "error", "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
+            core.clear_stale_browser_locks(profile_dir)
+            last_exc = None
+            for attempt in range(2):
+                try:
+                    self.context = self.playwright.chromium.launch_persistent_context(
+                        str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
+                        headless=headless,
+                        viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
+                        args=["--password-store=basic"])
+                    last_exc = None
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+                    if attempt == 0:
+                        core.clear_stale_browser_locks(profile_dir)
+            if last_exc is not None:
+                import keys
+                detail = keys.redact(str(last_exc).splitlines()[0][:140]) if str(last_exc) else ""
+                reason = (f"The browser could not start ({type(last_exc).__name__}"
+                          + (f": {detail}" if detail else "")
+                          + "). Check Chromium installation and close any other window using this account.")
+                return {"status": "error", "reason": reason,
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
             self.context.set_default_timeout(15000)
             self.context.set_default_navigation_timeout(45000)

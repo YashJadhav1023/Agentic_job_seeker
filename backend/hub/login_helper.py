@@ -7,7 +7,9 @@ import os, shutil, sqlite3, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".browsers"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import browser_runtime  # noqa: E402
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(ROOT))
 URLS = {"naukri": "https://www.naukri.com/nlogin/login", "indeed": "https://secure.indeed.com/auth?hl=en_IN&co=IN",
         "linkedin": "https://www.linkedin.com/login"}
 # Cookies that only exist once you are signed in (any one is enough). Indeed sets PPID (its login passport) after

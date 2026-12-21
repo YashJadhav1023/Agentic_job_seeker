@@ -75,7 +75,8 @@ def scan_hiring_posts(a):
     """Bulk scan of LinkedIn hiring posts. auto_apply=true also emails the published HR addresses and applies through
     the posts' company links (dry-run unless dry_run=false and the profile allows live actions)."""
     p = core.load_profile()
-    env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
+    import browser_runtime
+    env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}
     kws = a.get("keywords")
     locs = a.get("locations")
     if kws or locs:

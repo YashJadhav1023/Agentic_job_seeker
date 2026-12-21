@@ -102,9 +102,10 @@ def login_platform(a):
                 if live:
                     r = {"run_id": live, "reused": True}
         if r is None:
+            import browser_runtime
             r = core.spawn(kind, [core.PY, str(core.ROOT / "hub" / "login_helper.py"), pl], core.ROOT,
                            {"DISPLAY": os.environ.get("DISPLAY", ":0"),
-                            "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(core.ROOT / ".browsers")}, True, a)
+                            "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}, True, a)
     origin = browser_access.public_origin()
     if origin:
         r["remote_browser_url"] = f"{origin}/api/v1/browser/enter?t={browser_access.new_ticket(pl)}"
@@ -254,7 +255,7 @@ def apply_jobs(a):
            "JOBHUB_TITLE_EXCLUDE": p["search"]["title_exclude"], "JOBHUB_HEADLESS": "1" if headless else "0",
            "JOBHUB_PROFILES": str(core.ROOT / ".profiles"), "JOBHUB_LINKEDIN_PROFILE": str(core.ROOT / ".profiles" / "linkedin"),
            "DISPLAY": os.environ.get("DISPLAY", ":0"),
-           "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers"),
+           "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT),
            "JOBHUB_CHROME": chrome,
            # the dispatcher recounts today's applications when a queued run starts; the bot checks STOP and the cap
            # again right before each submission
@@ -357,8 +358,9 @@ def sync_resume(a):
     tmpd = Path(tempfile.mkdtemp(prefix="resume-", dir=str(core.ROOT / "data")))
     named = tmpd / resume.attachment_name(p)
     shutil.copyfile(src, named)  # Naukri shows the uploaded file name to recruiters
+    import browser_runtime
     r = core.spawn("naukri-resume", [core.PY, str(core.ROOT / "hub" / "naukri_resume.py"), str(named), "1" if dry else "0"],
-                   core.ROOT, {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}, dry,
+                   core.ROOT, {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}, dry,
                    {"platform": "naukri", "file": named.name})
     r["note"] = ("DRY-RUN: only checks the Naukri profile page." if dry else
                  f"Replacing the resume on your Naukri profile with {named.name}.") + \

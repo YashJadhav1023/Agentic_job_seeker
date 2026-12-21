@@ -440,4 +440,12 @@ class ApiClient {
       }),
     ),
   )) as Map<String, dynamic>;
+
+  /// Read-only Gmail check for employer/ATS confirmation emails on unconfirmed submissions.
+  Future<Map<String, dynamic>> confirmReviewEmails() async => (await _send(
+    () => _http.post(
+      _u('/api/v1/review/confirm-email'),
+      headers: _headers,
+    ),
+  )) as Map<String, dynamic>;
 }

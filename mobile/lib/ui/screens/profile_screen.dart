@@ -141,6 +141,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   List<dynamic> _qaList = [];
   bool _loadingQa = false;
   bool _qaBusy = false;
+  String _qaQuery = '';
+  String _qaFilter = 'all'; // 'all' | 'unresolved' | 'answered'
 
   @override
   void initState() {
@@ -1643,53 +1645,19 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     icon: Icons.quiz_outlined,
                     iconColor: AppTheme.warnOf(context),
                     title: 'Pre-Answered ATS Questions',
-                    subtitle: 'Questions encountered on previous forms that the AI remembers',
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '${_qaList.length} Saved Questions',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                              color: AppTheme.textSecondaryOf(context),
-                            ),
-                          ),
-                          TextButton.icon(
-                            icon: const Icon(Icons.add_rounded, size: 18),
-                            label: const Text('Add Answer'),
-                            onPressed: _showAddCustomQaModal,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (_loadingQa)
-                        const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(12),
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      else if (_qaList.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: AppTheme.surfaceOf(context),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppTheme.borderOf(context)),
-                          ),
-                          child: Text(
-                            'No custom screening questions recorded yet. Tap "Add Answer" to pre-fill answers to tricky ATS screening questions.',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: AppTheme.textMutedOf(context),
-                            ),
-                          ),
-                        )
-                      else
-                        for (final q in _qaList) _buildQaItem(q),
-                    ],
+                    subtitle: () {
+                      final unresolved = _qaList
+                          .whereType<Map>()
+                          .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
+                          .length;
+                      if (_qaList.isEmpty) {
+                        return 'Questions encountered on previous forms that the AI remembers';
+                      }
+                      return unresolved > 0
+                          ? '${_qaList.length} saved · $unresolved waiting for answer'
+                          : '${_qaList.length} saved · all answered';
+                    }(),
+                    children: _buildQaSectionChildren(),
                   ),
 
                   const SizedBox(height: 12),
@@ -2074,6 +2042,176 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       () => requireClientFrom(ref).deleteFormQuestion(id),
       'The question was not deleted.',
     );
+  }
+
+  List<Widget> _buildQaSectionChildren() {
+    final total = _qaList.length;
+    final unresolvedCount = _qaList
+        .whereType<Map>()
+        .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
+        .length;
+    final answeredCount = total - unresolvedCount;
+    final query = _qaQuery.trim().toLowerCase();
+    final filtered = _qaList.whereType<Map>().where((q) {
+      final hasAnswer = '${q['answer'] ?? ''}'.trim().isNotEmpty;
+      if (_qaFilter == 'unresolved' && hasAnswer) return false;
+      if (_qaFilter == 'answered' && !hasAnswer) return false;
+      if (query.isEmpty) return true;
+      final hay = '${q['question'] ?? ''} ${q['company'] ?? ''} ${q['answer'] ?? ''}'
+          .toLowerCase();
+      return hay.contains(query);
+    }).toList();
+
+    final grouped = <String, List<Map>>{};
+    for (final q in filtered) {
+      final rawCompany = '${q['company'] ?? ''}'.trim();
+      final rawScope = '${q['scope'] ?? rawCompany}'.trim();
+      final group = rawScope.isEmpty
+          ? 'General (All companies)'
+          : rawScope == '__unknown_company__'
+              ? 'Company unknown'
+              : rawCompany.isNotEmpty
+                  ? rawCompany
+                  : rawScope;
+      grouped.putIfAbsent(group, () => []).add(q);
+    }
+
+    final groupEntries = grouped.entries.toList()
+      ..sort((a, b) {
+        final aPending =
+            a.value.where((q) => '${q['answer'] ?? ''}'.trim().isEmpty).length;
+        final bPending =
+            b.value.where((q) => '${q['answer'] ?? ''}'.trim().isEmpty).length;
+        if (aPending != bPending) return bPending.compareTo(aPending);
+        return a.key.toLowerCase().compareTo(b.key.toLowerCase());
+      });
+
+    Widget filterChip(String value, String label) {
+      final selected = _qaFilter == value;
+      return ChoiceChip(
+        key: ValueKey('qa-filter-$value'),
+        label: Text(label),
+        selected: selected,
+        visualDensity: VisualDensity.compact,
+        onSelected: (_) => setState(() => _qaFilter = value),
+      );
+    }
+
+    return [
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            '$total Saved Questions',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('Add Answer'),
+            onPressed: _showAddCustomQaModal,
+          ),
+        ],
+      ),
+      if (_loadingQa)
+        const Center(
+          child: Padding(
+            padding: EdgeInsets.all(12),
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        )
+      else if (_qaList.isEmpty)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppTheme.surfaceOf(context),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppTheme.borderOf(context)),
+          ),
+          child: Text(
+            'No custom screening questions recorded yet. Tap "Add Answer" to pre-fill answers to tricky ATS screening questions.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: AppTheme.textMutedOf(context),
+            ),
+          ),
+        )
+      else ...[
+        TextField(
+          key: const ValueKey('qa-search-field'),
+          decoration: InputDecoration(
+            isDense: true,
+            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+            hintText: 'Search questions or company...',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          onChanged: (v) => setState(() => _qaQuery = v),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            filterChip('all', 'All ($total)'),
+            filterChip('unresolved', 'Waiting ($unresolvedCount)'),
+            filterChip('answered', 'Answered ($answeredCount)'),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (groupEntries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'No questions match your filter.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textMutedOf(context),
+              ),
+            ),
+          )
+        else
+          for (final entry in groupEntries)
+            () {
+              final pending = entry.value
+                  .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
+                  .length;
+              final autoExpand =
+                  query.isNotEmpty || _qaFilter == 'unresolved';
+              return ExpansionTile(
+                key: ValueKey('qa-group-${entry.key}-$_qaFilter-$query'),
+                tilePadding: const EdgeInsets.symmetric(horizontal: 6),
+                initiallyExpanded: autoExpand,
+                title: Text(
+                  entry.key,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                    color: AppTheme.textOf(context),
+                  ),
+                ),
+                subtitle: Text(
+                  pending > 0
+                      ? '${entry.value.length} questions · $pending waiting'
+                      : '${entry.value.length} answered',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: pending > 0
+                        ? AppTheme.warnOf(context)
+                        : AppTheme.textSecondaryOf(context),
+                  ),
+                ),
+                children: [
+                  for (final q in entry.value) _buildQaItem(q),
+                ],
+              );
+            }(),
+      ],
+    ];
   }
 
   Widget _buildQaItem(dynamic q) {

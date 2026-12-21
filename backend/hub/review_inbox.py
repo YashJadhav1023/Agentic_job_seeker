@@ -329,7 +329,7 @@ def act(action: str, job_ids, dry_run: bool | None = None) -> dict:
     if not retry_ids:
         return {"done": [], "skipped": skipped, "run_id": None}
 
-    res = selected_apply.enqueue(profile, retry_ids, dry)
+    res = selected_apply.enqueue(profile, retry_ids, dry, fresh_preview=dry)
     if "routes" in res:
         done = [r["job_id"] for r in res["routes"]]
         skipped.extend(res.get("skipped", []))

@@ -65,8 +65,10 @@ void showReviewActionFeedback(
   final runIds = ApplicationLaunch.fromResult(result, const []).runIds;
   final targetRouter = router ?? GoRouter.maybeOf(context);
   final targetMessenger = messenger ?? ScaffoldMessenger.of(context);
+  final doneCount = (result['done'] as List?)?.length ?? 0;
   targetMessenger.showSnackBar(
     SnackBar(
+      duration: Duration(seconds: doneCount == 0 ? 6 : 4),
       content: Text(formatReviewActionResult(result)),
       action: runIds.length > 1
           ? SnackBarAction(
@@ -184,6 +186,46 @@ class _ReviewWhatsNeededSectionState
         router: router,
       );
       widget.onActionDone();
+    } catch (error) {
+      if (mounted) {
+        showLaunchError(
+          context,
+          error,
+          messenger: messenger.mounted ? messenger : null,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _checkEmails() async {
+    if (_busy) return;
+    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      final client = ref.read(clientProvider);
+      if (client == null) {
+        throw Exception('Server not configured - open Settings');
+      }
+      final res = await client.confirmReviewEmails();
+      if (!mounted) return;
+      final confirmed = (res['confirmed'] as List?)?.length ?? 0;
+      final reason = '${res['reason'] ?? ''}'.trim();
+      final msg = confirmed > 0
+          ? 'Confirmed $confirmed application${confirmed == 1 ? '' : 's'} from email.'
+          : reason.isNotEmpty
+          ? 'Email check skipped: $reason.'
+          : 'No confirmation email found yet.';
+      if (confirmed > 0) {
+        ref.invalidate(reviewProvider);
+        ref.invalidate(attentionProvider);
+        ref.invalidate(jobsProvider);
+        widget.onActionDone();
+      }
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(msg)));
+      }
     } catch (error) {
       if (mounted) {
         showLaunchError(
@@ -376,11 +418,17 @@ class _ReviewWhatsNeededSectionState
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (need == 'check_sent')
+            if (need == 'check_sent') ...[
               FilledButton.tonal(
                 onPressed: _busy ? null : () => _runAction('not_applied'),
                 child: const Text('Not sent'),
-              )
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _checkEmails,
+                icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                label: const Text('Check email'),
+              ),
+            ]
             else if (need != 'answer' || questions.isEmpty)
               FilledButton.tonal(
                 onPressed: _busy ? null : () => _runAction('retry'),

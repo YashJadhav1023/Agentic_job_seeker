@@ -111,6 +111,56 @@ _AUTH_COUNTRIES = (
 _AUTH_ALIASES = {"usa": "united states", "united states of america": "united states",
                  "uk": "united kingdom", "great britain": "united kingdom", "uae": "united arab emirates",
                  "czech republic": "czechia"}
+_AUTH_CITY_COUNTRY = {
+    "london": "united kingdom", "manchester": "united kingdom", "edinburgh": "united kingdom",
+    "birmingham": "united kingdom", "bristol": "united kingdom", "cambridge": "united kingdom",
+    "paris": "france", "orleans": "france", "lyon": "france", "toulouse": "france", "nantes": "france",
+    "berlin": "germany", "munich": "germany", "munchen": "germany", "frankfurt": "germany",
+    "hamburg": "germany", "stuttgart": "germany",
+    "amsterdam": "netherlands", "rotterdam": "netherlands", "eindhoven": "netherlands", "utrecht": "netherlands",
+    "dublin": "ireland", "cork": "ireland",
+    "zurich": "switzerland", "geneva": "switzerland", "basel": "switzerland",
+    "madrid": "spain", "barcelona": "spain",
+    "milan": "italy", "rome": "italy", "turin": "italy",
+    "stockholm": "sweden", "gothenburg": "sweden",
+    "copenhagen": "denmark", "oslo": "norway", "helsinki": "finland", "brussels": "belgium",
+    "vienna": "austria", "warsaw": "poland", "krakow": "poland", "prague": "czechia", "lisbon": "portugal",
+    "bangalore": "india", "bengaluru": "india", "mumbai": "india", "navi mumbai": "india", "thane": "india",
+    "pune": "india", "hyderabad": "india", "chennai": "india", "delhi": "india", "new delhi": "india",
+    "noida": "india", "gurgaon": "india", "gurugram": "india", "kolkata": "india", "ahmedabad": "india",
+    "kochi": "india", "jaipur": "india", "indore": "india", "coimbatore": "india", "chandigarh": "india",
+    "tokyo": "japan", "osaka": "japan",
+    "singapore": "singapore", "dubai": "united arab emirates", "abu dhabi": "united arab emirates",
+    "sydney": "australia", "melbourne": "australia", "brisbane": "australia", "perth": "australia",
+    "toronto": "canada", "vancouver": "canada", "montreal": "canada", "ottawa": "canada",
+    "new york": "united states", "san francisco": "united states", "seattle": "united states",
+    "austin": "united states", "boston": "united states", "chicago": "united states",
+    "los angeles": "united states", "denver": "united states", "atlanta": "united states",
+}
+_NATIONALITY_COUNTRY = {
+    "indian": "india", "american": "united states", "british": "united kingdom", "uk": "united kingdom",
+    "canadian": "canada", "australian": "australia", "german": "germany", "french": "france",
+    "dutch": "netherlands", "irish": "ireland", "swiss": "switzerland", "spanish": "spain",
+    "italian": "italy", "swedish": "sweden", "danish": "denmark", "norwegian": "norway",
+    "finnish": "finland", "belgian": "belgium", "austrian": "austria", "polish": "poland",
+    "czech": "czechia", "portuguese": "portugal", "japanese": "japan", "singaporean": "singapore",
+    "emirati": "united arab emirates", "brazilian": "brazil", "mexican": "mexico",
+    "chinese": "china", "korean": "south korea", "pakistani": "pakistan", "bangladeshi": "bangladesh",
+    "sri lankan": "sri lanka", "nepali": "nepal", "nepalese": "nepal", "nigerian": "nigeria",
+    "kenyan": "kenya", "south african": "south africa", "filipino": "philippines",
+    "indonesian": "indonesia", "malaysian": "malaysia", "thai": "thailand", "vietnamese": "vietnam",
+}
+
+
+def _nationality_countries(value) -> set:
+    text = fold(value)
+    if not text:
+        return set()
+    found = _authorization_countries(text, profile=True)
+    for demonym, country in _NATIONALITY_COUNTRY.items():
+        if re.search(rf"\b{re.escape(demonym)}\b", text):
+            found.add(country)
+    return found
 _AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
 _AMBIGUOUS_COUNTRY_NAMES = {"georgia", "jersey", "chad", "jordan", "guinea", "niger", "mali", "togo", "man"}
 _UNSUPPORTED_AUTH_NAMES = {fold(names[0]) for names in _NAMES.values()} - set(_AUTH_COUNTRIES)
@@ -598,6 +648,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                         return unresolved("country-specific work authorization unknown")
                     if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):
                         countries = _authorization_countries(country, profile=True)
+                    else:
+                        for part in reversed(parts):
+                            cleaned = " ".join(_WORK_MODE_RX.sub(" ", fold(part)).split()).removeprefix("the ")
+                            if cleaned in _AUTH_CITY_COUNTRY:
+                                countries = {_AUTH_CITY_COUNTRY[cleaned]}
+                                break
             authorization = F.get("work_auth")
             if countries and want_yes is not False:
                 allowed = set()
@@ -611,6 +667,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                               for c in _authorization_countries(name, profile=True)}
                 elif _prose_is_plain(authorization):
                     allowed = _authorization_countries(authorization, profile=True)
+                elif authorization in (None, "") and residence:
+                    # Residence alone is not authorization (e.g. visa holders). Only use it
+                    # when the applicant's stated nationality confirms citizenship there.
+                    nat = _nationality_countries(F.get("nationality"))
+                    if nat & residence:
+                        allowed = nat & residence
                 if countries & denied:
                     want_yes = False
                 elif countries <= allowed:

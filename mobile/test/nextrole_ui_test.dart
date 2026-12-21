@@ -99,6 +99,12 @@ void main() {
     expect(find.byKey(const ValueKey('search-mode-bar')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:jobs')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:hr')), findsOneWidget);
+    // Career Scan and Hiring Posts sit below the search button.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('search-mode:posts')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byKey(const ValueKey('search-mode:career')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:posts')), findsOneWidget);
   });

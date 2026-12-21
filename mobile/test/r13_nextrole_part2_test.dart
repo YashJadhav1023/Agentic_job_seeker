@@ -58,7 +58,8 @@ Map<String, dynamic> _stageJobs(JobFilter f) => {
           'previewed' => 1,
           'emailed' => 3,
           'applied' => 6,
-          'error' => 2,
+          // One Failed tab: error + failed + retryable.
+          jobsFailedGroup => 2,
           _ => 12,
         },
   'offset': 0,

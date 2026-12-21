@@ -61,21 +61,6 @@ const fullAutopilot = FeatureEntry(
   lucide: 'bot',
   keywords: 'run cycle',
 );
-const findHrEmails = FeatureEntry(
-  'Find HR Emails',
-  'Discover recruiters by country, state, city or industry.',
-  Icons.person_search_outlined,
-  '/tools/find_hr_emails',
-  lucide: 'user-search',
-);
-const sendHrEmails = FeatureEntry(
-  'Send HR Emails',
-  'Preview or send applications to eligible saved contacts.',
-  Icons.forward_to_inbox_outlined,
-  '/tools/send_hr_emails',
-  extra: {'dry_run': true},
-  lucide: 'mail-plus',
-);
 const resumeAndAts = FeatureEntry(
   'Resume & ATS',
   'Upload or replace your saved PDF, or check job keyword match.',
@@ -84,56 +69,22 @@ const resumeAndAts = FeatureEntry(
   keywords: 'CV score upload keyword',
   lucide: 'file-text',
 );
-const scheduleFeature = FeatureEntry(
-  'Schedule',
-  'Set alarms for automatic searches, applications and outreach.',
-  Icons.calendar_month_outlined,
-  '/schedule',
-  lucide: 'calendar-clock',
-);
+
+/// The Menu tab lists each feature exactly once. Features that own a bottom
+/// tab (Search, Jobs, Runs & Schedule) or live inside one (Find/Send HR
+/// emails, HR contacts and WhatsApp in Search -> HR Emails) are not repeated
+/// here; their keywords point the search at the canonical tab instead.
 const featureGroups = <String, List<FeatureEntry>>{
   'Job search & applications': [
     fullAutopilot,
     FeatureEntry(
-      'Search Jobs',
-      'Search across job boards and rank matches.',
-      Icons.search_rounded,
-      '/search',
-      lucide: 'search',
-    ),
-    FeatureEntry(
-      'Saved Jobs & Applications',
-      'Review matches, select jobs and track submissions.',
-      Icons.work_outline_rounded,
-      '/jobs',
-      lucide: 'briefcase',
-    ),
-    FeatureEntry(
-      'Apply on LinkedIn',
-      'Configure an Easy Apply run.',
-      Icons.business_center_outlined,
+      'Apply to Jobs',
+      'Apply on LinkedIn, Naukri or Indeed from one screen.',
+      Icons.send_outlined,
       '/tools/apply_jobs',
-      extra: {'platform': 'linkedin', 'dry_run': true},
+      extra: {'dry_run': true},
       lucide: 'send',
-      keywords: 'apply to jobs',
-    ),
-    FeatureEntry(
-      'Apply on Naukri',
-      'Configure a Naukri application run.',
-      Icons.work_outline_rounded,
-      '/tools/apply_jobs',
-      extra: {'platform': 'naukri', 'dry_run': true},
-      lucide: 'send',
-      keywords: 'apply to jobs',
-    ),
-    FeatureEntry(
-      'Apply on Indeed',
-      'Configure an Indeed application run.',
-      Icons.work_outline_rounded,
-      '/tools/apply_jobs',
-      extra: {'platform': 'indeed', 'dry_run': true},
-      lucide: 'send',
-      keywords: 'apply to jobs',
+      keywords: 'apply linkedin naukri indeed easy apply boards',
     ),
     FeatureEntry(
       'Company Career Search',
@@ -158,24 +109,8 @@ const featureGroups = <String, List<FeatureEntry>>{
       extra: {'auto_apply': false, 'dry_run': true},
       lucide: 'newspaper',
     ),
-    FeatureEntry(
-      'Review Pending Actions',
-      'Resolve missing answers and uncertain submissions.',
-      Icons.fact_check_outlined,
-      '/review',
-      lucide: 'list-checks',
-    ),
   ],
   'HR contacts & email': [
-    findHrEmails,
-    FeatureEntry(
-      'HR Contacts',
-      'Browse your saved recruiter directory.',
-      Icons.people_outline_rounded,
-      '/contacts',
-      lucide: 'users',
-    ),
-    sendHrEmails,
     FeatureEntry(
       'Recruiter Inbox',
       'Review replies and draft responses.',
@@ -212,31 +147,16 @@ const featureGroups = <String, List<FeatureEntry>>{
       extra: {'dry_run': true},
       lucide: 'send',
     ),
-    FeatureEntry(
-      'WhatsApp Bulk Outreach',
-      'Manage WhatsApp linking and outreach settings.',
-      Icons.chat_bubble_outline_rounded,
-      '/whatsapp',
-      lucide: 'message-circle',
-      keywords: 'whatsapp',
-    ),
   ],
   'Resume & profile': [
     resumeAndAts,
     FeatureEntry(
-      'AI Memory Vault',
-      'Manage saved and pending screening answers reused across forms.',
-      Icons.psychology_outlined,
-      '/settings/profile',
-      keywords: 'qa questions answers memory vault screening',
-      lucide: 'brain',
-    ),
-    FeatureEntry(
       'Candidate Profile',
-      'Edit job preferences, experience, saved answers and live permission.',
+      'Job preferences, experience, screening questions and saved form answers.',
       Icons.badge_outlined,
       '/settings/profile',
-      keywords: 'safety enable live applications salary notice period',
+      keywords:
+          'safety enable live applications salary notice period saved form answers questions memory vault screening',
       lucide: 'id-card',
     ),
     FeatureEntry(
@@ -249,29 +169,12 @@ const featureGroups = <String, List<FeatureEntry>>{
     ),
   ],
   'Automation & results': [
-    scheduleFeature,
-    FeatureEntry(
-      'Run History',
-      'See running, queued and completed tasks.',
-      Icons.history_rounded,
-      '/runs',
-      keywords: 'logs progress',
-      lucide: 'history',
-    ),
     FeatureEntry(
       'Reports',
       'Review application and email activity.',
       Icons.bar_chart_rounded,
       '/report',
       lucide: 'chart-column',
-    ),
-    FeatureEntry(
-      'Autopilot Controls',
-      'Open Home to pause or resume automation.',
-      Icons.pause_circle_outline_rounded,
-      '/',
-      keywords: 'stop kill switch',
-      lucide: 'circle-pause',
     ),
     FeatureEntry(
       'Server Status',
@@ -284,28 +187,12 @@ const featureGroups = <String, List<FeatureEntry>>{
   'Settings & integrations': [
     FeatureEntry(
       'Settings & Linked Accounts',
-      'Configure server, Gmail, job-board sessions, AI and Telegram.',
+      'Server connection, LinkedIn, Naukri, Indeed, Gmail, WhatsApp, Telegram and phone alerts.',
       Icons.settings_outlined,
       '/settings',
       keywords:
-          'linkedin naukri indeed gmail notifications api token server address',
+          'linkedin naukri indeed gmail whatsapp telegram link accounts phone alerts notifications api token server address ai',
       lucide: 'settings',
-    ),
-    FeatureEntry(
-      'Link Accounts',
-      'Sign in to LinkedIn, Naukri, or Indeed via browser session.',
-      Icons.login_rounded,
-      '/tools/login_platform',
-      keywords: 'novnc linkedin naukri indeed session cookies login',
-      lucide: 'log-in',
-    ),
-    FeatureEntry(
-      'Phone Alerts',
-      'Manage push notifications for reviews, OTPs, and completed runs.',
-      Icons.notifications_active_outlined,
-      '/settings',
-      keywords: 'fcm ntfy notifications alerts push test alert',
-      lucide: 'bell-ring',
     ),
     FeatureEntry(
       'All Tools',
@@ -332,7 +219,7 @@ Future<void> setAutomatedRuns(WidgetRef ref, bool allow) async {
   }
 }
 
-/// Menu & Memory tab: AI Memory Vault, resume, safety guardrails, every
+/// Menu & Memory tab: saved form answers, resume, safety guardrails, every
 /// feature grouped into collapsible two-column sections, and appearance.
 class FeatureMenuScreen extends ConsumerStatefulWidget {
   const FeatureMenuScreen({super.key});
@@ -375,7 +262,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
             children: [
               const NrScreenHeader(
                 title: 'Menu & Memory',
-                subtitle: 'Resume, AI learned answers & safety guardrails',
+                subtitle: 'Resume, saved form answers & safety guardrails',
               ),
               const SizedBox(height: nrBlockGap),
               if (configured) ...[
@@ -387,7 +274,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 const SizedBox(height: nrBlockGap),
               ] else ...[
                 InfoNotice(
-                  message: 'Connect your server to see your AI Memory Vault, resume and safety guardrails.',
+                  message: 'Connect your server to see your saved form answers, resume and safety guardrails.',
                   action: TextButton(
                     onPressed: () => context.go('/settings'),
                     child: const Text('Connect your server'),
@@ -631,7 +518,7 @@ class _VaultCard extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'AI Memory Vault',
+                      'Saved form answers',
                       style: nrText(
                         context,
                         size: 13.5,
@@ -639,7 +526,7 @@ class _VaultCard extends ConsumerWidget {
                       ),
                     ),
                     Text(
-                      'Answered once · reused automatically',
+                      'In Candidate Profile · answered once, reused automatically',
                       style: nrText(context, size: 10.5, color: muted),
                     ),
                   ],

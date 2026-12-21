@@ -257,7 +257,10 @@ double? runProgress(Map<String, dynamic> run) {
 }
 
 class RunsScreen extends ConsumerStatefulWidget {
-  const RunsScreen({super.key});
+  const RunsScreen({super.key, this.initialSchedule = false});
+
+  /// Open on the Schedule segment (old /schedule links land here).
+  final bool initialSchedule;
   @override
   ConsumerState<RunsScreen> createState() => _RunsScreenState();
 }
@@ -270,7 +273,9 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     with WidgetsBindingObserver {
   Timer? _timer;
   _RunFilter _filter = _RunFilter.all;
-  _RunsMode _mode = _RunsMode.timeline;
+  late _RunsMode _mode = widget.initialSchedule
+      ? _RunsMode.schedule
+      : _RunsMode.timeline;
   bool _foreground = true;
   bool _visible = true;
   final _stopping = <String>{};
@@ -742,13 +747,17 @@ class _LiveRunCard extends StatelessWidget {
 }
 
 /// Standard compact receipt pills built strictly from real server
-/// `outcome_summary` counts (never invented numbers).
+/// `outcome_summary` counts (never invented numbers). When the run card
+/// already shows the outcome line, only counts that line lacks
+/// (jobs discovered) become pills, so no number is shown twice.
 List<Widget> runReceiptPills(BuildContext context, Map<String, dynamic> run) {
   final summary = run['outcome_summary'];
   if (summary is! Map) return const [];
+  final hasOutcomeLine = runOutcomeText(run).isNotEmpty;
   final pills = <Widget>[];
   void addPill(String label, Object? raw, Color fg, Color bg) {
     if (raw is! num) return;
+    if (hasOutcomeLine && label != 'Discovered') return;
     pills.add(
       NrBadge(
         '$label: ${raw.toInt()}',

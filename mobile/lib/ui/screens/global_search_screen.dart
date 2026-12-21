@@ -650,44 +650,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         icon: 'search',
         onPressed: _search,
       ),
-      const SizedBox(height: 14),
-      Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          _moreLink(
-            const ValueKey('search-mode:career'),
-            'building-2',
-            'Career Scan',
-            () => context.push('/tools/career_scan'),
-          ),
-          _moreLink(
-            const ValueKey('search-mode:posts'),
-            'newspaper',
-            'Hiring Posts',
-            () => context.push(
-              '/tools/scan_hiring_posts',
-              extra: {'auto_apply': false, 'dry_run': true},
-            ),
-          ),
-        ],
-      ),
+      // Company Career Search and Hiring Posts have one home: Menu ->
+      // Job search & applications.
     ];
   }
-
-  Widget _moreLink(Key key, String icon, String label, VoidCallback onTap) =>
-      TextButton.icon(
-        key: key,
-        onPressed: onTap,
-        style: TextButton.styleFrom(
-          foregroundColor: AppTheme.textSecondaryOf(context),
-          visualDensity: VisualDensity.compact,
-          textStyle: nrText(context, size: 12, weight: FontWeight.w700),
-        ),
-        icon: LucideIcon(icon, size: 14, color: AppTheme.textMutedOf(context)),
-        label: Text(label),
-      );
 
   Widget _boardChip(String id, String name) {
     final on = _sites.contains(id);

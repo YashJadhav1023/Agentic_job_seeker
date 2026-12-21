@@ -53,7 +53,7 @@ void main() {
       },
       'annotations': {'readOnlyHint': false, 'destructiveHint': true},
     });
-    expect(t.title, 'Send email');
+    expect(t.title, 'Send Individual Email');
     expect(t.required, ['to']);
     expect(t.destructive, isTrue);
     expect(t.category, 'Outreach');
@@ -91,13 +91,13 @@ void main() {
     await tester.pump();
     expect(key.currentState!.validate(), isFalse); // email missing
 
-    await tester.enterText(find.widgetWithText(TextFormField, 'email *'), 'hr@acme.in');
-    await tester.enterText(find.widgetWithText(TextFormField, 'limit'), '99');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email *'), 'hr@acme.in');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '99');
     await tester.pump();
     expect(key.currentState!.validate(), isFalse); // limit above maximum
 
-    await tester.enterText(find.widgetWithText(TextFormField, 'limit'), '5');
-    await tester.enterText(find.widgetWithText(TextFormField, 'names'), 'A B, C D');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '5');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Names'), 'A B, C D');
     await tester.tap(find.text('indeed'));
     await tester.pump();
     expect(key.currentState!.validate(), isTrue);

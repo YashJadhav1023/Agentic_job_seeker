@@ -209,12 +209,17 @@ def list_jobs(a):
     if a.get("status"):
         where += f" AND {effective}=?"
         args.append(a["status"])
+    statuses = [s for s in (a.get("statuses") or []) if isinstance(s, str) and s][:20]
+    if statuses:
+        where += f" AND {effective} IN ({','.join('?' for _ in statuses)})"
+        args.extend(statuses)
     if a.get("min_score") is not None:
         where += " AND score>=?"
         args.append(a["min_score"])
     if a.get("needs_review"):
+        failed = "" if a.get("exclude_failed") else ",'error','failed'"
         where += (f" AND {effective} IN ('form_unconfirmed','requires_input','login_required',"
-                  "'needs_review','error','no_contact','failed','blocked')")
+                  f"'needs_review','no_contact','blocked'{failed})")
     filter_ids: list[int] | None = None
     if a.get("job_ids") is not None:
         raw_ids = a.get("job_ids") or []

@@ -16,7 +16,6 @@ import 'screens/jobs_screen.dart';
 import 'screens/link_account_screen.dart';
 import 'screens/report_screen.dart';
 import 'screens/recruiter_inbox_screen.dart';
-import 'screens/schedule_screen.dart';
 import 'screens/runs_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/tool_run_screen.dart';
@@ -31,7 +30,8 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
   initialLocation: initialLocation,
   routes: [
     StatefulShellRoute.indexedStack(
-      builder: (context, state, shell) => _Shell(shell: shell),
+      builder: (context, state, shell) =>
+          _Shell(shell: shell, path: state.uri.path),
       branches: [
         StatefulShellBranch(
           routes: [GoRoute(path: '/', builder: (_, _) => const HomeScreen())],
@@ -55,7 +55,13 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
         ),
         StatefulShellBranch(
           routes: [
-            GoRoute(path: '/runs', builder: (_, _) => const RunsScreen()),
+            GoRoute(
+              path: '/runs',
+              builder: (_, s) => RunsScreen(
+                key: ValueKey('runs:${s.uri.query}'),
+                initialSchedule: s.uri.queryParameters['view'] == 'schedule',
+              ),
+            ),
           ],
         ),
         StatefulShellBranch(
@@ -71,12 +77,12 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
                 key: ValueKey('settings:${s.uri.query}'),
                 focusServer: s.uri.queryParameters['focus'] == 'server',
               ),
-              routes: [
-                GoRoute(
-                  path: 'resume',
-                  builder: (_, _) => const SettingsScreen(resumeOnly: true),
-                ),
-              ],
+            ),
+            // A sibling, not a child, of /settings: Back from Resume & ATS
+            // returns to Menu instead of stepping through Settings.
+            GoRoute(
+              path: '/settings/resume',
+              builder: (_, _) => const SettingsScreen(resumeOnly: true),
             ),
           ],
         ),
@@ -118,15 +124,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
       path: '/tools/whatsapp_link',
       builder: (_, _) => const WhatsAppScreen(),
     ),
-    GoRoute(path: '/schedule', builder: (_, _) => const ScheduleScreen()),
-    GoRoute(
-      path: '/tools/alarm_list',
-      builder: (_, _) => const ScheduleScreen(),
-    ),
-    GoRoute(
-      path: '/tools/alarm_set',
-      builder: (_, _) => const ScheduleScreen(),
-    ),
+    // Alarms have one home: Runs -> Schedule. Old links open it there.
+    GoRoute(path: '/schedule', redirect: (_, _) => _scheduleLocation),
+    GoRoute(path: '/tools/alarm_list', redirect: (_, _) => _scheduleLocation),
+    GoRoute(path: '/tools/alarm_set', redirect: (_, _) => _scheduleLocation),
     GoRoute(path: '/report', builder: (_, _) => const ReportScreen()),
     GoRoute(
       path: '/tools/tracker_report',
@@ -154,12 +155,49 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
   ],
 );
 
-class _Shell extends ConsumerWidget {
-  const _Shell({required this.shell});
+const _scheduleLocation = '/runs?view=schedule';
+
+/// System Back inside the tab shell: a sub-page of a tab (Settings under
+/// Menu) returns to that tab, any other tab returns to Home, and only Home
+/// leaves the app. Pushed screens above the shell pop normally first.
+class _ShellBack extends StatelessWidget {
+  const _ShellBack({
+    required this.shell,
+    required this.path,
+    required this.child,
+  });
   final StatefulNavigationShell shell;
+  final String path;
+  final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final atHome = shell.currentIndex == 0 && path == '/';
+    return PopScope(
+      canPop: atHome,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (path.startsWith('/settings')) {
+          context.go('/menu');
+        } else {
+          shell.goBranch(0);
+        }
+      },
+      child: child,
+    );
+  }
+}
+
+class _Shell extends ConsumerWidget {
+  const _Shell({required this.shell, required this.path});
+  final StatefulNavigationShell shell;
+  final String path;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) =>
+      _ShellBack(shell: shell, path: path, child: _layout(context, ref));
+
+  Widget _layout(BuildContext context, WidgetRef ref) {
     final width = MediaQuery.sizeOf(context).width;
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
     void select(int index) => shell.goBranch(

@@ -31,13 +31,61 @@ class ToolSpec {
     );
   }
 
-  /// "send_hr_emails" -> "Send hr emails"
-  String get title {
-    final s = name.replaceAll('_', ' ');
-    return s[0].toUpperCase() + s.substring(1);
-  }
+  /// Plain title, e.g. "send_hr_emails" -> "Send HR Emails". Unknown tools
+  /// fall back to the capitalised name.
+  String get title => toolTitle(name);
+
+  /// Plain-language description for the owner; the server's technical text
+  /// is used only for tools without one.
+  String get plainDescription => _plainDescriptions[name] ?? description;
 
   String get category => toolCategory(name);
+}
+
+const _titles = <String, String>{
+  'apply_jobs': 'Apply to Jobs',
+  'autopilot_run': 'Full Autopilot',
+  'find_hr_emails': 'Find HR Emails',
+  'send_hr_emails': 'Send HR Emails',
+  'career_scan': 'Company Career Search',
+  'career_apply': 'Company Career Applications',
+  'scan_hiring_posts': 'Hiring Posts',
+  'find_company_emails': 'Find Company Emails',
+  'verify_email': 'Verify Email',
+  'compose_email': 'Compose Email',
+  'send_email': 'Send Individual Email',
+  'sync_resume': 'Sync Naukri Resume',
+  'login_platform': 'Link Account',
+  'tracker_report': 'Reports',
+  'hub_status': 'Server Status',
+};
+
+const _plainDescriptions = <String, String>{
+  'apply_jobs':
+      'Search and apply on the job boards you pick, using your profile and saved sign-in. Preview only is on by default, so nothing is submitted until you turn it off and confirm.',
+  'autopilot_run':
+      'Search, match, apply and prepare recruiter emails in one run. Preview only is on by default.',
+  'find_hr_emails':
+      'Find recruiter and HR email addresses at companies in a country, state or city. Enter at least one location. Leave industry empty to search all industries.',
+  'send_hr_emails':
+      'Email your best-matched HR contacts from your Gmail with your resume attached. Preview only is on by default. Daily caps and one email per company are always enforced.',
+  'career_scan': 'Find open roles directly on company career pages.',
+  'career_apply':
+      'Fill in application forms on company career pages. Preview only is on by default.',
+  'scan_hiring_posts':
+      'Find LinkedIn posts from people who are hiring for your roles.',
+  'find_company_emails': 'Find recruiter contacts at one company.',
+  'verify_email': 'Check whether an email address can receive mail.',
+  'compose_email': 'Draft a tailored application email for one job.',
+  'send_email': 'Send one custom email. Preview only is on by default.',
+  'sync_resume': 'Upload your saved resume to your Naukri profile.',
+};
+
+String toolTitle(String name) {
+  final known = _titles[name];
+  if (known != null) return known;
+  final s = name.replaceAll('_', ' ');
+  return s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 }
 
 const _categories = <String, List<String>>{

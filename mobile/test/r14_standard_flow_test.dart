@@ -38,17 +38,18 @@ void main() {
 
     expect(find.byKey(const ValueKey('run-receipt:gs-receipt-1')), findsOneWidget);
     expect(find.text('Discovered: 33'), findsOneWidget);
-    expect(find.text('Applied: 5'), findsOneWidget);
-    expect(find.text('Needs review: 2'), findsOneWidget);
+    // The outcome line already carries these counts; no second copy.
+    expect(find.text('Applied: 5'), findsNothing);
+    expect(find.text('Needs review: 2'), findsNothing);
   });
 
-  testWidgets('JobsScreen shows Ready and Retryable stage pills with live counts', (tester) async {
+  testWidgets('JobsScreen shows Ready and one Failed (incl. retryable) pill with live counts', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           jobsProvider.overrideWith((ref, filter) async {
             if (filter.status == 'scored') return {'jobs': const [], 'total': 231};
-            if (filter.status == 'retryable') return {'jobs': const [], 'total': 28};
+            if (filter.status == jobsFailedGroup) return {'jobs': const [], 'total': 28};
             return {'jobs': const [], 'total': 785};
           }),
         ],
@@ -61,7 +62,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('jobs-stage:ready')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:retryable')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:retryable')), findsNothing);
+    expect(find.byKey(const ValueKey('jobs-stage:failed')), findsOneWidget);
     expect(find.textContaining('231'), findsOneWidget);
     expect(find.textContaining('28'), findsOneWidget);
   });

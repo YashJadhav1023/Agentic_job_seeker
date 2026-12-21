@@ -219,7 +219,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Run Cycle'), findsOneWidget);
-    expect(find.text('Test Alert'), findsOneWidget);
+    // Test alerts have one home: Settings -> Phone alerts.
+    expect(find.text('Test Alert'), findsNothing);
     // Daily caps come from hub_status today/caps.
     expect(find.text('Applied today'), findsOneWidget);
     expect(find.text('18%'), findsOneWidget); // 7 / 40
@@ -233,7 +234,7 @@ void main() {
       find.text('2. LinkedIn & Naukri linked · add Indeed'),
       findsOneWidget,
     );
-    expect(find.text('3. AI Memory Vault (2 learned)'), findsOneWidget);
+    expect(find.text('3. Saved form answers (2 saved)'), findsOneWidget);
     // One pending question.
     expect(find.text('1 question needs 1-time answer'), findsOneWidget);
     expect(find.byKey(const ValueKey('home-review')), findsOneWidget);
@@ -241,10 +242,8 @@ void main() {
     expect(find.text('Quick actions'), findsNothing);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.byKey(const ValueKey('home-test-alert')));
-    await tester.pumpAndSettle();
-    expect(calls, contains('POST /api/v1/notifications/test'));
-    expect(find.text('Test alert sent. Check your phone.'), findsOneWidget);
+    // The test alert has one home (Settings -> Phone alerts), not Home.
+    expect(find.byKey(const ValueKey('home-test-alert')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('home-autopilot-toggle')));
     await tester.pumpAndSettle();
@@ -299,7 +298,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Menu & Memory'), findsOneWidget);
-    expect(find.text('AI Memory Vault'), findsOneWidget);
+    expect(find.text('Saved form answers'), findsOneWidget);
+    expect(find.text('AI Memory Vault'), findsNothing);
     expect(find.text('2 saved'), findsOneWidget);
     expect(find.text('Notice period?'), findsOneWidget);
     expect(find.text('30 days'), findsOneWidget);
@@ -321,7 +321,7 @@ void main() {
       find.byKey(const ValueKey('feature:Full Autopilot')),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('feature:Find HR Emails')), findsNothing);
+    expect(find.byKey(const ValueKey('feature:Recruiter Inbox')), findsNothing);
     final hrGroup = find.text('HR contacts & email');
     await tester.scrollUntilVisible(
       hrGroup,
@@ -331,9 +331,11 @@ void main() {
     await tester.tap(hrGroup);
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('feature:Find HR Emails')),
+      find.byKey(const ValueKey('feature:Recruiter Inbox')),
       findsOneWidget,
     );
+    // Find/Send HR emails live in Search -> HR Emails only.
+    expect(find.byKey(const ValueKey('feature:Find HR Emails')), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -344,6 +346,19 @@ void main() {
         for (final f in g) f.title,
     ];
     expect(titles.toSet().length, titles.length);
+    // Zero duplication: no two tiles open the same screen, and no tile
+    // repeats a bottom tab.
+    final targets = [
+      for (final g in featureGroups.values)
+        for (final f in g) f.route,
+    ];
+    expect(targets.toSet().length, targets.length);
+    for (final tab in const ['/', '/search', '/jobs', '/runs', '/menu']) {
+      expect(targets, isNot(contains(tab)));
+    }
+    for (final gone in const ['/schedule', '/contacts', '/whatsapp', '/review']) {
+      expect(targets, isNot(contains(gone)));
+    }
     for (final g in featureGroups.values) {
       for (final f in g) {
         expect(f.route, startsWith('/'));

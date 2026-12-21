@@ -106,7 +106,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         return (data['items'] as List? ?? const []).length;
       }
     }
-    return _stageTotal(JobFilter(needsReview: true, runId: _runId));
+    return _stageTotal(
+      JobFilter(needsReview: true, excludeFailed: true, runId: _runId),
+    );
   }
 
   Widget _stagePills() {
@@ -153,18 +155,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         _stageTotal(JobFilter(status: 'applied', runId: _runId)),
         AppTheme.successOf(context),
       ),
-      (
-        'retryable',
-        'Retryable',
-        'retryable',
-        _stageTotal(JobFilter(status: 'retryable', runId: _runId)),
-        const Color(0xFFB45309),
-      ),
+      // One Failed tab: technical errors and retryable failures together,
+      // each card offering Retry. (Retryable used to be a separate tab.)
       (
         'failed',
         'Failed',
-        'error',
-        _stageTotal(JobFilter(status: 'error', runId: _runId)),
+        jobsFailedGroup,
+        _stageTotal(JobFilter(status: jobsFailedGroup, runId: _runId)),
         const Color(0xFFDC2626),
       ),
     ];
@@ -834,6 +831,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                             children: [
                               DropdownButtonFormField<String>(
                                 initialValue: _status ?? 'all',
+                                key: ValueKey('jobs-status:${_status ?? 'all'}'),
                                 decoration: const InputDecoration(
                                   labelText: 'Application status',
                                 ),
@@ -865,6 +863,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                       value: value,
                                       child: Text(statusLabel(value)),
                                     ),
+                                  const DropdownMenuItem(
+                                    value: jobsFailedGroup,
+                                    child: Text('Failed or retryable'),
+                                  ),
                                 ],
                                 onChanged: _busy
                                     ? null

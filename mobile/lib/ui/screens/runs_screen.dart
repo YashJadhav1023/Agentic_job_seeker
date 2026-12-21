@@ -10,7 +10,9 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/log_view.dart';
-import '../widgets/queue_banner.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
+import 'schedule_screen.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 bool runIsRunning(Map<String, dynamic> run) =>
@@ -157,7 +159,8 @@ bool _isContactLookup(Map<String, dynamic> run) {
 }
 
 String? _runModeLabel(Map<String, dynamic> run) {
-  if (_isContactLookup(run) || const {'career', 'multi-board-search'}.contains(run['kind'])) {
+  if (_isContactLookup(run) ||
+      const {'career', 'multi-board-search'}.contains(run['kind'])) {
     return 'Lookup only';
   }
   return run['dry_run'] == true ? 'Preview' : null;
@@ -226,6 +229,30 @@ Future<bool> _cancelTask(
   return true;
 }
 
+/// Phase of a run for every Runs surface (list, live card and detail), so the
+/// list can never say finished while the detail says in progress.
+String runPhase(Map<String, dynamic> run) {
+  if (runIsQueued(run)) return 'queued';
+  if (runIsRunning(run)) return 'running';
+  if (runNeedsReview(run)) return 'review';
+  if (runIsFailed(run)) return 'failed';
+  if (const {'cancelled', 'canceled', 'aborted'}.contains(run['state'])) {
+    return 'stopped';
+  }
+  return 'finished';
+}
+
+/// Fraction of this run's applications that have an outcome, or null when
+/// the server has not reported per-application progress.
+double? runProgress(Map<String, dynamic> run) {
+  final outcomes = runOutcomes(run);
+  if (outcomes.isEmpty) return null;
+  final done = outcomes
+      .where((o) => !const {'queued', 'running'}.contains(o['state']))
+      .length;
+  return done / outcomes.length;
+}
+
 class RunsScreen extends ConsumerStatefulWidget {
   const RunsScreen({super.key});
   @override
@@ -234,12 +261,16 @@ class RunsScreen extends ConsumerStatefulWidget {
 
 enum _RunFilter { all, active, review, failed }
 
+enum _RunsMode { timeline, schedule }
+
 class _RunsScreenState extends ConsumerState<RunsScreen>
     with WidgetsBindingObserver {
   Timer? _timer;
   _RunFilter _filter = _RunFilter.all;
+  _RunsMode _mode = _RunsMode.timeline;
   bool _foreground = true;
   bool _visible = true;
+  final _stopping = <String>{};
 
   @override
   void initState() {
@@ -257,8 +288,11 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _foreground = state == AppLifecycleState.resumed;
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed && !_foreground && _visible) ref.invalidate(runsProvider);
+    _foreground = resumed;
+  }
 
   @override
   void dispose() {
@@ -267,124 +301,373 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     super.dispose();
   }
 
+  Future<void> _stop(String runId) async {
+    if (_stopping.contains(runId)) return;
+    setState(() => _stopping.add(runId));
+    try {
+      if (await _cancelTask(context, ref, runId) && mounted) {
+        ref.invalidate(runsProvider);
+        ref.invalidate(queueProvider);
+        ref.invalidate(jobsProvider);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _stopping.remove(runId));
+    }
+  }
+
+  List<Widget> _header() => [
+    const NrScreenHeader(
+      title: 'Runs & Schedule',
+      subtitle: 'Live execution timeline & parallel alarms',
+    ),
+    const SizedBox(height: 14),
+    NrSegmented<_RunsMode>(
+      key: const ValueKey('runs-mode-bar'),
+      segments: const [
+        NrSegment(
+          _RunsMode.timeline,
+          'Live Timeline',
+          key: ValueKey('runs-mode:timeline'),
+        ),
+        NrSegment(
+          _RunsMode.schedule,
+          'Schedule',
+          key: ValueKey('runs-mode:schedule'),
+        ),
+      ],
+      selected: _mode,
+      onChanged: (mode) => setState(() => _mode = mode),
+    ),
+    const SizedBox(height: 14),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    _visible = TickerMode.valuesOf(context).enabled;
+    final visible = TickerMode.valuesOf(context).enabled;
+    // Coming back to the tab re-reads the list, so it matches the detail.
+    if (visible && !_visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.invalidate(runsProvider);
+      });
+    }
+    _visible = visible;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Run History'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh progress',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(runsProvider),
-          ),
-        ],
-      ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: AsyncBody<List<Map<String, dynamic>>>(
-          value: ref.watch(runsProvider),
-          onRetry: () => ref.invalidate(runsProvider),
-          data: (all) {
-            final active = all
-                .where((run) => runIsRunning(run) || runIsQueued(run))
-                .length;
-            final review = all.where(runNeedsReview).length;
-            final failed = all.where(runIsFailed).length;
-            final list = switch (_filter) {
-              _RunFilter.all => all,
-              _RunFilter.active =>
-                all
-                    .where((run) => runIsRunning(run) || runIsQueued(run))
-                    .toList(),
-              _RunFilter.review => all.where(runNeedsReview).toList(),
-              _RunFilter.failed => all.where(runIsFailed).toList(),
-            };
-            return RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(queueProvider);
-                await ref.refresh(runsProvider.future).then<void>((_) {});
-              },
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-                children: [
-                  Text(
-                    'See what is moving forward.',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Follow searches and applications from queue to outcome. A finished task does not always mean an application was submitted.',
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    key: const ValueKey('runs-mode-bar'),
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        key: const ValueKey('runs-mode:timeline'),
-                        avatar: const Icon(Icons.timeline_rounded, size: 18),
-                        label: const Text('Live Timeline'),
-                        selected: true,
-                        onSelected: (_) {},
-                      ),
-                      ActionChip(
-                        key: const ValueKey('runs-mode:schedule'),
-                        avatar: const Icon(
-                          Icons.calendar_month_outlined,
-                          size: 18,
-                        ),
-                        label: const Text('Schedule'),
-                        onPressed: () => context.push('/schedule'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  const QueueBanner(),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final item in [
-                        (_RunFilter.all, 'All ${all.length}'),
-                        (_RunFilter.active, 'In progress $active'),
-                        (_RunFilter.review, 'Needs review $review'),
-                        (_RunFilter.failed, 'Failed $failed'),
-                      ])
-                        ChoiceChip(
-                          label: Text(item.$2),
-                          selected: _filter == item.$1,
-                          onSelected: (_) => setState(() => _filter = item.$1),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  if (list.isEmpty)
-                    EmptyState(
-                      icon: Icons.timelapse_rounded,
-                      title: _filter == _RunFilter.all
-                          ? 'Your progress starts with a search'
-                          : 'No tasks in this view',
-                      message: 'Searches and application tasks appear here as they are queued, run and completed.',
-                      action: FilledButton.icon(
-                        onPressed: () => context.go('/search'),
-                        icon: const Icon(Icons.search_rounded),
-                        label: const Text('Discover jobs'),
-                      ),
-                    ),
-                  for (final run in list)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _RunCard(run),
-                    ),
-                ],
-              ),
-            );
-          },
+      body: SafeArea(
+        bottom: false,
+        child: ContentFrame(
+          maxWidth: 960,
+          child: _mode == _RunsMode.schedule
+              ? ScheduleScreen(embedded: true, leading: _header())
+              : _timeline(context),
         ),
+      ),
+    );
+  }
+
+  Widget _timeline(BuildContext context) {
+    final runs = ref.watch(runsProvider);
+    final header = _header();
+    return RefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(queueProvider);
+        await ref.refresh(runsProvider.future).then<void>((_) {});
+      },
+      child: runs.when(
+        skipLoadingOnRefresh: true,
+        loading: () => ListView(
+          padding: nrScreenPadding,
+          children: [
+            ...header,
+            const SizedBox(height: 48),
+            const Center(child: CircularProgressIndicator()),
+          ],
+        ),
+        error: (error, _) => ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: nrScreenPadding,
+          children: [
+            ...header,
+            InfoNotice(
+              attention: true,
+              message: 'Progress could not be loaded: $error',
+              action: TextButton(
+                onPressed: () => ref.invalidate(runsProvider),
+                child: const Text('Try again'),
+              ),
+            ),
+          ],
+        ),
+        data: (all) {
+          bool active(Map<String, dynamic> run) =>
+              runIsRunning(run) || runIsQueued(run);
+          final live = all.where(active).toList();
+          final review = all.where(runNeedsReview).length;
+          final failed = all.where(runIsFailed).length;
+          final list = switch (_filter) {
+            _RunFilter.all => all,
+            _RunFilter.active => live,
+            _RunFilter.review => all.where(runNeedsReview).toList(),
+            _RunFilter.failed => all.where(runIsFailed).toList(),
+          };
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: nrScreenPadding,
+            children: [
+              ...header,
+              for (final run in live) ...[
+                _LiveRunCard(
+                  run: run,
+                  stopping: _stopping.contains('${run['run_id']}'),
+                  onStop: () => _stop('${run['run_id']}'),
+                ),
+                const SizedBox(height: 12),
+              ],
+              SingleChildScrollView(
+                key: const ValueKey('runs-filter-pills'),
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final item in [
+                      (_RunFilter.all, 'All ${all.length}'),
+                      (_RunFilter.active, 'Running ${live.length}'),
+                      (_RunFilter.review, 'Needs review $review'),
+                      (_RunFilter.failed, 'Failed $failed'),
+                    ]) ...[
+                      if (item.$1 != _RunFilter.all) const SizedBox(width: 6),
+                      _FilterPill(
+                        key: ValueKey('runs-filter:${item.$1.name}'),
+                        label: item.$2,
+                        selected: _filter == item.$1,
+                        onTap: () => setState(() => _filter = item.$1),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (list.isEmpty)
+                all.isEmpty
+                    ? EmptyState(
+                        icon: Icons.timelapse_rounded,
+                        title: 'Your progress starts with a search',
+                        message: 'Searches and application tasks appear here as they are queued, run and completed.',
+                        action: FilledButton.icon(
+                          onPressed: () => context.go('/search'),
+                          icon: const Icon(Icons.search_rounded),
+                          label: const Text('Discover jobs'),
+                        ),
+                      )
+                    : NrCard(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          'No tasks in this view.',
+                          textAlign: TextAlign.center,
+                          style: nrText(
+                            context,
+                            size: 12,
+                            color: AppTheme.textMutedOf(context),
+                          ),
+                        ),
+                      ),
+              for (final run in list) ...[
+                _RunCard(run),
+                const SizedBox(height: 8),
+              ],
+              const SizedBox(height: 4),
+              RunsWeekChart(runs: all),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    selected: selected,
+    button: true,
+    child: Material(
+      color: selected
+          ? AppTheme.primaryDeepOf(context)
+          : AppTheme.surfaceOf(context),
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: selected ? Colors.transparent : AppTheme.borderOf(context),
+        ),
+      ),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Text(
+            label,
+            style: nrText(
+              context,
+              size: 11,
+              weight: FontWeight.w700,
+              color: selected
+                  ? Colors.white
+                  : AppTheme.textSecondaryOf(context),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// "Currently running" card bound to the run's real state; Stop asks for
+/// confirmation and calls cancel_run.
+class _LiveRunCard extends StatelessWidget {
+  const _LiveRunCard({
+    required this.run,
+    required this.onStop,
+    required this.stopping,
+  });
+  final Map<String, dynamic> run;
+  final VoidCallback onStop;
+  final bool stopping;
+
+  @override
+  Widget build(BuildContext context) {
+    final queued = runIsQueued(run);
+    final logs = (run['log_tail'] as List? ?? const [])
+        .map((line) => '$line'.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    final meta = logs.isNotEmpty ? logs.last : _runDescription(run);
+    final progress = runProgress(run);
+    final primaryText = AppTheme.primaryTextOf(context);
+    return NrCard(
+      key: ValueKey('runs-live:${run['run_id']}'),
+      color: AppTheme.primarySoftOf(context),
+      leftAccent: AppTheme.primarySkyOf(context),
+      padding: const EdgeInsets.all(14),
+      onTap: () =>
+          context.push('/runs/${Uri.encodeComponent('${run['run_id']}')}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                  color: AppTheme.nextRoleSky,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  queued ? 'QUEUED' : 'CURRENTLY RUNNING',
+                  style: nrText(
+                    context,
+                    size: 10.5,
+                    weight: FontWeight.w800,
+                    color: primaryText,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+              Material(
+                color: AppTheme.surfaceOf(context),
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  key: ValueKey('runs-stop:${run['run_id']}'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: stopping ? null : onStop,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
+                    ),
+                    child: Text(
+                      stopping ? 'Stopping…' : 'Stop',
+                      style: nrText(
+                        context,
+                        size: 10.5,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            runTitle('${run['kind'] ?? ''}'),
+            style: nrText(context, size: 13.5, weight: FontWeight.w800),
+          ),
+          Text(
+            meta,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: nrText(
+              context,
+              size: 11,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              height: 6,
+              color: Colors.white.withValues(
+                alpha: AppTheme.isDark(context) ? 0.12 : 0.6,
+              ),
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                // Without per-application progress the bar shows activity
+                // (dimmed, full width) rather than an invented percentage.
+                widthFactor: progress ?? 1,
+                heightFactor: 1,
+                child: Opacity(
+                  opacity: progress == null ? 0.35 : 1,
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [AppTheme.nextRoleSky, AppTheme.nextRoleBlue],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (progress != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              '${(progress * runOutcomes(run).length).round()} / ${runOutcomes(run).length} applications have an outcome',
+              style: nrText(
+                context,
+                size: 10.5,
+                color: AppTheme.textMutedOf(context),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -395,76 +678,393 @@ class _RunCard extends StatelessWidget {
   final Map<String, dynamic> run;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: InkWell(
-      borderRadius: BorderRadius.circular(20),
+  Widget build(BuildContext context) {
+    final phase = runPhase(run);
+    final red = const Color(0xFFDC2626);
+    final (
+      String icon,
+      Color iconColor,
+      String badge,
+      Color fg,
+      Color bg,
+    ) = switch (phase) {
+      'running' => (
+        'loader',
+        AppTheme.nextRoleSky,
+        'Running',
+        AppTheme.primaryTextOf(context),
+        AppTheme.primarySoftOf(context),
+      ),
+      'queued' => (
+        'clock',
+        AppTheme.nextRoleSky,
+        'Queued',
+        AppTheme.primaryTextOf(context),
+        AppTheme.primarySoftOf(context),
+      ),
+      'review' => (
+        'circle-alert',
+        AppTheme.warnAccentOf(context),
+        'Needs review',
+        AppTheme.warnAccentOf(context),
+        AppTheme.warnSoftOf(context),
+      ),
+      'failed' => (
+        'octagon-alert',
+        red,
+        'Failed',
+        red,
+        AppTheme.errorSoftOf(context),
+      ),
+      'stopped' => (
+        'circle-x',
+        AppTheme.textMutedOf(context),
+        'Stopped',
+        AppTheme.textSecondaryOf(context),
+        AppTheme.softOf(context),
+      ),
+      _ => (
+        'circle-check',
+        AppTheme.successOf(context),
+        'Finished',
+        AppTheme.successOf(context),
+        AppTheme.successSoftOf(context),
+      ),
+    };
+    final muted = nrText(
+      context,
+      size: 11,
+      color: AppTheme.textMutedOf(context),
+    );
+    final mode = _runModeLabel(run);
+    final started = formatRunTime(run['started']);
+    return NrCard(
+      padding: const EdgeInsets.all(14),
       onTap: () =>
           context.push('/runs/${Uri.encodeComponent('${run['run_id']}')}'),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: LucideIcon(icon, size: 16, color: iconColor),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  runIsQueued(run)
-                      ? Icons.schedule_rounded
-                      : runIsRunning(run)
-                      ? Icons.timelapse_rounded
-                      : runIsFailed(run)
-                      ? Icons.error_outline_rounded
-                      : Icons.task_alt_rounded,
-                  color: runIsFailed(run)
-                      ? AppTheme.errorOf(context)
-                      : AppTheme.primaryOf(context),
-                  size: 24,
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      runTitle('${run['kind'] ?? ''}'),
+                      style: nrText(
+                        context,
+                        size: 12.5,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    NrBadge(
+                      badge,
+                      background: bg,
+                      foreground: fg,
+                      fontSize: 9.5,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
+                    ),
+                    if (mode != null)
+                      NrBadge(
+                        mode,
+                        background: AppTheme.softOf(context),
+                        foreground: AppTheme.textSecondaryOf(context),
+                        fontSize: 9.5,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                      ),
+                  ],
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    runTitle('${run['kind'] ?? ''}'),
-                    style: Theme.of(context).textTheme.titleMedium,
+                const SizedBox(height: 2),
+                Text(_runDescription(run), style: muted),
+                if (runOutcomeText(run).isNotEmpty)
+                  Text(runOutcomeText(run), style: muted),
+                if (runOriginLabel(run).isNotEmpty)
+                  Text(runOriginLabel(run), style: muted),
+                if (runNotice(run) case final notice
+                    when notice.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  InfoNotice(attention: true, message: notice),
+                ],
+                if (started.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      started,
+                      style: nrText(
+                        context,
+                        size: 10,
+                        color: AppTheme.textMutedOf(context),
+                      ),
+                    ),
                   ),
-                ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppTheme.textMutedOf(context),
-                ),
               ],
             ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                StatusChip('${run['state'] ?? 'unknown'}'),
-                if (_runModeLabel(run) case final mode?) StatusChip(mode),
-                if (runNeedsReview(run)) const StatusChip('needs_review'),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(_runDescription(run)),
-            if (runOriginLabel(run).isNotEmpty) Text(runOriginLabel(run)),
-            if (runOutcomeText(run).isNotEmpty) Text(runOutcomeText(run)),
-            if (runNotice(run) case final notice when notice.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              InfoNotice(attention: true, message: notice),
-            ],
-            if (formatRunTime(run['started']) case final started
-                when started.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                started,
-                style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(width: 6),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: AppTheme.textMutedOf(context),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Last 7 days" bars built only from the loaded run history: application
+/// emails sent and confirmed applications per day (outcome_summary).
+class RunsWeekChart extends StatelessWidget {
+  const RunsWeekChart({super.key, required this.runs, this.now});
+  final List<Map<String, dynamic>> runs;
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = DateUtils.dateOnly(now ?? DateTime.now());
+    final days = [
+      for (var i = 6; i >= 0; i--) today.subtract(Duration(days: i)),
+    ];
+    final emails = List<double>.filled(7, 0);
+    final applied = List<double>.filled(7, 0);
+    var inWindow = 0;
+    var failed = 0;
+    for (final run in runs) {
+      final started = DateTime.tryParse('${run['started'] ?? ''}');
+      if (started == null) continue;
+      final index = days.indexOf(DateUtils.dateOnly(started.toLocal()));
+      if (index < 0) continue;
+      inWindow++;
+      if (runIsFailed(run)) failed++;
+      final summary = run['outcome_summary'];
+      if (summary is Map) {
+        final sent = summary['emails_sent'];
+        final submitted = summary['applications_submitted'];
+        if (sent is num) emails[index] += sent.toDouble();
+        if (submitted is num) applied[index] += submitted.toDouble();
+      }
+    }
+    final red = const Color(0xFFDC2626);
+    return NrCard(
+      key: const ValueKey('runs-week-chart'),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Last 7 days',
+                  style: nrText(context, size: 13, weight: FontWeight.w700),
+                ),
+              ),
+              NrBadge(
+                '$failed failed',
+                background: failed > 0
+                    ? AppTheme.errorSoftOf(context)
+                    : AppTheme.successSoftOf(context),
+                foreground: failed > 0 ? red : AppTheme.successOf(context),
+                fontSize: 10.5,
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          if (inWindow == 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: Text(
+                  'No tasks ran in the last 7 days.',
+                  textAlign: TextAlign.center,
+                  style: nrText(
+                    context,
+                    size: 12,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ),
+              ),
+            )
+          else ...[
+            SizedBox(
+              height: 112,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _WeekBarsPainter(
+                  labels: [for (final d in days) '${d.day}'],
+                  series: [
+                    (emails, AppTheme.nextRoleSky),
+                    (applied, const Color(0xFF10B981)),
+                  ],
+                  text: AppTheme.textMutedOf(context),
+                  grid: AppTheme.isDark(context)
+                      ? const Color(0x0FFFFFFF)
+                      : const Color(0x0F0F172A),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 14,
+              children: [
+                _legend(context, AppTheme.nextRoleSky, 'Emails sent'),
+                _legend(context, const Color(0xFF10B981), 'Applied'),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'From the $inWindow task${inWindow == 1 ? '' : 's'} in your recent history.',
+                textAlign: TextAlign.center,
+                style: nrText(
+                  context,
+                  size: 10,
+                  color: AppTheme.textMutedOf(context),
+                ),
+              ),
+            ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _legend(BuildContext context, Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(2),
         ),
       ),
-    ),
+      const SizedBox(width: 5),
+      Text(
+        label,
+        style: nrText(context, size: 10, color: AppTheme.textMutedOf(context)),
+      ),
+    ],
   );
+}
+
+class _WeekBarsPainter extends CustomPainter {
+  _WeekBarsPainter({
+    required this.labels,
+    required this.series,
+    required this.text,
+    required this.grid,
+  });
+  final List<String> labels;
+  final List<(List<double>, Color)> series;
+  final Color text;
+  final Color grid;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const labelHeight = 16.0;
+    const axisWidth = 22.0;
+    final chart = Rect.fromLTRB(
+      axisWidth,
+      4,
+      size.width,
+      size.height - labelHeight,
+    );
+    var max = 0.0;
+    for (final (values, _) in series) {
+      for (final v in values) {
+        if (v > max) max = v;
+      }
+    }
+    final top = max <= 0 ? 1.0 : max;
+    final gridPaint = Paint()
+      ..color = grid
+      ..strokeWidth = 1;
+    for (var i = 0; i <= 2; i++) {
+      final y = chart.bottom - chart.height * i / 2;
+      canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
+      _label(
+        canvas,
+        (top * i / 2).toStringAsFixed(top < 4 && i == 1 ? 1 : 0),
+        Offset(0, y - 6),
+        axisWidth - 4,
+        TextAlign.right,
+      );
+    }
+    final group = chart.width / labels.length;
+    final barWidth = (group * 0.6) / series.length;
+    for (var d = 0; d < labels.length; d++) {
+      final left = chart.left + group * d + group * 0.2;
+      for (var s = 0; s < series.length; s++) {
+        final (values, color) = series[s];
+        final h = chart.height * (values[d] / top);
+        if (h <= 0) continue;
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            Rect.fromLTWH(
+              left + barWidth * s,
+              chart.bottom - h,
+              barWidth - 2,
+              h,
+            ),
+            topLeft: const Radius.circular(6),
+            topRight: const Radius.circular(6),
+          ),
+          Paint()..color = color,
+        );
+      }
+      _label(
+        canvas,
+        labels[d],
+        Offset(chart.left + group * d, chart.bottom + 3),
+        group,
+        TextAlign.center,
+      );
+    }
+  }
+
+  void _label(
+    Canvas canvas,
+    String value,
+    Offset at,
+    double width,
+    TextAlign align,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: value,
+        style: TextStyle(
+          fontFamily: AppTheme.fontFamily,
+          fontSize: 10,
+          color: text,
+        ),
+      ),
+      textAlign: align,
+      textDirection: TextDirection.ltr,
+    )..layout(minWidth: width, maxWidth: width);
+    painter.paint(canvas, at);
+  }
+
+  @override
+  bool shouldRepaint(_WeekBarsPainter old) => true;
 }
 
 class RunDetailScreen extends ConsumerStatefulWidget {
@@ -534,6 +1134,18 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
     ref.listen(runDetailProvider(widget.runId), (previous, next) {
       final before = previous?.value;
       final after = next.value;
+      // Bug 5: the list is a cached snapshot. When this detail (the live
+      // source) disagrees with it, refresh the list so both agree.
+      if (after != null) {
+        final listed = ref
+            .read(runsProvider)
+            .value
+            ?.where((run) => '${run['run_id']}' == widget.runId)
+            .firstOrNull;
+        if (listed != null && runPhase(listed) != runPhase(after)) {
+          ref.invalidate(runsProvider);
+        }
+      }
       if (before != null &&
           after != null &&
           (runIsRunning(before) || runIsQueued(before)) &&
@@ -585,274 +1197,277 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-              children: [
-                Text(
-                  runTitle('${run['kind'] ?? ''}'),
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                const SizedBox(height: 16),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            StatusChip('${run['state'] ?? 'unknown'}'),
-                            if (_runModeLabel(run) case final mode?)
-                              StatusChip(mode),
-                            if (runNeedsReview(run))
-                              const StatusChip('needs_review'),
+                children: [
+                  Text(
+                    runTitle('${run['kind'] ?? ''}'),
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 16),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              StatusChip('${run['state'] ?? 'unknown'}'),
+                              if (_runModeLabel(run) case final mode?)
+                                StatusChip(mode),
+                              if (runNeedsReview(run))
+                                const StatusChip('needs_review'),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          if (active) ...[
+                            const LinearProgressIndicator(),
+                            const SizedBox(height: 16),
                           ],
-                        ),
-                        const SizedBox(height: 16),
-                        if (active) ...[
-                          const LinearProgressIndicator(),
-                          const SizedBox(height: 16),
-                        ],
-                        Text(
-                          _runDescription(run),
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                        if (runOriginLabel(run).isNotEmpty)
-                          Text(runOriginLabel(run)),
-                        if (runOutcomeText(run).isNotEmpty)
-                          Text(runOutcomeText(run)),
-                        if (runNotice(run) case final notice
-                            when notice.isNotEmpty) ...[
+                          Text(
+                            _runDescription(run),
+                            style: Theme.of(context).textTheme.bodyLarge,
+                          ),
+                          if (runOriginLabel(run).isNotEmpty)
+                            Text(runOriginLabel(run)),
+                          if (runOutcomeText(run).isNotEmpty)
+                            Text(runOutcomeText(run)),
+                          if (runNotice(run) case final notice
+                              when notice.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            InfoNotice(attention: true, message: notice),
+                          ],
+                          if (!active && _runModeLabel(run) == 'Preview')
+                            const _PreviewOnlyNote(),
                           const SizedBox(height: 12),
-                          InfoNotice(attention: true, message: notice),
+                          if (formatRunTime(run['started']) case final started
+                              when started.isNotEmpty)
+                            Text(
+                              'Started: $started',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          if (formatRunTime(run['finished']) case final finished
+                              when finished.isNotEmpty)
+                            Text(
+                              'Finished: $finished',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          if (active) ...[
+                            const SizedBox(height: 16),
+                            OutlinedButton.icon(
+                              onPressed: _busy ? null : _cancel,
+                              icon: const Icon(Icons.stop_circle_outlined),
+                              label: const Text('Stop task'),
+                            ),
+                          ],
                         ],
-                        if (!active && _runModeLabel(run) == 'Preview')
-                          const _PreviewOnlyNote(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  if (active || runNeedsReview(run)) const AttentionBanner(),
+                  if (outcomes.isNotEmpty) ...[
+                    Text(
+                      'Application outcomes',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 12),
+                    for (final outcome in outcomes)
+                      Builder(
+                        builder: (context) {
+                          final rawStatus =
+                              '${outcome['status'] ?? outcome['state'] ?? 'unknown'}';
+                          final code = '${outcome['reason_code'] ?? ''}';
+                          final missing =
+                              outcome['missing_questions'] as List? ?? const [];
+                          final needsAnswer =
+                              outcome['needs_answer'] == true ||
+                              missing.isNotEmpty ||
+                              const {
+                                'ats_unanswered',
+                                'input_required',
+                                'naukri_question',
+                                'answer_pending',
+                              }.contains(code);
+                          final chipState = needsAnswer
+                              ? 'requires_input'
+                              : (rawStatus == 'unresolved'
+                                    ? 'needs_review'
+                                    : rawStatus);
+                          final oJobId = outcome['job_id'];
+                          final oTaskId = outcome['task_id'];
+                          final reviewTarget = oJobId != null
+                              ? '/review?job_id=$oJobId${oTaskId != null ? '&task_id=$oTaskId' : ''}'
+                              : null;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${outcome['title'] ?? 'Application ${outcome['job_id'] ?? ''}'}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium,
+                                    ),
+                                    if (outcome['company'] != null)
+                                      Text('${outcome['company']}'),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        StatusChip(chipState),
+                                        if (!needsAnswer &&
+                                            outcome['state'] == 'error')
+                                          const StatusChip('error'),
+                                      ],
+                                    ),
+                                    if (outcome['reason'] != null ||
+                                        outcome['message'] != null) ...[
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        '${outcome['reason'] ?? outcome['message']}',
+                                      ),
+                                    ],
+                                    if (outcome['evidence'] != null &&
+                                        '${outcome['evidence']}'
+                                            .isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Confirmation: ${outcome['evidence']}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ],
+                                    if (reviewTarget != null &&
+                                        (needsAnswer ||
+                                            chipState == 'needs_review' ||
+                                            chipState == 'login_required' ||
+                                            chipState ==
+                                                'form_unconfirmed')) ...[
+                                      const SizedBox(height: 12),
+                                      FilledButton.tonalIcon(
+                                        onPressed: () =>
+                                            context.push(reviewTarget),
+                                        icon: Icon(
+                                          needsAnswer
+                                              ? Icons.question_answer_outlined
+                                              : Icons.fact_check_outlined,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          needsAnswer
+                                              ? 'Answer now'
+                                              : 'Review application',
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (discovered.isNotEmpty) ...[
+                    Text(
+                      'Discovered jobs (${discovered.length})',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'These jobs were discovered and scored for review. Auto-apply only runs when explicitly enabled.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    for (final job in discovered)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Card(
+                          child: ListTile(
+                            title: Text('${job['title'] ?? 'Untitled role'}'),
+                            subtitle: Text(
+                              [
+                                if ('${job['company'] ?? ''}'.isNotEmpty)
+                                  '${job['company']}',
+                                if ('${job['location'] ?? ''}'.isNotEmpty)
+                                  '${job['location']}',
+                                if ('${job['source'] ?? ''}'.isNotEmpty)
+                                  '${job['source']}',
+                              ].join(' · '),
+                            ),
+                            trailing: job['score'] is num
+                                ? Chip(
+                                    label: Text(
+                                      '${(job['score'] as num).round()}',
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () => context.go(
+                          hasRunJobs
+                              ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}'
+                              : '/jobs',
+                        ),
+                        icon: const Icon(Icons.work_outline_rounded),
+                        label: Text(
+                          hasRunJobs
+                              ? 'View jobs from this run'
+                              : 'View applications',
+                        ),
+                      ),
+                      if (runNeedsReview(run))
+                        OutlinedButton.icon(
+                          onPressed: () => context.push('/review'),
+                          icon: const Icon(Icons.fact_check_outlined),
+                          label: const Text('Review pending actions'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  Card(
+                    child: ExpansionTile(
+                      title: const Text('Technical details'),
+                      subtitle: const Text('Task identifier and server log'),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: SelectableText(
+                            widget.runId,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
                         const SizedBox(height: 12),
-                        if (formatRunTime(run['started']) case final started
-                            when started.isNotEmpty)
-                          Text(
-                            'Started: $started',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        if (formatRunTime(run['finished']) case final finished
-                            when finished.isNotEmpty)
-                          Text(
-                            'Finished: $finished',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        if (active) ...[
-                          const SizedBox(height: 16),
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : _cancel,
-                            icon: const Icon(Icons.stop_circle_outlined),
-                            label: const Text('Stop task'),
-                          ),
-                        ],
+                        if (logs.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('No log output yet.'),
+                          )
+                        else
+                          SizedBox(height: 360, child: LogView(lines: logs)),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                if (active || runNeedsReview(run)) const AttentionBanner(),
-                if (outcomes.isNotEmpty) ...[
-                  Text(
-                    'Application outcomes',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  for (final outcome in outcomes)
-                    Builder(
-                      builder: (context) {
-                        final rawStatus =
-                            '${outcome['status'] ?? outcome['state'] ?? 'unknown'}';
-                        final code = '${outcome['reason_code'] ?? ''}';
-                        final missing =
-                            outcome['missing_questions'] as List? ?? const [];
-                        final needsAnswer = outcome['needs_answer'] == true ||
-                            missing.isNotEmpty ||
-                            const {
-                              'ats_unanswered',
-                              'input_required',
-                              'naukri_question',
-                              'answer_pending',
-                            }.contains(code);
-                        final chipState = needsAnswer
-                            ? 'requires_input'
-                            : (rawStatus == 'unresolved'
-                                ? 'needs_review'
-                                : rawStatus);
-                        final oJobId = outcome['job_id'];
-                        final oTaskId = outcome['task_id'];
-                        final reviewTarget = oJobId != null
-                            ? '/review?job_id=$oJobId${oTaskId != null ? '&task_id=$oTaskId' : ''}'
-                            : null;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(18),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${outcome['title'] ?? 'Application ${outcome['job_id'] ?? ''}'}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium,
-                                  ),
-                                  if (outcome['company'] != null)
-                                    Text('${outcome['company']}'),
-                                  const SizedBox(height: 10),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      StatusChip(chipState),
-                                      if (!needsAnswer &&
-                                          outcome['state'] == 'error')
-                                        const StatusChip('error'),
-                                    ],
-                                  ),
-                                  if (outcome['reason'] != null ||
-                                      outcome['message'] != null) ...[
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      '${outcome['reason'] ?? outcome['message']}',
-                                    ),
-                                  ],
-                                  if (outcome['evidence'] != null &&
-                                      '${outcome['evidence']}'.isNotEmpty) ...[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      'Confirmation: ${outcome['evidence']}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall,
-                                    ),
-                                  ],
-                                  if (reviewTarget != null &&
-                                      (needsAnswer ||
-                                          chipState == 'needs_review' ||
-                                          chipState == 'login_required' ||
-                                          chipState == 'form_unconfirmed')) ...[
-                                    const SizedBox(height: 12),
-                                    FilledButton.tonalIcon(
-                                      onPressed: () =>
-                                          context.push(reviewTarget),
-                                      icon: Icon(
-                                        needsAnswer
-                                            ? Icons.question_answer_outlined
-                                            : Icons.fact_check_outlined,
-                                        size: 18,
-                                      ),
-                                      label: Text(
-                                        needsAnswer
-                                            ? 'Answer now'
-                                            : 'Review application',
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  const SizedBox(height: 8),
                 ],
-                if (discovered.isNotEmpty) ...[
-                  Text(
-                    'Discovered jobs (${discovered.length})',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'These jobs were discovered and scored for review. Auto-apply only runs when explicitly enabled.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  for (final job in discovered)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Card(
-                        child: ListTile(
-                          title: Text('${job['title'] ?? 'Untitled role'}'),
-                          subtitle: Text(
-                            [
-                              if ('${job['company'] ?? ''}'.isNotEmpty)
-                                '${job['company']}',
-                              if ('${job['location'] ?? ''}'.isNotEmpty)
-                                '${job['location']}',
-                              if ('${job['source'] ?? ''}'.isNotEmpty)
-                                '${job['source']}',
-                            ].join(' · '),
-                          ),
-                          trailing: job['score'] is num
-                              ? Chip(
-                                  label: Text(
-                                    '${(job['score'] as num).round()}',
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                )
-                              : null,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 8),
-                ],
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: () => context.go(
-                        hasRunJobs
-                            ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}'
-                            : '/jobs',
-                      ),
-                      icon: const Icon(Icons.work_outline_rounded),
-                      label: Text(
-                        hasRunJobs
-                            ? 'View jobs from this run'
-                            : 'View applications',
-                      ),
-                    ),
-                    if (runNeedsReview(run))
-                      OutlinedButton.icon(
-                        onPressed: () => context.push('/review'),
-                        icon: const Icon(Icons.fact_check_outlined),
-                        label: const Text('Review pending actions'),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                Card(
-                  child: ExpansionTile(
-                    title: const Text('Technical details'),
-                    subtitle: const Text('Task identifier and server log'),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: SelectableText(
-                          widget.runId,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (logs.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text('No log output yet.'),
-                        )
-                      else
-                        SizedBox(height: 360, child: LogView(lines: logs)),
-                    ],
-                  ),
-                ),
-              ],
               ),
             );
           },
@@ -873,7 +1488,8 @@ class _PreviewOnlyNote extends ConsumerWidget {
     final safety = profile is Map ? profile['safety'] : null;
     // The server treats a missing dry_run_default as true (selected_apply.dry_mode).
     final previewDefault =
-        profile is Map && (safety is! Map || safety['dry_run_default'] != false);
+        profile is Map &&
+        (safety is! Map || safety['dry_run_default'] != false);
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Wrap(

@@ -251,7 +251,7 @@ void main() {
       fcm.emitRefresh('fcm-token-2');
       await tester.pumpAndSettle();
 
-      expect(find.text('Job Seeker'), findsOneWidget);
+      expect(find.text('NextRole'), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       expect(find.textContaining('server boom'), findsNothing);
 

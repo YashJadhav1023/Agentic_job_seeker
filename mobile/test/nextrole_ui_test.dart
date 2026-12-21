@@ -49,7 +49,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('theme-mode-toggle')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byKey(const ValueKey('theme-mode-toggle')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byType(TextField),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
 
     for (final label in [
       'AI Memory Vault',
@@ -59,7 +69,7 @@ void main() {
       'Verify Email',
       'Company Career Search',
       'Hiring Posts',
-      'WhatsApp',
+      'WhatsApp Bulk Outreach',
       'Autopilot Controls',
       'Server Status',
       'Reports',

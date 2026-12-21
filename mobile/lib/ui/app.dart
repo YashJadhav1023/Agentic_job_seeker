@@ -23,6 +23,8 @@ import 'screens/tool_run_screen.dart';
 import 'screens/whatsapp_screen.dart';
 import 'screens/tools_screen.dart';
 import 'theme.dart';
+import 'widgets/lucide_icon.dart';
+import 'widgets/nextrole_nav.dart';
 import 'widgets/review_widgets.dart';
 
 GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
@@ -46,9 +48,8 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           routes: [
             GoRoute(
               path: '/jobs',
-              builder: (_, s) => JobsScreen(
-                initialRunId: s.uri.queryParameters['run_id'],
-              ),
+              builder: (_, s) =>
+                  JobsScreen(initialRunId: s.uri.queryParameters['run_id']),
             ),
           ],
         ),
@@ -66,7 +67,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
             ),
             GoRoute(
               path: '/settings',
-              builder: (_, _) => const SettingsScreen(),
+              builder: (_, s) => SettingsScreen(
+                key: ValueKey('settings:${s.uri.query}'),
+                focusServer: s.uri.queryParameters['focus'] == 'server',
+              ),
               routes: [
                 GoRoute(
                   path: 'resume',
@@ -150,46 +154,22 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
   ],
 );
 
-class _Shell extends StatelessWidget {
+class _Shell extends ConsumerWidget {
   const _Shell({required this.shell});
   final StatefulNavigationShell shell;
 
-  static const _dest = [
-    NavigationDestination(
-      icon: Icon(Icons.home_outlined),
-      selectedIcon: Icon(Icons.home_rounded),
-      label: 'Home',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.search_outlined),
-      selectedIcon: Icon(Icons.travel_explore_rounded),
-      label: 'Search',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.work_outline_rounded),
-      selectedIcon: Icon(Icons.work_rounded),
-      label: 'Jobs',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.history_outlined),
-      selectedIcon: Icon(Icons.history_rounded),
-      label: 'Runs',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.grid_view_outlined),
-      selectedIcon: Icon(Icons.grid_view_rounded),
-      label: 'Menu',
-    ),
-  ];
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final width = MediaQuery.sizeOf(context).width;
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
     void select(int index) => shell.goBranch(
       index,
       initialLocation: index == shell.currentIndex || index == 4,
     );
+    // Amber dot on Jobs while screening questions wait for an answer.
+    final pending = ref.watch(clientProvider) == null
+        ? 0
+        : ref.watch(pendingQuestionsProvider).value?.length ?? 0;
     if (width >= 840) {
       return Scaffold(
         body: Row(
@@ -204,18 +184,17 @@ class _Shell extends StatelessWidget {
                     : NavigationRailLabelType.all,
                 leading: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: Icon(
-                    Icons.north_east_rounded,
+                  child: LucideIcon(
+                    'sparkles',
                     color: AppTheme.primaryOf(context),
-                    size: 28,
+                    size: 26,
                   ),
                 ),
                 destinations: [
-                  for (final destination in _dest)
+                  for (final item in nextRoleNavItems)
                     NavigationRailDestination(
-                      icon: destination.icon,
-                      selectedIcon: destination.selectedIcon,
-                      label: Text(destination.label),
+                      icon: LucideIcon(item.icon, size: 20),
+                      label: Text(item.label),
                     ),
                 ],
               ),
@@ -228,24 +207,10 @@ class _Shell extends StatelessWidget {
     }
     return Scaffold(
       body: shell,
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: AppTheme.borderOf(context), width: 1),
-          ),
-        ),
-        child: MediaQuery.withClampedTextScaling(
-          // Keep short labels visible on narrow phones without clobbering
-          // Scaffold's top-padding removal on NavigationBar. The rest of the
-          // application continues to honor the user's full text scale.
-          maxScaleFactor: 1.3,
-          child: NavigationBar(
-            selectedIndex: shell.currentIndex,
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            destinations: _dest,
-            onDestinationSelected: select,
-          ),
-        ),
+      bottomNavigationBar: NextRoleNavBar(
+        selectedIndex: shell.currentIndex,
+        onSelected: select,
+        badgeIndexes: {if (pending > 0) 2},
       ),
     );
   }

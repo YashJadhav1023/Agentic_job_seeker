@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agentic_job_seeker/models/application_launch.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/application_outcome_review.dart';
@@ -363,7 +364,7 @@ void main() {
     },
   );
 
-  testWidgets('bottom NavigationBar gets no top system padding', (
+  testWidgets('bottom navigation bar gets no top system padding', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(412, 915);
@@ -401,7 +402,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final navFinder = find.byType(NavigationBar);
+    final navFinder = find.byType(NextRoleNavBar);
     final navContext = tester.element(navFinder);
     expect(MediaQuery.paddingOf(navContext).top, 0);
     expect(tester.getSize(navFinder).height, 80 + 24);

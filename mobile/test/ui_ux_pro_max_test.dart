@@ -370,27 +370,16 @@ void main() {
 
     await tester.pumpWidget(testApp(const HomeScreen()));
     await tester.pumpAndSettle();
-    expect(find.text('Review applications & questions'), findsOneWidget);
-    expect(
-      find.ancestor(
-        of: find.text('Review now'),
-        matching: find.byWidgetPredicate((w) => w is FilledButton),
-      ),
-      findsOneWidget,
-    );
+    // NextRole Home: the bell and the pending card both open the review inbox.
+    expect(find.byTooltip('Review pending actions'), findsOneWidget);
+    expect(find.text('Run Cycle'), findsOneWidget);
     await tester.dragUntilVisible(
-      find.text('Continue'),
+      find.text('One-time setup'),
       find.byType(ListView).first,
       const Offset(0, -300),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.ancestor(
-        of: find.text('Continue'),
-        matching: find.byWidgetPredicate((w) => w is FilledButton),
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('One-time setup'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

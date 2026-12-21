@@ -2,25 +2,42 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import '../widgets/polling_helper.dart';
 import '../widgets/queue_banner.dart';
-import 'feature_menu_screen.dart';
-import 'runs_screen.dart'
-    show
-        runIsFailed,
-        runIsRunning,
-        runIsQueued,
-        runTitle,
-        runOriginLabel,
-        runOutcomeText,
-        runNotice;
+import '../widgets/review_widgets.dart';
+import 'feature_menu_screen.dart' show fullAutopilot, setAutomatedRuns;
+import 'runs_screen.dart' show runIsRunning, runIsQueued, runTitle, runNotice;
 import 'tool_run_screen.dart' show requireClientFrom;
 
+/// Job sites the hub keeps a saved sign-in for, in display order.
+const homePlatforms = <(String, String)>[
+  ('linkedin', 'LinkedIn'),
+  ('naukri', 'Naukri'),
+  ('indeed', 'Indeed'),
+];
+
+String _joinNames(List<String> names) => switch (names.length) {
+  0 => '',
+  1 => names.first,
+  _ => '${names.sublist(0, names.length - 1).join(', ')} & ${names.last}',
+};
+
+List<String> linkedPlatforms(Map<String, dynamic> status) {
+  final sessions = status['login_sessions_saved'] as Map? ?? const {};
+  return [
+    for (final p in homePlatforms)
+      if (sessions[p.$1] == true) p.$2,
+  ];
+}
+
+/// Home tab: NextRole header, autopilot hero, daily caps, one-time setup and
+/// the pending-answer card, all from live server state.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -72,6 +89,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.invalidate(runsProvider);
     ref.invalidate(attentionProvider);
     ref.invalidate(queueProvider);
+    ref.invalidate(pendingQuestionsProvider);
+    ref.invalidate(memoryVaultProvider);
+    ref.invalidate(reviewProvider);
     await ref.refresh(statusProvider.future).then<void>((_) {});
   }
 
@@ -96,592 +116,180 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // The run just ended: bring the status counts up to date once.
       WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
     }
+    final pending = configured
+        ? ref.watch(pendingQuestionsProvider).value?.length ?? 0
+        : 0;
+    final data = status.value;
+    final header = _HomeHeader(greeting: _greeting(data), pending: pending);
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFF0284C7),
-                    AppTheme.nextRoleBlue,
-                    AppTheme.nextRoleIndigo,
+      body: SafeArea(
+        bottom: false,
+        child: ContentFrame(
+          maxWidth: 720,
+          child: !configured
+              ? ListView(
+                  padding: nrScreenPadding,
+                  children: [
+                    header,
+                    const SizedBox(height: 32),
+                    EmptyState(
+                      icon: Icons.north_east_rounded,
+                      title: 'Your next chapter starts here.',
+                      message: 'Connect your server, upload your resume, and start a focused job search.',
+                      action: FilledButton.icon(
+                        onPressed: () => context.go('/settings'),
+                        icon: const Icon(Icons.link_rounded),
+                        label: const Text('Connect your server'),
+                      ),
+                    ),
                   ],
-                ),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(
-                Icons.north_east_rounded,
-                color: Colors.white,
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Flexible(
-              child: Text(
-                'Job Seeker',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Review pending actions',
-            icon: const Icon(Icons.task_alt_rounded),
-            onPressed: () => context.push('/review'),
-          ),
-          IconButton(
-            tooltip: 'Refresh overview',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: configured ? _refresh : null,
-          ),
-        ],
-      ),
-      body: ContentFrame(
-        child: !configured
-            ? ListView(
-                children: [
-                  const SizedBox(height: 32),
-                  EmptyState(
-                    icon: Icons.north_east_rounded,
-                    title: 'Your next chapter starts here.',
-                    message:
-                        'Connect your server, upload your resume, and start a focused job search.',
-                    action: FilledButton.icon(
-                      onPressed: () => context.go('/settings'),
-                      icon: const Icon(Icons.link_rounded),
-                      label: const Text('Connect your server'),
-                    ),
-                  ),
-                ],
-              )
-            : AsyncBody<Map<String, dynamic>>(
-                value: status,
-                onRetry: () => ref.invalidate(statusProvider),
-                data: (data) => RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-                    children: [
-                      const HomeQuickActions(),
-                      const SizedBox(height: 16),
-                      const _ReviewQueueCard(),
-                      const SizedBox(height: 24),
-                      _WelcomeCard(data),
-                      const SizedBox(height: 24),
-                      _NextStep(data),
-                      const SizedBox(height: 16),
-                      const AttentionBanner(),
-                      const QueueBanner(),
-                      _DailyProgress(data),
-                      const SizedBox(height: 24),
-                      _RecentProgress(),
-                      const SizedBox(height: 24),
-                      _AutomationCard(data),
-                      const SizedBox(height: 24),
-                      _Accounts(data),
-                    ],
-                  ),
-                ),
-              ),
-      ),
-    );
-  }
-}
-
-class _WelcomeCard extends StatelessWidget {
-  const _WelcomeCard(this.data);
-  final Map<String, dynamic> data;
-
-  @override
-  Widget build(BuildContext context) {
-    final candidate = '${data['candidate'] ?? ''}'.trim();
-    final keywords = (data['keywords'] as List? ?? const [])
-        .map((e) => '$e')
-        .where((s) => s.trim().isNotEmpty)
-        .take(3)
-        .toList();
-    final locations = (data['locations'] as List? ?? const []).join(' · ');
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: AppTheme.heroDecoration(radius: 22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: (data['autopilot'] as Map?)?['stopped'] == true
-                      ? const Color(0xFFFCD34D)
-                      : const Color(0xFF6EE7B7),
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  (data['autopilot'] as Map?)?['stopped'] == true
-                      ? 'Autopilot Paused (STOP)'
-                      : candidate.isEmpty
-                      ? 'NextRole Autopilot Ready'
-                      : 'Welcome back, $candidate',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            keywords.isEmpty
-                ? 'Searching, scoring & preparing applications across LinkedIn, Naukri & Indeed.'
-                : 'Looking for ${keywords.join(', ')}.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Colors.white.withValues(alpha: 0.92),
-            ),
-          ),
-          if (locations.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.place_outlined,
-                  size: 16,
-                  color: Colors.white.withValues(alpha: 0.85),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    locations,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.88),
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: AppTheme.nextRoleBlue,
-                ),
-                onPressed: () => context.go('/search'),
-                icon: const Icon(Icons.search_rounded, size: 18),
-                label: const Text('Discover jobs'),
-              ),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.16),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                onPressed: () => context.go('/jobs'),
-                icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-                label: const Text('My applications'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ReviewQueueCard extends StatelessWidget {
-  const _ReviewQueueCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: AppTheme.cardDecoration(
-        context,
-        radius: 20,
-        border: Border.all(
-          color: AppTheme.warnOf(context).withValues(alpha: 0.35),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warnSoftOf(context),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.notifications_active_outlined,
-                    color: AppTheme.warnOf(context),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Review applications & questions',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Answer once — saved in AI Memory Vault and reused on future forms.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: () => context.push('/review'),
-              icon: const Icon(Icons.rate_review_outlined, size: 18),
-              label: const Text('Review now'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _NextStep extends StatelessWidget {
-  const _NextStep(this.data);
-  final Map<String, dynamic> data;
-
-  @override
-  Widget build(BuildContext context) {
-    final resume = (data['resume'] as Map?)?['exists'] == true;
-    final missing = data['missing_profile_fields'] as List?;
-    final profileReady = missing != null && missing.isEmpty;
-    final (title, description, route, icon) = !resume
-        ? (
-            'Start with your resume',
-            'Add your resume so job matches and applications use your experience.',
-            '/settings/resume',
-            Icons.upload_file_rounded,
-          )
-        : !profileReady
-        ? (
-            'Make your profile application-ready',
-            'Review your contact details, experience, and saved answers.',
-            '/settings/profile',
-            Icons.person_outline_rounded,
-          )
-        : (
-            'Give your next application a thoughtful review',
-            'Check the role, your resume, and any questions that need an answer.',
-            '/review',
-            Icons.fact_check_outlined,
-          );
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'YOUR NEXT STEP',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                letterSpacing: 1.2,
-                color: AppTheme.primaryTextOf(context),
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(icon, color: AppTheme.primaryOf(context), size: 24),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(description),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () =>
-                  route == '/review' ? context.push(route) : context.go(route),
-              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-              label: const Text('Continue'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DailyProgress extends StatelessWidget {
-  const _DailyProgress(this.data);
-  final Map<String, dynamic> data;
-  @override
-  Widget build(BuildContext context) {
-    final today = data['today'] as Map? ?? const {};
-    final caps = today['caps'] as Map? ?? const {};
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionHeader(
-          title: 'Today, at a glance',
-          trailing: TextButton(
-            onPressed: () => context.push('/report'),
-            child: const Text('Report'),
-          ),
-        ),
-        const SizedBox(height: 8),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 440;
-            final width = wide
-                ? (constraints.maxWidth - 12) / 2
-                : constraints.maxWidth;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final metric in [
-                  (
-                    'Applications today',
-                    today['applications'],
-                    caps['applications'],
-                    Icons.work_outline_rounded,
-                  ),
-                  (
-                    'Emails sent today',
-                    today['emails_sent'],
-                    caps['emails'],
-                    Icons.mail_outline_rounded,
-                  ),
-                ])
-                  SizedBox(
-                    width: width,
-                    child: Container(
-                      decoration: AppTheme.cardDecoration(context, radius: 20),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  metric.$1,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              Icon(
-                                metric.$4,
-                                color: AppTheme.primaryOf(context),
-                                size: 18,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            metric.$2 is num ? '${metric.$2}' : '—',
-                            style: metric.$2 is num
-                                ? Theme.of(context).textTheme.headlineMedium
-                                : Theme.of(context).textTheme.titleMedium
-                                      ?.copyWith(
-                                        color: AppTheme.textMutedOf(context),
-                                      ),
-                          ),
-                          if (metric.$3 is num && (metric.$3 as num) > 0) ...[
-                            Text(
-                              'Daily limit: ${metric.$3}',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 10),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: LinearProgressIndicator(
-                                value: metric.$2 is num
-                                    ? ((metric.$2 as num) / (metric.$3 as num))
-                                          .clamp(0.0, 1.0)
-                                          .toDouble()
-                                    : 0.0,
-                                minHeight: 6,
-                                backgroundColor: AppTheme.softOf(context),
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  metric.$4 == Icons.mail_outline_rounded
-                                      ? AppTheme.successOf(context)
-                                      : AppTheme.primaryOf(context),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-}
-
-class _RecentProgress extends ConsumerWidget {
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final value = ref.watch(runsProvider);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionHeader(
-          title: 'Recent progress',
-          trailing: TextButton(
-            onPressed: () => context.go('/runs'),
-            child: const Text('View all'),
-          ),
-        ),
-        const SizedBox(height: 8),
-        value.when(
-          loading: () => const LinearProgressIndicator(),
-          error: (error, _) => InfoNotice(
-            message: 'Progress could not be loaded.',
-            action: TextButton(
-              onPressed: () => ref.invalidate(runsProvider),
-              child: const Text('Try again'),
-            ),
-          ),
-          data: (runs) => runs.isEmpty
-              ? InfoNotice(
-                  message:
-                      'Your searches and application tasks will appear here once you start.',
-                  action: TextButton.icon(
-                    onPressed: () => context.go('/search'),
-                    icon: const Icon(Icons.search_rounded, size: 18),
-                    label: const Text('Discover jobs'),
-                  ),
                 )
-              : Card(
-                  child: Column(
-                    children: [
-                      for (final run in runs.take(3))
-                        _recentRunTile(context, run),
-                    ],
+              : RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: status.when(
+                    skipLoadingOnRefresh: true,
+                    loading: () => ListView(
+                      padding: nrScreenPadding,
+                      children: [
+                        header,
+                        const SizedBox(height: 64),
+                        Center(
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: AppTheme.primaryOf(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                    error: (e, _) => ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: nrScreenPadding,
+                      children: [
+                        header,
+                        ErrorPanel(
+                          error: e,
+                          onRetry: () => ref.invalidate(statusProvider),
+                        ),
+                      ],
+                    ),
+                    data: (data) => ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: nrScreenPadding,
+                      children: [
+                        header,
+                        const SizedBox(height: nrBlockGap),
+                        _AutopilotHero(data),
+                        const SizedBox(height: nrBlockGap),
+                        const AttentionBanner(),
+                        const QueueBanner(),
+                        _Cooldowns(data),
+                        _DailyCaps(data),
+                        const SizedBox(height: nrBlockGap),
+                        _SetupCard(data),
+                        const SizedBox(height: nrBlockGap),
+                        const _PendingCard(),
+                        const _RunNotices(),
+                      ],
+                    ),
                   ),
                 ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _recentRunTile(BuildContext context, Map<String, dynamic> run) {
-    final summaryLine = [
-      statusLabel('${run['state'] ?? 'unknown'}'),
-      if (run['dry_run'] == true) 'Preview',
-      if (runOriginLabel(run).isNotEmpty) runOriginLabel(run),
-      if (runOutcomeText(run).isNotEmpty) runOutcomeText(run),
-    ].join(' · ');
-    final notice = runNotice(run);
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      leading: Icon(
-        runIsQueued(run)
-            ? Icons.schedule_rounded
-            : runIsRunning(run)
-            ? Icons.timelapse_rounded
-            : runIsFailed(run)
-            ? Icons.error_outline_rounded
-            : Icons.task_alt_rounded,
-        color: runIsFailed(run)
-            ? AppTheme.errorOf(context)
-            : AppTheme.primaryOf(context),
-      ),
-      title: Text(
-        runTitle('${run['kind'] ?? ''}'),
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      subtitle: notice.isEmpty
-          ? Text(summaryLine)
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  String _greeting(Map<String, dynamic>? data) {
+    final name = '${data?['candidate'] ?? ''}'.trim();
+    final first = name.isEmpty || name.toLowerCase() == 'your name'
+        ? ''
+        : name.split(RegExp(r'\s+')).first;
+    if (data == null) return first.isEmpty ? 'Welcome' : 'Hi $first';
+    final ready =
+        (data['resume'] as Map?)?['exists'] == true &&
+        linkedPlatforms(data).isNotEmpty;
+    final hello = first.isEmpty ? 'Hi' : 'Hi $first';
+    return ready
+        ? "$hello, you're all set 👋"
+        : '$hello, finish setup to start';
+  }
+}
+
+class _HomeHeader extends StatelessWidget {
+  const _HomeHeader({required this.greeting, required this.pending});
+  final String greeting;
+  final int pending;
+
+  @override
+  Widget build(BuildContext context) => NrScreenHeader(
+    overline: greeting,
+    title: 'NextRole',
+    trailing: Tooltip(
+      message: 'Review pending actions',
+      child: Semantics(
+        button: true,
+        label: pending > 0
+            ? 'Review pending actions, $pending waiting'
+            : 'Review pending actions',
+        excludeSemantics: true,
+        child: InkWell(
+          key: const ValueKey('home-bell'),
+          customBorder: const CircleBorder(),
+          onTap: () => context.push('/review'),
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceOf(context),
+              shape: BoxShape.circle,
+              border: Border.all(color: AppTheme.borderOf(context)),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                Text(summaryLine),
-                const SizedBox(height: 8),
-                InfoNotice(attention: true, message: notice),
+                LucideIcon('bell', size: 18, color: AppTheme.textOf(context)),
+                if (pending > 0)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF59E0B),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppTheme.surfaceOf(context),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
-      trailing: const ExcludeSemantics(
-        child: Icon(Icons.chevron_right_rounded, size: 20),
+          ),
+        ),
       ),
-      onTap: () =>
-          context.push('/runs/${Uri.encodeComponent('${run['run_id']}')}'),
-    );
-  }
+    ),
+  );
 }
 
-class _AutomationCard extends ConsumerStatefulWidget {
-  const _AutomationCard(this.data);
+class _AutopilotHero extends ConsumerStatefulWidget {
+  const _AutopilotHero(this.data);
   final Map<String, dynamic> data;
   @override
-  ConsumerState<_AutomationCard> createState() => _AutomationCardState();
+  ConsumerState<_AutopilotHero> createState() => _AutopilotHeroState();
 }
 
-class _AutomationCardState extends ConsumerState<_AutomationCard> {
+class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
   bool _busy = false;
+  bool _testing = false;
+
   Future<void> _toggle(bool allow) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final response = await requireClientFrom(ref)
-          .call('autopilot_stop', {'on': !allow});
-      if (response.isError) {
-        throw ApiException(
-          response.error ?? 'The pause setting could not be updated.',
-        );
-      }
+      await setAutomatedRuns(ref, allow);
       if (!mounted) return;
-      ref.invalidate(statusProvider);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -692,158 +300,648 @@ class _AutomationCardState extends ConsumerState<_AutomationCard> {
     }
   }
 
-  String _friendlyPlatform(Object rawKey) {
-    final clean = '$rawKey'.trim().toLowerCase().replaceAll('_', ' ');
-    return switch (clean) {
-      'linkedin' => 'LinkedIn',
-      'linkedin search' => 'LinkedIn search',
-      'naukri' => 'Naukri',
-      'naukri search' => 'Naukri search',
-      'indeed' => 'Indeed',
-      _ => clean.isEmpty
-          ? 'Site'
-          : '${clean[0].toUpperCase()}${clean.substring(1)}',
-    };
+  Future<void> _testAlert() async {
+    if (_testing) return;
+    setState(() => _testing = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await requireClientFrom(ref).testNotification();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            r['sent'] == true
+                ? 'Test alert sent. Check your phone.'
+                : '${r['message'] ?? 'The test alert could not be sent. Set up Phone Alerts in Settings.'}',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Test alert failed: $e')));
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final automation = widget.data['autopilot'] as Map? ?? const {};
-    final stopped = automation['stopped'] == true;
-    final cooldowns = automation['cooldowns'] as Map? ?? const {};
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Autopilot controls',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Pause or resume automatic searches and scheduled applications. Preview mode checks matches without sending anything.',
-            ),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              secondary: _busy
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : null,
-              title: const Text('Allow automated runs'),
-              subtitle: Text(
-                _busy
-                    ? 'Updating pause setting…'
-                    : stopped
-                    ? 'STOP is on — scheduled searches and sending are paused.'
-                    : 'Scheduled tasks follow your Schedule settings.',
+    final data = widget.data;
+    final stopped = (data['autopilot'] as Map?)?['stopped'] == true;
+    final linked = linkedPlatforms(data);
+    final live =
+        data['real_actions_allowed'] == true &&
+        data['dry_run_default'] == false;
+    final where = linked.isEmpty
+        ? 'No job sites linked yet'
+        : 'Applying on ${_joinNames(linked)}';
+    final subtitle = stopped
+        ? 'STOP is on · scheduled searches and sending are paused'
+        : '$where · ${live ? 'Live sends on' : 'Review First'}';
+    return NrHeroCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: stopped
+                      ? const Color(0xFFFCD34D)
+                      : const Color(0xFF6EE7B7),
+                  shape: BoxShape.circle,
+                ),
               ),
-              value: !stopped,
-              onChanged: _busy ? null : _toggle,
-            ),
-            if (widget.data['real_actions_allowed'] == false)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
+              const SizedBox(width: 8),
+              Expanded(
                 child: Text(
-                  'Real sending is turned off in your profile. You can still run previews without sending anything.',
-                ),
-              ),
-            for (final entry in cooldowns.entries)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: InfoNotice(
-                  attention: true,
-                  message:
-                      'Paused for ${_friendlyPlatform(entry.key)}: ${entry.value}',
-                  icon: Icons.schedule_rounded,
-                ),
-              ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => context.push('/schedule'),
-                  icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                  label: const Text('Manage schedule'),
-                ),
-                TextButton(
-                  onPressed: () => context.push(
-                    '/tools/autopilot_run',
-                    extra: {'dry_run': true},
+                  stopped ? 'Full Autopilot Paused' : 'Full Autopilot Active',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(
+                    context,
+                    size: 15,
+                    weight: FontWeight.w800,
+                    color: Colors.white,
                   ),
-                  child: const Text('Open Full Autopilot'),
                 ),
-              ],
+              ),
+              const SizedBox(width: 8),
+              _busy
+                  ? const SizedBox(
+                      width: 38,
+                      height: 22,
+                      child: Center(
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    )
+                  : NrSwitch(
+                      key: const ValueKey('home-autopilot-toggle'),
+                      value: !stopped,
+                      scale: 0.86,
+                      semanticLabel: 'Allow automated runs',
+                      onTrack: Colors.white.withValues(alpha: 0.42),
+                      offTrack: const Color(0x520F172A),
+                      onChanged: _toggle,
+                    ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            style: nrText(
+              context,
+              size: 11,
+              color: Colors.white.withValues(alpha: 0.85),
+              height: 1.375,
             ),
-          ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _HeroButton(
+                  key: const ValueKey('home-run-cycle'),
+                  label: 'Run Cycle',
+                  icon: 'play',
+                  filled: true,
+                  onTap: () => fullAutopilot.open(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _HeroButton(
+                key: const ValueKey('home-test-alert'),
+                label: _testing ? 'Sending…' : 'Test Alert',
+                onTap: _testing ? null : _testAlert,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroButton extends StatelessWidget {
+  const _HeroButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.filled = false,
+  });
+  final String label;
+  final String? icon;
+  final bool filled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const blue700 = Color(0xFF1D4ED8);
+    final fg = filled ? blue700 : Colors.white;
+    return Material(
+      color: filled ? Colors.white : Colors.white.withValues(alpha: 0.15),
+      borderRadius: BorderRadius.circular(12),
+      elevation: 0,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 34),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          alignment: Alignment.center,
+          decoration: filled
+              ? BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x0F0F172A),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
+                )
+              : null,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                LucideIcon(icon!, size: 12, color: fg, fill: true),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(
+                    context,
+                    size: filled ? 12 : 11.5,
+                    weight: filled ? FontWeight.w800 : FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _Accounts extends StatelessWidget {
-  const _Accounts(this.data);
+String _friendlyPlatform(Object rawKey) {
+  final clean = '$rawKey'.trim().toLowerCase().replaceAll('_', ' ');
+  return switch (clean) {
+    'linkedin' => 'LinkedIn',
+    'linkedin search' => 'LinkedIn search',
+    'naukri' => 'Naukri',
+    'naukri search' => 'Naukri search',
+    'indeed' => 'Indeed',
+    _ =>
+      clean.isEmpty ? 'Site' : '${clean[0].toUpperCase()}${clean.substring(1)}',
+  };
+}
+
+/// Platform cooldowns reported by the hub (only shown when present).
+class _Cooldowns extends StatelessWidget {
+  const _Cooldowns(this.data);
   final Map<String, dynamic> data;
+
   @override
   Widget build(BuildContext context) {
-    final sessions = data['login_sessions_saved'] as Map? ?? const {};
+    final cooldowns =
+        (data['autopilot'] as Map?)?['cooldowns'] as Map? ?? const {};
+    final blocked = data['real_actions_allowed'] == false;
+    if (cooldowns.isEmpty && !blocked) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SectionHeader(
-          title: 'Job site sign-ins',
-          trailing: TextButton(
-            onPressed: () => context.go('/settings'),
-            child: const Text('Manage'),
+        for (final entry in cooldowns.entries)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: InfoNotice(
+              attention: true,
+              icon: Icons.schedule_rounded,
+              message:
+                  'Paused for ${_friendlyPlatform(entry.key)}: ${entry.value}',
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Column(
+        if (blocked)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: InfoNotice(
+              message: 'Real sending is turned off in your profile. You can still run previews without sending anything.',
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DailyCaps extends StatelessWidget {
+  const _DailyCaps(this.data);
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = data['today'] as Map? ?? const {};
+    final caps = today['caps'] as Map? ?? const {};
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _CapCard(
+              key: const ValueKey('cap:applications'),
+              label: 'Applied today',
+              value: today['applications'],
+              cap: caps['applications'],
+              accent: AppTheme.primaryDeepOf(context),
+              colors: const [AppTheme.nextRoleSky, AppTheme.nextRoleBlue],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _CapCard(
+              key: const ValueKey('cap:emails'),
+              label: 'HR emails',
+              value: today['emails_sent'],
+              cap: caps['emails'],
+              accent: AppTheme.successOf(context),
+              colors: const [Color(0xFF10B981), Color(0xFF34D399)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CapCard extends StatelessWidget {
+  const _CapCard({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.cap,
+    required this.accent,
+    required this.colors,
+  });
+  final String label;
+  final Object? value;
+  final Object? cap;
+  final Color accent;
+  final List<Color> colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value is num ? value as num : null;
+    final c = cap is num && (cap as num) > 0 ? cap as num : null;
+    final ratio = v != null && c != null ? (v / c).clamp(0.0, 1.0) : 0.0;
+    final pct = v != null && c != null ? '${(v / c * 100).round()}%' : '';
+    return NrCard(
+      padding: const EdgeInsets.all(14),
+      onTap: () => context.go('/runs'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              for (final platform in const [
-                ('linkedin', 'LinkedIn'),
-                ('naukri', 'Naukri'),
-                ('indeed', 'Indeed'),
-              ])
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 4,
-                  ),
-                  leading: Icon(
-                    sessions[platform.$1] == true
-                        ? Icons.link_rounded
-                        : Icons.link_off_rounded,
-                    color: sessions[platform.$1] == true
-                        ? AppTheme.successOf(context)
-                        : AppTheme.textMutedOf(context),
-                  ),
-                  title: Text(platform.$2),
-                  subtitle: Text(
-                    sessions[platform.$1] == true
-                        ? 'Signed in — saved on your server'
-                        : 'Not signed in — tap to sign in once',
-                  ),
-                  trailing: const ExcludeSemantics(
-                    child: Icon(Icons.chevron_right_rounded, size: 20),
-                  ),
-                  onTap: () => context.push(
-                    '/tools/login_platform',
-                    extra: {'platform': platform.$1},
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(
+                    context,
+                    size: 11,
+                    weight: FontWeight.w700,
+                    color: AppTheme.textMutedOf(context),
                   ),
                 ),
+              ),
+              Text(
+                pct,
+                style: nrText(
+                  context,
+                  size: 10.5,
+                  weight: FontWeight.w700,
+                  color: accent,
+                ),
+              ),
             ],
           ),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: v == null ? '—' : '$v',
+                  style: nrText(
+                    context,
+                    size: 22,
+                    weight: FontWeight.w800,
+                    height: 1.1,
+                  ),
+                ),
+                TextSpan(
+                  text: c == null ? '  no daily cap' : '  / $c',
+                  style: nrText(
+                    context,
+                    size: 11,
+                    weight: FontWeight.w600,
+                    color: AppTheme.textMutedOf(context),
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          NrProgressBar(value: ratio.toDouble(), colors: colors),
+        ],
+      ),
+    );
+  }
+}
+
+class _SetupCard extends ConsumerWidget {
+  const _SetupCard(this.data);
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final resume = data['resume'] as Map? ?? const {};
+    final hasResume = resume['exists'] == true;
+    final fileName =
+        '${resume['original_filename'] ?? resume['attachment_name'] ?? ''}'
+            .trim();
+    final linked = linkedPlatforms(data);
+    final missing = [
+      for (final p in homePlatforms)
+        if (!linked.contains(p.$2)) p.$2,
+    ];
+    final vault = ref.watch(memoryVaultProvider);
+    final learned = vault.value?.length;
+    final ready = [
+      hasResume,
+      linked.isNotEmpty,
+      (learned ?? 0) > 0,
+    ].where((done) => done).length;
+    final success = AppTheme.successOf(context);
+    Widget check(bool done) => done
+        ? LucideIcon('circle-check', size: 16, color: const Color(0xFF10B981))
+        : LucideIcon(
+            'circle-alert',
+            size: 16,
+            color: AppTheme.warnAccentOf(context),
+          );
+    final rowStyle = nrText(context, size: 12.5, weight: FontWeight.w600);
+    return NrCard(
+      key: const ValueKey('home-setup'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NrSectionTitle(
+            'One-time setup',
+            trailing: NrBadge(
+              '$ready / 3 Ready',
+              background: ready == 3
+                  ? AppTheme.successSoftOf(context)
+                  : AppTheme.warnSoftOf(context),
+              foreground: ready == 3 ? success : AppTheme.warnOf(context),
+            ),
+          ),
+          const SizedBox(height: 10),
+          NrSoftRow(
+            onTap: () => context.go('/settings/resume'),
+            trailing: check(hasResume),
+            child: Text(
+              hasResume
+                  ? '1. Resume uploaded${fileName.isEmpty ? '' : ' ($fileName)'}'
+                  : '1. Upload your resume',
+              style: rowStyle,
+            ),
+          ),
+          const SizedBox(height: 6),
+          NrSoftRow(
+            onTap: () => context.push('/tools/login_platform'),
+            trailing: check(linked.isNotEmpty),
+            child: Text(
+              linked.isEmpty
+                  ? '2. Link ${_joinNames(missing)}'
+                  : missing.isEmpty
+                  ? '2. ${_joinNames(linked)} linked'
+                  : '2. ${_joinNames(linked)} linked · add ${_joinNames(missing)}',
+              style: rowStyle,
+            ),
+          ),
+          const SizedBox(height: 6),
+          NrSoftRow(
+            color: AppTheme.lavenderSoftOf(context),
+            onTap: () => context.go('/menu'),
+            trailing: Text(
+              'View',
+              style:
+                  nrText(
+                    context,
+                    size: 11.5,
+                    weight: FontWeight.w700,
+                    color: AppTheme.lavenderOf(context),
+                  ).copyWith(
+                    decoration: TextDecoration.underline,
+                    decorationColor: AppTheme.lavenderOf(context),
+                  ),
+            ),
+            child: Text(
+              vault.hasError
+                  ? '3. AI Memory Vault (could not load)'
+                  : learned == null
+                  ? '3. AI Memory Vault'
+                  : '3. AI Memory Vault ($learned learned)',
+              style: rowStyle.copyWith(color: AppTheme.lavenderOf(context)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Questions waiting for a one-time answer, else review-inbox items, else
+/// an all-clear card.
+class _PendingCard extends ConsumerWidget {
+  const _PendingCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final questions = ref.watch(pendingQuestionsProvider);
+    final review = ref.watch(reviewProvider);
+    if (questions.isLoading && !questions.hasValue) {
+      return const SizedBox.shrink();
+    }
+    if (questions.hasError && review.hasError) {
+      return InfoNotice(
+        message: 'Pending answers could not be loaded.',
+        action: TextButton(
+          onPressed: () {
+            ref.invalidate(pendingQuestionsProvider);
+            ref.invalidate(reviewProvider);
+          },
+          child: const Text('Try again'),
         ),
+      );
+    }
+    final q = questions.value?.length ?? 0;
+    final counts = (review.value?['counts'] as Map? ?? const {})
+        .cast<String, dynamic>();
+    final reviewTotal = counts.values.whereType<num>().fold<num>(
+      0,
+      (a, b) => a + b,
+    );
+    if (q == 0 && reviewTotal == 0) {
+      return NrCard(
+        key: const ValueKey('home-caught-up'),
+        color: AppTheme.successSoftOf(context),
+        borderColor: Colors.transparent,
+        child: Row(
+          children: [
+            LucideIcon(
+              'party-popper',
+              size: 24,
+              color: AppTheme.successOf(context),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'All caught up',
+                    style: nrText(
+                      context,
+                      size: 13.5,
+                      weight: FontWeight.w800,
+                      color: AppTheme.successOf(context),
+                    ),
+                  ),
+                  Text(
+                    'No question or application needs you right now.',
+                    style: nrText(
+                      context,
+                      size: 11.5,
+                      color: AppTheme.successOf(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final needs = [
+      for (final need in reviewNeedOrder)
+        if ((counts[need] as num? ?? 0) > 0)
+          '${reviewNeedLabel(need)} ${counts[need]}',
+    ].join(' · ');
+    final title = q > 0
+        ? '$q question${q == 1 ? '' : 's'} need${q == 1 ? 's' : ''} 1-time answer'
+        : '$reviewTotal application${reviewTotal == 1 ? '' : 's'} need${reviewTotal == 1 ? 's' : ''} your review';
+    final subtitle = q > 0
+        ? 'Answer once — memorized for all future jobs'
+        : needs;
+    return NrCard(
+      key: const ValueKey('home-pending'),
+      leftAccent: AppTheme.warnAccentOf(context),
+      onTap: () => context.push('/review'),
+      child: Row(
+        children: [
+          NrIconTile(
+            'bell-ring',
+            size: 40,
+            iconSize: 20,
+            background: AppTheme.warnSoftOf(context),
+            foreground: AppTheme.warnAccentOf(context),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: nrText(context, size: 13.5, weight: FontWeight.w800),
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    style: nrText(
+                      context,
+                      size: 11.5,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          NrSoftButton(
+            key: const ValueKey('home-review'),
+            label: 'Review',
+            onPressed: () => context.push('/review'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Notices the hub attached to recent runs (e.g. the daily cap was reached).
+class _RunNotices extends ConsumerWidget {
+  const _RunNotices();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final runs = ref.watch(runsProvider).value ?? const [];
+    final notices = [
+      for (final run in runs.take(5))
+        if (runNotice(run).isNotEmpty) run,
+    ];
+    if (notices.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final run in notices)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: () => context.push(
+                '/runs/${Uri.encodeComponent('${run['run_id']}')}',
+              ),
+              child: InfoNotice(
+                attention: true,
+                message: runNotice(run),
+                action: Text(
+                  runTitle('${run['kind'] ?? ''}'),
+                  style: nrText(
+                    context,
+                    size: 11.5,
+                    weight: FontWeight.w600,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -99,7 +100,7 @@ void main() {
       expect(find.text('Candidate Profile'), findsOneWidget);
       expect(find.text('Enable live emails and applications'), findsOneWidget);
       expect(profileReads, 1);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(NextRoleNavBar), findsNothing);
       expect(requests, [
         {'dry_run': false, 'max_discover': 37},
       ]);

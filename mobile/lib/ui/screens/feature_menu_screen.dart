@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
+import 'tool_run_screen.dart' show requireClientFrom;
 
 /// Stable, user-facing destinations. Opening any entry only navigates to its
 /// screen; it never starts an external action.
@@ -16,6 +20,7 @@ class FeatureEntry {
     this.route, {
     this.extra = const {},
     this.keywords = '',
+    this.lucide = 'layout-grid',
   });
 
   final String title;
@@ -24,6 +29,9 @@ class FeatureEntry {
   final String route;
   final Map<String, dynamic> extra;
   final String keywords;
+
+  /// Lucide icon name used by the NextRole Menu tiles.
+  final String lucide;
 
   bool matches(String query) =>
       '$title $subtitle $keywords'.toLowerCase().contains(query);
@@ -50,12 +58,15 @@ const fullAutopilot = FeatureEntry(
   Icons.smart_toy_outlined,
   '/tools/autopilot_run',
   extra: {'dry_run': true},
+  lucide: 'bot',
+  keywords: 'run cycle',
 );
 const findHrEmails = FeatureEntry(
   'Find HR Emails',
   'Discover recruiters by country, state, city or industry.',
   Icons.person_search_outlined,
   '/tools/find_hr_emails',
+  lucide: 'user-search',
 );
 const sendHrEmails = FeatureEntry(
   'Send HR Emails',
@@ -63,6 +74,7 @@ const sendHrEmails = FeatureEntry(
   Icons.forward_to_inbox_outlined,
   '/tools/send_hr_emails',
   extra: {'dry_run': true},
+  lucide: 'mail-plus',
 );
 const resumeAndAts = FeatureEntry(
   'Resume & ATS',
@@ -70,12 +82,14 @@ const resumeAndAts = FeatureEntry(
   Icons.description_outlined,
   '/settings/resume',
   keywords: 'CV score upload keyword',
+  lucide: 'file-text',
 );
 const scheduleFeature = FeatureEntry(
   'Schedule',
   'Set alarms for automatic searches, applications and outreach.',
   Icons.calendar_month_outlined,
   '/schedule',
+  lucide: 'calendar-clock',
 );
 const featureGroups = <String, List<FeatureEntry>>{
   'Job search & applications': [
@@ -85,12 +99,14 @@ const featureGroups = <String, List<FeatureEntry>>{
       'Search across job boards and rank matches.',
       Icons.search_rounded,
       '/search',
+      lucide: 'search',
     ),
     FeatureEntry(
       'Saved Jobs & Applications',
       'Review matches, select jobs and track submissions.',
       Icons.work_outline_rounded,
       '/jobs',
+      lucide: 'briefcase',
     ),
     FeatureEntry(
       'Apply on LinkedIn',
@@ -98,6 +114,8 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.business_center_outlined,
       '/tools/apply_jobs',
       extra: {'platform': 'linkedin', 'dry_run': true},
+      lucide: 'send',
+      keywords: 'apply to jobs',
     ),
     FeatureEntry(
       'Apply on Naukri',
@@ -105,6 +123,8 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.work_outline_rounded,
       '/tools/apply_jobs',
       extra: {'platform': 'naukri', 'dry_run': true},
+      lucide: 'send',
+      keywords: 'apply to jobs',
     ),
     FeatureEntry(
       'Apply on Indeed',
@@ -112,12 +132,15 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.work_outline_rounded,
       '/tools/apply_jobs',
       extra: {'platform': 'indeed', 'dry_run': true},
+      lucide: 'send',
+      keywords: 'apply to jobs',
     ),
     FeatureEntry(
       'Company Career Search',
       'Find roles on employer websites.',
       Icons.domain_outlined,
       '/tools/career_scan',
+      lucide: 'building-2',
     ),
     FeatureEntry(
       'Company Career Applications',
@@ -125,6 +148,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.assignment_outlined,
       '/tools/career_apply',
       extra: {'dry_run': true},
+      lucide: 'clipboard-list',
     ),
     FeatureEntry(
       'Hiring Posts',
@@ -132,12 +156,14 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.feed_outlined,
       '/tools/scan_hiring_posts',
       extra: {'auto_apply': false, 'dry_run': true},
+      lucide: 'newspaper',
     ),
     FeatureEntry(
       'Review Pending Actions',
       'Resolve missing answers and uncertain submissions.',
       Icons.fact_check_outlined,
       '/review',
+      lucide: 'list-checks',
     ),
   ],
   'HR contacts & email': [
@@ -147,6 +173,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       'Browse your saved recruiter directory.',
       Icons.people_outline_rounded,
       '/contacts',
+      lucide: 'users',
     ),
     sendHrEmails,
     FeatureEntry(
@@ -154,24 +181,28 @@ const featureGroups = <String, List<FeatureEntry>>{
       'Review replies and draft responses.',
       Icons.mark_email_unread_outlined,
       '/inbox',
+      lucide: 'inbox',
     ),
     FeatureEntry(
       'Find Company Emails',
       'Search for contacts at a company.',
       Icons.alternate_email_rounded,
       '/tools/find_company_emails',
+      lucide: 'at-sign',
     ),
     FeatureEntry(
       'Verify Email',
       'Check address and mailbox status.',
       Icons.verified_outlined,
       '/tools/verify_email',
+      lucide: 'shield-check',
     ),
     FeatureEntry(
       'Compose Email',
       'Prepare a tailored application email.',
       Icons.edit_note_rounded,
       '/tools/compose_email',
+      lucide: 'square-pen',
     ),
     FeatureEntry(
       'Send Individual Email',
@@ -179,6 +210,15 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.mail_outline_rounded,
       '/tools/send_email',
       extra: {'dry_run': true},
+      lucide: 'send',
+    ),
+    FeatureEntry(
+      'WhatsApp Bulk Outreach',
+      'Manage WhatsApp linking and outreach settings.',
+      Icons.chat_bubble_outline_rounded,
+      '/whatsapp',
+      lucide: 'message-circle',
+      keywords: 'whatsapp',
     ),
   ],
   'Resume & profile': [
@@ -189,6 +229,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.psychology_outlined,
       '/settings/profile',
       keywords: 'qa questions answers memory vault screening',
+      lucide: 'brain',
     ),
     FeatureEntry(
       'Candidate Profile',
@@ -196,6 +237,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.badge_outlined,
       '/settings/profile',
       keywords: 'safety enable live applications salary notice period',
+      lucide: 'id-card',
     ),
     FeatureEntry(
       'Sync Naukri Resume',
@@ -203,6 +245,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.sync_rounded,
       '/tools/sync_resume',
       extra: {'dry_run': true},
+      lucide: 'refresh-cw',
     ),
   ],
   'Automation & results': [
@@ -213,12 +256,14 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.history_rounded,
       '/runs',
       keywords: 'logs progress',
+      lucide: 'history',
     ),
     FeatureEntry(
       'Reports',
       'Review application and email activity.',
       Icons.bar_chart_rounded,
       '/report',
+      lucide: 'chart-column',
     ),
     FeatureEntry(
       'Autopilot Controls',
@@ -226,51 +271,69 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.pause_circle_outline_rounded,
       '/',
       keywords: 'stop kill switch',
+      lucide: 'circle-pause',
     ),
     FeatureEntry(
       'Server Status',
       'Check backend connectivity and readiness.',
       Icons.monitor_heart_outlined,
       '/status',
+      lucide: 'activity',
     ),
   ],
   'Settings & integrations': [
+    FeatureEntry(
+      'Settings & Linked Accounts',
+      'Configure server, Gmail, job-board sessions, AI and Telegram.',
+      Icons.settings_outlined,
+      '/settings',
+      keywords:
+          'linkedin naukri indeed gmail notifications api token server address',
+      lucide: 'settings',
+    ),
     FeatureEntry(
       'Link Accounts',
       'Sign in to LinkedIn, Naukri, or Indeed via browser session.',
       Icons.login_rounded,
       '/tools/login_platform',
       keywords: 'novnc linkedin naukri indeed session cookies login',
+      lucide: 'log-in',
     ),
     FeatureEntry(
       'Phone Alerts',
       'Manage push notifications for reviews, OTPs, and completed runs.',
       Icons.notifications_active_outlined,
       '/settings',
-      keywords: 'fcm ntfy notifications alerts push',
-    ),
-    FeatureEntry(
-      'Settings & Linked Accounts',
-      'Configure server, Gmail, job-board sessions, AI and Telegram.',
-      Icons.settings_outlined,
-      '/settings',
-      keywords: 'linkedin naukri indeed gmail notifications api token',
-    ),
-    FeatureEntry(
-      'WhatsApp',
-      'Manage WhatsApp linking and outreach settings.',
-      Icons.chat_bubble_outline_rounded,
-      '/whatsapp',
+      keywords: 'fcm ntfy notifications alerts push test alert',
+      lucide: 'bell-ring',
     ),
     FeatureEntry(
       'All Tools',
       'Browse the full server tool catalogue.',
       Icons.grid_view_rounded,
       '/tools',
+      lucide: 'layout-grid',
     ),
   ],
 };
 
+int get featureCount =>
+    featureGroups.values.fold(0, (sum, items) => sum + items.length);
+
+/// Turn automated runs on or off (the hub's STOP switch).
+Future<void> setAutomatedRuns(WidgetRef ref, bool allow) async {
+  final response = await requireClientFrom(ref)
+      .call('autopilot_stop', {'on': !allow});
+  if (response.isError) {
+    throw ApiException(
+      response.error ?? 'The pause setting could not be updated.',
+    );
+  }
+  ref.invalidate(statusProvider);
+}
+
+/// Menu & Memory tab: AI Memory Vault, resume, safety guardrails, every
+/// feature grouped into collapsible two-column sections, and appearance.
 class FeatureMenuScreen extends ConsumerStatefulWidget {
   const FeatureMenuScreen({super.key});
 
@@ -281,6 +344,7 @@ class FeatureMenuScreen extends ConsumerStatefulWidget {
 class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
   final _search = TextEditingController();
   String _query = '';
+  String? _openGroup = featureGroups.keys.first;
 
   @override
   void dispose() {
@@ -290,8 +354,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mode = ref.watch(themeModeProvider);
-    final isDark = mode == ThemeMode.dark;
+    final configured = ref.watch(clientProvider) != null;
     final sections = <String, List<FeatureEntry>>{
       for (final group in featureGroups.entries)
         group.key: group.value
@@ -303,290 +366,643 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
             .toList(),
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('Menu & Memory')),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-          children: [
-            // Theme switcher card (NextRole Light / Dark pill)
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: AppTheme.cardDecoration(context, radius: 20),
-              child: Row(
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppTheme.primarySoftOf(context),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      isDark
-                          ? Icons.dark_mode_rounded
-                          : Icons.light_mode_rounded,
-                      color: AppTheme.primaryOf(context),
-                      size: 20,
-                    ),
+      body: SafeArea(
+        bottom: false,
+        child: ContentFrame(
+          maxWidth: 720,
+          child: ListView(
+            padding: nrScreenPadding,
+            children: [
+              const NrScreenHeader(
+                title: 'Menu & Memory',
+                subtitle: 'Resume, AI learned answers & safety guardrails',
+              ),
+              const SizedBox(height: nrBlockGap),
+              if (configured) ...[
+                const _VaultCard(),
+                const SizedBox(height: nrBlockGap),
+                const _ResumeCard(),
+                const SizedBox(height: nrBlockGap),
+                const _GuardrailsCard(),
+                const SizedBox(height: nrBlockGap),
+              ] else ...[
+                InfoNotice(
+                  message: 'Connect your server to see your AI Memory Vault, resume and safety guardrails.',
+                  action: TextButton(
+                    onPressed: () => context.go('/settings'),
+                    child: const Text('Connect your server'),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Appearance',
-                          style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: nrBlockGap),
+              ],
+              NrSectionTitle(
+                'All Features & Tools',
+                trailing: NrBadge(
+                  '$featureCount tools',
+                  fontSize: 10.5,
+                  background: AppTheme.primarySoftOf(context),
+                  foreground: AppTheme.primaryTextOf(context),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _search,
+                style: nrText(context, size: 13),
+                decoration: nrInputDecoration(
+                  context,
+                  hintText: 'Search any tool (Naukri, verify, WhatsApp...)',
+                  fillColor: AppTheme.surfaceOf(context),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear feature search',
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _query = '');
+                          },
                         ),
-                        Text(
-                          isDark ? 'NextRole Dark' : 'NextRole Light',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                ),
+                onChanged: (value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+              ),
+              if (sections.values.every((items) => items.isEmpty)) ...[
+                const SizedBox(height: 10),
+                const InfoNotice(
+                  message: 'No matching features. Try another keyword or clear the search.',
+                ),
+              ],
+              for (final section in sections.entries)
+                if (section.value.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _FeatureGroup(
+                    title: section.key,
+                    items: section.value,
+                    open: _query.isNotEmpty || _openGroup == section.key,
+                    onToggle: () => setState(
+                      () => _openGroup = _openGroup == section.key
+                          ? null
+                          : section.key,
                     ),
-                  ),
-                  SegmentedButton<ThemeMode>(
-                    key: const ValueKey('theme-mode-toggle'),
-                    showSelectedIcon: false,
-                    style: SegmentedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    segments: const [
-                      ButtonSegment(
-                        value: ThemeMode.light,
-                        icon: Icon(Icons.light_mode_rounded, size: 16),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.dark,
-                        icon: Icon(Icons.dark_mode_rounded, size: 16),
-                      ),
-                    ],
-                    selected: {mode},
-                    onSelectionChanged: (sel) => ref
-                        .read(themeModeProvider.notifier)
-                        .setMode(sel.first),
                   ),
                 ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            // AI Memory Vault highlight card
-            InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () => context.push('/settings/profile'),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: AppTheme.cardDecoration(context, radius: 20),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: AppTheme.lavenderSoftOf(context),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.psychology_outlined,
-                        color: AppTheme.lavenderOf(context),
-                        size: 21,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'AI Memory Vault',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          Text(
-                            'Answered once · reused automatically across forms',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _search,
-              decoration: InputDecoration(
-                labelText: 'Find a feature',
-                hintText: 'Autopilot, HR, ATS, settings...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear feature search',
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () {
-                          _search.clear();
-                          setState(() => _query = '');
-                        },
-                      ),
-              ),
-              onChanged: (value) =>
-                  setState(() => _query = value.trim().toLowerCase()),
-            ),
-            const SizedBox(height: 12),
-            if (sections.values.every((items) => items.isEmpty))
-              const InfoNotice(
-                message: 'No matching features. Try another keyword or clear the search.',
-              ),
-            for (final section in sections.entries)
-              if (section.value.isNotEmpty) ...[
-                SectionHeader(title: section.key),
-                Card(
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < section.value.length; i++) ...[
-                        if (i > 0) const Divider(height: 1),
-                        ListTile(
-                          key: ValueKey('feature:${section.value[i].title}'),
-                          leading: Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: AppTheme.primarySoftOf(context),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Icon(
-                              section.value[i].icon,
-                              color: AppTheme.primaryOf(context),
-                              size: 18,
-                            ),
-                          ),
-                          title: Text(
-                            section.value[i].title,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(fontSize: 14.5),
-                          ),
-                          subtitle: Text(
-                            section.value[i].subtitle,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          trailing: Icon(
-                            Icons.chevron_right_rounded,
-                            color: AppTheme.textMutedOf(context),
-                          ),
-                          onTap: () => section.value[i].open(context),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-          ],
+              const SizedBox(height: nrBlockGap),
+              const _AppearanceCard(),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// The core workflows are visible at the top of Home, rather than buried
-/// beneath reports and activity. The full directory is always one tap away.
-class HomeQuickActions extends StatelessWidget {
-  const HomeQuickActions({super.key});
+class _FeatureGroup extends StatelessWidget {
+  const _FeatureGroup({
+    required this.title,
+    required this.items,
+    required this.open,
+    required this.onToggle,
+  });
+
+  final String title;
+  final List<FeatureEntry> items;
+  final bool open;
+  final VoidCallback onToggle;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final compact =
-              constraints.maxWidth < 300 ||
-              MediaQuery.textScalerOf(context).scale(14) > 20;
-          final action = TextButton(
-            onPressed: () => context.go('/menu'),
-            child: const Text('All features'),
-          );
-          return compact
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SectionHeader(title: 'Quick actions'),
-                    action,
-                  ],
-                )
-              : SectionHeader(title: 'Quick actions', trailing: action);
-        },
-      ),
-      FilledButton(
-        key: const ValueKey('quick:autopilot'),
-        onPressed: () => fullAutopilot.open(context),
-        child: const _QuickActionLabel(
-          icon: Icons.smart_toy_outlined,
-          title: 'Full Autopilot',
-        ),
-      ),
-      const SizedBox(height: 8),
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final singleColumn =
-              constraints.maxWidth < 300 ||
-              MediaQuery.textScalerOf(context).scale(14) > 20;
-          final width = singleColumn
-              ? constraints.maxWidth
-              : (constraints.maxWidth - 8) / 2;
-          return Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final feature in const [
-                findHrEmails,
-                sendHrEmails,
-                resumeAndAts,
-                scheduleFeature,
-              ])
-                SizedBox(
-                  width: width,
-                  child: OutlinedButton(
-                    key: ValueKey('quick:${feature.title}'),
-                    onPressed: () => feature.open(context),
-                    child: _QuickActionLabel(
-                      icon: feature.icon,
-                      title: feature.title,
+  Widget build(BuildContext context) => NrCard(
+    key: ValueKey('feature-group:$title'),
+    padding: EdgeInsets.zero,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: open,
+          child: InkWell(
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: nrText(
+                              context,
+                              size: 12.5,
+                              weight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        NrBadge(
+                          '${items.length}',
+                          fontSize: 10,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          background: AppTheme.softOf(context),
+                          foreground: AppTheme.textMutedOf(context),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-            ],
-          );
-        },
-      ),
-    ],
-  );
-}
-
-/// Unlike the default icon-button layout, the label can wrap to multiple
-/// lines at narrow widths or large accessibility text sizes.
-class _QuickActionLabel extends StatelessWidget {
-  const _QuickActionLabel({required this.icon, required this.title});
-
-  final IconData icon;
-  final String title;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 20),
-        const SizedBox(width: 8),
-        Flexible(child: Text(title, textAlign: TextAlign.center)),
+                  const SizedBox(width: 8),
+                  LucideIcon(
+                    open ? 'chevron-up' : 'chevron-down',
+                    size: 16,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (open)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final columns =
+                    constraints.maxWidth < 260 ||
+                        MediaQuery.textScalerOf(context).scale(11) > 17
+                    ? 1
+                    : 2;
+                final width =
+                    (constraints.maxWidth - 6 * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final item in items)
+                      SizedBox(width: width, child: _FeatureTile(item)),
+                  ],
+                );
+              },
+            ),
+          ),
       ],
     ),
   );
+}
+
+class _FeatureTile extends StatelessWidget {
+  const _FeatureTile(this.item);
+  final FeatureEntry item;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: item.subtitle,
+    child: Material(
+      key: ValueKey('feature:${item.title}'),
+      color: AppTheme.softOf(context),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => item.open(context),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                NrIconTile(
+                  item.lucide,
+                  size: 28,
+                  iconSize: 14,
+                  radius: 8,
+                  background: AppTheme.surfaceOf(context),
+                  foreground: AppTheme.primaryDeepOf(context),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(
+                      context,
+                      size: 11,
+                      weight: FontWeight.w700,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _VaultCard extends ConsumerWidget {
+  const _VaultCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final vault = ref.watch(memoryVaultProvider);
+    final answers = vault.value ?? const [];
+    final muted = AppTheme.textMutedOf(context);
+    return NrCard(
+      key: const ValueKey('menu-vault'),
+      onTap: () => context.push('/settings/profile'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              NrIconTile(
+                'brain',
+                background: AppTheme.lavenderSoftOf(context),
+                foreground: AppTheme.lavenderOf(context),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'AI Memory Vault',
+                      style: nrText(
+                        context,
+                        size: 13.5,
+                        weight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      'Answered once · reused automatically',
+                      style: nrText(context, size: 10.5, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (vault.hasValue)
+                NrBadge(
+                  '${answers.length} saved',
+                  fontSize: 10.5,
+                  background: AppTheme.lavenderSoftOf(context),
+                  foreground: AppTheme.lavenderOf(context),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (vault.isLoading && !vault.hasValue)
+            const LinearProgressIndicator(minHeight: 2)
+          else if (vault.hasError)
+            NrSoftRow(
+              onTap: () => ref.invalidate(memoryVaultProvider),
+              trailing: Text(
+                'Retry',
+                style: nrText(
+                  context,
+                  size: 11,
+                  weight: FontWeight.w700,
+                  color: AppTheme.primaryTextOf(context),
+                ),
+              ),
+              child: Text(
+                'Saved answers could not be loaded.',
+                style: nrText(context, size: 12, color: muted),
+              ),
+            )
+          else if (answers.isEmpty)
+            NrSoftRow(
+              child: Text(
+                'No saved answers yet. Answers you give once in Review are kept here and reused.',
+                style: nrText(context, size: 12, color: muted),
+              ),
+            )
+          else
+            for (final (i, a) in answers.take(2).indexed) ...[
+              if (i > 0) const SizedBox(height: 6),
+              NrSoftRow(
+                key: ValueKey('vault-answer:${a['id']}'),
+                trailing: (a['seen'] as num? ?? 0) > 0
+                    ? Text(
+                        'Seen ${a['seen']}×',
+                        style: nrText(
+                          context,
+                          size: 10,
+                          weight: FontWeight.w700,
+                          color: AppTheme.successOf(context),
+                        ),
+                      )
+                    : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${a['question'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(
+                        context,
+                        size: 11,
+                        weight: FontWeight.w600,
+                        color: muted,
+                      ),
+                    ),
+                    Text(
+                      '${a['answer'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(
+                        context,
+                        size: 12.5,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ResumeCard extends ConsumerWidget {
+  const _ResumeCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(statusProvider);
+    final resume = (status.value?['resume'] as Map? ?? const {})
+        .cast<String, dynamic>();
+    final exists = resume['exists'] == true;
+    final name =
+        '${resume['original_filename'] ?? resume['attachment_name'] ?? ''}'
+            .trim();
+    final skills = (resume['skills'] as List?)?.length;
+    final muted = AppTheme.textMutedOf(context);
+    final subtitle = status.isLoading && !status.hasValue
+        ? 'Loading…'
+        : status.hasError
+        ? 'Resume details could not be loaded'
+        : !exists
+        ? 'No resume on the server yet'
+        : null;
+    return NrCard(
+      key: const ValueKey('menu-resume'),
+      onTap: () => context.go('/settings/resume'),
+      child: Row(
+        children: [
+          NrIconTile(
+            'file-text',
+            size: 40,
+            iconSize: 20,
+            background: AppTheme.primarySoftOf(context),
+            foreground: AppTheme.primaryDeepOf(context),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  exists && name.isNotEmpty ? name : 'Resume & ATS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(context, size: 13.5, weight: FontWeight.w700),
+                ),
+                if (subtitle != null)
+                  Text(subtitle, style: nrText(context, size: 11, color: muted))
+                else
+                  Text.rich(
+                    TextSpan(
+                      text: 'Active resume',
+                      children: [
+                        if (skills != null) ...[
+                          const TextSpan(text: ' · Skills found: '),
+                          TextSpan(
+                            text: '$skills',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.successOf(context),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    style: nrText(context, size: 11, color: muted),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          exists
+              ? NrSoftButton(
+                  key: const ValueKey('menu-sync-naukri'),
+                  label: 'Sync Naukri',
+                  fontSize: 11,
+                  onPressed: () => context.push(
+                    '/tools/sync_resume',
+                    extra: const {'dry_run': true},
+                  ),
+                )
+              : NrSoftButton(
+                  label: 'Upload',
+                  fontSize: 11,
+                  onPressed: () => context.go('/settings/resume'),
+                ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GuardrailsCard extends ConsumerStatefulWidget {
+  const _GuardrailsCard();
+  @override
+  ConsumerState<_GuardrailsCard> createState() => _GuardrailsCardState();
+}
+
+class _GuardrailsCardState extends ConsumerState<_GuardrailsCard> {
+  bool _busy = false;
+
+  Future<void> _toggle(bool allow) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await setAutomatedRuns(ref, allow);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _row(
+    String title,
+    String subtitle,
+    Widget trailing, {
+    VoidCallback? onTap,
+  }) => InkWell(
+    borderRadius: BorderRadius.circular(12),
+    onTap: onTap,
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: nrText(context, size: 12.5, weight: FontWeight.w700),
+              ),
+              Text(
+                subtitle,
+                style: nrText(
+                  context,
+                  size: 10.5,
+                  color: AppTheme.textMutedOf(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        trailing,
+      ],
+    ),
+  );
+
+  Widget _chip(String text) => NrBadge(
+    text,
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    radius: 8,
+    background: AppTheme.softOf(context),
+    foreground: AppTheme.textSecondaryOf(context),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final status = ref.watch(statusProvider).value;
+    final profile = ref.watch(profileProvider).value;
+    final stopped = (status?['autopilot'] as Map?)?['stopped'] == true;
+    final window = _shortWindow('${status?['send_window'] ?? ''}');
+    final blocklist = (profile?['autopilot'] as Map?)?['company_blocklist'];
+    final blocked = blocklist is List
+        ? '${blocklist.length} blocked'
+        : 'Default';
+    return NrCard(
+      key: const ValueKey('menu-guardrails'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NrSectionTitle('Safety Guardrails', size: 13.5),
+          const SizedBox(height: 12),
+          _row(
+            'Automated runs',
+            stopped
+                ? 'STOP is on · searches and sends are paused'
+                : 'Turn off to pause every scheduled search & send',
+            _busy || status == null
+                ? const SizedBox(
+                    width: 44,
+                    height: 25,
+                    child: Center(
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  )
+                : NrSwitch(
+                    key: const ValueKey('menu-automation-toggle'),
+                    value: !stopped,
+                    semanticLabel: 'Allow automated runs',
+                    onChanged: _toggle,
+                  ),
+          ),
+          const SizedBox(height: 12),
+          _row(
+            'Send window',
+            'Live sends only go out in this window',
+            _chip(window.isEmpty ? '—' : window),
+            onTap: () => context.push('/settings/profile'),
+          ),
+          const SizedBox(height: 12),
+          _row(
+            'Company blocklist',
+            'Never apply to these employers',
+            _chip(profile == null ? '—' : blocked),
+            onTap: () => context.push('/settings/profile'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// '09:00-18:00, every day (autopilot...)' -> '09:00-18:00'.
+String _shortWindow(String raw) {
+  final parts = raw.split(' (').first.split(',');
+  final hours = parts.first.trim();
+  final days = parts.length > 1 ? parts[1].trim() : '';
+  final h = hours == 'any time' ? 'Any time' : hours;
+  return days.isEmpty || days == 'every day' ? h : '$h · $days';
+}
+
+class _AppearanceCard extends ConsumerWidget {
+  const _AppearanceCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider);
+    return NrCard(
+      key: const ValueKey('menu-appearance'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NrSectionTitle(
+            'Appearance',
+            size: 13.5,
+            trailing: Text(
+              'Saved on this phone',
+              style: nrText(
+                context,
+                size: 10.5,
+                color: AppTheme.textMutedOf(context),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          NrSegmented<ThemeMode>(
+            key: const ValueKey('theme-mode-toggle'),
+            selected: mode == ThemeMode.dark ? ThemeMode.dark : ThemeMode.light,
+            onChanged: (m) => ref.read(themeModeProvider.notifier).setMode(m),
+            segments: const [
+              NrSegment(
+                ThemeMode.light,
+                'Light',
+                icon: 'sun',
+                key: ValueKey('theme:light'),
+              ),
+              NrSegment(
+                ThemeMode.dark,
+                'Dark',
+                icon: 'moon',
+                key: ValueKey('theme:dark'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

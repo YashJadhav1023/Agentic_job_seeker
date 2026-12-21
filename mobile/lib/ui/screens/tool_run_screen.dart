@@ -409,7 +409,10 @@ class _AutopilotAccountsCard extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   onPressed: linked
                       ? null
-                      : () => context.push('/link/${entry.$1}'),
+                      : () => context.push(
+                          '/tools/login_platform',
+                          extra: {'platform': entry.$1},
+                        ),
                 );
               },
             ),

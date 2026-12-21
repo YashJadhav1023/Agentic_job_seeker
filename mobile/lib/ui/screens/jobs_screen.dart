@@ -92,6 +92,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     if (oldWidget.initialRunId != widget.initialRunId) {
       _runId = widget.initialRunId;
       _offset = 0;
+      _selected.clear();
     }
   }
 

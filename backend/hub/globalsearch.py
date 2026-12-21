@@ -143,9 +143,9 @@ def run(opts: dict, search=None, log=print) -> dict:
         discovered_jobs = [
             {
                 "id": j.get("id"),
-                "title": str(j.get("title") or "")[:120],
-                "company": str(j.get("company") or "")[:100],
-                "location": str(j.get("location") or "")[:80],
+                "title": core.redact(str(j.get("title") or ""))[:120],
+                "company": core.redact(str(j.get("company") or ""))[:100],
+                "location": core.redact(str(j.get("location") or ""))[:80],
                 "source": str(j.get("source") or ""),
                 "score": j.get("score") or 0,
                 "status": str(j.get("status") or ""),
@@ -159,7 +159,15 @@ def run(opts: dict, search=None, log=print) -> dict:
             "job_ids": job_ids,
             "discovered_jobs": discovered_jobs,
         }
-        core.kv_set("run_summary:" + rid, summary_payload)
+        with core.db() as c:
+            row = c.execute("SELECT kind FROM runs WHERE id=?", (rid,)).fetchone()
+            if row and str(row["kind"] or "") not in ("global_search", "global-search", "multi_board_search", "search"):
+                row = False
+            if row is not False:
+                c.execute(
+                    "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("run_summary:" + rid, json.dumps(summary_payload)),
+                )
     except Exception:  # noqa: BLE001 - summary metadata must not abort search
         pass
     log(f"[done] {status}: {len(jobs)} jobs, {len(good)} good matches (results saved)")

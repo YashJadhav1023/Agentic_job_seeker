@@ -225,7 +225,7 @@ def list_jobs(a):
         kv_sum = core.kv_get("run_summary:" + rid)
         if isinstance(kv_sum, dict) and isinstance(kv_sum.get("job_ids"), list):
             for x in kv_sum["job_ids"]:
-                if isinstance(x, int) and x not in run_ids:
+                if type(x) is int and x not in run_ids:
                     run_ids.append(x)
         with core.db() as c:
             for row in c.execute("SELECT DISTINCT job_id FROM application_tasks WHERE run_id=?", (rid,)).fetchall():

@@ -70,3 +70,8 @@ def test_bug11_globalsearch_saves_run_summary_and_list_jobs_filters_by_run_id(mo
 
     empty = server_apply.list_jobs({"run_id": "gs-nonexistent"})
     assert empty["jobs"] == [] and empty["total"] == 0
+
+    # Booleans inside kv run_summary job_ids must not match integer job IDs 0/1
+    core.kv_set("run_summary:gs-bool-test", {"job_ids": [True, False, 3]})
+    bool_filtered = server_apply.list_jobs({"run_id": "gs-bool-test"})
+    assert [j["id"] for j in bool_filtered["jobs"]] == [3]

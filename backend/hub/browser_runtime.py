@@ -57,3 +57,11 @@ def subprocess_browsers_path(root: Path | None = None) -> str:
         return str(_OPT_PW_BROWSERS)
     base = root if root is not None else ROOT
     return str(Path(base) / ".browsers")
+
+
+def launch_args(platform: str | None = None, *, base: tuple[str, ...] = ("--password-store=basic",)) -> list[str]:
+    """Return Chromium launch flags; disables HTTP/2 for Naukri to avoid ERR_HTTP2_PROTOCOL_ERROR on Akamai edges."""
+    args = list(base)
+    if (platform or "").strip().lower() == "naukri" and "--disable-http2" not in args:
+        args.append("--disable-http2")
+    return args

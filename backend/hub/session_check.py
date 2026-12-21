@@ -56,7 +56,7 @@ def _open_page(platform: str, url: str, timeout_ms: int = 30000) -> dict:
         ctx = p.chromium.launch_persistent_context(
             str(_profile_dir(platform)), executable_path=browser_runtime.executable(p), headless=headless,
             viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
-            args=["--password-store=basic"])
+            args=browser_runtime.launch_args(platform))
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)

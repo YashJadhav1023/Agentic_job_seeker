@@ -516,7 +516,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             size: 16,
                             color: _testSuccess
                                 ? AppTheme.successOf(context)
-                                : AppTheme.error,
+                                : AppTheme.errorOf(context),
                           ),
                           const SizedBox(width: 8),
                           Expanded(

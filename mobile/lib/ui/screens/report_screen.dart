@@ -119,7 +119,7 @@ class ReportScreen extends ConsumerWidget {
                 _card(Row(children: [
                   _Stat('Emails today', _n(r['emails_sent_today']), AppTheme.textSecondaryOf(context)),
                   _Stat('Applied today', _n(r['applications_today']), AppTheme.successOf(context)),
-                  _Stat('Send failures', _n(totals['emails_failed']), AppTheme.error),
+                  _Stat('Send failures', _n(totals['emails_failed']), AppTheme.errorOf(context)),
                 ])),
                 if (r['automation_7d'] is Map)
                   AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
@@ -147,9 +147,9 @@ class ReportScreen extends ConsumerWidget {
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
-                                          _Bar(_n(d['emails']) / maxDay, AppTheme.secondary),
+                                          _Bar(_n(d['emails']) / maxDay, AppTheme.primaryOf(context)),
                                           const SizedBox(width: 3),
-                                          _Bar(_n(d['applications']) / maxDay, AppTheme.success),
+                                          _Bar(_n(d['applications']) / maxDay, AppTheme.successOf(context)),
                                         ],
                                       ),
                                       const SizedBox(height: 4),
@@ -176,13 +176,13 @@ class ReportScreen extends ConsumerWidget {
                       Row(
                         children: [
                           ExcludeSemantics(
-                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.secondary),
+                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.primaryOf(context)),
                           ),
-                          SizedBox(width: 4),
+                          const SizedBox(width: 4),
                           Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
-                          SizedBox(width: 12),
+                          const SizedBox(width: 12),
                           ExcludeSemantics(
-                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.success),
+                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.successOf(context)),
                           ),
                           SizedBox(width: 4),
                           Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
@@ -371,7 +371,9 @@ class _Check extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = ok ? AppTheme.success : (optional ? AppTheme.warning : AppTheme.error);
+    final color = ok
+        ? AppTheme.successOf(context)
+        : (optional ? AppTheme.warnOf(context) : AppTheme.errorOf(context));
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,

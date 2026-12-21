@@ -1072,11 +1072,13 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: _isError
-                            ? AppTheme.error.withValues(alpha: 0.15)
-                            : AppTheme.success.withValues(alpha: 0.15),
+                            ? AppTheme.errorSoftOf(context)
+                            : AppTheme.successSoftOf(context),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: _isError ? AppTheme.error : AppTheme.success,
+                          color: _isError
+                              ? AppTheme.errorOf(context)
+                              : AppTheme.successOf(context),
                         ),
                       ),
                       child: Row(
@@ -1085,7 +1087,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                             _isError
                                 ? Icons.error_outline_rounded
                                 : Icons.check_circle_outline_rounded,
-                            color: _isError ? AppTheme.error : AppTheme.success,
+                            color: _isError
+                                ? AppTheme.errorOf(context)
+                                : AppTheme.successOf(context),
                             size: 20,
                           ),
                           const SizedBox(width: 8),
@@ -1475,7 +1479,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   // 4. Accordion: Education & Work Eligibility (ATS EEO)
                   _buildAccordion(
                     icon: Icons.school_outlined,
-                    iconColor: AppTheme.info,
+                    iconColor: AppTheme.primaryOf(context),
                     title: 'Education & Work Eligibility',
                     subtitle: 'Education, eligibility and optional demographic answers',
                     children: [

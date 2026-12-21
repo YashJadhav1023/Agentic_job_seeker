@@ -360,10 +360,10 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
         Icons.business_center_rounded,
         AppTheme.textSecondaryOf(context),
       ),
-      'naukri_apply' => (Icons.work_history_rounded, AppTheme.warning),
+      'naukri_apply' => (Icons.work_history_rounded, AppTheme.warnOf(context)),
       'scan_posts' => (Icons.feed_rounded, AppTheme.textSecondaryOf(context)),
-      'global_search' => (Icons.travel_explore_rounded, AppTheme.info),
-      'whatsapp_send' => (Icons.chat_bubble_rounded, AppTheme.success),
+      'global_search' => (Icons.travel_explore_rounded, AppTheme.primaryTextOf(context)),
+      'whatsapp_send' => (Icons.chat_bubble_rounded, AppTheme.successOf(context)),
       _ => (Icons.task_alt_rounded, AppTheme.primaryOf(context)),
     };
     return Container(

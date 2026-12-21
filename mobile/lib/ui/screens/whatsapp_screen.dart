@@ -262,7 +262,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Icon(linked ? Icons.check_circle_rounded : Icons.link_off_rounded,
-                          color: linked ? AppTheme.success : AppTheme.textMutedOf(context)),
+                          color: linked ? AppTheme.successOf(context) : AppTheme.textMutedOf(context)),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(

@@ -434,7 +434,7 @@ class _ContactCard extends StatelessWidget {
                       );
                     }
                   },
-                  itemBuilder: (_) => const [
+                  itemBuilder: (_) => [
                     PopupMenuItem(
                       value: 'suppress',
                       child: Row(
@@ -442,12 +442,12 @@ class _ContactCard extends StatelessWidget {
                           Icon(
                             Icons.block_rounded,
                             size: 16,
-                            color: AppTheme.error,
+                            color: AppTheme.errorOf(context),
                           ),
-                          SizedBox(width: 8),
+                          const SizedBox(width: 8),
                           Text(
                             'Never email again',
-                            style: TextStyle(color: AppTheme.error),
+                            style: TextStyle(color: AppTheme.errorOf(context)),
                           ),
                         ],
                       ),

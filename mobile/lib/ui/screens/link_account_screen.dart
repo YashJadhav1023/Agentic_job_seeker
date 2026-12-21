@@ -422,7 +422,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
               for (final (id, label, icon) in _platforms)
                 Card(
                   child: ListTile(
-                    leading: Icon(icon, color: linked[id] == true ? AppTheme.success : AppTheme.textMutedOf(context)),
+                    leading: Icon(icon, color: linked[id] == true ? AppTheme.successOf(context) : AppTheme.textMutedOf(context)),
                     title: Text(label),
                     subtitle: Text(linked[id] == true ? 'Linked' : 'Not linked'),
                     trailing: FilledButton.tonal(

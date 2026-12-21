@@ -36,6 +36,18 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   bool _busy = false;
   Map<String, dynamic>? _preview;
   final _template = TextEditingController();
+
+  void _insertToken(String token) {
+    final value = _template.value;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start : value.text.length;
+    final end = sel.isValid ? sel.end : value.text.length;
+    final text = value.text.replaceRange(start, end, token);
+    _template.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: start + token.length),
+    );
+  }
   bool _templateLoaded = false;
 
   @override
@@ -384,9 +396,21 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                       maxLines: 6,
                       decoration: const InputDecoration(
                         labelText: 'Your message',
-                        helperText: 'Use {name} {candidate} {role} {company}. Your resume is attached and a "reply STOP" line is added.',
+                        helperText: 'Your resume is attached and a "reply STOP" line is added.',
+                        helperMaxLines: 2,
                       ),
                     ),
+                    const SizedBox(height: 6),
+                    // Tap a placeholder to insert it at the cursor.
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      for (final token in const ['{name}', '{candidate}', '{role}', '{company}'])
+                        ActionChip(
+                          key: ValueKey('wa-token:$token'),
+                          label: Text(token),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _insertToken(token),
+                        ),
+                    ]),
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(onPressed: () => _saveSettings({'template': _template.text}), child: const Text('Save message')),

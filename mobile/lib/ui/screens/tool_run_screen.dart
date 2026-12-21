@@ -23,11 +23,43 @@ class ToolRunScreen extends ConsumerStatefulWidget {
 
 class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   final _form = GlobalKey<SchemaFormState>();
+  final _advancedForm = GlobalKey<SchemaFormState>();
   final _errorCard = GlobalKey();
   Map<String, dynamic> _args = {};
+  Map<String, dynamic> _advancedArgs = {};
   bool _busy = false;
   ToolResult? _result;
   Object? _error;
+
+  /// Apply to Jobs is the one screen for every board: the owner picks one or
+  /// more boards here instead of opening a separate screen per board.
+  late final Set<String> _boards = {
+    if (widget.initial['platform'] is String)
+      widget.initial['platform'] as String
+    else
+      'linkedin',
+  };
+
+  /// Results per board for a multi-board Apply to Jobs run.
+  final Map<String, ToolResult> _boardResults = {};
+
+  bool get _multiBoard => widget.name == 'apply_jobs';
+
+  /// Technical on/off flags go under Advanced options; the safety switches
+  /// (preview / auto-apply) and required fields stay visible.
+  static bool _isAdvanced(
+    String name,
+    Map<String, dynamic> p,
+    List<String> req,
+  ) =>
+      p['type'] == 'boolean' &&
+      !const {'dry_run', 'auto_apply'}.contains(name) &&
+      !req.contains(name);
+
+  Map<String, dynamic> _currentArgs() => {
+    ...(_form.currentState?.values ?? _args),
+    ...(_advancedForm.currentState?.values ?? _advancedArgs),
+  };
 
   /// A call is "live" when the tool can act on the outside world and dry-run is not explicitly on.
   bool _isLive(ToolSpec t, Map<String, dynamic> args) =>
@@ -64,7 +96,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   Future<void> _run(ToolSpec t) async {
     if (_busy) return;
     if (!(_form.currentState?.validate() ?? true)) return;
-    final args = Map<String, dynamic>.of(_form.currentState?.values ?? _args);
+    if (_multiBoard && _boards.isEmpty) {
+      setState(() => _error = 'Choose at least one job board.');
+      return;
+    }
+    final args = Map<String, dynamic>.of(_currentArgs());
     if (t.name == 'find_hr_emails' &&
         !const ['country', 'state', 'city'].any(
           (field) =>
@@ -105,6 +141,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       _busy = true;
       _error = null;
       _result = null;
+      _boardResults.clear();
     });
     try {
       // Preview Autopilot otherwise accepts a run which immediately stops.
@@ -114,6 +151,25 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         if ((status['autopilot'] as Map?)?['stopped'] == true) {
           throw ApiException('Applications are paused.');
         }
+      }
+      if (_multiBoard) {
+        for (final board in _boardOptions(t).where(_boards.contains)) {
+          final r = await requireClientFrom(
+            ref,
+          ).call(t.name, {...args, 'platform': board});
+          if (!mounted) return;
+          if (r.isError && stopRefusalMessage(r.error) != null) {
+            throw ApiException(r.error!);
+          }
+          setState(() => _boardResults[board] = r);
+          // Refresh after every board, so a later failure never hides the
+          // runs that already started.
+          if (r.runId != null) {
+            ref.invalidate(runsProvider);
+            ref.invalidate(queueProvider);
+          }
+        }
+        return;
       }
       final r = await requireClientFrom(ref).call(t.name, args);
       if (!mounted) return;
@@ -158,7 +214,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     }
     final tools = ref.watch(toolsProvider);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.name.replaceAll('_', ' '))),
+      appBar: AppBar(title: Text(toolTitle(widget.name))),
       body: ContentFrame(
         maxWidth: 960,
         child: AsyncBody<List<ToolSpec>>(
@@ -169,34 +225,55 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           if (t == null) {
             return Center(child: Text('Unknown tool ${widget.name}'));
           }
+          final basic = <String, Map<String, dynamic>>{};
+          final advanced = <String, Map<String, dynamic>>{};
+          t.properties.forEach((name, p) {
+            if (_multiBoard && name == 'platform') return;
+            (_isAdvanced(name, p, t.required) ? advanced : basic)[name] = p;
+          });
+          final required = [
+            for (final r in t.required)
+              if (!(_multiBoard && r == 'platform')) r,
+          ];
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
               Text(
-                t.description,
+                t.plainDescription,
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 children: [
-                  Chip(
-                    label: Text(t.category),
-                    visualDensity: VisualDensity.compact,
-                  ),
                   if (t.readOnly)
                     const Chip(
                       avatar: Icon(Icons.visibility, size: 16),
-                      label: Text('read-only'),
+                      label: Text('Read-only'),
                     ),
                   if (t.destructive)
                     const Chip(
                       avatar: Icon(Icons.bolt, size: 16),
-                      label: Text('acts on your accounts'),
+                      label: Text('Can act on your accounts'),
                     ),
                 ],
               ),
               const SizedBox(height: 16),
+              if (_multiBoard) ...[
+                BoardBar(
+                  boards: _boardOptions(t),
+                  selected: _boards,
+                  onChanged: (next) => setState(() {
+                    _boards
+                      ..clear()
+                      ..addAll(next);
+                    if (_error == 'Choose at least one job board.') {
+                      _error = null;
+                    }
+                  }),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (widget.name == 'autopilot_run')
                 const Padding(
                   padding: EdgeInsets.only(bottom: 12),
@@ -207,11 +284,30 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                 ),
               SchemaForm(
                 key: _form,
-                properties: t.properties,
-                required: t.required,
+                properties: basic,
+                required: required,
                 initial: widget.initial,
                 onChanged: (v) => _args = v,
               ),
+              if (advanced.isNotEmpty)
+                ExpansionTile(
+                  key: const ValueKey('tool-advanced-options'),
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Advanced options'),
+                  subtitle: const Text(
+                    'Technical settings. The defaults are safe.',
+                  ),
+                  maintainState: true,
+                  children: [
+                    SchemaForm(
+                      key: _advancedForm,
+                      properties: advanced,
+                      required: const [],
+                      initial: widget.initial,
+                      onChanged: (v) => _advancedArgs = v,
+                    ),
+                  ],
+                ),
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: _busy ? null : () => _run(t),
@@ -235,6 +331,16 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                   ),
                 ),
               if (_result != null) ..._resultWidgets(_result!),
+              for (final e in _boardResults.entries) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 4),
+                  child: Text(
+                    boardLabel(e.key),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                ..._resultWidgets(e.value, platform: e.key),
+              ],
               if (widget.name == 'autopilot_run')
                 _AutopilotAccountsCard(
                   accountsAsync: ref.watch(accountsProvider),
@@ -247,7 +353,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     );
   }
 
-  List<Widget> _resultWidgets(ToolResult r) {
+  List<Widget> _resultWidgets(ToolResult r, {String? platform}) {
     final res = r.result;
     final emailCheck = r.tool == 'verify_email' && !r.isError;
     final emailResult = emailCheck && res is Map ? res['result'] : null;
@@ -333,7 +439,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
             onPressed: () => context.push(
               '/tools/login_platform',
               extra: {
-                if (_args['platform'] is String) 'platform': _args['platform'],
+                if ((platform ?? _args['platform']) is String)
+                  'platform': platform ?? _args['platform'],
               },
             ),
             icon: const Icon(Icons.link_rounded),
@@ -365,6 +472,77 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         children: [JsonView(res)],
       ),
     ];
+  }
+}
+
+/// Boards offered by the server's apply_jobs schema, in its order.
+List<String> _boardOptions(ToolSpec t) {
+  final values = (t.properties['platform']?['enum'] as List?)
+      ?.map((e) => '$e')
+      .toList();
+  return values == null || values.isEmpty
+      ? const ['linkedin', 'naukri', 'indeed']
+      : values;
+}
+
+String boardLabel(String id) => switch (id) {
+  'linkedin' => 'LinkedIn',
+  'naukri' => 'Naukri',
+  'indeed' => 'Indeed',
+  'glassdoor' => 'Glassdoor',
+  _ => id.isEmpty ? id : id[0].toUpperCase() + id.substring(1),
+};
+
+/// Scrollable multi-select of job boards with an "All" toggle.
+class BoardBar extends StatelessWidget {
+  const BoardBar({
+    super.key,
+    required this.boards,
+    required this.selected,
+    required this.onChanged,
+  });
+  final List<String> boards;
+  final Set<String> selected;
+  final ValueChanged<Set<String>> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final all = boards.every(selected.contains);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Job boards', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          key: const ValueKey('apply-board-bar'),
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              FilterChip(
+                key: const ValueKey('apply-board:all'),
+                label: const Text('All'),
+                selected: all,
+                onSelected: (on) =>
+                    onChanged(on ? boards.toSet() : <String>{}),
+              ),
+              for (final b in boards) ...[
+                const SizedBox(width: 8),
+                FilterChip(
+                  key: ValueKey('apply-board:$b'),
+                  label: Text(boardLabel(b)),
+                  selected: selected.contains(b),
+                  onSelected: (on) {
+                    final next = {...selected};
+                    on ? next.add(b) : next.remove(b);
+                    onChanged(next);
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 

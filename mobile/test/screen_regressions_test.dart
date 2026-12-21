@@ -110,7 +110,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final semantics = tester.ensureSemantics();
     final filters = <JobFilter>[];
-    final router = buildRouter(initialLocation: '/menu');
+    // Saved jobs have one home: the Jobs tab (no Menu copy).
+    final router = buildRouter(initialLocation: '/jobs');
     addTearDown(router.dispose);
     await tester.pumpWidget(
       ProviderScope(
@@ -122,14 +123,6 @@ void main() {
         ],
         child: JobSeekerApp(router: router),
       ),
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Saved Jobs & Applications');
-    await tester.pumpAndSettle();
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey('feature:Saved Jobs & Applications')),
     );
     await tester.pumpAndSettle();
     expect(find.text('Jobs Pipeline'), findsOneWidget);

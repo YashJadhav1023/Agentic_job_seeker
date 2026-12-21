@@ -13,7 +13,6 @@ import '../widgets/queue_banner.dart';
 import '../widgets/review_widgets.dart';
 import 'feature_menu_screen.dart' show fullAutopilot, setAutomatedRuns;
 import 'runs_screen.dart' show runIsRunning, runIsQueued, runTitle, runNotice;
-import 'tool_run_screen.dart' show requireClientFrom;
 
 /// Job sites the hub keeps a saved sign-in for, in display order.
 const homePlatforms = <(String, String)>[
@@ -283,7 +282,6 @@ class _AutopilotHero extends ConsumerStatefulWidget {
 
 class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
   bool _busy = false;
-  bool _testing = false;
 
   Future<void> _toggle(bool allow) async {
     if (_busy) return;
@@ -299,28 +297,6 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _testAlert() async {
-    if (_testing) return;
-    setState(() => _testing = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final r = await requireClientFrom(ref).testNotification();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            r['sent'] == true
-                ? 'Test alert sent. Check your phone.'
-                : '${r['message'] ?? 'The test alert could not be sent. Set up Phone Alerts in Settings.'}',
-          ),
-        ),
-      );
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Test alert failed: $e')));
-    } finally {
-      if (mounted) setState(() => _testing = false);
     }
   }
 
@@ -416,12 +392,6 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
                   filled: true,
                   onTap: () => fullAutopilot.open(context),
                 ),
-              ),
-              const SizedBox(width: 8),
-              _HeroButton(
-                key: const ValueKey('home-test-alert'),
-                label: _testing ? 'Sending…' : 'Test Alert',
-                onTap: _testing ? null : _testAlert,
               ),
             ],
           ),
@@ -708,7 +678,7 @@ class _BacklogQueueCard extends ConsumerWidget {
               ),
               alignment: Alignment.center,
               child: LucideIcon(
-                'layers',
+                'list-checks',
                 size: 18,
                 color: AppTheme.primaryOf(context),
               ),
@@ -847,10 +817,10 @@ class _SetupCard extends ConsumerWidget {
             ),
             child: Text(
               vault.hasError
-                  ? '3. AI Memory Vault (could not load)'
+                  ? '3. Saved form answers (could not load)'
                   : learned == null
-                  ? '3. AI Memory Vault'
-                  : '3. AI Memory Vault ($learned learned)',
+                  ? '3. Saved form answers'
+                  : '3. Saved form answers ($learned saved)',
               style: rowStyle.copyWith(color: AppTheme.lavenderOf(context)),
             ),
           ),

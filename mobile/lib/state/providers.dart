@@ -229,12 +229,16 @@ class JobFilter {
     this.minScore,
     this.offset = 0,
     this.needsReview = false,
+    this.excludeFailed = false,
     this.runId,
   });
   final String? status;
   final double? minScore;
   final int offset;
   final bool needsReview;
+
+  /// With [needsReview]: leave technical failures to the Failed tab.
+  final bool excludeFailed;
   final String? runId;
 
   @override
@@ -244,10 +248,16 @@ class JobFilter {
       other.minScore == minScore &&
       other.offset == offset &&
       other.needsReview == needsReview &&
+      other.excludeFailed == excludeFailed &&
       other.runId == runId;
   @override
-  int get hashCode => Object.hash(status, minScore, offset, needsReview, runId);
+  int get hashCode =>
+      Object.hash(status, minScore, offset, needsReview, excludeFailed, runId);
 }
+
+/// Jobs Pipeline "Failed" tab: every failed outcome, retryable or not.
+const jobsFailedGroup = 'failed_group';
+const jobsFailedStatuses = ['error', 'failed', 'retryable'];
 
 final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
   ref,
@@ -257,7 +267,11 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
     'limit': 30,
     'offset': f.offset,
     if (f.needsReview) 'needs_review': true,
-    if (f.status != null) 'status': f.status,
+    if (f.needsReview && f.excludeFailed) 'exclude_failed': true,
+    if (f.status == jobsFailedGroup)
+      'statuses': jobsFailedStatuses
+    else if (f.status != null)
+      'status': f.status,
     if (f.minScore != null) 'min_score': f.minScore,
     if (f.runId != null && f.runId!.isNotEmpty) 'run_id': f.runId,
   });

@@ -106,8 +106,13 @@ class SchemaFormState extends State<SchemaForm> {
     widget.onChanged(values);
   }
 
-  String _label(String name) =>
-      name.replaceAll('_', ' ') + (widget.required.contains(name) ? ' *' : '');
+  String _label(String name) {
+    final words = name.replaceAll('_', ' ');
+    final label = words.isEmpty
+        ? words
+        : words[0].toUpperCase() + words.substring(1);
+    return label + (widget.required.contains(name) ? ' *' : '');
+  }
 
   Widget _field(String name, Map<String, dynamic> p) {
     final type = p['type'];

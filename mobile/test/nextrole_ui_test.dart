@@ -62,15 +62,13 @@ void main() {
     );
 
     for (final label in [
-      'AI Memory Vault',
+      'Apply to Jobs',
+      'Candidate Profile',
       'Recruiter Inbox',
-      'Link Accounts',
-      'Phone Alerts',
+      'Settings & Linked Accounts',
       'Verify Email',
       'Company Career Search',
       'Hiring Posts',
-      'WhatsApp Bulk Outreach',
-      'Autopilot Controls',
       'Server Status',
       'Reports',
       'All Tools',
@@ -83,6 +81,38 @@ void main() {
         reason: 'Expected FeatureMenuScreen to expose $label',
       );
     }
+    // Zero duplication: these live in a bottom tab or in Settings.
+    for (final label in [
+      'AI Memory Vault',
+      'Link Accounts',
+      'Phone Alerts',
+      'WhatsApp Bulk Outreach',
+      'Autopilot Controls',
+      'Apply on LinkedIn',
+      'Apply on Naukri',
+      'Apply on Indeed',
+      'Search Jobs',
+      'Saved Jobs & Applications',
+      'Run History',
+      'Schedule',
+      'Find HR Emails',
+      'Send HR Emails',
+      'HR Contacts',
+      'Review Pending Actions',
+    ]) {
+      expect(
+        find.byKey(ValueKey('feature:$label')),
+        findsNothing,
+        reason: '$label must have exactly one home outside the Menu',
+      );
+    }
+    // Searching a moved feature finds its canonical home instead.
+    await tester.enterText(find.byType(TextField), 'whatsapp');
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('feature:Settings & Linked Accounts')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('GlobalSearchScreen shows NextRole search quick-switch bar', (tester) async {
@@ -99,14 +129,9 @@ void main() {
     expect(find.byKey(const ValueKey('search-mode-bar')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:jobs')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:hr')), findsOneWidget);
-    // Career Scan and Hiring Posts sit below the search button.
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('search-mode:posts')),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.byKey(const ValueKey('search-mode:career')), findsOneWidget);
-    expect(find.byKey(const ValueKey('search-mode:posts')), findsOneWidget);
+    // Career Search and Hiring Posts have one home: the Menu.
+    expect(find.byKey(const ValueKey('search-mode:career')), findsNothing);
+    expect(find.byKey(const ValueKey('search-mode:posts')), findsNothing);
   });
 
   testWidgets('JobsScreen shows NextRole pipeline stage pills', (tester) async {

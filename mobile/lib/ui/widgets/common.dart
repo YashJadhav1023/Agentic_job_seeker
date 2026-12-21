@@ -418,6 +418,7 @@ class SectionHeader extends StatelessWidget {
 }
 
 String statusLabel(String status) => switch (status.toLowerCase()) {
+  'failed_group' => 'Failed or retryable',
   'new' => 'Discovered',
   'scored' => 'Ready to review',
   'applied' => 'Submitted',

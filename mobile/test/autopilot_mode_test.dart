@@ -106,7 +106,7 @@ void main() {
       ]);
       router.pop();
       await tester.pumpAndSettle();
-      expect(find.text('autopilot run'), findsOneWidget);
+      expect(find.text('Full Autopilot'), findsOneWidget);
       expect(find.textContaining('Live request blocked.'), findsOneWidget);
       expect(
         tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,

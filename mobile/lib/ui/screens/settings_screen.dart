@@ -364,7 +364,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.resumeOnly ? 'Resume & ATS' : 'Settings'),
+        leading: BackButton(
+          onPressed: () =>
+              context.canPop() ? context.pop() : context.go('/menu'),
+        ),
+        title: Text(
+          widget.resumeOnly ? 'Resume & ATS' : 'Settings & Linked Accounts',
+        ),
       ),
       body: ContentFrame(
         maxWidth: 960,
@@ -428,7 +434,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               verified
                                   ? 'Last status check succeeded'
                                   : connected
-                                  ? 'Tap Save & Test Connection to verify access'
+                                  ? 'Tap Test & Connect to verify access'
                                   : 'Enter your server URL and access token below',
                               style: TextStyle(
                                 fontSize: 12,
@@ -442,7 +448,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       StatusChip(
                         verified
-                            ? 'checked'
+                            ? 'Connected'
                             : connected
                             ? 'configured'
                             : 'not connected',
@@ -512,7 +518,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             )
                           : const Icon(Icons.link_rounded, size: 18),
                       label: Text(
-                        _testing ? 'Connecting...' : 'Save & Test Connection',
+                        _testing ? 'Connecting...' : 'Test & Connect',
                       ),
                     ),
                   ),
@@ -602,7 +608,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 18),
           ],
-          // Job Profile Section
+          // Resume & ATS owns resume upload and the keyword check.
+          if (widget.resumeOnly) ...[
           SectionHeader(
             title: widget.resumeOnly
                 ? 'Resume management'
@@ -617,43 +624,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: Column(
               children: [
-                if (!widget.resumeOnly) ...[
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        Icons.badge_rounded,
-                        size: 20,
-                        color: AppTheme.primaryOf(context),
-                      ),
-                    ),
-                    title: const Text(
-                      'Edit Job Profile',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Target cities, keywords, compensation, notice period & safety toggle',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    onTap: () => context.push('/settings/profile'),
-                  ),
-                  const Divider(height: 1),
-                ],
                 _SettingsTile(
                   enabled: connected && !_uploadingResume,
                   leading: Container(
@@ -714,8 +684,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+          ],
           if (!widget.resumeOnly) ...[
-            const SizedBox(height: 18),
             const SectionHeader(
               title: 'Linked Accounts',
               icon: Icons.link_rounded,
@@ -804,12 +774,92 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: Icon(
+                      Icons.notifications_active_rounded,
+                      color: AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'Telegram Alerts & Check Prompts',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      creds['telegram_bot_token'] == true
+                          ? 'Bot active — instant alerts for sign-in checks, recruiter replies & missing answers'
+                          : 'Add a bot token to get alerts when a site needs your input',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'telegram_bot_token',
+                      'Telegram bot token',
+                      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    key: const ValueKey('settings-whatsapp'),
+                    enabled: connected,
+                    leading: Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      color: AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'WhatsApp',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Link the number used for WhatsApp outreach',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                    onTap: () => context.push('/whatsapp'),
+                  ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    key: const ValueKey('settings-glassdoor'),
+                    enabled: connected,
+                    leading: Icon(
+                      Icons.travel_explore_rounded,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                    title: const Text(
+                      'Glassdoor',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Search only. No sign-in is needed or supported.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
             const SizedBox(height: 18),
             const SectionHeader(
-              title: 'Smart Analysis & Alerts',
+              title: 'Alerts & Advanced',
               icon: Icons.auto_awesome_rounded,
             ),
             Container(
@@ -851,6 +901,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   const Divider(height: 1),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: ExpansionTile(
+                    key: const ValueKey('settings-advanced-ai'),
+                    title: const Text(
+                      'Advanced · AI settings',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Smart assistant provider and API keys',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    children: [
                   _SettingsTile(
                     enabled: connected,
                     leading: Icon(
@@ -989,73 +1058,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ],
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.notifications_active_rounded,
-                      color: AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'Telegram Alerts & Check Prompts',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      creds['telegram_bot_token'] == true
-                          ? 'Bot active — instant alerts for sign-in checks, recruiter replies & missing answers'
-                          : 'Add a bot token to get alerts when a site needs your input',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    onTap: () => _setSecret(
-                      'telegram_bot_token',
-                      'Telegram bot token',
-                      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            const SectionHeader(
-              title: 'Recruiter Email Inbox',
-              icon: Icons.mark_email_read_rounded,
-            ),
-            Container(
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderOf(context)),
-              ),
-              child: Column(
-                children: [
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.auto_fix_high_rounded,
-                      color: AppTheme.successOf(context),
-                    ),
-                    title: const Text(
-                      'Recruiter inbox',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: connected ? () => context.push('/inbox') : null,
-                    subtitle: Text(
-                      'Read recruiter replies, review and edit drafts, then choose what to send.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
                   ),
                 ],
               ),
@@ -1095,7 +1099,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     '• Preview mode by default — tools check without sending unless you confirm\n'
                     '• Daily limits on applications and emails (set in your profile)\n'
                     '• One email per company per 60 days, opt-outs and bounces respected\n'
-                    '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
+                    '• Email send window: ${'${status?['send_window'] ?? 'any time, every day'}'.split(' (').first}\n'
                     '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
                     '• Instant pause switch in Autopilot controls on Home',
                     style: TextStyle(
@@ -1118,6 +1122,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
+    super.key,
     this.enabled = true,
     this.isThreeLine = false,
     this.leading,

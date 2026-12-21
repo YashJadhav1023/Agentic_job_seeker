@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,7 @@ import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import '../widgets/queue_banner.dart';
+import 'home_screen.dart' show homePlatforms;
 import 'schedule_screen.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
@@ -26,7 +28,7 @@ bool runIsFailed(Map<String, dynamic> run) =>
         (run['exit_code'] is num && run['exit_code'] != 0));
 
 String runTitle(String kind) => switch (kind) {
-  'global-search' || 'multi-board-search' => 'Job discovery',
+  'search-global' || 'global-search' || 'multi-board-search' => 'Job discovery',
   'autopilot-selected' ||
   'selected-apply' ||
   'applications-selected' => 'Selected applications',
@@ -538,6 +540,68 @@ class _FilterPill extends StatelessWidget {
 
 /// "Currently running" card bound to the run's real state; Stop asks for
 /// confirmation and calls cancel_run.
+/// Converts structured worker `PROGRESS {...}` log lines into readable status
+/// text so raw JSON never appears in the Runs UI.
+String formatRunProgressLine(String raw) {
+  final line = raw.trim();
+  if (!line.startsWith('PROGRESS ')) return line;
+  final jsonText = line.substring('PROGRESS '.length).trim();
+  try {
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! Map) return 'Updating application progress';
+    final stage = '${decoded['stage'] ?? ''}'.trim();
+    final state = '${decoded['state'] ?? ''}'.trim();
+    final label = switch (stage) {
+      'browser_start' => 'Starting browser',
+      'session_check' => 'Checking signed-in session',
+      'navigation' => 'Opening job posting',
+      'form_scan' => 'Scanning application form',
+      'apply_click' => 'Clicking Apply',
+      'drawer' => 'Filling application steps',
+      'confirmation' => 'Checking submission confirmation',
+      _ =>
+        state == 'running'
+            ? 'Working on application'
+            : 'Updating application progress',
+    };
+    final method = '${decoded['application_method'] ?? ''}'.trim().toLowerCase();
+    final platform = switch (method) {
+      'linkedin' => 'LinkedIn',
+      'naukri' => 'Naukri',
+      'indeed' => 'Indeed',
+      'glassdoor' => 'Glassdoor',
+      'career' => 'Career page',
+      _ => '',
+    };
+    final jobId = decoded['job_id'];
+    final taskId = decoded['task_id'];
+    final parts = <String>[
+      label,
+      if (platform.isNotEmpty) platform,
+      if (jobId != null && '$jobId'.isNotEmpty)
+        'job $jobId'
+      else if (taskId != null && '$taskId'.isNotEmpty)
+        'task $taskId',
+    ];
+    return parts.join(' · ');
+  } catch (_) {
+    return 'Updating application progress';
+  }
+}
+
+bool _showLinkedAccountsForRun(String kind) {
+  final k = kind.toLowerCase();
+  return k.startsWith('autopilot') ||
+      k.startsWith('apply-') ||
+      const {
+        'search-global',
+        'global-search',
+        'multi-board-search',
+        'selected-apply',
+        'applications-selected',
+      }.contains(k);
+}
+
 class _LiveRunCard extends StatelessWidget {
   const _LiveRunCard({
     required this.run,
@@ -555,7 +619,9 @@ class _LiveRunCard extends StatelessWidget {
         .map((line) => '$line'.trim())
         .where((line) => line.isNotEmpty)
         .toList();
-    final meta = logs.isNotEmpty ? logs.last : _runDescription(run);
+    final meta = logs.isNotEmpty
+        ? formatRunProgressLine(logs.last)
+        : _runDescription(run);
     final progress = runProgress(run);
     final primaryText = AppTheme.primaryTextOf(context);
     return NrCard(
@@ -1269,6 +1335,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                     ),
                   ),
                   const SizedBox(height: 20),
+                  if (_showLinkedAccountsForRun('${run['kind'] ?? ''}'))
+                    _RunLinkedAccountsCard(),
                   if (active || runNeedsReview(run)) const AttentionBanner(),
                   if (outcomes.isNotEmpty) ...[
                     Text(
@@ -1506,6 +1574,84 @@ class _PreviewOnlyNote extends ConsumerWidget {
               child: const Text('Turn on sending'),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Shows per-platform saved sign-in status (LinkedIn / Naukri / Indeed) on
+/// Autopilot, apply and global-search run details (Bug 12).
+class _RunLinkedAccountsCard extends ConsumerWidget {
+  const _RunLinkedAccountsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(statusProvider).value;
+    if (status == null) return const SizedBox.shrink();
+    final sessions = status['login_sessions_saved'] as Map? ?? const {};
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: NrCard(
+        key: const ValueKey('run-linked-accounts'),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Linked accounts',
+              style: nrText(context, size: 13.5, weight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            for (final platform in homePlatforms)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: sessions[platform.$1] == true
+                      ? null
+                      : () => context.push(
+                          '/tools/login_platform',
+                          extra: {'platform': platform.$1},
+                        ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        sessions[platform.$1] == true
+                            ? Icons.check_circle_rounded
+                            : Icons.link_off_rounded,
+                        size: 16,
+                        color: sessions[platform.$1] == true
+                            ? AppTheme.successOf(context)
+                            : AppTheme.warnOf(context),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          platform.$2,
+                          style: nrText(
+                            context,
+                            size: 12.5,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        sessions[platform.$1] == true ? 'Linked' : 'Not linked',
+                        style: nrText(
+                          context,
+                          size: 11.5,
+                          weight: FontWeight.w700,
+                          color: sessions[platform.$1] == true
+                              ? AppTheme.successOf(context)
+                              : AppTheme.warnOf(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -649,11 +649,17 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                     if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):
                         countries = _authorization_countries(country, profile=True)
                     else:
-                        for part in reversed(parts):
-                            cleaned = " ".join(_WORK_MODE_RX.sub(" ", fold(part)).split()).removeprefix("the ")
-                            if cleaned in _AUTH_CITY_COUNTRY:
-                                countries = {_AUTH_CITY_COUNTRY[cleaned]}
-                                break
+                        # Only match city-only locations (e.g. "London", "London, Hybrid") so homonyms
+                        # with a trailing state/province ("Dublin, CA", "London, ON") stay unresolved.
+                        cleaned_parts = [
+                            p for p in (
+                                " ".join(_WORK_MODE_RX.sub(" ", fold(part)).split()).removeprefix("the ")
+                                for part in _BRACKETS_RX.sub(" ", location).split(",")
+                            )
+                            if p
+                        ]
+                        if len(cleaned_parts) == 1 and cleaned_parts[0] in _AUTH_CITY_COUNTRY:
+                            countries = {_AUTH_CITY_COUNTRY[cleaned_parts[0]]}
             authorization = F.get("work_auth")
             if countries and want_yes is not False:
                 allowed = set()

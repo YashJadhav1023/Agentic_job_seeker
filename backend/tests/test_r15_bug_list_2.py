@@ -98,6 +98,10 @@ def test_retry_still_skips_form_unconfirmed(tmp_db, monkeypatch):
         ("Bangalore", None, "Yes"),
         ("Pune, India", None, "Yes"),
         ("Orléans", "Yes", "No"),
+        ("Dublin, CA", "Yes", "Yes"),  # state suffix blocks city homonym -> falls back to global work_auth=Yes
+        ("Dublin, CA", None, None),    # state suffix blocks Ireland guess -> stays unresolved
+        ("London, ON", None, None),    # province suffix blocks UK guess -> stays unresolved
+        ("Cambridge, MA", None, None), # state suffix blocks UK guess -> stays unresolved
         ("Remote", None, None),
     ],
 )

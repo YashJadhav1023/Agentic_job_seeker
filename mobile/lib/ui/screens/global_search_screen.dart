@@ -1072,7 +1072,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 Text.rich(
                   TextSpan(
                     children: [
-                      if (company.isNotEmpty) TextSpan(text: '$company Â· '),
+                      if (company.isNotEmpty) TextSpan(text: '$company · '),
                       TextSpan(
                         text: 'High confidence',
                         style: TextStyle(

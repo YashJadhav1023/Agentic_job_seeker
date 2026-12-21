@@ -132,7 +132,7 @@ void main() {
       find.byKey(const ValueKey('feature:Saved Jobs & Applications')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Jobs & Applications'), findsOneWidget);
+    expect(find.text('Jobs Pipeline'), findsOneWidget);
     final control = find.text('Filters');
     expect(control.hitTestable(), findsOneWidget);
     final node = tester.getSemantics(control);

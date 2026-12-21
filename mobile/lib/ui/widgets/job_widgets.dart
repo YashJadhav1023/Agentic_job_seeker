@@ -304,14 +304,21 @@ String jobNeedMessage(Map<String, dynamic> job) {
   }
   if (need.isNotEmpty || jobNeedsReview(job)) {
     return (
-      need.isNotEmpty ? reviewNeedLabel(need) : statusLabel(state),
+      switch (need) {
+        'check_sent' => 'Unconfirmed submission',
+        'company_site' => 'Company site needed',
+        'human_check' => 'Needs a person',
+        'sign_in' => 'Needs sign-in',
+        '' => statusLabel(state),
+        _ => 'Needs review',
+      },
       warn.$1,
       warn.$2,
     );
   }
   return switch (state) {
     'previewed' => (
-      'Autofilled Â· not sent',
+      'Autofilled · not sent',
       AppTheme.lavenderOf(context),
       AppTheme.lavenderSoftOf(context),
     ),
@@ -321,7 +328,7 @@ String jobNeedMessage(Map<String, dynamic> job) {
       AppTheme.primarySoftOf(context),
     ),
     'applied' || 'already_applied' => (
-      'Applied âœ“',
+      'Applied ✓',
       AppTheme.successOf(context),
       AppTheme.successSoftOf(context),
     ),
@@ -482,7 +489,7 @@ class JobCard extends StatelessWidget {
       jobText(job, 'location'),
       if (jobText(job, 'source', jobText(job, 'platform')).isNotEmpty)
         jobSource(job),
-    ].where((s) => s.isNotEmpty).join(' Â· ');
+    ].where((s) => s.isNotEmpty).join(' · ');
     return NrCard(
       onTap: details,
       borderColor: selected ? AppTheme.primaryOf(context) : null,

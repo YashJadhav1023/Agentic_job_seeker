@@ -9,6 +9,8 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import '../widgets/review_widgets.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
@@ -63,6 +65,151 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   final _selected = <int, Map<String, dynamic>>{};
   final _requested = <int, String>{};
   List<String> _lastRuns = const [];
+
+  /// Needs Review chosen as a stage inside the Jobs tab (the /review route
+  /// keeps [_JobsView.reviewOnly]).
+  bool _reviewStage = false;
+  bool get _reviewOnly => widget.reviewOnly || _reviewStage;
+
+  Widget _refreshButton(JobFilter filter) => IconButton(
+    tooltip: 'Refresh applications',
+    visualDensity: VisualDensity.compact,
+    icon: LucideIcon(
+      'refresh-cw',
+      size: 17,
+      color: AppTheme.textSecondaryOf(context),
+    ),
+    onPressed: () {
+      if (_reviewOnly) {
+        ref.invalidate(reviewProvider);
+      } else {
+        ref.invalidate(jobsProvider(filter));
+      }
+      if (!widget.reviewOnly) ref.invalidate(jobsProvider);
+    },
+  );
+
+  /// Server total for one stage (list_jobs `total`), null until loaded.
+  int? _stageTotal(JobFilter filter) {
+    final total = ref.watch(jobsProvider(filter)).value?['total'];
+    return total is num ? total.toInt() : null;
+  }
+
+  int? _reviewTotal() {
+    if (_reviewStage) {
+      final data = ref.watch(reviewProvider).value;
+      if (data != null) {
+        final counts = data['counts'];
+        if (counts is Map && counts.values.every((v) => v is num)) {
+          return counts.values.fold<num>(0, (a, b) => a + (b as num)).toInt();
+        }
+        return (data['items'] as List? ?? const []).length;
+      }
+    }
+    return _stageTotal(JobFilter(needsReview: true, runId: _runId));
+  }
+
+  Widget _stagePills() {
+    final stages = <(String, String, String?, int?, Color)>[
+      (
+        'all',
+        'All',
+        null,
+        _stageTotal(JobFilter(runId: _runId)),
+        AppTheme.primaryDeepOf(context),
+      ),
+      (
+        'review',
+        'Needs Review',
+        null,
+        _reviewTotal(),
+        AppTheme.warnAccentOf(context),
+      ),
+      (
+        'previewed',
+        'Autofilled',
+        'previewed',
+        _stageTotal(JobFilter(status: 'previewed', runId: _runId)),
+        AppTheme.lavenderOf(context),
+      ),
+      (
+        'emailed',
+        'Auto-Applied',
+        'emailed',
+        _stageTotal(JobFilter(status: 'emailed', runId: _runId)),
+        AppTheme.primaryDeepOf(context),
+      ),
+      (
+        'applied',
+        'Applied',
+        'applied',
+        _stageTotal(JobFilter(status: 'applied', runId: _runId)),
+        AppTheme.successOf(context),
+      ),
+      (
+        'failed',
+        'Failed',
+        'error',
+        _stageTotal(JobFilter(status: 'error', runId: _runId)),
+        const Color(0xFFDC2626),
+      ),
+    ];
+    bool isOn(String key, String? status) =>
+        key == 'review' ? _reviewStage : !_reviewStage && _status == status;
+    return SingleChildScrollView(
+      key: const ValueKey('jobs-pipeline-pills'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (key, label, status, count, color) in stages) ...[
+            if (key != 'all') const SizedBox(width: 6),
+            Semantics(
+              selected: isOn(key, status),
+              button: true,
+              child: Material(
+                key: ValueKey('jobs-stage:$key'),
+                color: isOn(key, status) ? color : AppTheme.surfaceOf(context),
+                shape: StadiumBorder(
+                  side: BorderSide(
+                    color: isOn(key, status)
+                        ? Colors.transparent
+                        : AppTheme.borderOf(context),
+                  ),
+                ),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: _busy
+                      ? null
+                      : () => _filterChanged(() {
+                          _reviewStage = key == 'review';
+                          _status = status;
+                        }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      count == null ? label : '$label ($count)',
+                      style: nrText(
+                        context,
+                        size: 11.5,
+                        weight: FontWeight.w700,
+                        color: isOn(key, status)
+                            ? Colors.white
+                            : AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   JobFilter get _filter => JobFilter(
     status: _status,
     minScore: _strongMatch ? 45 : null,
@@ -114,11 +261,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   });
 
   Map<int, Map<String, dynamic>>? _eligibleVisibleMap() {
-    final data = widget.reviewOnly
+    final data = _reviewOnly
         ? ref.read(reviewProvider).value
         : ref.read(jobsProvider(_filter)).value;
     if (data == null) return null;
-    final visible = widget.reviewOnly
+    final visible = _reviewOnly
         ? _visibleReviewJobs(
             (data['items'] as List? ?? const [])
                 .whereType<Map>()
@@ -223,10 +370,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     return {...job, 'application_state': 'queued', 'active_run_id': run};
   }
 
-  bool _isReviewActionEligible(
-    String action,
-    List<Map<String, dynamic>> jobs,
-  ) {
+  bool _isReviewActionEligible(String action, List<Map<String, dynamic>> jobs) {
     if (jobs.isEmpty) return false;
     if (action == 'retry') return canRetryReviewSelection(jobs);
     if (action == 'not_applied') return canMarkNotSentSelection(jobs);
@@ -256,9 +400,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     }
     setState(() => _busy = true);
     try {
-      final result = await requireClientFrom(
-        ref,
-      ).reviewAction(action, ids, dryRun: preview);
+      final result = await requireClientFrom(ref)
+          .reviewAction(action, ids, dryRun: preview);
       if (!mounted) return;
       final launch = ApplicationLaunch.fromResult(result, ids);
       setState(() {
@@ -293,9 +436,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .where(
           (job) =>
               query.isEmpty ||
-              ['title', 'company', 'location'].any(
-                (key) => jobText(job, key).toLowerCase().contains(query),
-              ) ||
+              [
+                'title',
+                'company',
+                'location',
+              ].any((key) => jobText(job, key).toLowerCase().contains(query)) ||
               (job['matched'] as List? ?? const [])
                   .join(' ')
                   .toLowerCase()
@@ -312,9 +457,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .where(
           (job) =>
               query.isEmpty ||
-              ['title', 'company', 'reason', 'detail', 'platform'].any(
-                (key) => jobText(job, key).toLowerCase().contains(query),
-              ),
+              [
+                'title',
+                'company',
+                'reason',
+                'detail',
+                'platform',
+              ].any((key) => jobText(job, key).toLowerCase().contains(query)),
         )
         .toList();
   }
@@ -386,15 +535,14 @@ class _JobsViewState extends ConsumerState<_JobsView> {
           },
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
             children: [
               const AttentionBanner(),
               if (_lastRuns.isNotEmpty) ...[
                 ApplicationRunsNotice(
                   runIds: _lastRuns,
                   icon: Icons.timelapse_rounded,
-                  singleMessage:
-                      'Follow your latest task and review each application outcome.',
+                  singleMessage: 'Follow your latest task and review each application outcome.',
                   singleActionLabel: 'View latest task',
                 ),
                 const SizedBox(height: 16),
@@ -465,9 +613,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       return;
     }
     _openedInitialJob = true;
-    final items = (data['items'] as List? ?? const [])
-        .whereType<Map>()
-        .map((j) => j.cast<String, dynamic>());
+    final items = (data['items'] as List? ?? const []).whereType<Map>().map(
+      (j) => j.cast<String, dynamic>(),
+    );
     final match = items
         .where(
           (j) =>
@@ -497,7 +645,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   @override
   Widget build(BuildContext context) {
     final filter = _filter;
-    if (widget.reviewOnly) {
+    if (_reviewOnly) {
       ref.listen(reviewProvider, (_, next) {
         if (next is AsyncData<Map<String, dynamic>>) {
           setState(() => _reconcileReviewSelection(next.value));
@@ -511,393 +659,404 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         }
       });
     }
-    final result = widget.reviewOnly ? null : ref.watch(jobsProvider(filter));
-    final reviewResult = widget.reviewOnly ? ref.watch(reviewProvider) : null;
+    final result = _reviewOnly ? null : ref.watch(jobsProvider(filter));
+    final reviewResult = _reviewOnly ? ref.watch(reviewProvider) : null;
     if (reviewResult is AsyncData<Map<String, dynamic>> &&
         !reviewResult.isLoading) {
       _maybeOpenInitialJob(reviewResult.value);
     }
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.reviewOnly ? 'Needs your review' : 'Jobs & Applications',
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Discover jobs',
-            icon: const Icon(Icons.add_rounded),
-            onPressed: () => context.go('/search'),
-          ),
-          IconButton(
-            tooltip: 'Refresh applications',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => widget.reviewOnly
-                ? ref.invalidate(reviewProvider)
-                : ref.invalidate(jobsProvider(filter)),
-          ),
-        ],
-      ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: NestedScrollView(
-          headerSliverBuilder: (context, innerBoxIsScrolled) => [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.reviewOnly
-                          ? 'A little input. A clear next step.'
-                          : 'Every opportunity. One clear view.',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.reviewOnly
-                          ? 'Resolve missing answers, sign-in requests and uncertain outcomes before continuing.'
-                          : 'Review your matches, choose where to apply and follow confirmed outcomes.',
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _search,
-                      decoration: InputDecoration(
-                        hintText:
-                            'Filter this page by role, company or location',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        suffixIcon: _search.text.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: 'Clear search',
-                                icon: const Icon(Icons.close_rounded),
-                                onPressed: () => _searchChanged(_search.clear),
-                              ),
-                      ),
-                      onChanged: (_) => _searchChanged(),
-                    ),
-                    if (!widget.reviewOnly) ...[
-                      const SizedBox(height: 4),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        key: const ValueKey('jobs-pipeline-pills'),
-                        child: Row(
-                          children: [
-                            ChoiceChip(
-                              key: const ValueKey('jobs-stage:all'),
-                              visualDensity: VisualDensity.compact,
-                              label: const Text('All'),
-                              selected: _status == null,
-                              onSelected: _busy
-                                  ? null
-                                  : (_) => _filterChanged(() => _status = null),
-                            ),
-                            const SizedBox(width: 6),
-                            ActionChip(
-                              key: const ValueKey('jobs-stage:review'),
-                              visualDensity: VisualDensity.compact,
-                              avatar: const Icon(
-                                Icons.fact_check_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('Needs Review'),
-                              onPressed: _busy
-                                  ? null
-                                  : () => context.push('/review'),
-                            ),
-                            const SizedBox(width: 6),
-                            ChoiceChip(
-                              key: const ValueKey('jobs-stage:previewed'),
-                              visualDensity: VisualDensity.compact,
-                              label: const Text('Previewed'),
-                              selected: _status == 'previewed',
-                              onSelected: _busy
-                                  ? null
-                                  : (_) => _filterChanged(
-                                      () => _status = 'previewed',
-                                    ),
-                            ),
-                            const SizedBox(width: 6),
-                            ChoiceChip(
-                              key: const ValueKey('jobs-stage:applied'),
-                              visualDensity: VisualDensity.compact,
-                              label: const Text('Applied'),
-                              selected: _status == 'applied',
-                              onSelected: _busy
-                                  ? null
-                                  : (_) => _filterChanged(
-                                      () => _status = 'applied',
-                                    ),
-                            ),
-                            const SizedBox(width: 6),
-                            ChoiceChip(
-                              key: const ValueKey('jobs-stage:failed'),
-                              visualDensity: VisualDensity.compact,
-                              label: const Text('Failed'),
-                              selected: _status == 'error',
-                              onSelected: _busy
-                                  ? null
-                                  : (_) =>
-                                        _filterChanged(() => _status = 'error'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    if (!widget.reviewOnly)
-                      ExpansionTile(
-                        dense: true,
-                        visualDensity: VisualDensity.compact,
-                        tilePadding: EdgeInsets.zero,
-                        title: const Text('Filters'),
-                      subtitle: _status == null && !_strongMatch
-                          ? null
-                          : Text(
-                              [
-                                if (_status != null) statusLabel(_status!),
-                                if (_strongMatch) 'Match score 45+',
-                              ].join(' · '),
-                            ),
-                      childrenPadding: const EdgeInsets.only(bottom: 12),
-                      children: [
-                        DropdownButtonFormField<String>(
-                          initialValue: _status ?? 'all',
-                          decoration: const InputDecoration(
-                            labelText: 'Application status',
-                          ),
-                          isExpanded: true,
-                          items: [
-                            const DropdownMenuItem(
-                              value: 'all',
-                              child: Text('All statuses'),
-                            ),
-                            for (final value in const [
-                              'new',
-                              'scored',
-                              'queued',
-                              'applied',
-                              'form_unconfirmed',
-                              'requires_input',
-                              'login_required',
-                              'needs_review',
-                              'retryable',
-                              'closed',
-                              'previewed',
-                              'emailed',
-                              'replied',
-                              'no_contact',
-                              'skip',
-                              'error',
-                            ])
-                              DropdownMenuItem(
-                                value: value,
-                                child: Text(statusLabel(value)),
-                              ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (value) => _filterChanged(
-                                  () => _status = value == 'all' ? null : value,
+      appBar: widget.reviewOnly
+          ? AppBar(
+              title: const Text('Needs your review'),
+              actions: [_refreshButton(filter)],
+            )
+          : null,
+      body: SafeArea(
+        bottom: false,
+        child: ContentFrame(
+          maxWidth: 960,
+          child: NestedScrollView(
+            headerSliverBuilder: (context, innerBoxIsScrolled) => [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(nrGutter, 12, nrGutter, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!widget.reviewOnly) ...[
+                        NrScreenHeader(
+                          title: 'Jobs Pipeline',
+                          subtitle: 'Answer once — future matches autofill automatically',
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Discover jobs',
+                                visualDensity: VisualDensity.compact,
+                                icon: LucideIcon(
+                                  'plus',
+                                  size: 18,
+                                  color: AppTheme.textSecondaryOf(context),
                                 ),
-                        ),
-                        const SizedBox(height: 8),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Match score at least 45'),
-                          subtitle: const Text(
-                            'A score helps prioritize review; it does not verify eligibility.',
+                                onPressed: () => context.go('/search'),
+                              ),
+                              _refreshButton(filter),
+                            ],
                           ),
-                          value: _strongMatch,
-                          onChanged: _busy
-                              ? null
-                              : (value) =>
-                                    _filterChanged(() => _strongMatch = value),
                         ),
+                        const SizedBox(height: 14),
+                        _stagePills(),
                         if (_runId != null && _runId!.isNotEmpty) ...[
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           InputChip(
-                            label: Text('Run: $_runId'),
+                            key: const ValueKey('jobs-run-filter'),
+                            avatar: const LucideIcon('search', size: 14),
+                            label: Text(
+                              'Found by search run $_runId',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            labelStyle: nrText(
+                              context,
+                              size: 11.5,
+                              weight: FontWeight.w600,
+                            ),
+                            backgroundColor: AppTheme.primarySoftOf(context),
+                            side: BorderSide.none,
+                            shape: const StadiumBorder(),
+                            visualDensity: VisualDensity.compact,
                             onDeleted: _busy
                                 ? null
                                 : () => _filterChanged(() => _runId = null),
                           ),
                         ],
+                        const SizedBox(height: 12),
+                      ] else ...[
+                        Text(
+                          'Resolve missing answers, sign-in requests and uncertain outcomes before continuing.',
+                          style: nrText(
+                            context,
+                            size: 12,
+                            color: AppTheme.textMutedOf(context),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
                       ],
-                    ),
-                  ],
+                      TextField(
+                        controller: _search,
+                        style: nrText(context, size: 13),
+                        decoration:
+                            nrInputDecoration(
+                              context,
+                              hintText: 'Filter this page by role, company or location',
+                              fillColor: AppTheme.surfaceOf(context),
+                              prefixIcon: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 12,
+                                  right: 6,
+                                ),
+                                child: LucideIcon(
+                                  'search',
+                                  size: 15,
+                                  color: AppTheme.textMutedOf(context),
+                                ),
+                              ),
+                              suffixIcon: _search.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Clear search',
+                                      icon: const Icon(Icons.close_rounded),
+                                      onPressed: () =>
+                                          _searchChanged(_search.clear),
+                                    ),
+                            ).copyWith(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 18,
+                              ),
+                            ),
+                        onChanged: (_) => _searchChanged(),
+                      ),
+                      if (!_reviewOnly)
+                        Theme(
+                          data: Theme.of(context)
+                              .copyWith(dividerColor: Colors.transparent),
+                          child: ExpansionTile(
+                            dense: true,
+                            visualDensity: VisualDensity.compact,
+                            tilePadding: EdgeInsets.zero,
+                            title: Text(
+                              'Filters',
+                              style: nrText(
+                                context,
+                                size: 12.5,
+                                weight: FontWeight.w700,
+                                color: AppTheme.textSecondaryOf(context),
+                              ),
+                            ),
+                            subtitle: _status == null && !_strongMatch
+                                ? null
+                                : Text(
+                                    [
+                                      if (_status != null)
+                                        statusLabel(_status!),
+                                      if (_strongMatch) 'Match score 45+',
+                                    ].join(' · '),
+                                  ),
+                            childrenPadding: const EdgeInsets.only(bottom: 12),
+                            children: [
+                              DropdownButtonFormField<String>(
+                                initialValue: _status ?? 'all',
+                                decoration: const InputDecoration(
+                                  labelText: 'Application status',
+                                ),
+                                isExpanded: true,
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'all',
+                                    child: Text('All statuses'),
+                                  ),
+                                  for (final value in const [
+                                    'new',
+                                    'scored',
+                                    'queued',
+                                    'applied',
+                                    'form_unconfirmed',
+                                    'requires_input',
+                                    'login_required',
+                                    'needs_review',
+                                    'retryable',
+                                    'closed',
+                                    'previewed',
+                                    'emailed',
+                                    'replied',
+                                    'no_contact',
+                                    'skip',
+                                    'error',
+                                  ])
+                                    DropdownMenuItem(
+                                      value: value,
+                                      child: Text(statusLabel(value)),
+                                    ),
+                                ],
+                                onChanged: _busy
+                                    ? null
+                                    : (value) => _filterChanged(
+                                        () => _status = value == 'all'
+                                            ? null
+                                            : value,
+                                      ),
+                              ),
+                              const SizedBox(height: 8),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Match score at least 45'),
+                                subtitle: const Text(
+                                  'A score helps prioritize review; it does not verify eligibility.',
+                                ),
+                                value: _strongMatch,
+                                onChanged: _busy
+                                    ? null
+                                    : (value) => _filterChanged(
+                                        () => _strongMatch = value,
+                                      ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        const SizedBox(height: 12),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
-          body: widget.reviewOnly
-              ? _buildReviewBody(reviewResult!)
-              : AsyncBody<Map<String, dynamic>>(
-                  value: result!,
-            onRetry: () {
-              ref.invalidate(jobsProvider(filter));
-              if (ref.read(clientProvider) == null) context.go('/settings');
-            },
-            data: (data) {
-              final all = (data['jobs'] as List? ?? const [])
-                  .whereType<Map>()
-                  .map((j) => _withPending(j.cast<String, dynamic>()))
-                  .toList();
-              final query = _search.text.trim().toLowerCase();
-              final visible = _visibleJobs(all);
-              final total = data['total'] as num?;
-              final start = all.isEmpty ? 0 : _offset + 1;
-              final end = _offset + all.length;
-              final selectable = {
-                for (final job in visible)
-                  if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
-              };
-              final allSelected = selectable.isNotEmpty &&
-                  selectable.keys.every(_selected.containsKey);
-              return RefreshIndicator(
-                onRefresh: () async {
-                  await ref
-                      .refresh(jobsProvider(filter).future)
-                      .then<void>((_) {});
-                },
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-                  children: [
-                    if (widget.reviewOnly) const AttentionBanner(),
-                    if (_lastRuns.isNotEmpty) ...[
-                      ApplicationRunsNotice(
-                        runIds: _lastRuns,
-                        icon: Icons.timelapse_rounded,
-                        singleMessage:
-                            'Follow your latest task and review each application outcome.',
-                        singleActionLabel: 'View latest task',
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            total == null
-                                ? '${all.length} jobs loaded'
-                                : '$start–$end of $total jobs',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                        if (selectable.isNotEmpty)
-                          TextButton(
-                            onPressed: _busy
-                                ? null
-                                : () => setState(() {
-                                    if (allSelected) {
-                                      selectable.keys.forEach(_selected.remove);
+            ],
+            body: _reviewOnly
+                ? _buildReviewBody(reviewResult!)
+                : AsyncBody<Map<String, dynamic>>(
+                    value: result!,
+                    onRetry: () {
+                      ref.invalidate(jobsProvider(filter));
+                      if (ref.read(clientProvider) == null) {
+                        context.go('/settings');
+                      }
+                    },
+                    data: (data) {
+                      final all = (data['jobs'] as List? ?? const [])
+                          .whereType<Map>()
+                          .map((j) => _withPending(j.cast<String, dynamic>()))
+                          .toList();
+                      final query = _search.text.trim().toLowerCase();
+                      final visible = _visibleJobs(all);
+                      final total = data['total'] as num?;
+                      final start = all.isEmpty ? 0 : _offset + 1;
+                      final end = _offset + all.length;
+                      final selectable = {
+                        for (final job in visible)
+                          if (canSelectJob(job) && jobId(job) != null)
+                            jobId(job)!: job,
+                      };
+                      final allSelected =
+                          selectable.isNotEmpty &&
+                          selectable.keys.every(_selected.containsKey);
+                      return RefreshIndicator(
+                        onRefresh: () async {
+                          await ref
+                              .refresh(jobsProvider(filter).future)
+                              .then<void>((_) {});
+                        },
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
+                          children: [
+                            if (_reviewOnly) const AttentionBanner(),
+                            if (_lastRuns.isNotEmpty) ...[
+                              ApplicationRunsNotice(
+                                runIds: _lastRuns,
+                                icon: Icons.timelapse_rounded,
+                                singleMessage: 'Follow your latest task and review each application outcome.',
+                                singleActionLabel: 'View latest task',
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    total == null
+                                        ? '${all.length} jobs loaded'
+                                        : '$start–$end of $total jobs',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                                ),
+                                if (selectable.isNotEmpty)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => setState(() {
+                                            if (allSelected) {
+                                              selectable.keys.forEach(
+                                                _selected.remove,
+                                              );
+                                            } else {
+                                              _selected.addAll(selectable);
+                                            }
+                                          }),
+                                    child: Text(
+                                      allSelected
+                                          ? 'Clear selection'
+                                          : 'Select all',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (query.isNotEmpty)
+                              Text(
+                                '${visible.length} match this page filter',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            const SizedBox(height: 12),
+                            if (visible.isEmpty)
+                              EmptyState(
+                                icon: _reviewOnly
+                                    ? Icons.task_alt_rounded
+                                    : Icons.work_outline_rounded,
+                                title: query.isNotEmpty
+                                    ? 'No matches on this page'
+                                    : _reviewOnly
+                                    ? 'No applications need review here'
+                                    : 'Your next opportunity starts here',
+                                message: query.isNotEmpty
+                                    ? 'Try another keyword or clear the filter.'
+                                    : _reviewOnly
+                                    ? 'Any sign-in requests or missing answers will appear above.'
+                                    : 'Discover jobs that match your profile, then review the ones you want to pursue.',
+                                action: query.isNotEmpty
+                                    ? OutlinedButton(
+                                        onPressed: () =>
+                                            _searchChanged(_search.clear),
+                                        child: const Text('Clear filter'),
+                                      )
+                                    : FilledButton.icon(
+                                        onPressed: () => context.go('/search'),
+                                        icon: const Icon(Icons.search_rounded),
+                                        label: const Text('Discover jobs'),
+                                      ),
+                              ),
+                            for (final job in visible)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 14),
+                                child: JobCard(
+                                  job: job,
+                                  selected: _selected.containsKey(jobId(job)),
+                                  busy: _busy,
+                                  onSelect: (selected) => setState(() {
+                                    final id = jobId(job);
+                                    if (id == null) return;
+                                    if (selected) {
+                                      _selected[id] = job;
                                     } else {
-                                      _selected.addAll(selectable);
+                                      _selected.remove(id);
                                     }
                                   }),
-                            child: Text(
-                              allSelected ? 'Clear selection' : 'Select all',
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (query.isNotEmpty)
-                      Text(
-                        '${visible.length} match this page filter',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    const SizedBox(height: 12),
-                    if (visible.isEmpty)
-                      EmptyState(
-                        icon: widget.reviewOnly
-                            ? Icons.task_alt_rounded
-                            : Icons.work_outline_rounded,
-                        title: query.isNotEmpty
-                            ? 'No matches on this page'
-                            : widget.reviewOnly
-                            ? 'No applications need review here'
-                            : 'Your next opportunity starts here',
-                        message: query.isNotEmpty
-                            ? 'Try another keyword or clear the filter.'
-                            : widget.reviewOnly
-                            ? 'Any sign-in requests or missing answers will appear above.'
-                            : 'Discover jobs that match your profile, then review the ones you want to pursue.',
-                        action: query.isNotEmpty
-                            ? OutlinedButton(
-                                onPressed: () => _searchChanged(_search.clear),
-                                child: const Text('Clear filter'),
-                              )
-                            : FilledButton.icon(
-                                onPressed: () => context.go('/search'),
-                                icon: const Icon(Icons.search_rounded),
-                                label: const Text('Discover jobs'),
+                                  onReview: () => _review([job]),
+                                ),
                               ),
-                      ),
-                    for (final job in visible)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: JobCard(
-                          job: job,
-                          selected: _selected.containsKey(jobId(job)),
-                          busy: _busy,
-                          onSelect: (selected) => setState(() {
-                            final id = jobId(job);
-                            if (id == null) return;
-                            if (selected) {
-                              _selected[id] = job;
-                            } else {
-                              _selected.remove(id);
-                            }
-                          }),
-                          onReview: () => _review([job]),
-                        ),
-                      ),
-                    if (_offset > 0 || data['has_more'] == true)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Wrap(
-                          spacing: 12,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: _offset == 0 || _busy
-                                  ? null
-                                  : () => setState(() {
-                                      _offset = (_offset - 30).clamp(
-                                        0,
-                                        _offset,
-                                      );
-                                      _selected.clear();
-                                    }),
-                              icon: const Icon(Icons.chevron_left_rounded),
-                              label: const Text('Previous page'),
-                            ),
-                            FilledButton.tonalIcon(
-                              onPressed: data['has_more'] != true || _busy
-                                  ? null
-                                  : () => setState(() {
-                                      _offset =
-                                          (data['next_offset'] as num?)
-                                              ?.toInt() ??
-                                          end;
-                                      _selected.clear();
-                                    }),
-                              icon: const Icon(Icons.chevron_right_rounded),
-                              label: const Text('Next page'),
-                            ),
+                            if (_offset > 0 || data['has_more'] == true)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                ),
+                                child: Wrap(
+                                  spacing: 12,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed: _offset == 0 || _busy
+                                          ? null
+                                          : () => setState(() {
+                                              _offset = (_offset - 30).clamp(
+                                                0,
+                                                _offset,
+                                              );
+                                              _selected.clear();
+                                            }),
+                                      icon: const Icon(
+                                        Icons.chevron_left_rounded,
+                                      ),
+                                      label: const Text('Previous page'),
+                                    ),
+                                    FilledButton.tonalIcon(
+                                      onPressed:
+                                          data['has_more'] != true || _busy
+                                          ? null
+                                          : () => setState(() {
+                                              _offset =
+                                                  (data['next_offset'] as num?)
+                                                      ?.toInt() ??
+                                                  end;
+                                              _selected.clear();
+                                            }),
+                                      icon: const Icon(
+                                        Icons.chevron_right_rounded,
+                                      ),
+                                      label: const Text('Next page'),
+                                    ),
+                                  ],
+                                ),
+                              ),
                           ],
                         ),
-                      ),
-                  ],
-                ),
-              );
-            },
+                      );
+                    },
+                  ),
           ),
         ),
       ),
@@ -909,7 +1068,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: AppTheme.softOf(context),
-                  border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
+                  border: Border(
+                    top: BorderSide(color: AppTheme.borderOf(context)),
+                  ),
                 ),
                 padding: const EdgeInsets.all(16),
                 child: ContentFrame(
@@ -933,15 +1094,15 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                 : () => setState(_selected.clear),
                             child: const Text('Clear'),
                           ),
-                          if (widget.reviewOnly) ...[
+                          if (_reviewOnly) ...[
                             if (canRetryReviewSelection(_selected.values))
                               FilledButton.icon(
                                 onPressed: _busy
                                     ? null
                                     : () => _runReviewAction(
-                                          'retry',
-                                          askPreview: true,
-                                        ),
+                                        'retry',
+                                        askPreview: true,
+                                      ),
                                 icon: _busy
                                     ? const SizedBox(
                                         width: 18,

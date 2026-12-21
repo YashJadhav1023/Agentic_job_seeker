@@ -97,6 +97,18 @@ def test_clear_stale_browser_locks_with_profile_dir_keeps_locks_of_a_running_bro
     assert (prof / "SingletonLock").exists()
 
 
+def test_cleanup_rechecks_active_browser_before_each_unlink(tmp_path, monkeypatch):
+    prof = tmp_path / "career"
+    prof.mkdir()
+    lock, cookie = prof / "SingletonLock", prof / "SingletonCookie"
+    lock.touch()
+    cookie.touch()
+    monkeypatch.setattr(core, "_PROC_ROOT", tmp_path)
+    monkeypatch.setattr(core, "_active_browser_profile_dirs", lambda: set() if lock.exists() else {str(prof)})
+    assert core.clear_stale_browser_locks(prof) == [str(lock)]
+    assert cookie.exists()
+
+
 def test_clear_stale_browser_locks_does_nothing_without_proc(tmp_path, monkeypatch):
     prof = tmp_path / ".profiles" / "career"
     prof.mkdir(parents=True)
@@ -167,6 +179,61 @@ def _add_job(url="https://careers.example.test/jobs/100", *, source="linkedin", 
             (source, url, "Software Engineer", "ExampleCo", status),
         )
         return row.lastrowid
+
+
+def test_concurrent_sweep_skips_launching_profile_on_both_attempts(candidate, monkeypatch, tmp_path):
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    monkeypatch.setattr(core, "_PROC_ROOT", tmp_path / "proc")
+    core._PROC_ROOT.mkdir()
+    monkeypatch.setattr(browser_runtime, "executable", lambda *a: "fixture-browser")
+    profile = selected_apply.executor_profile_dir("career")
+    other = profile.parent / "career-2"
+    other.mkdir(parents=True)
+    lock, stale = profile / "SingletonLock", other / "SingletonLock"
+    observations = []
+
+    def launch(*args, **kwargs):
+        # Chrome has created its files but is not yet visible in the process table.
+        lock.write_text("starting")
+        stale.touch()
+        subprocess.run([sys.executable, "-c",
+                        "import core, pathlib, sys; core.ROOT = pathlib.Path(sys.argv[1]); "
+                        "core._PROC_ROOT = core.ROOT / 'proc'; core.clear_stale_browser_locks()", str(tmp_path)],
+                       cwd=os.path.dirname(core.__file__), check=True, timeout=5)
+        observations.append((lock.exists(), stale.exists()))
+        raise RuntimeError("simulated launch failure")
+
+    executor = selected_apply.BrowserExecutor(candidate)
+    executor.playwright = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
+    executor({"id": 1, "url": "https://careers.example.test/jobs/100"}, "career", True)
+    assert observations == [(True, False), (True, False)]
+    assert core.clear_stale_browser_locks(profile) == [str(lock)]
+
+
+def test_concurrent_sweep_skips_session_check_launch(candidate, monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import autopilot
+
+    monkeypatch.setattr(core, "ROOT", tmp_path)
+    monkeypatch.setattr(core, "_PROC_ROOT", tmp_path / "proc")
+    core._PROC_ROOT.mkdir()
+    profile = selected_apply.executor_profile_dir("linkedin")
+    profile.mkdir(parents=True)
+    lock = profile / "SingletonLock"
+
+    def gate(method, profile):
+        lock.touch()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert pool.submit(core.clear_stale_browser_locks).result(timeout=3) == []
+        return False
+
+    monkeypatch.setattr("session_check.gate", gate)
+    autopilot.apply_platform(candidate, autopilot.cfg(candidate), "linkedin", True)
+    assert lock.exists()
+    assert core.clear_stale_browser_locks() == [str(lock)]
 
 
 def test_browser_start_failure_clears_stale_locks_and_retries_once(candidate, monkeypatch, tmp_path, capsys):
@@ -248,7 +315,7 @@ def test_apply_platform_preserves_browser_start_failure_outcomes(candidate, monk
         now = core.now_iso()
         db.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,"
                     "created_at,updated_at,result) VALUES(?,?,?,?,?,?,'failed',?,?,?,?)",
-                    ("batch-1", jid, "rid-1", "linkedin", "https://www.linkedin.com/jobs/view/555", 1, "scored",
+                    ("batch-1", jid, "rid-1", "linkedin", "https://careers.example.test/jobs/100", 1, "scored",
                      now, now, json.dumps(task_result)))
     monkeypatch.setattr(core, "run_status", lambda rid, tail=40: {"run_id": rid, "state": "ok", "running": False,
                                                                     "queued": False, "application_outcomes": []})

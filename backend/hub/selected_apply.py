@@ -1167,7 +1167,6 @@ class BrowserExecutor:
             profile_dir = executor_profile_dir(method, self.lane)
             profile_dir.mkdir(parents=True, exist_ok=True)
             headless = (not os.environ.get("DISPLAY")) if method == "naukri" else not (attention.available(self.profile) and not dry)
-            core.clear_stale_browser_locks(profile_dir)
 
             def _launch_persistent() -> object:
                 return self.playwright.chromium.launch_persistent_context(
@@ -1177,16 +1176,18 @@ class BrowserExecutor:
                     args=["--password-store=basic"])
 
             try:
-                self.context = _launch_persistent()
-            except Exception:
-                # a stale lock or a transient start failure: clear it and retry once
-                core.clear_stale_browser_locks(profile_dir)
-                try:
-                    self.context = _launch_persistent()
-                except Exception as exc:
-                    _log_browser_launch_failure(exc)
-                    return {"status": "error", "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
-                            "filled": 0, "submission_attempted": False, "submission_confirmed": False}
+                # Keep dispatcher and scheduler sweeps out until Chromium owns the profile.
+                with core.profile_lock(profile_dir.resolve()):
+                    core.clear_stale_browser_locks(profile_dir)
+                    try:
+                        self.context = _launch_persistent()
+                    except Exception:
+                        core.clear_stale_browser_locks(profile_dir)
+                        self.context = _launch_persistent()
+            except Exception as exc:
+                _log_browser_launch_failure(exc)
+                return {"status": "error", "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
+                        "filled": 0, "submission_attempted": False, "submission_confirmed": False}
             self.context.set_default_timeout(15000)
             self.context.set_default_navigation_timeout(45000)
             self.method = method

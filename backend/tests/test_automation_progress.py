@@ -192,6 +192,7 @@ def test_worker_tracks_actual_owner_prompts_and_model_response(monkeypatch, mode
 
     monkeypatch.setattr(worker, "_navigate_initial", navigate)
     result = worker.apply_one(ctx, job, facts, False, ask=ask, human=lambda *_: False)
+    assert result["status"] == ("login" if with_help else "applied"), result
     assert result["owner_help"] is with_help
     assert result["model_answered"] is (not with_help)
     ctx.new_page.return_value.close.assert_called_once()

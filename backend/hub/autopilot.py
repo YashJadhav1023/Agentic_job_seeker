@@ -345,8 +345,11 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         return {"platform": platform, "skipped": f"cooldown: {platform_blocked(platform)}"}
     import session_check
     naukri_preview = platform == "naukri" and dry  # X-01: a Naukri preview never opens Naukri in a browser
-    if not naukri_preview and not session_check.gate(platform, profile):  # expired / missing sign-in: asked once
-        return {"platform": platform, "skipped": "login expired"}
+    if not naukri_preview:
+        with core.profile_lock(core.ROOT / ".profiles" / platform):
+            gate_ok = session_check.gate(platform, profile)  # expired / missing sign-in: asked once
+        if not gate_ok:
+            return {"platform": platform, "skipped": "login expired"}
     import selected_apply
     with core.db() as db:
         candidates = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE status='scored' ORDER BY score DESC,id DESC")]
@@ -931,8 +934,7 @@ def run(opts: dict) -> dict:
             summary["posts"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
     if opts.get("career", True) and not stopped():
         import career_scan  # lazy: career_scan imports this module
-        if career_scan.api_key():
-            summary["career"] = career_scan.run({"limit": opts.get("career_companies", 5)})
+        summary["career"] = career_scan.run({"limit": opts.get("career_companies", 5)})
     if opts.get("careerops", c.get("careerops", True)) and os.environ.get("JOBHUB_CAREEROPS", "1") != "0" and not stopped():
         import careerops  # lazy: careerops imports this module
         try:

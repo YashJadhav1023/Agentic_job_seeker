@@ -164,26 +164,26 @@ def _http_url(url: str):
         return None
 
 
-def _is_safe_public_url(url: str) -> bool:
-    """Allow only URLs whose DNS results are all publicly routable addresses."""
+def _resolve_public_ip(url: str) -> str | None:
+    """Return a connection address only if all DNS results are publicly routable."""
     parsed = _http_url(url)
     if parsed is None:
-        return False
+        return None
     try:
         addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
                                        type=socket.SOCK_STREAM)
         if not addresses:
-            return False
+            return None
         for entry in addresses:
             ip = ipaddress.ip_address(entry[4][0])
             if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
                 ip = ip.ipv4_mapped
             if (not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local
                     or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
-                return False
-        return True
+                return None
+        return addresses[0][4][0]
     except (OSError, ValueError, UnicodeError):
-        return False
+        return None
 
 
 class _CareerHTMLParser(HTMLParser):
@@ -243,6 +243,21 @@ class _CareerHTMLParser(HTMLParser):
         self._finish_anchor()
 
 
+class _PinnedAdapter(requests.adapters.HTTPAdapter):
+    def __init__(self, ip: str):
+        super().__init__()
+        self.ip = ip
+
+    def build_connection_pool_key_attributes(self, request, verify, cert=None):
+        # Only the socket uses the IP. Keep the original authority for HTTP and TLS.
+        host, options = super().build_connection_pool_key_attributes(request, verify, cert)
+        request.headers["Host"] = urlparse(request.url).netloc
+        if host["scheme"] == "https":
+            options.update(server_hostname=host["host"], assert_hostname=host["host"])
+        host["host"] = self.ip
+        return host, options
+
+
 class _DirectSession(requests.Session):
     def __init__(self):
         super().__init__()
@@ -259,10 +274,14 @@ def _fetch_direct(url: str, timeout: int = 25) -> tuple[str, list[str]]:
     """Fetch a bounded public HTML page, checking DNS again before each redirect."""
     ua = "Mozilla/5.0 (compatible; JobHubCareerScanner/1.0)"
     try:
-        with _DirectSession() as session:
-            for hop in range(MAX_DIRECT_REDIRECTS + 1):
-                if not _is_safe_public_url(url):
-                    return "", []
+        for hop in range(MAX_DIRECT_REDIRECTS + 1):
+            if autopilot.stopped():
+                return "", []
+            ip = _resolve_public_ip(url)
+            if not ip:
+                return "", []
+            with _DirectSession() as session:
+                session.mount(urlparse(url).scheme + "://", _PinnedAdapter(ip))
                 with session.get(url, headers={"User-Agent": ua}, timeout=timeout,
                                  allow_redirects=False, stream=True) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
@@ -289,15 +308,27 @@ def _fetch_direct(url: str, timeout: int = 25) -> tuple[str, list[str]]:
 
 
 def _on_target_host(target: str, url: str) -> bool:
-    """Conservatively crawl the same host (including its www alias), not shared hosting tenants."""
+    """Allow an employer's own subdomains without trusting sibling hosting tenants."""
+    from career_apply_browser import _registrable_domain
+
     origin, candidate = _http_url(target), _http_url(url)
     if not origin or not candidate:
         return False
-    return origin.hostname.lower().rstrip(".").removeprefix("www.") == candidate.hostname.lower().rstrip(".").removeprefix("www.")
+    source = origin.hostname.rstrip(".").removeprefix("www.")
+    dest = candidate.hostname.rstrip(".").removeprefix("www.")
+    if source == dest:
+        return True
+    domain = _registrable_domain(source)
+    return bool(domain) and dest.endswith("." + source) and _registrable_domain(dest) == domain
 
 
 def _career_links(target: str, links) -> list[str]:
-    return sorted({u for u in links if u and _on_target_host(target, u) and CAREER_RX.search(urlparse(u).path)},
+    def is_career_link(url):
+        parsed = urlparse(url)
+        return CAREER_RX.search(parsed.path) or (
+            parsed.path in ("", "/") and parsed.hostname.startswith(("careers.", "jobs.")))
+
+    return sorted({u for u in links if u and _on_target_host(target, u) and is_career_link(u)},
                   key=lambda u: (len(u), u))
 
 
@@ -475,6 +506,8 @@ def run(opts: dict) -> dict:
     companies = opts.get("companies") or default_companies(limit)
     out = {"scanned": 0, "saved": 0, "failed": 0}
     for name in companies[:limit]:
+        if autopilot.stopped():
+            break
         try:
             n = scan_company(p, name)
             out["scanned"] += 1

@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -77,12 +78,13 @@ def _linkedin_resume_html(cards_spec):
     </script></div></body></html>"""
 
 
-def test_bug2_linkedin_copy_suffix_fallback_only_after_upload_refusal(browser, tmp_path, monkeypatch):
+@pytest.mark.parametrize("card_name, expected", [("Resume_Yash (2).pdf", False), ("Resume_Yash_2.pdf", True)])
+def test_bug2_linkedin_refusal_requires_exact_normalized_name(browser, tmp_path, monkeypatch, card_name, expected):
     monkeypatch.setattr(cb, "RESUME_UPLOAD_WAIT_MS", 5000)
     pdf = tmp_path / "data" / "resume.pdf"
     pdf.write_bytes(b"%PDF-1.4\nyash resume\n")
     digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
-    # Owner previously uploaded Resume_Yash_2.pdf (recorded in resume:meta); LinkedIn displays "Resume_Yash (2).pdf".
+    # A literal _2 is part of the owner's filename, not a duplicate marker.
     core.kv_set("resume:meta", {"original_filename": "Resume_Yash_2.pdf", "sha256": digest})
     old_digest = "a" * 64
     old_card = {"sha256": old_digest, "name": "Other_Old_CV.pdf", "value": "doc-old"}
@@ -94,7 +96,7 @@ def test_bug2_linkedin_copy_suffix_fallback_only_after_upload_refusal(browser, t
     try:
         page.set_content(_linkedin_resume_html([
             ("Other_Old_CV.pdf", "doc-old", True),
-            ("Resume_Yash (2).pdf", "doc-yash-2", False),
+            (card_name, "doc-yash-2", False),
         ]))
         preview = {}
         assert cb._linkedin_resume_step(page, F, dry=True, res=preview)
@@ -103,14 +105,20 @@ def test_bug2_linkedin_copy_suffix_fallback_only_after_upload_refusal(browser, t
         assert page.locator("#card_0").is_checked()
 
         res = {}
-        ok = cb._linkedin_resume_step(page, F, dry=False, res=res)
-        assert ok is True, res
-        assert res["resume_action"] == "selected_existing"
+        state = {}
+        ok = cb._linkedin_resume_step(page, F, dry=False, res=res, state=state)
+        assert ok is expected, res
+        if expected:
+            assert res["resume_action"] == "selected_existing"
+            assert page.locator("#card_1").is_checked()
+        else:
+            assert res["reason_code"] == "resume_not_selected"
+            assert not state
+            assert page.locator("#card_0").is_checked()
         assert page.evaluate("window.uploadCalls") == 1
-        assert page.locator("#card_1").is_checked()
         assert core.kv_get("linkedin_resume_sha256") == old_digest
         assert core.kv_get("linkedin_resume_card") == old_card
-        assert core.kv_get("linkedin_resume_upload_blocked") == ""
+        assert bool(core.kv_get("linkedin_resume_upload_blocked")) is not expected
     finally:
         page.close()
 
@@ -121,7 +129,7 @@ def test_bug2_linkedin_copy_suffix_does_not_match_older_resume(browser, tmp_path
     pdf = tmp_path / "data" / "resume.pdf"
     pdf.write_bytes(b"%PDF-1.4\nnew version\n")
     digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
-    core.kv_set("resume:meta", {"original_filename": "Resume_Yash_2.pdf", "sha256": digest})
+    core.kv_set("resume:meta", {"original_filename": "Resume_Yash (2).pdf", "sha256": digest})
     old_digest = hashlib.sha256(b"%PDF-1.4\nolder version\n").hexdigest()
     if known_older == "history":
         history = tmp_path / "data" / "resumes"
@@ -280,20 +288,28 @@ def test_bug9_tracelink_403_with_gh_jid_falls_back_to_greenhouse_and_hard_403_is
     "com.tw", "com.hk", "com.my", "co.il", "co.nz", "co.za", "co.uk", "org.uk",
 ])
 def test_same_brand_does_not_confuse_public_suffix_with_company(suffix):
-    assert not cb._same_brand_subdomain(f"https://first.{suffix}/jobs/1", f"https://second.{suffix}/jobs/2")
-    assert cb._same_brand_subdomain(f"https://www.first.{suffix}/jobs/1", f"https://careers.first.{suffix}/jobs/1")
+    assert not cb._same_brand_subdomain(f"https://first.{suffix}/jobs/1", f"https://second.{suffix}/jobs/2", "Second")
+    assert cb._same_brand_subdomain(f"https://www.first.{suffix}/jobs/1", f"https://careers.first.{suffix}/jobs/1", "First")
 
 
 @pytest.mark.parametrize("host", [
     "breezy.hr", "recruitee.com", "web.app", "firebaseapp.com", "notion.site",
     "force.com", "site.com", "webflow.io", "workers.dev",
+    "duckdns.org", "nip.io", "sslip.io", "xip.io", "fly.dev", "railway.app", "glitch.me",
+    "replit.app", "deno.dev", "surge.sh", "appspot.com", "cloudfront.net", "s3.amazonaws.com",
 ])
 def test_same_brand_refuses_shared_hosting_domains(host):
-    assert not cb._same_brand_subdomain(f"https://first.{host}/jobs/1", f"https://second.{host}/jobs/2")
+    assert not cb._same_brand_subdomain(f"https://first.{host}/jobs/1", f"https://second.{host}/jobs/2", host.split(".")[0])
+
+
+def test_same_brand_requires_employer_ownership_for_a_different_host():
+    assert not cb._same_brand_subdomain("https://acme.com", "https://careers.acme.com/jobs", "Other")
+    assert not cb._same_brand_subdomain("https://acme.com", "https://careers.acme.com/jobs")
+    assert cb._same_brand_subdomain("https://acme.com", "https://www.acme.com/jobs")
 
 
 def test_same_brand_refuses_empty_userinfo():
-    assert not cb._same_brand_subdomain("https://www.acme.com/jobs/1", "https://@careers.acme.com/jobs/1")
+    assert not cb._same_brand_subdomain("https://www.acme.com/jobs/1", "https://@careers.acme.com/jobs/1", "Acme")
     assert not cb._same_application_origin("https://careers.acme.com/jobs/1", "https://@careers.acme.com/jobs/1")
 
 
@@ -373,7 +389,7 @@ def test_greenhouse_fallback_reserves_destination_before_navigation(
         monkeypatch, method, blocked, second_response, expected):
     start = "https://tracelink.com/careers?gh_jid=123"
     target = "https://job-boards.greenhouse.io/tracelink/jobs/123"
-    job = {"title": "Cloud Engineer II", "company": "TraceLink"}
+    job = {"url": start, "title": "Cloud Engineer II", "company": "TraceLink"}
     events = []
 
     def goto(url, **kwargs):
@@ -384,19 +400,22 @@ def test_greenhouse_fallback_reserves_destination_before_navigation(
 
     def fallback(url, passed_job):
         events.append(("fallback", url))
-        assert passed_job is job
+        assert passed_job["url"] == start
         return target
 
     def reserve(passed_job, url, *, dry):
-        assert passed_job is job and dry is True
+        assert passed_job["url"] == start and dry is True
         events.append(("reserve", url))
         return {"status": "cancelled", "reason_code": "active_task"} if blocked else None
 
     monkeypatch.setattr(cb, "_fallback_greenhouse_from_403", fallback)
     monkeypatch.setattr(selected_apply, "reserve_redirect", reserve)
     monkeypatch.setattr(cb, "_blocked", lambda *args: False)
-    res = {"application_method": method, "dry_run": True}
-    assert cb._navigate_initial(SimpleNamespace(goto=goto), start, res, job=job) is expected
+    ctx = Mock()
+    ctx.new_page.return_value.goto.side_effect = goto
+    verified = []
+    monkeypatch.setattr(cb, "_route_changed", lambda j, *a, **kw: verified.append(j["_verified_origin"]) or True)
+    res = cb.apply_one(ctx, job, {}, dry=True, platform=method)
     expected_events = [("goto", start)]
     if method == "career":
         expected_events += [("fallback", start), ("reserve", target)]
@@ -405,7 +424,12 @@ def test_greenhouse_fallback_reserves_destination_before_navigation(
     assert events == expected_events
     if blocked:
         assert res["reason_code"] == "active_task"
-    assert job.get("_verified_origin") == (target if expected else None)
+    assert verified == ([target] if expected else [])
+    if expected:
+        assert res["verified_url"] == target and res["ats"] == "greenhouse"
+        assert not res.get("reason_code") and not res["reason"]
+    elif not blocked:
+        assert res["reason_code"] == "access_denied"
 
 
 def test_greenhouse_fallback_stop_after_probe_prevents_reservation_and_navigation(monkeypatch, tmp_path):
@@ -419,11 +443,14 @@ def test_greenhouse_fallback_stop_after_probe_prevents_reservation_and_navigatio
 
     def goto(url, **kwargs):
         calls.append(url)
-        return SimpleNamespace(status=403)
+        return SimpleNamespace(status=401)
 
     monkeypatch.setattr(cb, "_fallback_greenhouse_from_403", fallback)
     monkeypatch.setattr(selected_apply, "reserve_redirect", lambda *a, **kw: pytest.fail("STOP was ignored"))
-    res = {"application_method": "career", "dry_run": True}
-    assert not cb._navigate_initial(SimpleNamespace(goto=goto), start, res, job={"title": "Cloud Engineer II"})
+    monkeypatch.setattr(cb, "_blocked", lambda *args: False)
+    ctx = Mock()
+    ctx.new_page.return_value.goto.side_effect = goto
+    res = cb.apply_one(ctx, {"url": start, "title": "Cloud Engineer II"}, {}, dry=True)
     assert res["status"] == "stopped"
+    assert "reason_code" not in res
     assert calls == [start]

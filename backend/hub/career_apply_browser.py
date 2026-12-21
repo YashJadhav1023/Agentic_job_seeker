@@ -195,7 +195,10 @@ _MULTI_TENANT_DOMAINS = {
     "personio.de", "personio.com", "herokuapp.com", "onrender.com", "blogspot.com",
     "wordpress.com", "google.com", "breezy.hr", "recruitee.com",
     "web.app", "firebaseapp.com", "notion.site", "force.com", "site.com",
-    "webflow.io", "workers.dev",
+    "webflow.io", "workers.dev", "duckdns.org", "nip.io", "sslip.io", "xip.io",
+    "fly.dev", "railway.app", "glitch.me", "replit.app", "deno.dev", "surge.sh", "appspot.com",
+    "no-ip.org", "ddns.net", "dynu.net", "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+    "linkedin.com", "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com",
 }
 _TWO_PART_SUFFIXES = {
     "co.in", "co.uk", "com.au", "org.in", "ac.in", "gov.in", "net.in",
@@ -260,7 +263,8 @@ def _registrable_domain(host: str) -> str:
     return last2
 
 
-def _same_brand_subdomain(origin: str, target: str) -> bool:
+def _same_brand_subdomain(origin: str, target: str, company: str = "") -> bool:
+    import career_resolve
     try:
         a, b = urlparse(origin), urlparse(target)
         if (a.scheme not in ("http", "https") or b.scheme not in ("http", "https")
@@ -272,8 +276,10 @@ def _same_brand_subdomain(origin: str, target: str) -> bool:
             return False
         if a.port not in (None, 443 if a.scheme == "https" else 80) and a.port != b.port:
             return False
+        if _same_application_origin(origin, target):
+            return True
         ra, rb = _registrable_domain(a.hostname or ""), _registrable_domain(b.hostname or "")
-        return bool(ra) and ra == rb
+        return bool(ra) and ra == rb and career_resolve.owned_registrable_domain(target, company)
     except (TypeError, ValueError):
         return False
 
@@ -388,9 +394,10 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
                 and not _login_required(page, blockers)
                 and exact_title_shown(title, page)
                 and (not cross_scope or exact_title_shown(title, scope))):
-            urls_ok = (page_ok or allowed_ats(page.url) or _same_brand_subdomain(origin, page.url)) and (
+            company = job.get("company", "")
+            urls_ok = (page_ok or allowed_ats(page.url) or _same_brand_subdomain(origin, page.url, company)) and (
                 scope is None or scope_ok or _same_application_origin(page.url, scope.url)
-                or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url)
+                or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url, company)
             )
             if urls_ok:
                 import ats
@@ -904,7 +911,7 @@ def _fallback_greenhouse_from_403(url: str, job: dict | None) -> str:
     return ""
 
 
-def _navigate_initial(page, url, res, job=None):
+def _navigate_initial(page, url, res):
     """One bounded retry of initial GET navigation only; never retry an application action."""
     for attempt in range(NAVIGATION_RETRIES + 1):
         if (ROOT / "data" / "STOP").exists():
@@ -927,29 +934,6 @@ def _navigate_initial(page, url, res, job=None):
             return False
         status = response.status if response else None
         if status and status >= 400:
-            if status in (401, 403) and res.get("application_method", "career") == "career" and job:
-                gh_url = _fallback_greenhouse_from_403(url, job)
-                if (ROOT / "data" / "STOP").exists():
-                    res.update(status="stopped", reason="kill switch requested before opening posting")
-                    return False
-                if gh_url:
-                    import selected_apply
-                    blocked = selected_apply.reserve_redirect(job, gh_url, dry=bool(res.get("dry_run")))
-                    if blocked:
-                        res.update(blocked)
-                        return False
-                    if (ROOT / "data" / "STOP").exists():
-                        res.update(status="stopped", reason="kill switch requested before opening posting")
-                        return False
-                    try:
-                        gh_resp = page.goto(gh_url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
-                        if gh_resp is not None and gh_resp.status < 400:
-                            job["_verified_origin"] = gh_url
-                            res["verified_url"] = gh_url
-                            res["ats"] = "greenhouse"
-                            return True
-                    except Exception:  # noqa: BLE001
-                        pass
             if _blocked(page, res):
                 return False
             if status in (404, 410):
@@ -1453,25 +1437,20 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
         def norm(x):
             return re.sub(r"[\s_-]+", "_", Path(x.strip()).name.casefold())
 
-        def norm_copy(x):
-            # Fold browser/LinkedIn duplicate copy suffixes like "Resume (2).pdf" -> "resume_2.pdf".
-            stem_folded = re.sub(r"\s*\((\d+)\)(?=\.[^.]+$)", r"_\1", Path(x.strip()).name)
-            return norm(stem_folded)
-
         def owner_resume_names():
             """Candidate names for refusal-time fallback, and names of older files that disqualify a match."""
             current_names, older = set(), set()
             raw_name = Path(F.get("resume_path") or "").name
             if raw_name and raw_name.casefold() != "resume.pdf":
-                current_names.add(norm_copy(raw_name))
+                current_names.add(norm(raw_name))
             resume_meta = core.kv_get("resume:meta") or {}
             # Local metadata identifies the current filename, not the contents of a LinkedIn card.
             if resume_meta.get("original_filename") and resume_meta.get("sha256") == digest:
-                current_names.add(norm_copy(resume_meta["original_filename"]))
+                current_names.add(norm(resume_meta["original_filename"]))
             resumes_dir = ROOT / "data" / "resumes"
             if resumes_dir.is_dir():
                 for item in resumes_dir.glob("*.pdf"):
-                    history_names = {norm_copy(x) for x in (item.name, re.sub(r"^\d{8}-\d{6}_", "", item.name)) if x.strip()}
+                    history_names = {norm(x) for x in (item.name, re.sub(r"^\d{8}-\d{6}_", "", item.name)) if x.strip()}
                     try:
                         if history_names & current_names and hashlib.sha256(item.read_bytes()).hexdigest() == digest:
                             continue
@@ -1584,7 +1563,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     if refused and time.monotonic() - refused_at >= 3:
                         cards = (current or {}).get("cards") or []
                         current_names, older = owner_resume_names()
-                        named = [(c, norm_copy(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
+                        named = [(c, norm(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
                         hits = [c for c, n in named if n in current_names]
                         # A card named like an older upload may be the current one too, so it makes the pick unclear.
                         if len(hits) == 1 and not any(n in older for _, n in named):
@@ -1718,7 +1697,36 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         mark("navigation")
         page = ctx.new_page()
         opened_pages.add(page)
-        if _navigate_initial(page, ats.entry_url(kind, job["url"]), res, job=job):
+        entry = ats.entry_url(kind, job["url"])
+        opened = _navigate_initial(page, entry, res)
+        if (not opened and res.get("reason_code") == "access_denied"
+                and res.get("application_method", "career") == "career"):
+            gh_url = _fallback_greenhouse_from_403(entry, job)
+            if _stop_requested():
+                res.pop("reason_code", None)
+                res.update(status="stopped", reason="kill switch requested before opening posting")
+                return res
+            if gh_url:
+                import selected_apply
+                blocked = selected_apply.reserve_redirect(job, gh_url, dry=bool(dry))
+                if blocked:
+                    res.pop("reason_code", None)
+                    res.update(blocked)
+                    return res
+                if _stop_requested():
+                    res.pop("reason_code", None)
+                    res.update(status="stopped", reason="kill switch requested before opening posting")
+                    return res
+                try:
+                    response = page.goto(gh_url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+                except Exception:  # Keep the original access denial if the fallback fails.
+                    return res
+                if response is not None and response.status < 400:
+                    job["_verified_origin"] = gh_url
+                    res.pop("reason_code", None)
+                    res.update(verified_url=gh_url, ats="greenhouse", reason="")
+                    opened = True
+        if opened:
             settle(page)
             if _route_changed(job, res, page, shot_dir=shot_dir):
                 return res

@@ -60,7 +60,7 @@ def _os_unlock_fd(fd: int) -> None:
 
 @contextmanager
 def profile_lock(path: Path | str | None = None, timeout: float = 10.0):
-    """Cross-process and cross-thread re-entrant lock for profile.yaml read-modify-write."""
+    """Re-entrant thread and OS lock for a profile file or resolved browser directory."""
     target = Path(path) if path is not None else Path(os.environ.get("JOBHUB_PROFILE") or PROFILE_PATH)
     lock_path = target.with_name(target.name + ".lock").resolve()
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +70,10 @@ def profile_lock(path: Path | str | None = None, timeout: float = 10.0):
         depths = {}
         _PROFILE_LOCK_STATE.depths = depths
 
-    with tlock:
+    # A cleanup sweep must be able to skip a busy profile even within this process.
+    if not tlock.acquire(blocking=timeout != 0):
+        raise TimeoutError(f"Profile lock is busy: {lock_path}")
+    try:
         depth = depths.get(lock_path, 0)
         if depth > 0:
             depths[lock_path] = depth + 1
@@ -104,6 +107,8 @@ def profile_lock(path: Path | str | None = None, timeout: float = 10.0):
                     pass
         finally:
             os.close(fd)
+    finally:
+        tlock.release()
 
 
 def load_profile() -> dict:
@@ -667,28 +672,24 @@ def clear_stale_browser_locks(profile_dir: Path | str | None = None) -> list:
         if not base.is_dir():
             return []
         targets = [d for d in sorted(base.iterdir()) if d.is_dir()]
-    if not targets:
-        return []
-    try:
-        in_use = {Path(p).resolve() for p in _active_browser_profile_dirs()}
-    except (OSError, RuntimeError):
-        return []
     cleared = []
     for d in targets:
         try:
-            resolved = d.resolve()
+            resolved = d.resolve(strict=True)
+            with profile_lock(resolved, timeout=0):
+                for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+                    f = resolved / name
+                    if not os.path.lexists(f):
+                        continue
+                    if not _PROC_ROOT.is_dir() or resolved in {Path(p).resolve() for p in _active_browser_profile_dirs()}:
+                        break
+                    try:
+                        f.unlink()
+                        cleared.append(str(f))
+                    except OSError:
+                        pass
         except (OSError, RuntimeError):
-            continue
-        if resolved in in_use:
-            continue
-        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-            f = d / name
-            if os.path.lexists(f):
-                try:
-                    f.unlink()
-                    cleared.append(str(f))
-                except OSError:
-                    pass
+            continue  # Busy profile or unverifiable ownership: leave its files alone.
     return cleared
 
 

@@ -82,6 +82,21 @@ def test_find_career_url_via_direct(monkeypatch, monkeypatch_env):
     assert result == "https://acme.com/careers"
 
 
+def test_keyless_autopilot_discovers_career_pages(monkeypatch, profile):
+    import autopilot
+
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(autopilot, "score_new", lambda *a: {})
+    monkeypatch.setattr(autopilot, "sync_existing_job_contacts", lambda: 0)
+    monkeypatch.setattr(career_scan, "default_companies", lambda limit: ["acme.com"])
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    result = autopilot.run({"dry_run": True, "platforms": ["career"], "apply": False,
+                            "form": False, "email": False, "careerops": False})
+    assert result["career"] == {"scanned": 1, "saved": 2, "failed": 0}
+
+
 def test_extract_jobs_via_direct(monkeypatch, monkeypatch_env, profile):
     """extract_jobs should work in direct mode with mocked _fetch_direct + llm.chat_json."""
     monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
@@ -232,6 +247,42 @@ def test_direct_rejects_mixed_public_private_dns_results(monkeypatch):
     assert not calls
 
 
+@pytest.mark.parametrize("scheme, port", [("http", 80), ("https", 443)])
+def test_direct_socket_uses_validated_ip_even_if_dns_changes(monkeypatch, scheme, port):
+    import socket
+    from urllib3.connectionpool import HTTPConnectionPool
+
+    queries, connections, requests_seen = [], [], []
+    original_request = HTTPConnectionPool._make_request
+
+    def resolve(host, port, *args, **kwargs):
+        ip = host
+        if host == "acme.com":
+            ip = "127.0.0.1" if queries else "93.184.216.34"
+            queries.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    def observe(pool, conn, *args, **kwargs):
+        requests_seen.append((kwargs["headers"].get("Host"), conn))
+        return original_request(pool, conn, *args, **kwargs)
+
+    def connect(sock, address):
+        connections.append(address)
+        raise OSError("stop before network I/O")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(HTTPConnectionPool, "_make_request", observe)
+    assert career_scan._fetch_direct(f"{scheme}://acme.com/jobs") == ("", [])
+    assert connections == [("93.184.216.34", port)]
+    assert queries == ["acme.com"]
+    (host, conn), = requests_seen
+    assert host == "acme.com"
+    if scheme == "https":
+        assert conn.server_hostname == conn.assert_hostname == "acme.com"
+        assert conn.cert_reqs == "CERT_REQUIRED"
+
+
 def test_direct_checks_every_redirect_before_fetch(monkeypatch):
     def resolve(host, port, **kwargs):
         ip = "169.254.169.254" if host == "metadata.example" else "93.184.216.34"
@@ -247,6 +298,20 @@ def test_direct_checks_every_redirect_before_fetch(monkeypatch):
         return DirectResponse(302, headers={"Location": "http://metadata.example/latest"})
 
     monkeypatch.setattr(career_scan._DirectSession, "get", get)
+    assert career_scan._fetch_direct("https://acme.com") == ("", [])
+    assert calls == ["https://acme.com"]
+
+
+def test_direct_stops_before_following_a_redirect(monkeypatch):
+    calls = []
+
+    def redirect(session, url, **kwargs):
+        calls.append(url)
+        return DirectResponse(302, headers={"Location": "/careers"})
+
+    monkeypatch.setattr(career_scan.autopilot, "stopped", lambda: bool(calls))
+    monkeypatch.setattr(career_scan, "_resolve_public_ip", lambda url: "93.184.216.34")
+    monkeypatch.setattr(career_scan._DirectSession, "get", redirect)
     assert career_scan._fetch_direct("https://acme.com") == ("", [])
     assert calls == ["https://acme.com"]
 
@@ -339,6 +404,15 @@ def test_direct_only_uses_target_host_and_clean_relative_path(monkeypatch):
          "http://127.0.0.1/jobs", "https://@acme.com/jobs"],
     ))
     assert career_scan.find_career_url("acme.com") == "https://acme.com/careers/open-roles"
+
+
+def test_career_links_accept_employer_subdomain_but_reject_other_tenants():
+    careers = "https://careers.acme.com/jobs"
+    links = [careers, "https://acme.com.evil.org/jobs", "https://linkedin.com/jobs", "https://other.com/jobs"]
+    assert career_scan._career_links("https://acme.com", links) == [careers]
+    assert career_scan._career_links("https://acme.com", ["https://careers.acme.com/"]) == ["https://careers.acme.com/"]
+    assert not career_scan._career_links("https://first.duckdns.org", ["https://second.duckdns.org/jobs"])
+    assert not career_scan._career_links("https://first.github.io", ["https://careers.first.github.io/jobs"])
 
 
 def test_direct_no_unverified_fallback_when_missing(monkeypatch):

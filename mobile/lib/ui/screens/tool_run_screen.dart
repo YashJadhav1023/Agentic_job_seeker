@@ -162,9 +162,13 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
             throw ApiException(r.error!);
           }
           setState(() => _boardResults[board] = r);
+          // Refresh after every board, so a later failure never hides the
+          // runs that already started.
+          if (r.runId != null) {
+            ref.invalidate(runsProvider);
+            ref.invalidate(queueProvider);
+          }
         }
-        ref.invalidate(runsProvider);
-        ref.invalidate(queueProvider);
         return;
       }
       final r = await requireClientFrom(ref).call(t.name, args);

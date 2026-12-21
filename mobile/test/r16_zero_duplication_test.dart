@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
+import 'package:agentic_job_seeker/ui/screens/feature_menu_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -130,6 +131,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Choose at least one job board.'), findsOneWidget);
     expect(posts, 0);
+  });
+
+  test('Menu search points moved features at their single tab home', () {
+    expect(tabHomesMatching('schedule').single.label, 'Runs > Schedule');
+    expect(tabHomesMatching('alarm').single.route, '/runs?view=schedule');
+    expect(tabHomesMatching('hr emails').single.label, 'Search > HR Emails');
+    expect(tabHomesMatching('saved jobs').single.label, 'Jobs');
+    expect(tabHomesMatching('run history').single.label, 'Runs > Live Timeline');
+    expect(tabHomesMatching('ab'), isEmpty);
   });
 
   testWidgets('old Schedule links open Runs -> Schedule (one alarm screen)', (

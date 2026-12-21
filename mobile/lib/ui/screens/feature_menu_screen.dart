@@ -204,6 +204,63 @@ const featureGroups = <String, List<FeatureEntry>>{
   ],
 };
 
+/// Where a feature that owns (or lives inside) a bottom tab can be found.
+typedef TabHome = ({String feature, String label, String route, String keywords});
+
+const tabHomes = <TabHome>[
+  (
+    feature: 'Job search',
+    label: 'Search > Jobs',
+    route: '/search',
+    keywords: 'search jobs find matching boards',
+  ),
+  (
+    feature: 'HR emails, contacts and WhatsApp outreach',
+    label: 'Search > HR Emails',
+    route: '/search',
+    keywords: 'hr emails find send contacts recruiter directory whatsapp outreach bulk',
+  ),
+  (
+    feature: 'Saved jobs and applications',
+    label: 'Jobs',
+    route: '/jobs',
+    keywords: 'saved jobs applications pipeline applied failed retry autofilled',
+  ),
+  (
+    feature: 'Pending reviews',
+    label: 'Jobs > Needs Review',
+    route: '/review',
+    keywords: 'review pending actions answers questions needs review',
+  ),
+  (
+    feature: 'Run history',
+    label: 'Runs > Live Timeline',
+    route: '/runs',
+    keywords: 'run history logs progress running stop task',
+  ),
+  (
+    feature: 'Alarms',
+    label: 'Runs > Schedule',
+    route: '/runs?view=schedule',
+    keywords: 'schedule alarm alarms timer repeat new alarm',
+  ),
+  (
+    feature: 'Autopilot pause switch',
+    label: 'Home',
+    route: '/',
+    keywords: 'autopilot controls pause stop kill switch',
+  ),
+];
+
+List<TabHome> tabHomesMatching(String query) {
+  final q = query.trim().toLowerCase();
+  if (q.length < 3) return const [];
+  return [
+    for (final h in tabHomes)
+      if ('${h.feature} ${h.label} ${h.keywords}'.toLowerCase().contains(q)) h,
+  ];
+}
+
 int get featureCount =>
     featureGroups.values.fold(0, (sum, items) => sum + items.length);
 
@@ -313,7 +370,26 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 onChanged: (value) =>
                     setState(() => _query = value.trim().toLowerCase()),
               ),
-              if (sections.values.every((items) => items.isEmpty)) ...[
+              // Features that live in a bottom tab are not repeated as
+              // tiles; searching for one shows where it is instead.
+              for (final home in tabHomesMatching(_query)) ...[
+                const SizedBox(height: 10),
+                NrSoftRow(
+                  key: ValueKey('menu-tab-home:${home.label}'),
+                  onTap: () => context.go(home.route),
+                  trailing: LucideIcon(
+                    'chevron-right',
+                    size: 16,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                  child: Text(
+                    '${home.feature} is in ${home.label}',
+                    style: nrText(context, size: 12, weight: FontWeight.w700),
+                  ),
+                ),
+              ],
+              if (sections.values.every((items) => items.isEmpty) &&
+                  tabHomesMatching(_query).isEmpty) ...[
                 const SizedBox(height: 10),
                 const InfoNotice(
                   message: 'No matching features. Try another keyword or clear the search.',

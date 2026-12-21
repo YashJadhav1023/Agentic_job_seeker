@@ -325,6 +325,17 @@ def record_unanswered(question: str, options: list, company: str = "") -> None:
     inserted = False
     with _db() as c:
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
+            if options:
+                existing = c.execute("SELECT options FROM form_qa WHERE qkey=?", (k,)).fetchone()
+                cur_opts = []
+                if existing and existing["options"]:
+                    try:
+                        cur_opts = json.loads(existing["options"]) or []
+                    except (ValueError, TypeError):
+                        cur_opts = []
+                if not cur_opts:
+                    c.execute("UPDATE form_qa SET options=? WHERE qkey=?",
+                              (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
         c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope) VALUES(?,?,?,?,?,?)",
                   (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120], core.now_iso(), scope))

@@ -13,20 +13,35 @@ import '../widgets/review_widgets.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 class JobsScreen extends StatelessWidget {
-  const JobsScreen({super.key, this.reviewOnly = false, this.initialJobId});
+  const JobsScreen({
+    super.key,
+    this.reviewOnly = false,
+    this.initialJobId,
+    this.initialTaskId,
+  });
   final bool reviewOnly;
   final int? initialJobId;
+  final int? initialTaskId;
 
   @override
   Widget build(BuildContext context) => ScaffoldMessenger(
-    child: _JobsView(reviewOnly: reviewOnly, initialJobId: initialJobId),
+    child: _JobsView(
+      reviewOnly: reviewOnly,
+      initialJobId: initialJobId,
+      initialTaskId: initialTaskId,
+    ),
   );
 }
 
 class _JobsView extends ConsumerStatefulWidget {
-  const _JobsView({required this.reviewOnly, this.initialJobId});
+  const _JobsView({
+    required this.reviewOnly,
+    this.initialJobId,
+    this.initialTaskId,
+  });
   final bool reviewOnly;
   final int? initialJobId;
+  final int? initialTaskId;
 
   @override
   ConsumerState<_JobsView> createState() => _JobsViewState();
@@ -441,13 +456,29 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .whereType<Map>()
         .map((j) => j.cast<String, dynamic>());
     final match = items
-        .where((j) => jobId(j) == widget.initialJobId)
+        .where(
+          (j) =>
+              jobId(j) == widget.initialJobId &&
+              (widget.initialTaskId == null ||
+                  j['task_id'] == widget.initialTaskId ||
+                  items.where((x) => jobId(x) == widget.initialJobId).length ==
+                      1),
+        )
         .firstOrNull;
-    if (match != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showJobDetails(context, match);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (match != null) {
+        showJobDetails(context, match);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Job #${widget.initialJobId} has no pending review questions right now.',
+            ),
+          ),
+        );
+      }
+    });
   }
 
   @override

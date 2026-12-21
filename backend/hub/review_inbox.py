@@ -139,7 +139,7 @@ def _questions_for(
                 continue
         else:
             q_key = form_qa.key(q.get("question") or "")
-            if len(q_key) < 3 or q_key not in detail_key:
+            if len(q_key) < 3 or (q_key not in detail_key and not any(len(p) >= 12 and (p in q_key or q_key.startswith(p)) for p in _detail_parts(detail))):
                 continue
         matched.append({
             "id": q["id"],

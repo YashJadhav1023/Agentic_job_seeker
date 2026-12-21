@@ -88,6 +88,7 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
       builder: (_, s) => JobsScreen(
         reviewOnly: true,
         initialJobId: int.tryParse(s.uri.queryParameters['job_id'] ?? ''),
+        initialTaskId: int.tryParse(s.uri.queryParameters['task_id'] ?? ''),
       ),
     ),
     GoRoute(path: '/inbox', builder: (_, _) => const RecruiterInboxScreen()),

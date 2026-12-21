@@ -542,8 +542,14 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
             final logs = (run['log_tail'] as List? ?? const [])
                 .map((line) => '$line')
                 .toList();
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+            return RefreshIndicator(
+              onRefresh: () async {
+                ref.invalidate(runDetailProvider(widget.runId));
+                await ref.read(runDetailProvider(widget.runId).future);
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
                 Text(
                   runTitle('${run['kind'] ?? ''}'),
@@ -621,42 +627,103 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                   ),
                   const SizedBox(height: 12),
                   for (final outcome in outcomes)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${outcome['title'] ?? 'Application ${outcome['job_id'] ?? ''}'}',
-                                style: Theme.of(context).textTheme.titleMedium,
+                    Builder(
+                      builder: (context) {
+                        final rawStatus =
+                            '${outcome['status'] ?? outcome['state'] ?? 'unknown'}';
+                        final code = '${outcome['reason_code'] ?? ''}';
+                        final missing =
+                            outcome['missing_questions'] as List? ?? const [];
+                        final needsAnswer = outcome['needs_answer'] == true ||
+                            missing.isNotEmpty ||
+                            const {
+                              'ats_unanswered',
+                              'input_required',
+                              'naukri_question',
+                              'answer_pending',
+                            }.contains(code);
+                        final chipState = needsAnswer
+                            ? 'requires_input'
+                            : (rawStatus == 'unresolved'
+                                ? 'needs_review'
+                                : rawStatus);
+                        final oJobId = outcome['job_id'];
+                        final oTaskId = outcome['task_id'];
+                        final reviewTarget = oJobId != null
+                            ? '/review?job_id=$oJobId${oTaskId != null ? '&task_id=$oTaskId' : ''}'
+                            : null;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(18),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${outcome['title'] ?? 'Application ${outcome['job_id'] ?? ''}'}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium,
+                                  ),
+                                  if (outcome['company'] != null)
+                                    Text('${outcome['company']}'),
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      StatusChip(chipState),
+                                      if (!needsAnswer &&
+                                          outcome['state'] == 'error')
+                                        const StatusChip('error'),
+                                    ],
+                                  ),
+                                  if (outcome['reason'] != null ||
+                                      outcome['message'] != null) ...[
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      '${outcome['reason'] ?? outcome['message']}',
+                                    ),
+                                  ],
+                                  if (outcome['evidence'] != null &&
+                                      '${outcome['evidence']}'.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Confirmation: ${outcome['evidence']}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall,
+                                    ),
+                                  ],
+                                  if (reviewTarget != null &&
+                                      (needsAnswer ||
+                                          chipState == 'needs_review' ||
+                                          chipState == 'login_required' ||
+                                          chipState == 'form_unconfirmed')) ...[
+                                    const SizedBox(height: 12),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () =>
+                                          context.push(reviewTarget),
+                                      icon: Icon(
+                                        needsAnswer
+                                            ? Icons.question_answer_outlined
+                                            : Icons.fact_check_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        needsAnswer
+                                            ? 'Answer now'
+                                            : 'Review application',
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                              if (outcome['company'] != null)
-                                Text('${outcome['company']}'),
-                              const SizedBox(height: 10),
-                              StatusChip(
-                                '${outcome['status'] ?? outcome['state'] ?? 'unknown'}',
-                              ),
-                              if (outcome['reason'] != null ||
-                                  outcome['message'] != null) ...[
-                                const SizedBox(height: 10),
-                                Text(
-                                  '${outcome['reason'] ?? outcome['message']}',
-                                ),
-                              ],
-                              if (outcome['evidence'] != null) ...[
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Confirmation: ${outcome['evidence']}',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   const SizedBox(height: 8),
                 ],
@@ -703,6 +770,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                   ),
                 ),
               ],
+              ),
             );
           },
         ),

@@ -214,6 +214,27 @@ def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | Non
     return hold
 
 
+def release_qa_holds(company: str = "", scope: str = "") -> int:
+    """Release Q&A-related apply holds when the user updates a global or matching-company answer."""
+    import form_qa
+    comp_key = form_qa.key(company or scope or "")
+    deleted = 0
+    with core.db() as db:
+        rows = db.execute("SELECT key, value FROM kv WHERE key LIKE 'apply_hold:%'").fetchall()
+        for r in rows:
+            try:
+                hold = json.loads(r["value"] or "{}")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(hold, dict):
+                continue
+            hold_comp = form_qa.key(hold.get("company") or "")
+            if not comp_key or not scope or hold_comp == comp_key:
+                db.execute("DELETE FROM kv WHERE key=?", (r["key"],))
+                deleted += 1
+    return deleted
+
+
 def hold_reason(db, method: str, target: str, dry: bool, *, profile: dict | None = None, job: dict | None = None) -> str:
     hold = _active_hold(db, method, target, dry, profile=profile, job=job)
     if not hold:
@@ -1598,6 +1619,26 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 if not dry:
                     db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
                                (task["previous_status"], core.now_iso(), task["job_id"]))
+            if (not dry and state in ("requires_input", "needs_review") and result.get("submission_attempted") is not True
+                    and (result.get("reason_code") in ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
+                         or result.get("missing_questions")
+                         or (result.get("status") == "unresolved"
+                             and result.get("reason_code") not in ("step_stuck", "resume_not_selected", "mail_challenge_busy")))):
+                fcm_key = f"fcm_q_notified:{task['id']}:{task['job_id']}"
+                if not core.kv_get(fcm_key):
+                    core.kv_set(fcm_key, core.now_iso())
+                    try:
+                        import notify
+                        role = (job or {}).get("title") or f"Job #{task['job_id']}"
+                        comp = (job or {}).get("company") or ""
+                        notify.fcm(
+                            f"Answer needed: {role}"[:120],
+                            f"{comp + ': ' if comp else ''}{result.get('reason') or 'Tap to review and answer required questions.'}"[:240],
+                            kind="question",
+                            job_id=task["job_id"],
+                        )
+                    except Exception:  # noqa: BLE001 - FCM errors must never stop a run
+                        pass
             summary[state if state in ("applied", "already_applied", "previewed", "retryable", "closed", "cancelled") else "needs_review"] += 1
             # Results are printed and returned: mask signed URL values (the task row keeps the operational copy).
             shown = json.loads(core.redact_url(json.dumps(result)))

@@ -1791,13 +1791,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if kind:
                 unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
+                    opts_map = job_ctx.get("_missing_options") or job.get("_missing_options") or {}
                     try:
                         import form_qa
                         for label in unanswered:
-                            form_qa.record_unanswered(label, [], job.get("company", ""))
+                            form_qa.record_unanswered(label, opts_map.get(label, []), job.get("company", ""))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
                     res.update(status="unresolved", reason_code="ats_unanswered",
+                               missing_questions=list(unanswered),
                                reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
                     return res
             resume_state = resume_states.setdefault(step, {})

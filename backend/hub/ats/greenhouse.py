@@ -600,6 +600,16 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
         act, val, _ = decide(dict(base, label=lab), F, job, ask)
         if act in ("select", "choose") and isinstance(val, int) and 0 <= val < len(opts):
             return val
+    # Map affirmative user answers (e.g. "Yes I agree", "yes") to single acknowledgement/consent options.
+    saved = _saved_qa(w.get("label", ""), F)
+    if saved and re.fullmatch(r"(?:yes|y|true|agree|yes i agree|i agree|confirm|acknowledge|accepted?)", saved.strip(), re.I):
+        ack_hits = [
+            i for i, o in enumerate(desc_opts)
+            if not o.get("placeholder")
+            and re.search(r"\b(?:acknowledge|confirm|i agree|agree|yes)\b", o.get("text", ""), re.I)
+        ]
+        if len(ack_hits) == 1:
+            return ack_hits[0]
     return None
 
 
@@ -721,6 +731,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         except Exception:  # noqa: BLE001
             pass
     missing = []
+    opts_map = job.setdefault("_missing_options", {})
     for w in kit.widgets(scope, 'input[role=combobox]'):
         if w["id"].startswith("iti"):  # the phone flag picker: leave the default country code
             continue
@@ -747,6 +758,16 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         kit.mark(loc)
         if not ok and w["required"]:
             missing.append(w["label"])
+            try:
+                combo_opts = _open_combo(scope, loc, typed=None, wait_ms=1500)
+                if combo_opts:
+                    opts_map[w["label"]] = combo_opts[:30]
+                kit.escape(scope)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _select_labels(options_list: list) -> list[str]:
+        return [o["text"] for o in options_list if not o.get("placeholder") and str(o.get("text") or "").strip()][:30]
 
     for w in kit.widgets(scope, 'select'):
         loc = kit.at(scope, w)
@@ -772,6 +793,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                 kit.mark(loc)
                 if not ok and w["required"]:
                     missing.append(w["label"])
+                    opts_map[w["label"]] = _select_labels(opts)
                 continue
             ph_idx = next((i for i, o in enumerate(opts) if o.get("placeholder")), None)
             if ph_idx is not None:
@@ -780,10 +802,12 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                     kit.mark(loc)
                     if w["required"]:
                         missing.append(w["label"])
+                        opts_map[w["label"]] = _select_labels(opts)
             else:
                 kit.mark(loc)
                 if w["required"]:
                     missing.append(w["label"])
+                    opts_map[w["label"]] = _select_labels(opts)
             continue
         if not use_profile_matcher:
             # Handle sentinel placeholders (like value="-1") that the generic collector would treat as prefilled.
@@ -796,6 +820,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                     kit.mark(loc)
                     if not ok and w["required"]:
                         missing.append(w["label"])
+                        opts_map[w["label"]] = _select_labels(opts)
                     continue
                 empty_ph = next((i for i, o in enumerate(opts) if not o.get("value")), None)
                 if empty_ph is not None:
@@ -804,6 +829,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                 kit.mark(loc)
                 if w["required"]:
                     missing.append(w["label"])
+                    opts_map[w["label"]] = _select_labels(opts)
             continue
         ok = False
         idx = _match_profile_option(field_kind, opts, F)
@@ -814,6 +840,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         kit.mark(loc)
         if not ok and w["required"]:
             missing.append(w["label"])
+            opts_map[w["label"]] = _select_labels(opts)
     for w in kit.widgets(
         scope,
         "input:not([role=combobox]):not([type=hidden]):not([type=checkbox]):not([type=radio])"

@@ -1094,9 +1094,28 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
         "SELECT t.*,j.title,j.company FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.run_id=? ORDER BY t.id",
         (rid,),
     ).fetchall()
-    return [{**json.loads(r["result"] or "{}"), "job_id": r["job_id"], "title": r["title"] or "",
-             "company": r["company"] or "", "state": r["state"], "application_method": r["method"],
-             "dry_run": bool(r["dry_run"])} for r in rows]
+    out = []
+    for r in rows:
+        data = json.loads(r["result"] or "{}")
+        code = str(data.get("reason_code") or "")
+        needs_answer = bool(
+            code in ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
+            or data.get("missing_questions")
+            or (r["state"] == "requires_input" and data.get("status") == "unresolved"
+                and code not in ("step_stuck", "resume_not_selected", "mail_challenge_busy"))
+        )
+        out.append({
+            **data,
+            "task_id": r["id"],
+            "job_id": r["job_id"],
+            "title": r["title"] or "",
+            "company": r["company"] or "",
+            "state": r["state"],
+            "needs_answer": needs_answer,
+            "application_method": r["method"],
+            "dry_run": bool(r["dry_run"]),
+        })
+    return out
 
 
 def application_outcomes(rid: str) -> list:

@@ -71,8 +71,18 @@ void main() {
     await tester.tap(section);
     await tester.pumpAndSettle();
 
-    expect(find.text('Acme'), findsOneWidget);
-    expect(find.text('All companies'), findsOneWidget);
+    // Saved questions are grouped by scope in collapsible tiles (collapsed by
+    // default); open both groups before checking each question's scope chip.
+    for (final group in ['Acme', 'General (All companies)']) {
+      final tile = find.text(group);
+      expect(tile, findsOneWidget);
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+    }
+    expect(find.widgetWithText(Chip, 'Acme'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'All companies'), findsOneWidget);
     final edit = find.widgetWithText(TextButton, 'Edit').first;
     await tester.ensureVisible(edit);
     await tester.pumpAndSettle();

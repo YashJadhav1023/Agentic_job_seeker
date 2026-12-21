@@ -1,5 +1,8 @@
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/feature_menu_screen.dart';
+import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
+import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
+import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/match_ring.dart';
 import 'package:flutter/material.dart';
@@ -17,28 +20,114 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.lightTheme,
-        home: const Scaffold(body: MatchRing(score: 87.6)),
+        home: const Scaffold(
+          body: Column(
+            children: [
+              MatchRing(score: 87.6),
+              MatchRing(score: -10),
+              MatchRing(score: 150),
+            ],
+          ),
+        ),
       ),
     );
     expect(find.text('88'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
+    expect(find.text('100'), findsOneWidget);
   });
 
-  testWidgets('FeatureMenuScreen shows AI Memory Vault', (tester) async {
+  testWidgets('FeatureMenuScreen shows AI Memory Vault and key real features', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const FeatureMenuScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      'AI Memory Vault',
+      'Recruiter Inbox',
+      'Link Accounts',
+      'Phone Alerts',
+      'Verify Email',
+      'Company Career Search',
+      'Hiring Posts',
+      'WhatsApp',
+      'Autopilot Controls',
+      'Server Status',
+      'Reports',
+      'All Tools',
+    ]) {
+      await tester.enterText(find.byType(TextField), label);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(ValueKey('feature:$label')),
+        findsOneWidget,
+        reason: 'Expected FeatureMenuScreen to expose $label',
+      );
+    }
+  });
+
+  testWidgets('GlobalSearchScreen shows NextRole search quick-switch bar', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          themeMode: ThemeMode.dark,
-          home: const FeatureMenuScreen(),
+          theme: AppTheme.darkTheme,
+          home: const GlobalSearchScreen(),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField), 'Memory');
+    expect(find.byKey(const ValueKey('search-mode-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:jobs')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:hr')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:career')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:posts')), findsOneWidget);
+  });
+
+  testWidgets('JobsScreen shows NextRole pipeline stage pills', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          jobsProvider.overrideWith((ref, filter) async => {'jobs': const [], 'total': 0}),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const JobsScreen(),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('feature:AI Memory Vault')), findsOneWidget);
+
+    expect(find.byKey(const ValueKey('jobs-pipeline-pills')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:all')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:review')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:previewed')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:applied')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:failed')), findsOneWidget);
+  });
+
+  testWidgets('RunsScreen shows Live Timeline and Schedule bar', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          runsProvider.overrideWith((ref) async => const []),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const RunsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('runs-mode-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('runs-mode:timeline')), findsOneWidget);
+    expect(find.byKey(const ValueKey('runs-mode:schedule')), findsOneWidget);
   });
 
   test('themeModeProvider defaults to dark and toggles cleanly', () {

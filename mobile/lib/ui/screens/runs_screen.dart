@@ -318,7 +318,31 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                   const Text(
                     'Follow searches and applications from queue to outcome. A finished task does not always mean an application was submitted.',
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    key: const ValueKey('runs-mode-bar'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        key: const ValueKey('runs-mode:timeline'),
+                        avatar: const Icon(Icons.timeline_rounded, size: 18),
+                        label: const Text('Live Timeline'),
+                        selected: true,
+                        onSelected: (_) {},
+                      ),
+                      ActionChip(
+                        key: const ValueKey('runs-mode:schedule'),
+                        avatar: const Icon(
+                          Icons.calendar_month_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Schedule'),
+                        onPressed: () => context.push('/schedule'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
                   const QueueBanner(),
                   Wrap(
                     spacing: 8,

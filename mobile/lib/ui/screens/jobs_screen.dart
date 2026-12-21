@@ -543,7 +543,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
           headerSliverBuilder: (context, innerBoxIsScrolled) => [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -553,19 +553,24 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                           : 'Every opportunity. One clear view.',
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     Text(
                       widget.reviewOnly
                           ? 'Resolve missing answers, sign-in requests and uncertain outcomes before continuing.'
                           : 'Review your matches, choose where to apply and follow confirmed outcomes.',
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 6),
                     TextField(
                       controller: _search,
                       decoration: InputDecoration(
                         hintText:
                             'Filter this page by role, company or location',
                         prefixIcon: const Icon(Icons.search_rounded),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         suffixIcon: _search.text.isEmpty
                             ? null
                             : IconButton(
@@ -576,8 +581,78 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                       ),
                       onChanged: (_) => _searchChanged(),
                     ),
+                    if (!widget.reviewOnly) ...[
+                      const SizedBox(height: 4),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        key: const ValueKey('jobs-pipeline-pills'),
+                        child: Row(
+                          children: [
+                            ChoiceChip(
+                              key: const ValueKey('jobs-stage:all'),
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('All'),
+                              selected: _status == null,
+                              onSelected: _busy
+                                  ? null
+                                  : (_) => _filterChanged(() => _status = null),
+                            ),
+                            const SizedBox(width: 6),
+                            ActionChip(
+                              key: const ValueKey('jobs-stage:review'),
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(
+                                Icons.fact_check_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Needs Review'),
+                              onPressed: _busy
+                                  ? null
+                                  : () => context.push('/review'),
+                            ),
+                            const SizedBox(width: 6),
+                            ChoiceChip(
+                              key: const ValueKey('jobs-stage:previewed'),
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('Previewed'),
+                              selected: _status == 'previewed',
+                              onSelected: _busy
+                                  ? null
+                                  : (_) => _filterChanged(
+                                      () => _status = 'previewed',
+                                    ),
+                            ),
+                            const SizedBox(width: 6),
+                            ChoiceChip(
+                              key: const ValueKey('jobs-stage:applied'),
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('Applied'),
+                              selected: _status == 'applied',
+                              onSelected: _busy
+                                  ? null
+                                  : (_) => _filterChanged(
+                                      () => _status = 'applied',
+                                    ),
+                            ),
+                            const SizedBox(width: 6),
+                            ChoiceChip(
+                              key: const ValueKey('jobs-stage:failed'),
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('Failed'),
+                              selected: _status == 'error',
+                              onSelected: _busy
+                                  ? null
+                                  : (_) =>
+                                        _filterChanged(() => _status = 'error'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (!widget.reviewOnly)
                       ExpansionTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
                         tilePadding: EdgeInsets.zero,
                         title: const Text('Filters'),
                       subtitle: _status == null && !_strongMatch

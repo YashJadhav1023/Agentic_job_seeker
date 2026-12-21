@@ -471,6 +471,45 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     key: const ValueKey('search-form'),
     padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
     children: [
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        key: const ValueKey('search-mode-bar'),
+        child: Row(
+          children: [
+            ChoiceChip(
+              key: const ValueKey('search-mode:jobs'),
+              label: const Text('Jobs'),
+              selected: true,
+              onSelected: (_) {},
+            ),
+            const SizedBox(width: 8),
+            ActionChip(
+              key: const ValueKey('search-mode:hr'),
+              avatar: const Icon(Icons.person_search_outlined, size: 18),
+              label: const Text('HR Emails'),
+              onPressed: () => context.push('/tools/find_hr_emails'),
+            ),
+            const SizedBox(width: 8),
+            ActionChip(
+              key: const ValueKey('search-mode:career'),
+              avatar: const Icon(Icons.domain_outlined, size: 18),
+              label: const Text('Career Scan'),
+              onPressed: () => context.push('/tools/career_scan'),
+            ),
+            const SizedBox(width: 8),
+            ActionChip(
+              key: const ValueKey('search-mode:posts'),
+              avatar: const Icon(Icons.feed_outlined, size: 18),
+              label: const Text('Hiring Posts'),
+              onPressed: () => context.push(
+                '/tools/scan_hiring_posts',
+                extra: {'auto_apply': false, 'dry_run': true},
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
       Text(
         'Find your next\nright-fit role.',
         style: Theme.of(context).textTheme.displaySmall,

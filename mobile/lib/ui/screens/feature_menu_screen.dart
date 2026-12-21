@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../theme.dart';
@@ -235,6 +234,20 @@ const featureGroups = <String, List<FeatureEntry>>{
   ],
   'Settings & integrations': [
     FeatureEntry(
+      'Link Accounts',
+      'Sign in to LinkedIn, Naukri, or Indeed via browser session.',
+      Icons.login_rounded,
+      '/tools/login_platform',
+      keywords: 'novnc linkedin naukri indeed session cookies login',
+    ),
+    FeatureEntry(
+      'Phone Alerts',
+      'Manage push notifications for reviews, OTPs, and completed runs.',
+      Icons.notifications_active_outlined,
+      '/settings',
+      keywords: 'fcm ntfy notifications alerts push',
+    ),
+    FeatureEntry(
       'Settings & Linked Accounts',
       'Configure server, Gmail, job-board sessions, AI and Telegram.',
       Icons.settings_outlined,
@@ -256,14 +269,14 @@ const featureGroups = <String, List<FeatureEntry>>{
   ],
 };
 
-class FeatureMenuScreen extends ConsumerStatefulWidget {
+class FeatureMenuScreen extends StatefulWidget {
   const FeatureMenuScreen({super.key});
 
   @override
-  ConsumerState<FeatureMenuScreen> createState() => _FeatureMenuScreenState();
+  State<FeatureMenuScreen> createState() => _FeatureMenuScreenState();
 }
 
-class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
+class _FeatureMenuScreenState extends State<FeatureMenuScreen> {
   final _search = TextEditingController();
   String _query = '';
 

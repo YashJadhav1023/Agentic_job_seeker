@@ -215,11 +215,21 @@ class _WelcomeCard extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
-          colors: [AppTheme.heroGradientStart, AppTheme.card],
+          colors: [
+            Color(0xFF0369A1),
+            AppTheme.nextRoleBlue,
+            AppTheme.nextRoleIndigo,
+          ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.5)),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.nextRoleBlue.withValues(alpha: 0.25),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -229,7 +239,7 @@ class _WelcomeCard extends StatelessWidget {
                 ? 'YOUR JOB SEARCH, WITH DIRECTION'
                 : 'WELCOME BACK, ${candidate.toUpperCase()}',
             style: const TextStyle(
-              color: AppTheme.primaryLight,
+              color: Colors.white,
               fontSize: 11,
               letterSpacing: 1.5,
               fontWeight: FontWeight.w700,
@@ -238,27 +248,38 @@ class _WelcomeCard extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             'Job search overview',
-            style: Theme.of(context).textTheme.headlineMedium,
+            style: Theme.of(
+              context,
+            ).textTheme.headlineMedium?.copyWith(color: Colors.white),
           ),
           const SizedBox(height: 16),
           Text(
             keywords.isEmpty
                 ? 'Turn your experience into a focused search. Start with the roles that matter to you.'
                 : 'Looking for ${keywords.join(', ')}.',
-            style: Theme.of(context).textTheme.bodyLarge,
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              color: Colors.white.withValues(alpha: 0.92),
+            ),
           ),
           if (locations.isNotEmpty) ...[
             const SizedBox(height: 10),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
+                Icon(
                   Icons.place_outlined,
                   size: 18,
-                  color: AppTheme.textSecondary,
+                  color: Colors.white.withValues(alpha: 0.85),
                 ),
                 const SizedBox(width: 6),
-                Expanded(child: Text(locations)),
+                Expanded(
+                  child: Text(
+                    locations,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.9),
+                    ),
+                  ),
+                ),
               ],
             ),
           ],
@@ -268,11 +289,16 @@ class _WelcomeCard extends StatelessWidget {
             runSpacing: 8,
             children: [
               FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppTheme.nextRoleIndigo,
+                ),
                 onPressed: () => context.go('/search'),
                 icon: const Icon(Icons.search_rounded),
                 label: const Text('Discover jobs'),
               ),
               TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
                 onPressed: () => context.go('/jobs'),
                 icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                 label: const Text('My applications'),

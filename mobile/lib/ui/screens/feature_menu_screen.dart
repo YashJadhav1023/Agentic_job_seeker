@@ -653,6 +653,9 @@ class _VaultCard extends ConsumerWidget {
               if (i > 0) const SizedBox(height: 6),
               NrSoftRow(
                 key: ValueKey('vault-answer:${a['id']}'),
+                // The rows sit inside the card; without their own tap they
+                // swallowed taps meant for "open Candidate Profile".
+                onTap: () => context.push('/settings/profile'),
                 trailing: (a['seen'] as num? ?? 0) > 0
                     ? Text(
                         'Seen ${a['seen']}×',

@@ -1099,7 +1099,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     '• Preview mode by default — tools check without sending unless you confirm\n'
                     '• Daily limits on applications and emails (set in your profile)\n'
                     '• One email per company per 60 days, opt-outs and bounces respected\n'
-                    '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
+                    '• Email send window: ${'${status?['send_window'] ?? 'any time, every day'}'.split(' (').first}\n'
                     '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
                     '• Instant pause switch in Autopilot controls on Home',
                     style: TextStyle(

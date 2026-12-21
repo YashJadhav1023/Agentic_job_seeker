@@ -1644,7 +1644,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   _buildAccordion(
                     icon: Icons.quiz_outlined,
                     iconColor: AppTheme.warnOf(context),
-                    title: 'Pre-Answered ATS Questions',
+                    title: 'Saved form answers',
                     subtitle: () {
                       final unresolved = _qaList
                           .whereType<Map>()

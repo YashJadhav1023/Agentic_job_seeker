@@ -400,7 +400,19 @@ class JobCard extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (onReview != null && eligible)
+                  if (jobNeedsReview(job))
+                    FilledButton.tonalIcon(
+                      onPressed: busy
+                          ? null
+                          : () => showJobDetails(
+                              context,
+                              job,
+                              onReview: eligible && !busy ? onReview : null,
+                            ),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: const Text('Review application'),
+                    )
+                  else if (onReview != null && eligible)
                     FilledButton.tonalIcon(
                       onPressed: busy ? null : onReview,
                       icon: const Icon(Icons.fact_check_outlined, size: 18),

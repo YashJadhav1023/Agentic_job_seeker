@@ -133,7 +133,8 @@ final runsProvider = FutureProvider<List<Map<String, dynamic>>>(
   (ref) => requireClient(ref).runs(),
 );
 
-final runDetailProvider = FutureProvider.family<Map<String, dynamic>, String>(
+final runDetailProvider =
+    FutureProvider.autoDispose.family<Map<String, dynamic>, String>(
   (ref, runId) => requireClient(ref).run(runId, tail: 500),
 );
 

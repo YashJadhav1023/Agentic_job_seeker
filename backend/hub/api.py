@@ -507,7 +507,14 @@ def create_app() -> FastAPI:
         if not isinstance(ans, str) or not ans.strip():
             raise HTTPException(422, "answer must be a nonempty string")
         try:
-            return {"saved": form_qa.save_answer(qid, ans)}
+            saved = form_qa.save_answer(qid, ans)
+            if saved:
+                import selected_apply
+                rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
+                comp = rows[0].get("company", "") if rows else ""
+                scope = rows[0].get("scope", "") if rows else ""
+                selected_apply.release_qa_holds(company=comp, scope=scope)
+            return {"saved": saved}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 

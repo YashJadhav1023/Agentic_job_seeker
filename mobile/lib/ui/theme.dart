@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 class AppTheme {
   AppTheme._();
 
+  /// Bundled Plus Jakarta Sans (assets/fonts), the NextRole design typeface.
+  static const fontFamily = 'PlusJakartaSans';
+
   // Brand & NextRole palette
   static const primary = Color(0xFF315FC4);
   static const nextRoleSky = Color(0xFF0EA5E9);
@@ -20,8 +23,8 @@ class AppTheme {
   static const lightBorder = Color(0xFFE5EBF3);
   static const lightOutline = Color(0xFFCBD5E1);
   static const lightTextPrimary = Color(0xFF0F172A);
-  static const lightTextSecondary = Color(0xFF334155);
-  static const lightTextMuted = Color(0xFF475569);
+  static const lightTextSecondary = Color(0xFF475569);
+  static const lightTextMuted = Color(0xFF64748B);
   static const lightPrimarySoft = Color(0xFFE0F2FE);
   static const lightPrimaryText = Color(0xFF0369A1);
   static const lightSuccess = Color(0xFF059669);
@@ -67,8 +70,11 @@ class AppTheme {
   static const card = Color(0xFF121927);
   static const cardElevated = Color(0xFF1A2335);
   static const border = Color(0xFF475569);
-  // Subtle non-text boundary raised for >= 3.0:1 contrast against dark card (#121927).
+  // Non-text boundary for form controls, kept >= 3.0:1 against the dark card (#121927).
   static const borderSubtle = Color(0xFF5B7090);
+
+  // NextRole dark --border: white at 8%, for cards, dividers and navigation.
+  static const darkCardBorder = Color(0x14FFFFFF);
   static const textPrimary = Color(0xFFF8FAFC);
   static const textSecondary = Color(0xFFCBD5E1);
   static const textMuted = Color(0xFF94A3B8);
@@ -86,7 +92,12 @@ class AppTheme {
   static Color softOf(BuildContext context) =>
       isDark(context) ? cardElevated : lightSurfaceSoft;
 
+  /// Card / divider border (HTML --border).
   static Color borderOf(BuildContext context) =>
+      isDark(context) ? darkCardBorder : lightBorder;
+
+  /// Form-field outline: HTML --border in Light, a 3:1 boundary in Dark.
+  static Color fieldBorderOf(BuildContext context) =>
       isDark(context) ? borderSubtle : lightBorder;
 
   static Color textOf(BuildContext context) =>
@@ -124,6 +135,26 @@ class AppTheme {
 
   static Color errorSoftOf(BuildContext context) =>
       isDark(context) ? const Color(0x24EF4444) : lightErrorSoft;
+
+  /// HTML --primary-deep: #2563eb light, #6366f1 dark.
+  static Color primaryDeepOf(BuildContext context) =>
+      isDark(context) ? const Color(0xFF6366F1) : nextRoleBlue;
+
+  /// HTML --primary: #0ea5e9 light, #38bdf8 dark.
+  static Color primarySkyOf(BuildContext context) =>
+      isDark(context) ? const Color(0xFF38BDF8) : nextRoleSky;
+
+  /// Active bottom-navigation colour (HTML .nav-btn.active).
+  static Color navActiveOf(BuildContext context) =>
+      isDark(context) ? const Color(0xFF38BDF8) : nextRoleBlue;
+
+  /// Translucent nav background (HTML --nav-bg).
+  static Color navBgOf(BuildContext context) =>
+      isDark(context) ? const Color(0xF20E1420) : const Color(0xF2FFFFFF);
+
+  /// HTML --warn used for accents (borders, icons): #d97706 / #fbbf24.
+  static Color warnAccentOf(BuildContext context) =>
+      isDark(context) ? warning : const Color(0xFFD97706);
 
   static Color lavenderOf(BuildContext context) =>
       isDark(context) ? darkLavender : lightLavender;
@@ -167,17 +198,28 @@ class AppTheme {
   static BoxDecoration heroDecoration({double radius = 20}) => BoxDecoration(
     borderRadius: BorderRadius.circular(radius),
     gradient: const LinearGradient(
-      colors: [nextRoleSkyDeep, nextRoleBlue, nextRoleIndigo],
+      colors: [Color(0xFF0284C7), nextRoleBlue, nextRoleIndigo],
+      stops: [0, 0.56, 1],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
-    boxShadow: [
+    boxShadow: const [
       BoxShadow(
-        color: nextRoleBlue.withValues(alpha: 0.28),
-        blurRadius: 24,
-        offset: const Offset(0, 10),
+        color: Color(0x422563EB),
+        blurRadius: 28,
+        offset: Offset(0, 12),
       ),
     ],
+  );
+
+  /// The soft sky highlight of `.hero-grad` (radial at 86% / 18%).
+  static BoxDecoration heroHighlight({double radius = 20}) => BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    gradient: const RadialGradient(
+      center: Alignment(0.72, -0.64),
+      radius: 1.2,
+      colors: [Color(0x737DD3FC), Color(0x007DD3FC)],
+    ),
   );
 
   static const LinearGradient buttonGradient = LinearGradient(
@@ -222,7 +264,7 @@ class AppTheme {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      fontFamily: 'Roboto',
+      fontFamily: fontFamily,
     );
     return base.copyWith(
       materialTapTargetSize: MaterialTapTargetSize.padded,
@@ -286,7 +328,7 @@ class AppTheme {
               color: textPrimary,
             ),
           )
-          .apply(fontFamily: 'Roboto'),
+          .apply(fontFamily: fontFamily),
       appBarTheme: const AppBarTheme(
         backgroundColor: background,
         foregroundColor: textPrimary,
@@ -295,7 +337,7 @@ class AppTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
-          fontFamily: 'Roboto',
+          fontFamily: fontFamily,
           fontSize: 21,
           fontWeight: FontWeight.w800,
           letterSpacing: -0.5,
@@ -309,7 +351,7 @@ class AppTheme {
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: borderSubtle),
+          side: const BorderSide(color: darkCardBorder),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -351,7 +393,7 @@ class AppTheme {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           textStyle: const TextStyle(
-            fontFamily: 'Roboto',
+            fontFamily: fontFamily,
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
           ),
@@ -368,7 +410,7 @@ class AppTheme {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           textStyle: const TextStyle(
-            fontFamily: 'Roboto',
+            fontFamily: fontFamily,
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
           ),
@@ -381,7 +423,7 @@ class AppTheme {
           tapTargetSize: MaterialTapTargetSize.padded,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           textStyle: const TextStyle(
-            fontFamily: 'Roboto',
+            fontFamily: fontFamily,
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
           ),
@@ -397,13 +439,13 @@ class AppTheme {
         selectedColor: const Color(0x2E38BDF8),
         secondarySelectedColor: const Color(0x2E38BDF8),
         labelStyle: const TextStyle(
-          fontFamily: 'Roboto',
+          fontFamily: fontFamily,
           color: textSecondary,
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
         ),
         secondaryLabelStyle: const TextStyle(
-          fontFamily: 'Roboto',
+          fontFamily: fontFamily,
           color: primaryLight,
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
@@ -459,7 +501,7 @@ class AppTheme {
         unselectedLabelTextStyle: TextStyle(color: textMuted),
       ),
       dividerTheme: const DividerThemeData(
-        color: borderSubtle,
+        color: darkCardBorder,
         thickness: 1,
         space: 1,
       ),
@@ -523,7 +565,7 @@ class AppTheme {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      fontFamily: 'Roboto',
+      fontFamily: fontFamily,
     );
     return base.copyWith(
       materialTapTargetSize: MaterialTapTargetSize.padded,
@@ -587,7 +629,7 @@ class AppTheme {
               color: lightTextPrimary,
             ),
           )
-          .apply(fontFamily: 'Roboto'),
+          .apply(fontFamily: fontFamily),
       appBarTheme: const AppBarTheme(
         backgroundColor: lightBackground,
         foregroundColor: lightTextPrimary,
@@ -596,7 +638,7 @@ class AppTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
-          fontFamily: 'Roboto',
+          fontFamily: fontFamily,
           fontSize: 21,
           fontWeight: FontWeight.w800,
           letterSpacing: -0.5,
@@ -652,7 +694,7 @@ class AppTheme {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           textStyle: const TextStyle(
-            fontFamily: 'Roboto',
+            fontFamily: fontFamily,
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
           ),
@@ -670,7 +712,7 @@ class AppTheme {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           textStyle: const TextStyle(
-            fontFamily: 'Roboto',
+            fontFamily: fontFamily,
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
           ),
@@ -683,7 +725,7 @@ class AppTheme {
           tapTargetSize: MaterialTapTargetSize.padded,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           textStyle: const TextStyle(
-            fontFamily: 'Roboto',
+            fontFamily: fontFamily,
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
           ),
@@ -699,13 +741,13 @@ class AppTheme {
         selectedColor: lightPrimarySoft,
         secondarySelectedColor: lightPrimarySoft,
         labelStyle: const TextStyle(
-          fontFamily: 'Roboto',
+          fontFamily: fontFamily,
           color: lightTextSecondary,
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
         ),
         secondaryLabelStyle: const TextStyle(
-          fontFamily: 'Roboto',
+          fontFamily: fontFamily,
           color: lightPrimaryText,
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
@@ -768,9 +810,7 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: lightTextPrimary,
         contentTextStyle: const TextStyle(color: Colors.white),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         behavior: SnackBarBehavior.floating,
       ),
       dialogTheme: DialogThemeData(

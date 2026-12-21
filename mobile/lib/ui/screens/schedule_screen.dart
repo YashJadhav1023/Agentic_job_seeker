@@ -6,6 +6,8 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import '../widgets/queue_banner.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
@@ -23,7 +25,17 @@ const _dayLabel = {
 /// Alarm-style schedule: at a clock time the server runs a list of tasks by itself (find HR emails, send emails, bulk
 /// email, LinkedIn apply, Naukri apply ...). Tasks that start together wait in the run queue, six at a time.
 class ScheduleScreen extends ConsumerStatefulWidget {
-  const ScheduleScreen({super.key});
+  const ScheduleScreen({
+    super.key,
+    this.embedded = false,
+    this.leading = const [],
+  });
+
+  /// Rendered inside Runs & Schedule instead of as its own page.
+  final bool embedded;
+
+  /// Widgets shown above the schedule when [embedded].
+  final List<Widget> leading;
 
   @override
   ConsumerState<ScheduleScreen> createState() => _ScheduleScreenState();
@@ -120,6 +132,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         setState(_confirmedAlarms.clear);
       }
     });
+    if (widget.embedded) return _embedded(context, alarms);
     return Scaffold(
       appBar: AppBar(title: const Text('Schedule')),
       floatingActionButton: !alarms.hasValue || alarms.hasError
@@ -140,163 +153,344 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         child: AsyncBody<Map<String, dynamic>>(
           value: alarms,
           onRetry: () => ref.invalidate(alarmsProvider),
-        data: (d) {
-          final list = [
-            ..._confirmedAlarms.values.toList().reversed,
-            for (final al
-                in ((d['alarms'] as List?) ?? const [])
-                    .cast<Map<String, dynamic>>())
-              if (!_confirmedAlarms.containsKey(al['id'])) al,
-          ];
-          final tasks = ((d['tasks'] as Map?) ?? const {})
-              .cast<String, dynamic>();
-          return RefreshIndicator(
-            onRefresh: () => ref.refresh(alarmsProvider.future),
-            child: ListView(
-              controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-              children: [
-                const QueueBanner(),
-                // 6-Slot High Concurrency Engine Banner
-                Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [AppTheme.surfaceOf(context), AppTheme.softOf(context)],
-                      begin: AlignmentDirectional.topStart,
-                      end: AlignmentDirectional.bottomEnd,
+          data: (d) {
+            final list = [
+              ..._confirmedAlarms.values.toList().reversed,
+              for (final al
+                  in ((d['alarms'] as List?) ?? const [])
+                      .cast<Map<String, dynamic>>())
+                if (!_confirmedAlarms.containsKey(al['id'])) al,
+            ];
+            final tasks = ((d['tasks'] as Map?) ?? const {})
+                .cast<String, dynamic>();
+            return RefreshIndicator(
+              onRefresh: () => ref.refresh(alarmsProvider.future),
+              child: ListView(
+                controller: _scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                children: [
+                  const QueueBanner(),
+                  // 6-Slot High Concurrency Engine Banner
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          AppTheme.surfaceOf(context),
+                          AppTheme.softOf(context),
+                        ],
+                        begin: AlignmentDirectional.topStart,
+                        end: AlignmentDirectional.bottomEnd,
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: AppTheme.primary.withValues(alpha: 0.3),
+                      ),
                     ),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: AppTheme.primary.withValues(alpha: 0.3),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            Icons.bolt_rounded,
+                            color: AppTheme.textSecondaryOf(context),
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'Parallel Engine',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                      color: AppTheme.textOf(context),
+                                    ),
+                                  ),
+                                  StatusChip('6 Slots Max', isMini: true),
+                                ],
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'Alarms dispatch tasks simultaneously in parallel without blocking each other.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textSecondaryOf(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
+                  Text(
+                    'Server time ${'${d['server_time']}'.replaceFirst('T', ' ')}',
+                    style: TextStyle(
+                      color: AppTheme.textMutedOf(context),
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading: Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
                           color: AppTheme.primary.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(
-                          Icons.bolt_rounded,
-                          color: AppTheme.textSecondaryOf(context),
+                          Icons.play_circle_fill_rounded,
+                          color: AppTheme.primaryOf(context),
                           size: 22,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  'Parallel Engine',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14,
-                                    color: AppTheme.textOf(context),
-                                  ),
-                                ),
-                                StatusChip('6 Slots Max', isMini: true),
-                              ],
-                            ),
-                            SizedBox(height: 4),
-                            Text(
-                              'Alarms dispatch tasks simultaneously in parallel without blocking each other.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.textSecondaryOf(context),
-                              ),
-                            ),
-                          ],
+                      title: const Text(
+                        'Run all daily tasks now',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text(
+                        'Spawns up to 6 concurrent tasks: HR search, email sending, LinkedIn, Naukri',
+                      ),
+                      trailing: PopupMenuButton<bool>(
+                        icon: const Icon(Icons.more_vert),
+                        onSelected: (preview) => _runNow(context, ref, {
+                          'tasks': ['all'],
+                          'dry_run': preview,
+                        }, 'Running every daily task'),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: true,
+                            child: Text('Preview (dry run)'),
+                          ),
+                          PopupMenuItem(value: false, child: Text('Run live')),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (list.isEmpty)
+                    Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'No alarms yet. Tap New alarm, pick a time and the tasks, and the server runs them every day by itself.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                Text(
-                  'Server time ${'${d['server_time']}'.replaceFirst('T', ' ')}',
-                  style: TextStyle(
-                    color: AppTheme.textMutedOf(context),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  child: ListTile(
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
+                    ),
+                  for (final al in list)
+                    Semantics(
+                      key: ValueKey(
+                        'alarm:${al['label']}:${al['time']}:${al['id']}',
                       ),
-                      child: Icon(
-                        Icons.play_circle_fill_rounded,
-                        color: AppTheme.primaryOf(context),
-                        size: 22,
+                      container: true,
+                      explicitChildNodes: true,
+                      label:
+                          'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
+                      child: _AlarmCard(
+                        al: al,
+                        tasks: tasks,
+                        onEdit: () => _edit(context, ref, al, tasks),
+                        onRun: _runNow,
                       ),
                     ),
-                    title: const Text(
-                      'Run all daily tasks now',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: const Text(
-                      'Spawns up to 6 concurrent tasks: HR search, email sending, LinkedIn, Naukri',
-                    ),
-                    trailing: PopupMenuButton<bool>(
-                      icon: const Icon(Icons.more_vert),
-                      onSelected: (preview) => _runNow(context, ref, {
-                        'tasks': ['all'],
-                        'dry_run': preview,
-                      }, 'Running every daily task'),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: true,
-                          child: Text('Preview (dry run)'),
-                        ),
-                        PopupMenuItem(value: false, child: Text('Run live')),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (list.isEmpty)
-                  Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'No alarms yet. Tap New alarm, pick a time and the tasks, and the server runs them every day by itself.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textSecondaryOf(context)),
-                    ),
-                  ),
-                for (final al in list)
-                  Semantics(
-                    key: ValueKey(
-                      'alarm:${al['label']}:${al['time']}:${al['id']}',
-                    ),
-                    container: true,
-                    explicitChildNodes: true,
-                    label:
-                        'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
-                    child: _AlarmCard(
-                      al: al,
-                      tasks: tasks,
-                      onEdit: () => _edit(context, ref, al, tasks),
-                      onRun: _runNow,
-                    ),
-                  ),
-              ],
+                ],
               ),
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// The Schedule view inside Runs & Schedule (no app bar or FAB; the
+  /// Runs header and segmented control come in as [ScheduleScreen.leading]).
+  Widget _embedded(
+    BuildContext context,
+    AsyncValue<Map<String, dynamic>> alarms,
+  ) {
+    final ready = alarms.hasValue && !alarms.hasError;
+    final tasks = ((alarms.value?['tasks'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    final muted = AppTheme.textMutedOf(context);
+    final d = alarms.value;
+    final list = d == null
+        ? const <Map<String, dynamic>>[]
+        : [
+            ..._confirmedAlarms.values.toList().reversed,
+            for (final al
+                in ((d['alarms'] as List?) ?? const [])
+                    .cast<Map<String, dynamic>>())
+              if (!_confirmedAlarms.containsKey(al['id'])) al,
+          ];
+    return RefreshIndicator(
+      onRefresh: () => ref.refresh(alarmsProvider.future),
+      child: ListView(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: nrScreenPadding,
+        children: [
+          ...widget.leading,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Parallel Engine · 6 slots max',
+                  style: nrText(
+                    context,
+                    size: 11.5,
+                    weight: FontWeight.w700,
+                    color: muted,
+                  ),
+                ),
+              ),
+              Material(
+                key: const ValueKey('schedule:new-alarm'),
+                color: AppTheme.primarySoftOf(context),
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: ready ? () => _edit(context, ref, null, tasks) : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        LucideIcon(
+                          'plus',
+                          size: 14,
+                          color: AppTheme.primaryTextOf(context),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'New Alarm',
+                          style: nrText(
+                            context,
+                            size: 11.5,
+                            weight: FontWeight.w700,
+                            color: AppTheme.primaryTextOf(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (alarms.isLoading && !alarms.hasValue)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (alarms.hasError && !alarms.hasValue)
+            InfoNotice(
+              attention: true,
+              message: 'Alarms could not be loaded: ${alarms.error}',
+              action: TextButton(
+                onPressed: () => ref.invalidate(alarmsProvider),
+                child: const Text('Try again'),
+              ),
+            )
+          else ...[
+            if (list.isEmpty)
+              NrCard(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  'No alarms yet. Tap New Alarm, pick a time and the tasks, and the server runs them every day by itself.',
+                  textAlign: TextAlign.center,
+                  style: nrText(context, size: 12, color: muted),
+                ),
+              ),
+            for (final al in list)
+              Semantics(
+                key: ValueKey('alarm:${al['label']}:${al['time']}:${al['id']}'),
+                container: true,
+                explicitChildNodes: true,
+                label:
+                    'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
+                child: _AlarmCard(
+                  al: al,
+                  tasks: tasks,
+                  onEdit: () => _edit(context, ref, al, tasks),
+                  onRun: _runNow,
+                ),
+              ),
+            NrCard(
+              padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+              child: Row(
+                children: [
+                  NrIconTile(
+                    'play',
+                    background: AppTheme.primarySoftOf(context),
+                    foreground: AppTheme.primaryTextOf(context),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Run all daily tasks now',
+                          style: nrText(
+                            context,
+                            size: 12.5,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          'Up to 6 tasks at once: HR search, email sending, LinkedIn, Naukri',
+                          style: nrText(context, size: 10.5, color: muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuButton<bool>(
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (preview) => _runNow(context, ref, {
+                      'tasks': ['all'],
+                      'dry_run': preview,
+                    }, 'Running every daily task'),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: true,
+                        child: Text('Preview (dry run)'),
+                      ),
+                      PopupMenuItem(value: false, child: Text('Run live')),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            const QueueBanner(),
+            if (d?['server_time'] != null)
+              Text(
+                'Server time ${'${d!['server_time']}'.replaceFirst('T', ' ')}',
+                style: nrText(context, size: 10.5, color: muted),
+              ),
+          ],
+        ],
       ),
     );
   }
@@ -351,46 +545,70 @@ class _AlarmCard extends ConsumerStatefulWidget {
 class _AlarmCardState extends ConsumerState<_AlarmCard> {
   bool _toggling = false;
 
-  Widget _buildTaskBadge(String task, String label) {
-    final (icon, color) = switch (task) {
-      'send_emails' => (Icons.mark_email_read_rounded, AppTheme.primaryOf(context)),
-      'find_emails' => (Icons.person_search_rounded, AppTheme.textSecondaryOf(context)),
-      'bulk_email' => (Icons.forward_to_inbox_rounded, AppTheme.primaryOf(context)),
-      'linkedin_apply' => (
-        Icons.business_center_rounded,
-        AppTheme.textSecondaryOf(context),
-      ),
-      'naukri_apply' => (Icons.work_history_rounded, AppTheme.warnOf(context)),
-      'scan_posts' => (Icons.feed_rounded, AppTheme.textSecondaryOf(context)),
-      'global_search' => (Icons.travel_explore_rounded, AppTheme.primaryTextOf(context)),
-      'whatsapp_send' => (Icons.chat_bubble_rounded, AppTheme.successOf(context)),
-      _ => (Icons.task_alt_rounded, AppTheme.primaryOf(context)),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+  Future<void> _toggle(bool v) async {
+    setState(() => _toggling = true);
+    try {
+      final r = await requireClientFrom(ref)
+          .call('alarm_set', {'id': widget.al['id'], 'enabled': v});
+      if (r.isError) {
+        throw ApiException(r.error ?? 'Could not update alarm.');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not update alarm: $e')));
+      }
+    } finally {
+      if (mounted) {
+        ref.invalidate(alarmsProvider);
+        setState(() => _toggling = false);
+      }
+    }
+  }
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete this alarm?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (ok != true || !mounted) return;
+    try {
+      final r = await requireClientFrom(ref)
+          .call('alarm_delete', {'id': widget.al['id']});
+      if (r.isError) {
+        throw ApiException(r.error ?? 'Could not delete alarm.');
+      }
+      if (mounted) ref.invalidate(alarmsProvider);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not delete alarm: $e')));
+      }
+    }
+  }
+
+  /// `09:00` from the server shown as `9:00 AM`, like the design.
+  static String _clock(Object? raw) {
+    final parts = '${raw ?? ''}'.split(':');
+    final h = int.tryParse(parts.first);
+    final m = parts.length > 1 ? parts[1].padLeft(2, '0') : '00';
+    if (h == null || h < 0 || h > 23) return '${raw ?? ''}';
+    final hour = h % 12 == 0 ? 12 : h % 12;
+    return '$hour:$m ${h < 12 ? 'AM' : 'PM'}';
   }
 
   @override
@@ -405,207 +623,154 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
     final failed = lastRuns.where((r) => r['error'] != null).length;
     final dry = al['dry_run'];
     final taskList = ((al['tasks'] as List?) ?? const []).cast<String>();
+    final muted = AppTheme.textMutedOf(context);
+    final status = [
+      if (enabled && al['next'] != null)
+        'Next: ${'${al['next']}'.replaceFirst('T', ' ')}',
+      if (!enabled) 'Alarm disabled',
+      if (last != null)
+        'Last run: ${'${last['at']}'.replaceFirst('T', ' ')}${failed > 0 ? ' ($failed failed)' : ''}',
+    ].join('  ·  ');
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceOf(context),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: enabled
-              ? AppTheme.primary.withValues(alpha: 0.3)
-              : AppTheme.borderOf(context),
-        ),
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${al['label'] ?? 'Alarm'}',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Text(
-                '${al['time']}',
-                style: TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w800,
-                  color: enabled ? AppTheme.textOf(context) : AppTheme.textMutedOf(context),
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      days.isEmpty
-                          ? 'Every day'
-                          : days.map((d) => _dayLabel[d] ?? d).join(' '),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: enabled
-                            ? AppTheme.textOf(context)
-                            : AppTheme.textMutedOf(context),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ExcludeSemantics(
-                          child: Icon(
-                            dry == true
-                                ? Icons.shield_outlined
-                                : (dry == false
-                                      ? Icons.bolt_rounded
-                                      : Icons.tune_rounded),
-                            size: 15,
-                            color: AppTheme.textSecondaryOf(context),
-                          ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: NrCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _clock(al['time']),
+                        style: nrText(
+                          context,
+                          size: 16,
+                          weight: FontWeight.w800,
+                          height: 1.1,
+                          color: enabled ? null : muted,
                         ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            dry == true
-                                ? 'Preview only (dry run)'
-                                : (dry == false
-                                      ? 'Live actions'
-                                      : 'Uses Safety settings'),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: AppTheme.textSecondaryOf(context),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${al['label'] ?? 'Alarm'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: nrText(
+                          context,
+                          size: 12.5,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        days.isEmpty
+                            ? 'Every day'
+                            : days.map((d) => _dayLabel[d] ?? d).join(' · '),
+                        style: nrText(context, size: 10.5, color: muted),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ExcludeSemantics(
+                            child: Icon(
+                              dry == true
+                                  ? Icons.shield_outlined
+                                  : (dry == false
+                                        ? Icons.bolt_rounded
+                                        : Icons.tune_rounded),
+                              size: 12,
+                              color: muted,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Switch(
-                value: enabled,
-                onChanged: _toggling
-                    ? null
-                    : (v) async {
-                        setState(() => _toggling = true);
-                        try {
-                          final r = await requireClientFrom(ref).call(
-                            'alarm_set',
-                            {'id': al['id'], 'enabled': v},
-                          );
-                          if (r.isError) {
-                            throw ApiException(
-                              r.error ?? 'Could not update alarm.',
-                            );
-                          }
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Could not update alarm: $e'),
-                              ),
-                            );
-                          }
-                        } finally {
-                          if (mounted) {
-                            ref.invalidate(alarmsProvider);
-                            setState(() => _toggling = false);
-                          }
-                        }
-                      },
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final t in taskList) _buildTaskBadge(t, '${tasks[t] ?? t}'),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            [
-              if (enabled && al['next'] != null)
-                'Next: ${'${al['next']}'.replaceFirst('T', ' ')}',
-              if (!enabled) 'Alarm disabled',
-              if (last != null)
-                'Last run: ${'${last['at']}'.replaceFirst('T', ' ')}${failed > 0 ? ' ($failed failed)' : ''}',
-            ].join('  ·  '),
-            style: TextStyle(color: AppTheme.textMutedOf(context), fontSize: 11.5),
-          ),
-          const SizedBox(height: 8),
-          const Divider(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () => widget.onRun(context, ref, {
-                  'id': al['id'],
-                  'dry_run': dry == true,
-                }, '“${al['label']}”'),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: const Text('Run now'),
-              ),
-              OutlinedButton.icon(
-                onPressed: widget.onEdit,
-                icon: const Icon(Icons.edit_outlined, size: 16),
-                label: const Text('Edit'),
-              ),
-              IconButton(
-                tooltip: 'Delete alarm',
-                icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: const Text('Delete this alarm?'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(c, false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(c, true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (ok == true && mounted) {
-                    try {
-                      final r = await requireClientFrom(ref)
-                          .call('alarm_delete', {'id': al['id']});
-                      if (r.isError) {
-                        throw ApiException(
-                          r.error ?? 'Could not delete alarm.',
-                        );
-                      }
-                      if (mounted) ref.invalidate(alarmsProvider);
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Could not delete alarm: $e'),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              dry == true
+                                  ? 'Preview only (dry run)'
+                                  : (dry == false
+                                        ? 'Live actions'
+                                        : 'Uses Safety settings'),
+                              style: nrText(context, size: 10.5, color: muted),
+                            ),
                           ),
-                        );
-                      }
-                    }
-                  }
-                },
-              ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Switch(value: enabled, onChanged: _toggling ? null : _toggle),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final t in taskList)
+                  NrBadge(
+                    '${tasks[t] ?? t}',
+                    background: AppTheme.primarySoftOf(context),
+                    foreground: AppTheme.primaryTextOf(context),
+                    fontSize: 10,
+                    radius: 6,
+                  ),
+              ],
+            ),
+            if (status.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(status, style: nrText(context, size: 10.5, color: muted)),
             ],
-          ),
-        ],
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: widget.onEdit,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.textSecondaryOf(context),
+                      side: BorderSide(color: AppTheme.borderOf(context)),
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      textStyle: nrText(
+                        context,
+                        size: 11,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    child: const Text('Edit Features'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                NrSoftButton(
+                  label: 'Run Now',
+                  fontSize: 11,
+                  onPressed: () => widget.onRun(context, ref, {
+                    'id': al['id'],
+                    'dry_run': dry == true,
+                  }, '“${al['label']}”'),
+                ),
+                IconButton(
+                  tooltip: 'Delete alarm',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: muted,
+                  ),
+                  onPressed: _delete,
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -798,7 +963,10 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
             ),
             Text(
               'No day selected = every day',
-              style: TextStyle(color: AppTheme.textMutedOf(context), fontSize: 12),
+              style: TextStyle(
+                color: AppTheme.textMutedOf(context),
+                fontSize: 12,
+              ),
             ),
             const SizedBox(height: 14),
             Row(

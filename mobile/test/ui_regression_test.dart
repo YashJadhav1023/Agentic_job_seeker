@@ -331,7 +331,10 @@ void main() {
         testApp(
           const JobsScreen(),
           jobs: (filter) async {
-            offsets.add(filter.offset);
+            // Stage count pills ask for per-stage totals; record the list pages.
+            if (filter.status == null && !filter.needsReview) {
+              offsets.add(filter.offset);
+            }
             return {
               'jobs': [
                 {

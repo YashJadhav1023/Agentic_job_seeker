@@ -278,6 +278,13 @@ void main() {
 
       // Complete lane 1, leave lanes 2 and 3 active, refresh JobsScreen.
       lane1Complete = true;
+      // The refresh action scrolls with the Jobs Pipeline header.
+      await tester.dragUntilVisible(
+        find.byTooltip('Refresh applications'),
+        find.byType(NestedScrollView),
+        const Offset(0, 300),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Refresh applications'));
       await tester.pumpAndSettle();
 

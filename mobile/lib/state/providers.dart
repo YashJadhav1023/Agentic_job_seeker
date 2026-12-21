@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,20 +9,28 @@ import '../api/client.dart';
 import '../models/tool_spec.dart';
 import '../notifications/fcm_service.dart';
 
-/// Runtime Light / Dark theme mode (defaults to Light to match NextRole design).
+/// Runtime Light / Dark theme mode. Defaults to Light (the NextRole design)
+/// and is persisted with the other app settings so it survives a restart.
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.light;
+  ThemeMode build() =>
+      ref.watch(settingsProvider).value?.themeMode ?? ThemeMode.light;
 
   void toggle() =>
-      state = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+      setMode(state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
 
-  void setMode(ThemeMode mode) => state = mode;
+  void setMode(ThemeMode mode) {
+    state = mode;
+    unawaited(ref.read(settingsProvider.notifier).saveThemeMode(mode));
+  }
 }
 
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
   ThemeModeNotifier.new,
 );
+
+ThemeMode _themeFromName(String? name) =>
+    name == 'dark' ? ThemeMode.dark : ThemeMode.light;
 
 /// Where the backend lives and how to authenticate. The token is kept in Android Keystore-backed secure storage.
 class ServerSettings {
@@ -28,10 +38,14 @@ class ServerSettings {
     this.baseUrl = '',
     this.token = '',
     this.fcmPermissionPrompted = false,
+    this.themeMode = ThemeMode.light,
   });
   final String baseUrl;
   final String token;
   final bool fcmPermissionPrompted;
+
+  /// Light or Dark appearance chosen in Menu.
+  final ThemeMode themeMode;
 
   bool get configured => baseUrl.isNotEmpty && token.isNotEmpty;
 
@@ -39,10 +53,12 @@ class ServerSettings {
     String? baseUrl,
     String? token,
     bool? fcmPermissionPrompted,
+    ThemeMode? themeMode,
   }) => ServerSettings(
     baseUrl: baseUrl ?? this.baseUrl,
     token: token ?? this.token,
     fcmPermissionPrompted: fcmPermissionPrompted ?? this.fcmPermissionPrompted,
+    themeMode: themeMode ?? this.themeMode,
   );
 }
 
@@ -61,6 +77,7 @@ class SecureSettingsStore implements SettingsStore {
     token: await _s.read(key: 'api_token') ?? '',
     fcmPermissionPrompted:
         await _s.read(key: 'fcm_permission_prompted') == 'true',
+    themeMode: _themeFromName(await _s.read(key: 'theme_mode')),
   );
 
   @override
@@ -70,6 +87,10 @@ class SecureSettingsStore implements SettingsStore {
     await _s.write(
       key: 'fcm_permission_prompted',
       value: s.fcmPermissionPrompted ? 'true' : 'false',
+    );
+    await _s.write(
+      key: 'theme_mode',
+      value: s.themeMode == ThemeMode.dark ? 'dark' : 'light',
     );
   }
 }
@@ -92,6 +113,21 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
     if (current == null || current.fcmPermissionPrompted) return;
     await save(current.copyWith(fcmPermissionPrompted: true));
   }
+
+  /// Persist the appearance without touching the server address or token.
+  Future<void> saveThemeMode(ThemeMode mode) async {
+    try {
+      final current = state.value ?? await future;
+      if (current.themeMode == mode) return;
+      // Update state before the write so a quick second toggle compares
+      // against this choice and a slower earlier write cannot revert it.
+      final next = current.copyWith(themeMode: mode);
+      state = AsyncData(next);
+      await ref.read(settingsStoreProvider).save(next);
+    } catch (_) {
+      // Storage unavailable: keep the in-memory choice for this session.
+    }
+  }
 }
 
 final settingsProvider =
@@ -101,9 +137,7 @@ final settingsProvider =
 
 final httpClientProvider = Provider<http.Client?>((ref) => null);
 
-final fcmClientProvider = Provider<FcmClient>(
-  (ref) => const NoopFcmClient(),
-);
+final fcmClientProvider = Provider<FcmClient>((ref) => const NoopFcmClient());
 
 /// Null until the server is configured in Settings.
 final clientProvider = Provider<ApiClient?>((ref) {
@@ -123,6 +157,13 @@ ApiClient requireClient(Ref ref) {
   if (c == null) throw ApiException('Server not configured - open Settings');
   return c;
 }
+
+/// The server address the app is using (or has saved), for error messages.
+final savedBaseUrlProvider = Provider<String>((ref) {
+  final client = ref.watch(clientProvider);
+  if (client != null) return client.baseUrl;
+  return ref.watch(settingsProvider).value?.baseUrl ?? '';
+});
 
 final toolsProvider = FutureProvider<List<ToolSpec>>((ref) async {
   final raw = await requireClient(ref).tools();
@@ -149,15 +190,37 @@ final runsProvider = FutureProvider<List<Map<String, dynamic>>>(
   (ref) => requireClient(ref).runs(),
 );
 
-final runDetailProvider =
-    FutureProvider.autoDispose.family<Map<String, dynamic>, String>(
-  (ref, runId) => requireClient(ref).run(runId, tail: 500),
-);
+final runDetailProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, String>(
+      (ref, runId) => requireClient(ref).run(runId, tail: 500),
+    );
 
 /// The saved profile (GET /api/v1/profile); the task screen reads safety.dry_run_default from it.
 final profileProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) async => requireClient(ref).profile(),
 );
+
+/// Screening questions waiting for a one-time answer (GET /api/v1/form-questions).
+final pendingQuestionsProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+      final rows = await requireClient(ref).formQuestions();
+      return rows
+          .whereType<Map>()
+          .map((r) => r.cast<String, dynamic>())
+          .toList();
+    });
+
+/// Every saved and pending screening question; answered ones form the
+/// AI Memory Vault.
+final memoryVaultProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+      final rows = await requireClient(ref).formQuestions(all: true);
+      return rows
+          .whereType<Map>()
+          .map((r) => r.cast<String, dynamic>())
+          .where((r) => '${r['answer'] ?? ''}'.trim().isNotEmpty)
+          .toList();
+    });
 
 /// Filters for the Jobs tab.
 class JobFilter {
@@ -183,8 +246,7 @@ class JobFilter {
       other.needsReview == needsReview &&
       other.runId == runId;
   @override
-  int get hashCode =>
-      Object.hash(status, minScore, offset, needsReview, runId);
+  int get hashCode => Object.hash(status, minScore, offset, needsReview, runId);
 }
 
 final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((

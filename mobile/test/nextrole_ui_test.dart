@@ -31,9 +31,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('88'), findsOneWidget);
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('100'), findsOneWidget);
+    expect(find.text('88%'), findsOneWidget);
+    expect(find.text('0%'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
   });
 
   testWidgets('FeatureMenuScreen shows AI Memory Vault and key real features', (tester) async {
@@ -49,7 +49,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('theme-mode-toggle')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byKey(const ValueKey('theme-mode-toggle')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byType(TextField),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
 
     for (final label in [
       'AI Memory Vault',
@@ -59,7 +69,7 @@ void main() {
       'Verify Email',
       'Company Career Search',
       'Hiring Posts',
-      'WhatsApp',
+      'WhatsApp Bulk Outreach',
       'Autopilot Controls',
       'Server Status',
       'Reports',
@@ -89,6 +99,12 @@ void main() {
     expect(find.byKey(const ValueKey('search-mode-bar')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:jobs')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:hr')), findsOneWidget);
+    // Career Scan and Hiring Posts sit below the search button.
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('search-mode:posts')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byKey(const ValueKey('search-mode:career')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:posts')), findsOneWidget);
   });

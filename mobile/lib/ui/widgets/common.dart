@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:go_router/go_router.dart';
+
 import '../../api/client.dart';
+import '../../state/providers.dart';
 import '../theme.dart';
 
 /// Convert the hub's pause refusal into the name of the switch in the app.
@@ -115,23 +118,51 @@ class AsyncBody<T> extends StatelessWidget {
   }
 }
 
-class ErrorPanel extends StatelessWidget {
+/// True for transport failures (timeout, DNS, refused, unreachable), as opposed
+/// to the server answering with an error.
+bool isUnreachableError(Object error) {
+  if (error is ApiException && error.status != null) return false;
+  final lower = '$error'.toLowerCase();
+  return const [
+    'cannot reach server',
+    'timeout',
+    'timed out',
+    'socketexception',
+    'failed host lookup',
+    'connection refused',
+    'network is unreachable',
+    'no route to host',
+    'connection reset',
+    'handshake',
+  ].any(lower.contains);
+}
+
+class ErrorPanel extends ConsumerWidget {
   const ErrorPanel({super.key, required this.error, required this.onRetry});
   final Object error;
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final raw = '$error';
     final lower = raw.toLowerCase();
     final unauth =
         error is ApiException && (error as ApiException).unauthorized;
     final notConfigured = lower.contains('not configured');
     final timedOut = lower.contains('timeout') || lower.contains('timed out');
+    final unreachable = !notConfigured && !unauth && isUnreachableError(error);
+    // Show the host that was tried so a stale saved address is obvious. The
+    // app never switches hosts on its own: the token only goes where the
+    // owner points it.
+    final baseUrl = ref.watch(savedBaseUrlProvider);
+    final host = Uri.tryParse(baseUrl)?.host ?? '';
+    final router = GoRouter.maybeOf(context);
     final hint = notConfigured
         ? 'Open Settings to enter your server address and access token.'
         : unauth
         ? 'Your API token does not match the server. Check or update it in Settings, then try again.'
+        : unreachable && host.isNotEmpty
+        ? 'This phone could not reach the saved server. If your server moved to a new address, change it in Settings.'
         : timedOut
         ? 'The server took too long to respond. Make sure it is running and reachable on your network, then try again.'
         : 'Check that your server is running and this device can reach it, then try again.';
@@ -159,6 +190,8 @@ class ErrorPanel extends StatelessWidget {
                   ? 'Connect to your server first'
                   : unauth
                   ? 'The API token was rejected'
+                  : unreachable
+                  ? 'Server not reachable'
                   : 'Connection error',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -176,6 +209,29 @@ class ErrorPanel extends StatelessWidget {
                 height: 1.4,
               ),
             ),
+            if (unreachable && host.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const ValueKey('error-tried-host'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.softOf(context),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Tried: $host',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.textOf(context),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Text(
               raw,
@@ -186,11 +242,29 @@ class ErrorPanel extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Try again'),
-            ),
+            if ((unreachable || unauth || notConfigured) && router != null) ...[
+              FilledButton.icon(
+                key: const ValueKey('change-server-address'),
+                onPressed: () => router.go('/settings?focus=server'),
+                icon: const Icon(Icons.dns_rounded, size: 18),
+                label: Text(
+                  notConfigured
+                      ? 'Open server settings'
+                      : 'Change server address',
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Try again'),
+              ),
+            ] else
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Try again'),
+              ),
           ],
         ),
       ),

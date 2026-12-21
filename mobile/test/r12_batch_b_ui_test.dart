@@ -98,7 +98,8 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Review application'));
+    // A missing answer offers the answer-once action, which opens details.
+    await tester.tap(find.text('Answer Once & Remember'));
     await tester.pumpAndSettle();
     expect(applyTapped, isFalse);
     expect(find.text('DevOps Engineer'), findsAtLeastNWidgets(2));

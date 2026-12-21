@@ -24,8 +24,15 @@ const _appBuildSha = String.fromEnvironment(
 
 /// Modern Settings Screen: Server connection, candidate profile, resume upload, and credentials.
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key, this.resumeOnly = false});
+  const SettingsScreen({
+    super.key,
+    this.resumeOnly = false,
+    this.focusServer = false,
+  });
   final bool resumeOnly;
+
+  /// Opened from a connection error: focus the Server URL field.
+  final bool focusServer;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -33,6 +40,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _url = TextEditingController();
+  final _urlFocus = FocusNode();
   final _token = TextEditingController();
   bool _obscure = true;
   bool _testing = false;
@@ -47,7 +55,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<Map<String, dynamic>>? _healthFuture;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.focusServer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _urlFocus.requestFocus();
+        _url.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _url.text.length,
+        );
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _urlFocus.dispose();
     _url.dispose();
     _token.dispose();
     super.dispose();
@@ -100,9 +124,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!mounted) return;
       final tools = await c.tools();
       if (!mounted) return;
+      final saved = ref.read(settingsProvider).value ?? const ServerSettings();
       await ref
           .read(settingsProvider.notifier)
-          .save(ServerSettings(baseUrl: url, token: _token.text.trim()));
+          .save(saved.copyWith(baseUrl: url, token: _token.text.trim()));
       if (!mounted) return;
       ref
         ..invalidate(toolsProvider)
@@ -427,7 +452,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 16),
                   TextField(
+                    key: const ValueKey('server-url-field'),
                     controller: _url,
+                    focusNode: _urlFocus,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     onChanged: (_) {

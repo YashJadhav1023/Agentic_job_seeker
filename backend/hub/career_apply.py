@@ -35,7 +35,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".browsers"))
+import browser_runtime  # noqa: E402
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(ROOT))
 
 # The form filler is split by topic (career_apply_*.py). Every name is imported back here, so career_apply.<name>
 # keeps working for autopilot, account_step, career_resolve and the tests. run_batch and main stay in this file

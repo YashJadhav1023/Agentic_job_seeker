@@ -93,6 +93,16 @@ def test_no_matching_role_means_no_apply_link():
     assert "apply_url" not in r and "none matching" in r["why"]
 
 
+def test_keyless_resolution_reads_the_employer_careers_page(monkeypatch):
+    import career_scan
+
+    monkeypatch.setattr(career_scan.keys, "get", lambda *a: "")
+    monkeypatch.setattr(career_scan, "_fetch_direct", lambda url: ("", ["https://acme.com/careers"]))
+    monkeypatch.setattr(career_scan, "extract_jobs", lambda page: [{"title": "DevOps Engineer", "url": "/jobs/42"}])
+    result = cr.resolve(board_job(company_site="acme.com"), http=fake_http({}), search=False)
+    assert result["apply_url"] == "https://acme.com/jobs/42"
+
+
 def test_falls_back_to_the_careers_page_through_firecrawl():
     class FC:
         def find_career_url(self, domain):

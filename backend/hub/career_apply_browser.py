@@ -174,7 +174,8 @@ def _same_application_origin(source, target):
     """No implicit trust of a different employer/ATS or a downgraded origin."""
     try:
         a, b = urlparse(source), urlparse(target)
-        if a.scheme not in ("http", "https") or b.scheme not in ("http", "https") or b.username or b.password:
+        if (a.scheme not in ("http", "https") or b.scheme not in ("http", "https")
+                or b.username is not None or b.password is not None):
             return False
         if not a.hostname or not b.hostname:
             return False
@@ -184,7 +185,106 @@ def _same_application_origin(source, target):
         return False
 
 
-def _route_changed(job, res, page, scope=None, after_click=False):
+_MULTI_TENANT_DOMAINS = {
+    "myworkdayjobs.com", "myworkdaysite.com", "greenhouse.io", "lever.co", "ashbyhq.com",
+    "smartrecruiters.com", "workable.com", "github.io", "gitlab.io", "pages.dev", "netlify.app",
+    "vercel.app", "cloudfront.net", "amazonaws.com", "azurewebsites.net", "bamboohr.com",
+    "oraclecloud.com", "taleo.net", "icims.com", "successfactors.com", "successfactors.eu",
+    "darwinbox.in", "keka.com", "jobvite.com", "freshteam.com", "zohorecruit.com",
+    "zohorecruit.in", "eightfold.ai", "phenompeople.com", "avature.net", "teamtailor.com",
+    "personio.de", "personio.com", "herokuapp.com", "onrender.com", "blogspot.com",
+    "wordpress.com", "google.com", "breezy.hr", "recruitee.com",
+    "web.app", "firebaseapp.com", "notion.site", "force.com", "site.com",
+    "webflow.io", "workers.dev", "duckdns.org", "nip.io", "sslip.io", "xip.io",
+    "fly.dev", "railway.app", "glitch.me", "replit.app", "deno.dev", "surge.sh", "appspot.com",
+    "no-ip.org", "ddns.net", "dynu.net", "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+    "linkedin.com", "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com",
+}
+_TWO_PART_SUFFIXES = {
+    "co.in", "co.uk", "com.au", "org.in", "ac.in", "gov.in", "net.in",
+    "org.uk", "ac.uk", "gov.uk", "com.br", "co.jp", "co.nz", "co.za",
+    "net.uk", "me.uk", "ltd.uk", "plc.uk", "sch.uk", "nic.in", "firm.in",
+    "gen.in", "ind.in", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au",
+    "com.sg", "net.sg", "org.sg", "gov.sg", "edu.sg", "per.sg",
+    "co.id", "web.id", "or.id", "ac.id", "sch.id", "go.id", "net.id",
+    "com.mx", "org.mx", "net.mx", "edu.mx", "gob.mx",
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+    "co.kr", "or.kr", "ne.kr", "ac.kr", "go.kr", "re.kr", "pe.kr",
+    "com.tr", "net.tr", "org.tr", "edu.tr", "gov.tr",
+    "com.tw", "net.tw", "org.tw", "edu.tw", "gov.tw", "idv.tw",
+    "com.hk", "net.hk", "org.hk", "edu.hk", "gov.hk", "idv.hk",
+    "com.my", "net.my", "org.my", "edu.my", "gov.my",
+    "co.il", "org.il", "net.il", "ac.il", "gov.il",
+    "net.nz", "org.nz", "ac.nz", "govt.nz", "school.nz", "maori.nz",
+    "org.za", "net.za", "ac.za", "gov.za", "web.za",
+    "ne.jp", "or.jp", "ac.jp", "go.jp", "ed.jp", "gr.jp",
+    "net.br", "org.br", "gov.br", "edu.br",
+    "com.ar", "net.ar", "org.ar", "edu.ar", "gob.ar",
+    "com.co", "org.co", "net.co", "edu.co", "gov.co",
+    "co.th", "ac.th", "or.th", "go.th", "in.th",
+    "com.pk", "net.pk", "org.pk", "edu.pk", "gov.pk",
+    "com.ph", "net.ph", "org.ph", "edu.ph", "gov.ph",
+    "com.vn", "net.vn", "org.vn", "edu.vn", "gov.vn",
+    "com.sa", "net.sa", "org.sa", "edu.sa", "gov.sa",
+    "co.ae", "net.ae", "org.ae", "ac.ae", "gov.ae",
+    "com.eg", "edu.eg", "gov.eg", "com.ng", "co.ke", "co.ug", "co.tz",
+    "com.bd", "com.lk", "com.np", "com.pe", "com.ec", "com.uy", "com.ve",
+    "com.pl", "net.pl", "org.pl", "com.ua", "net.ua", "org.ua",
+}
+# Conservative fallback for country-code suffixes not explicitly listed above.
+_CC_SECOND_LEVEL = {"ac", "asn", "co", "com", "edu", "firm", "gen", "go", "gob",
+                    "gov", "govt", "id", "idv", "ind", "mil", "net", "nic", "or",
+                    "org", "sch", "school", "web"}
+
+
+def _registrable_domain(host: str) -> str:
+    h = (host or "").strip().lower().rstrip(".")
+    if not h or "." not in h:
+        return ""
+    try:
+        ipaddress.ip_address(h)
+        return ""
+    except ValueError:
+        pass
+    import career_resolve
+    if career_resolve.ATS_HOST_RX.search(h):
+        return ""
+    parts = h.split(".")
+    if len(parts) < 2 or any(not p for p in parts):
+        return ""
+    last2 = ".".join(parts[-2:])
+    if last2 in _MULTI_TENANT_DOMAINS:
+        return ""
+    if last2 in _TWO_PART_SUFFIXES or (len(parts[-1]) == 2 and parts[-2] in _CC_SECOND_LEVEL):
+        if len(parts) < 3:
+            return ""
+        reg = ".".join(parts[-3:])
+        return "" if reg in _MULTI_TENANT_DOMAINS else reg
+    return last2
+
+
+def _same_brand_subdomain(origin: str, target: str, company: str = "") -> bool:
+    import career_resolve
+    try:
+        a, b = urlparse(origin), urlparse(target)
+        if (a.scheme not in ("http", "https") or b.scheme not in ("http", "https")
+                or b.username is not None or b.password is not None):
+            return False
+        if a.scheme == "https" and b.scheme != "https":
+            return False
+        if b.port not in (None, 443 if b.scheme == "https" else 80):
+            return False
+        if a.port not in (None, 443 if a.scheme == "https" else 80) and a.port != b.port:
+            return False
+        if _same_application_origin(origin, target):
+            return True
+        ra, rb = _registrable_domain(a.hostname or ""), _registrable_domain(b.hostname or "")
+        return bool(ra) and ra == rb and career_resolve.owned_registrable_domain(target, company)
+    except (TypeError, ValueError):
+        return False
+
+
+def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
     (after_click: an Apply click on a non-ATS page, a Next click): the live run refuses that move, so a preview must
@@ -203,11 +303,15 @@ def _route_changed(job, res, page, scope=None, after_click=False):
         from urllib.parse import parse_qs, unquote
         try:
             src, dst = urlparse(origin), urlparse(url)
+            if dst.username is not None or dst.password is not None:
+                return False
+            if dst.port not in (None, 443 if dst.scheme == "https" else 80):
+                return False
         except (TypeError, ValueError):
             return False
         if src.scheme == "https" and dst.scheme != "https":
             return False
-        if dst.port not in (None, 443 if dst.scheme == "https" else 80):
+        if dst.scheme not in ("http", "https"):
             return False
         kind = ats.detect(url)
         company = (job.get("company") or "").strip()
@@ -290,8 +394,10 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                 and not _login_required(page, blockers)
                 and exact_title_shown(title, page)
                 and (not cross_scope or exact_title_shown(title, scope))):
-            urls_ok = (page_ok or allowed_ats(page.url)) and (
-                scope is None or scope_ok or _same_application_origin(page.url, scope.url) or allowed_ats(scope.url)
+            company = job.get("company", "")
+            urls_ok = (page_ok or allowed_ats(page.url) or _same_brand_subdomain(origin, page.url, company)) and (
+                scope is None or scope_ok or _same_application_origin(page.url, scope.url)
+                or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url, company)
             )
             if urls_ok:
                 import ats
@@ -305,7 +411,9 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                         res.update(blocked)
                         return True
                     job["_verified_origin"] = page.url
-                    res["ats"] = ats.detect(page.url)  # the verified ATS page gets that site's adapter (apply_one reads it)
+                    detected_ats = ats.detect(page.url)
+                    if detected_ats:
+                        res["ats"] = detected_ats  # verified ATS page switches to its adapter (apply_one reads it)
                     res["verified_url"] = dest
                 if cross_scope:
                     dest_scope = canonical_posting_url(scope.url) or scope.url
@@ -317,6 +425,27 @@ def _route_changed(job, res, page, scope=None, after_click=False):
                     job["_verified_scope"] = scope.url
                     res["verified_url"] = dest_scope
                 return False
+    from posting_identity import canonical_posting_url
+    dest_url = ""
+    try:
+        raw_url = page.url or ""
+        if raw_url.startswith(("http://", "https://")):
+            # Diagnostics need the destination path, not its signed query or fragment.
+            canonical = canonical_posting_url(raw_url)
+            if canonical:
+                dest_url = urlparse(canonical)._replace(query="", fragment="").geturl()
+    except Exception:  # noqa: BLE001
+        dest_url = ""
+    if dest_url:
+        res["redirect_url"] = dest_url
+    if shot_dir is not None:
+        try:
+            Path(shot_dir).mkdir(parents=True, exist_ok=True)
+            shot = Path(shot_dir) / f"redirect-{digits(job.get('id')) or 'job'}-{int(time.time())}.png"
+            page.screenshot(path=str(shot), full_page=True)
+            res["screenshot"] = str(shot)
+        except Exception:  # noqa: BLE001 - screenshot is diagnostic evidence only
+            pass
     res.update(status="unconfirmed" if res["submission_attempted"] else "no_form",
                reason_code="unverified_redirect", reason="Application moved to an unverified destination; manual review required")
     return True
@@ -702,6 +831,84 @@ def _leave_error_page(page) -> None:
             page.goto("about:blank", wait_until="load", timeout=ERROR_PAGE_WAIT_MS)
     except Exception:  # noqa: BLE001 - a tab that is gone or too slow is still closed, bounded, by _close_page
         pass
+
+
+def _fallback_greenhouse_from_403(url: str, job: dict | None) -> str:
+    """Resolve a public Greenhouse board posting when a branded careers page with gh_jid blocks automated GET (401/403)."""
+    from urllib.parse import parse_qs
+    import career_resolve
+    if not job:
+        return ""
+    want_title = str(job.get("title") or "").strip()
+    company = str(job.get("company") or "").strip()
+    generic = career_resolve.WORKDAY_GENERIC_COMPANY_WORDS | {"www", "inc", "ltd", "llc", "llp", "plc", "pvt"}
+    words = re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", company.lower()))
+    if not want_title or not any(len(w) >= 3 and w not in generic for w in words):
+        return ""
+    try:
+        parsed = urlparse(url or "")
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None):
+            return ""
+    except (TypeError, ValueError):
+        return ""
+    gh_jids = parse_qs(parsed.query).get("gh_jid") or []
+    if not gh_jids or not re.fullmatch(r"\d+", gh_jids[0].strip()):
+        return ""
+    gh_jid = gh_jids[0].strip()
+    original_domain = _registrable_domain(parsed.hostname or "")
+    base = career_resolve.slugs(company, original_domain)
+    candidates = []
+    for s in base:
+        if s in generic or not re.fullmatch(r"[a-z0-9-]+", s):
+            continue
+        for cand in (s, *(f"{s}{suf}" for suf in ("inc", "hq", "io", "careers", "jobs", "tech"))):
+            if cand and cand not in candidates:
+                candidates.append(cand)
+
+    def company_key(value):
+        # Strip legal entity suffixes, but retain distinguishing company words.
+        return re.sub(r"[^a-z0-9]", "", career_resolve._LEGAL_WORD_RX.sub(" ", str(value or "").lower()))
+
+    def owned_board(data):
+        name = company_key(data.get("company_name"))
+        if name and name == company_key(company):
+            return True
+        absolute_url = str(data.get("absolute_url") or "")
+        try:
+            absolute = urlparse(absolute_url)
+            if (absolute.scheme not in ("http", "https") or absolute.username is not None
+                    or absolute.password is not None):
+                return False
+            board_domain = _registrable_domain(absolute.hostname or "")
+            return bool(board_domain) and (board_domain == original_domain
+                                           or career_resolve.owned_registrable_domain(absolute_url, company))
+        except (TypeError, ValueError):
+            return False
+
+    for slug in candidates[:12]:
+        if (ROOT / "data" / "STOP").exists():
+            return ""
+        api_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{gh_jid}"
+        try:
+            r = career_resolve.requests.get(api_url, headers=career_resolve.UA, timeout=career_resolve.TIMEOUT,
+                                            allow_redirects=False)
+            if getattr(r, "status_code", 0) != 200:
+                continue
+            data = r.json() or {}
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(data, dict):
+            continue
+        got_title = str(data.get("title") or "").strip()
+        if (not got_title or not title_matches(want_title, got_title)
+                or career_resolve.title_similarity(want_title, got_title) < career_resolve.TITLE_MIN
+                or not owned_board(data)):
+            continue
+        if (ROOT / "data" / "STOP").exists():
+            return ""
+        return f"https://job-boards.greenhouse.io/{slug}/jobs/{gh_jid}"
+    return ""
 
 
 def _navigate_initial(page, url, res):
@@ -1231,20 +1438,26 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return re.sub(r"[\s_-]+", "_", Path(x.strip()).name.casefold())
 
         def owner_resume_names():
-            """(names proven to be the current file, names of the current path, names of older uploads)."""
-            proven, path_names, older = set(), set(), set()
+            """Candidate names for refusal-time fallback, and names of older files that disqualify a match."""
+            current_names, older = set(), set()
             raw_name = Path(F.get("resume_path") or "").name
             if raw_name and raw_name.casefold() != "resume.pdf":
-                path_names.add(norm(raw_name))
+                current_names.add(norm(raw_name))
             resume_meta = core.kv_get("resume:meta") or {}
-            # The uploaded name proves content only while the stored upload is this exact file.
+            # Local metadata identifies the current filename, not the contents of a LinkedIn card.
             if resume_meta.get("original_filename") and resume_meta.get("sha256") == digest:
-                proven.add(norm(resume_meta["original_filename"]))
+                current_names.add(norm(resume_meta["original_filename"]))
             resumes_dir = ROOT / "data" / "resumes"
             if resumes_dir.is_dir():
                 for item in resumes_dir.glob("*.pdf"):
-                    older.update(norm(x) for x in (item.name, re.sub(r"^\d{8}-\d{6}_", "", item.name)) if x.strip())
-            return proven, path_names, older - proven - path_names
+                    history_names = {norm(x) for x in (item.name, re.sub(r"^\d{8}-\d{6}_", "", item.name)) if x.strip()}
+                    try:
+                        if history_names & current_names and hashlib.sha256(item.read_bytes()).hexdigest() == digest:
+                            continue
+                    except OSError:
+                        pass  # unknown contents cannot establish that an older name is safe
+                    older.update(history_names)
+            return current_names, older
 
         attempted_upload = False
         remember = True
@@ -1349,20 +1562,22 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     refused_at = (refused_at or time.monotonic()) if refused else None
                     if refused and time.monotonic() - refused_at >= 3:
                         cards = (current or {}).get("cards") or []
-                        proven, path_names, older = owner_resume_names()
+                        current_names, older = owner_resume_names()
                         named = [(c, norm(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
-                        hits = [c for c, n in named if n in proven or n in path_names]
+                        hits = [c for c, n in named if n in current_names]
                         # A card named like an older upload may be the current one too, so it makes the pick unclear.
                         if len(hits) == 1 and not any(n in older for _, n in named):
                             hit = hits[0]
                             hit_key = identity(hit)
-                            if hit_key and sum(identity(c) == hit_key for c in cards) == 1:
+                            previous_doc = meta.get("value", "").strip() if meta.get("sha256") != digest else ""
+                            if (hit_key and sum(identity(c) == hit_key for c in cards) == 1
+                                    and not (previous_doc and hit["value"].strip() == previous_doc)):
                                 select(hit)  # the matched card itself: a numeric document value is not a position
                                 action = "selected_existing"
                                 target_key = hit_key
                                 expected_name = hit["name"]
-                                # Only a name proven to be this file may link the file's digest to the card.
-                                remember = norm(hit["name"]) in proven
+                                # A filename cannot establish the saved document's content even when local metadata agrees.
+                                remember = False
                                 break
                         core.kv_set("linkedin_resume_card", meta)
                         core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
@@ -1482,9 +1697,38 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         mark("navigation")
         page = ctx.new_page()
         opened_pages.add(page)
-        if _navigate_initial(page, ats.entry_url(kind, job["url"]), res):
+        entry = ats.entry_url(kind, job["url"])
+        opened = _navigate_initial(page, entry, res)
+        if (not opened and res.get("reason_code") == "access_denied"
+                and res.get("application_method", "career") == "career"):
+            gh_url = _fallback_greenhouse_from_403(entry, job)
+            if _stop_requested():
+                res.pop("reason_code", None)
+                res.update(status="stopped", reason="kill switch requested before opening posting")
+                return res
+            if gh_url:
+                import selected_apply
+                blocked = selected_apply.reserve_redirect(job, gh_url, dry=bool(dry))
+                if blocked:
+                    res.pop("reason_code", None)
+                    res.update(blocked)
+                    return res
+                if _stop_requested():
+                    res.pop("reason_code", None)
+                    res.update(status="stopped", reason="kill switch requested before opening posting")
+                    return res
+                try:
+                    response = page.goto(gh_url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+                except Exception:  # Keep the original access denial if the fallback fails.
+                    return res
+                if response is not None and response.status < 400:
+                    job["_verified_origin"] = gh_url
+                    res.pop("reason_code", None)
+                    res.update(verified_url=gh_url, ats="greenhouse", reason="")
+                    opened = True
+        if opened:
             settle(page)
-            if _route_changed(job, res, page):
+            if _route_changed(job, res, page, shot_dir=shot_dir):
                 return res
             _dismiss_cookies(page)
             page, scope, descs = _reach_form(ctx, page, job, res, drawer=drawer, on_stage=mark)
@@ -1513,7 +1757,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return res
-            if _route_changed(job, res, page, scope):
+            if _route_changed(job, res, page, scope, shot_dir=shot_dir):
                 return res
             kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
@@ -1669,7 +1913,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if not nxt and submit_controls and not submit:
                 res.update(status="unresolved", reason="Submit is disabled after filling the form")
                 return res
-            if _route_changed(job, res, page, scope):
+            if _route_changed(job, res, page, scope, shot_dir=shot_dir):
                 return res
             if resume_step and not dry and not _linkedin_resume_step(scope, F, dry, res, resume_state):
                 res.update(status="unresolved", reason_code="resume_not_selected",
@@ -1731,7 +1975,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
                     while time.monotonic() < deadline:
                         page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
-                        if _route_changed(job, res, page):
+                        if _route_changed(job, res, page, shot_dir=shot_dir):
                             return res
                         after = _body_text(page)
                         evidence = submission_evidence(before, after)

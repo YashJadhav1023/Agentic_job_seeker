@@ -182,7 +182,8 @@ async def _collect(page, url: str, scrolls: int, label: str, max_posts: int = 80
 
 
 async def scan(queries, sc: dict | None = None):
-    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(core.ROOT / ".browsers"))
+    import browser_runtime
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(core.ROOT))
     from playwright.async_api import async_playwright
 
     p = core.load_profile()

@@ -132,7 +132,8 @@ def career_apply(a):
     if autopilot.stopped():
         return {"error": "Applications are paused."}
     params = {"dry": bool(dry), "job_ids": a.get("job_ids"), "limit": a.get("limit", 3), "resolve_links": True}
-    env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
+    import browser_runtime
+    env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}
     r = core.spawn("career-apply", [core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)], core.ROOT, env, bool(dry),
                    params)
     if r.get("not_started"):
@@ -162,8 +163,9 @@ def autopilot_run(a):
     opts = {k: a[k] for k in ("platforms", "discover", "apply", "email", "max_discover") if k in a}
     opts["dry_run"] = dry
     opts["origin"] = scheduler.run_origin.get()
+    import browser_runtime
     env = {"PYTHONUNBUFFERED": "1", "DISPLAY": os.environ.get("DISPLAY", ":0"),
-           "PLAYWRIGHT_BROWSERS_PATH": str(core.ROOT / ".browsers")}
+           "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}
     kind = "autopilot"
     if not opts.get("discover", True) and not opts.get("apply", True) and opts.get("email", True):
         kind = "autopilot-email"

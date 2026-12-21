@@ -397,6 +397,8 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
 
 def result_state(result):
     if result.get("status") == "error" and result.get("submission_attempted") is False:
+        if result.get("application_method") == "career" and result.get("reason_code") == "access_denied":
+            return "failed"
         return "retryable"
     if result.get("status") == "restricted":
         return "requires_input"
@@ -1089,6 +1091,17 @@ def executor_profile_dir(method: str, lane: str = "") -> Path:
     return core.ROOT / ".profiles" / name
 
 
+def _log_browser_launch_failure(exc: BaseException) -> None:
+    """Sanitized diagnostic for a browser that failed to start twice: exception type + first line, redacted."""
+    import keys
+    text = str(exc or "").strip()
+    first = text.splitlines()[0] if text else ""
+    msg = f"{type(exc).__name__}: {first}".strip()
+    msg = re.sub(r"(?i)(https?://)[^/\s@]+@", r"\1<redacted>@", msg)
+    safe = keys.redact(core.redact(core.redact_url(msg)))
+    print(f"[browser_start] {safe[:180]}", flush=True)
+
+
 class BrowserExecutor:
     """One saved platform context at a time; close it before switching platforms."""
     def __init__(self, profile: dict, lane: str = ""):
@@ -1154,13 +1167,25 @@ class BrowserExecutor:
             profile_dir = executor_profile_dir(method, self.lane)
             profile_dir.mkdir(parents=True, exist_ok=True)
             headless = (not os.environ.get("DISPLAY")) if method == "naukri" else not (attention.available(self.profile) and not dry)
-            try:
-                self.context = self.playwright.chromium.launch_persistent_context(
+
+            def _launch_persistent() -> object:
+                return self.playwright.chromium.launch_persistent_context(
                     str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
                     headless=headless,
                     viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
                     args=["--password-store=basic"])
+
+            try:
+                # Keep dispatcher and scheduler sweeps out until Chromium owns the profile.
+                with core.profile_lock(profile_dir.resolve()):
+                    core.clear_stale_browser_locks(profile_dir)
+                    try:
+                        self.context = _launch_persistent()
+                    except Exception:
+                        core.clear_stale_browser_locks(profile_dir)
+                        self.context = _launch_persistent()
             except Exception as exc:
+                _log_browser_launch_failure(exc)
                 return {"status": "error", "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
             self.context.set_default_timeout(15000)

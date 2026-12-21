@@ -1,6 +1,5 @@
 """Career-page scan with Firecrawl mocked: finds the careers page, keeps relevant titles, saves external jobs."""
 import json
-
 import pytest
 
 import career_scan
@@ -23,6 +22,33 @@ def _fake_post(path, body, timeout=90):
         {"title": "Cloud Engineer", "url": "https://acme.com/careers/cloud-1"}]}}}
 
 
+def _fake_direct(url, timeout=25):
+    """Mock _fetch_direct: homepage links to /careers, /careers lists the open jobs."""
+    if url.rstrip("/") == "https://acme.com":
+        return (
+            "[About](https://acme.com/about) [Team](https://acme.com/company/careers/team) [Careers](https://acme.com/careers)",
+            ["https://acme.com/about", "https://acme.com/company/careers/team", "https://acme.com/careers"],
+        )
+    if "acme.com/careers" in url:
+        return (
+            """[DevOps Engineer](https://acme.com/careers/devops-1)
+[Senior DevOps Engineer](https://acme.com/careers/devops-2)
+[Account Executive](https://acme.com/careers/ae-1)
+[Cloud Engineer](https://acme.com/careers/cloud-1)""",
+            ["https://acme.com/careers/devops-1", "https://acme.com/careers/devops-2",
+             "https://acme.com/careers/ae-1", "https://acme.com/careers/cloud-1"],
+        )
+    return "", []
+
+
+@pytest.fixture(autouse=True)
+def monkeypatch_env(monkeypatch, tmp_path):
+    for v in ("JOBHUB_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY", "JOBHUB_JINA_API_KEY",
+              "JINA_API_KEY", "JOBHUB_LLM_API_KEY", "GROQ_API_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
+
+
 def test_finds_shortest_careers_url(monkeypatch):
     monkeypatch.setattr(career_scan, "_post", _fake_post)
     assert career_scan.find_career_url("acme.com") == "https://acme.com/careers"
@@ -40,13 +66,49 @@ def test_scan_saves_only_relevant_external_jobs(monkeypatch, profile):
     assert career_scan.scan_company(profile, "acme.com") == 0  # same jobs are not saved twice
 
 
-def test_run_needs_a_key(monkeypatch, tmp_path):
-    monkeypatch.delenv("JOBHUB_FIRECRAWL_API_KEY", raising=False)
-    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
-    monkeypatch.delenv("JOBHUB_JINA_API_KEY", raising=False)
-    monkeypatch.delenv("JINA_API_KEY", raising=False)
-    monkeypatch.setattr(core, "SECRETS", tmp_path / "secrets")
-    assert "error" in career_scan.run({"companies": ["acme.com"]})
+def test_run_succeeds_via_direct_open_source(monkeypatch, monkeypatch_env):
+    """Run career_scan with zero Firecrawl/Jina keys: should use direct mode and succeed."""
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    out = career_scan.run({"companies": ["acme.com"]})
+    assert "error" not in out, f"Expected no error, got: {out}"
+    assert out["scanned"] == 1
+
+
+def test_find_career_url_via_direct(monkeypatch, monkeypatch_env):
+    """find_career_url should work in direct mode with mocked _fetch_direct."""
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    result = career_scan.find_career_url("acme.com")
+    assert result == "https://acme.com/careers"
+
+
+def test_keyless_autopilot_discovers_career_pages(monkeypatch, profile):
+    import autopilot
+
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
+    monkeypatch.setattr(autopilot, "score_new", lambda *a: {})
+    monkeypatch.setattr(autopilot, "sync_existing_job_contacts", lambda: 0)
+    monkeypatch.setattr(career_scan, "default_companies", lambda limit: ["acme.com"])
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    result = autopilot.run({"dry_run": True, "platforms": ["career"], "apply": False,
+                            "form": False, "email": False, "careerops": False})
+    assert result["career"] == {"scanned": 1, "saved": 2, "failed": 0}
+
+
+def test_extract_jobs_via_direct(monkeypatch, monkeypatch_env, profile):
+    """extract_jobs should work in direct mode with mocked _fetch_direct + llm.chat_json."""
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan, "scanner_provider", lambda: "direct")
+    # Mock llm.chat_json to return structured jobs
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda prompt, *a, **k: {
+        "jobs": [{"title": "DevOps Engineer", "location": "Pune", "url": "/careers/devops-1",
+                  "description": "Kubernetes, AWS"}]
+    })
+    jobs = career_scan.extract_jobs("https://acme.com/careers")
+    assert len(jobs) == 1
+    assert jobs[0]["title"] == "DevOps Engineer"
 
 
 def test_run_stops_when_credits_run_out(monkeypatch):
@@ -100,3 +162,273 @@ def test_jina_429_retries_without_6h_lockout(monkeypatch):
     monkeypatch.setattr(career_scan.requests, "get", lambda *a, **k: seq.pop(0))
     assert career_scan._get("https://acme.com/careers") == "markdown content"
     assert keys.failed("jina") == ""
+
+
+def test_jina_429_with_http_date_still_retries(monkeypatch):
+    import keys
+    monkeypatch.setenv("JOBHUB_JINA_API_KEY", "jina_" + "a" * 32)
+    delays = []
+    monkeypatch.setattr(career_scan.time, "sleep", delays.append)
+    responses = [DirectResponse(429, headers={"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}),
+                 DirectResponse(200)]
+    responses[0].text = "Too Many Requests"
+    responses[1].text = "markdown content"
+    responses[1].raise_for_status = lambda: None
+    monkeypatch.setattr(career_scan.requests, "get", lambda *a, **k: responses.pop(0))
+    assert career_scan._get("https://acme.com/careers") == "markdown content"
+    assert delays == [3]
+    assert keys.failed("jina") == ""
+
+
+def test_jina_lookalike_host_is_not_used_as_reader_endpoint(monkeypatch):
+    monkeypatch.setenv("JOBHUB_JINA_API_KEY", "jina_" + "a" * 32)
+    seen = []
+
+    def get(url, **kwargs):
+        seen.append(url)
+        response = DirectResponse()
+        response.text = "markdown"
+        response.raise_for_status = lambda: None
+        return response
+
+    monkeypatch.setattr(career_scan.requests, "get", get)
+    assert career_scan._get("https://r.jina.ai.evil.example") == "markdown"
+    assert seen == ["https://r.jina.ai/https://r.jina.ai.evil.example"]
+
+
+class DirectResponse:
+    def __init__(self, status=200, html=b"", headers=None):
+        self.status_code = status
+        self.html = html
+        self.headers = headers or {}
+        self.encoding = "utf-8"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def iter_content(self, chunk_size):
+        for pos in range(0, len(self.html), chunk_size):
+            yield self.html[pos:pos + chunk_size]
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/jobs",
+    "http://169.254.169.254/jobs",
+    "http://[::1]/jobs",
+    "http://[::ffff:127.0.0.1]/jobs",
+    "http://internal.example/jobs",
+    "https://user:password@acme.com/jobs",
+    "https://@acme.com/jobs",
+    "file:///etc/passwd",
+])
+def test_direct_rejects_unsafe_url_before_fetch(monkeypatch, url):
+    def resolve(host, port, **kwargs):
+        ip = "10.0.0.7" if host == "internal.example" else host
+        return [(None, None, None, "", (ip, port))]
+
+    monkeypatch.setattr(career_scan.socket, "getaddrinfo", resolve)
+    calls = []
+    monkeypatch.setattr(career_scan._DirectSession, "get", lambda *a, **k: calls.append((a, k)))
+    assert career_scan._fetch_direct(url) == ("", [])
+    assert not calls
+
+
+def test_direct_rejects_mixed_public_private_dns_results(monkeypatch):
+    monkeypatch.setattr(career_scan.socket, "getaddrinfo", lambda *a, **k: [
+        (None, None, None, "", ("93.184.216.34", 443)),
+        (None, None, None, "", ("172.16.0.5", 443)),
+    ])
+    calls = []
+    monkeypatch.setattr(career_scan._DirectSession, "get", lambda *a, **k: calls.append((a, k)))
+    assert career_scan._fetch_direct("https://acme.com/jobs") == ("", [])
+    assert not calls
+
+
+@pytest.mark.parametrize("scheme, port", [("http", 80), ("https", 443)])
+def test_direct_socket_uses_validated_ip_even_if_dns_changes(monkeypatch, scheme, port):
+    import socket
+    from urllib3.connectionpool import HTTPConnectionPool
+
+    queries, connections, requests_seen = [], [], []
+    original_request = HTTPConnectionPool._make_request
+
+    def resolve(host, port, *args, **kwargs):
+        ip = host
+        if host == "acme.com":
+            ip = "127.0.0.1" if queries else "93.184.216.34"
+            queries.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    def observe(pool, conn, *args, **kwargs):
+        requests_seen.append((kwargs["headers"].get("Host"), conn))
+        return original_request(pool, conn, *args, **kwargs)
+
+    def connect(sock, address):
+        connections.append(address)
+        raise OSError("stop before network I/O")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(HTTPConnectionPool, "_make_request", observe)
+    assert career_scan._fetch_direct(f"{scheme}://acme.com/jobs") == ("", [])
+    assert connections == [("93.184.216.34", port)]
+    assert queries == ["acme.com"]
+    (host, conn), = requests_seen
+    assert host == "acme.com"
+    if scheme == "https":
+        assert conn.server_hostname == conn.assert_hostname == "acme.com"
+        assert conn.cert_reqs == "CERT_REQUIRED"
+
+
+def test_direct_checks_every_redirect_before_fetch(monkeypatch):
+    def resolve(host, port, **kwargs):
+        ip = "169.254.169.254" if host == "metadata.example" else "93.184.216.34"
+        return [(None, None, None, "", (ip, port))]
+
+    monkeypatch.setattr(career_scan.socket, "getaddrinfo", resolve)
+    calls = []
+
+    def get(session, url, **kwargs):
+        assert kwargs["allow_redirects"] is False and kwargs["stream"] is True
+        assert not session.trust_env
+        calls.append(url)
+        return DirectResponse(302, headers={"Location": "http://metadata.example/latest"})
+
+    monkeypatch.setattr(career_scan._DirectSession, "get", get)
+    assert career_scan._fetch_direct("https://acme.com") == ("", [])
+    assert calls == ["https://acme.com"]
+
+
+def test_direct_stops_before_following_a_redirect(monkeypatch):
+    calls = []
+
+    def redirect(session, url, **kwargs):
+        calls.append(url)
+        return DirectResponse(302, headers={"Location": "/careers"})
+
+    monkeypatch.setattr(career_scan.autopilot, "stopped", lambda: bool(calls))
+    monkeypatch.setattr(career_scan, "_resolve_public_ip", lambda url: "93.184.216.34")
+    monkeypatch.setattr(career_scan._DirectSession, "get", redirect)
+    assert career_scan._fetch_direct("https://acme.com") == ("", [])
+    assert calls == ["https://acme.com"]
+
+
+def test_direct_relative_redirect_and_html_links(monkeypatch):
+    monkeypatch.setattr(career_scan.socket, "getaddrinfo", lambda *a, **k: [
+        (None, None, None, "", ("93.184.216.34", 443)),
+    ])
+    calls = []
+
+    def get(session, url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return DirectResponse(301, headers={"Location": "/company/"})
+        return DirectResponse(html=b'<p>Join us</p><script>ignore me</script>'
+                                   b'<a href="careers"><strong>Careers</strong> &amp; Jobs</a>'
+                                   b'<a href="/careers">Find a role</a>')
+
+    monkeypatch.setattr(career_scan._DirectSession, "get", get)
+    markdown, links = career_scan._fetch_direct("https://acme.com")
+    assert calls == ["https://acme.com", "https://acme.com/company/"]
+    assert links == ["https://acme.com/company/careers", "https://acme.com/careers"]
+    assert "[Careers & Jobs](https://acme.com/company/careers)" in markdown
+    assert "<strong>" not in markdown and "ignore me" not in markdown
+
+
+def test_direct_caps_redirects_and_response_body(monkeypatch):
+    monkeypatch.setattr(career_scan.socket, "getaddrinfo", lambda *a, **k: [
+        (None, None, None, "", ("93.184.216.34", 443)),
+    ])
+    calls = []
+
+    def redirect(session, url, **kwargs):
+        calls.append(url)
+        return DirectResponse(302, headers={"Location": "/next"})
+
+    monkeypatch.setattr(career_scan._DirectSession, "get", redirect)
+    assert career_scan._fetch_direct("https://acme.com") == ("", [])
+    assert len(calls) == 6
+
+    monkeypatch.setattr(career_scan._DirectSession, "get", lambda *a, **k:
+                        DirectResponse(html=b"x" * (career_scan.MAX_DIRECT_BYTES + 1)))
+    assert career_scan._fetch_direct("https://acme.com") == ("", [])
+
+
+def test_direct_redirect_body_is_not_preloaded_by_requests(monkeypatch):
+    def resolve(host, port, **kwargs):
+        ip = "169.254.169.254" if host == "metadata.example" else "93.184.216.34"
+        return [(None, None, None, "", (ip, port))]
+
+    class RedirectBody:
+        def close(self):
+            pass
+
+        def release_conn(self):
+            pass
+
+        def read(self, *args, **kwargs):
+            pytest.fail("Redirect body must not be downloaded")
+
+        def stream(self, *args, **kwargs):
+            pytest.fail("Redirect body must not be downloaded")
+
+    calls = []
+
+    def send(adapter, request, **kwargs):
+        calls.append(request.url)
+        assert not kwargs.get("proxies")  # no environment-controlled proxy resolution
+        assert kwargs["stream"]
+        response = career_scan.requests.Response()
+        response.status_code = 302
+        response.headers["Location"] = "http://metadata.example/latest"
+        response.request = request
+        response.url = request.url
+        response.raw = RedirectBody()
+        return response
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:8080")
+    monkeypatch.setattr(career_scan.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(career_scan.requests.adapters.HTTPAdapter, "send", send)
+    assert career_scan._fetch_direct("https://acme.com") == ("", [])
+    assert calls == ["https://acme.com/"]
+
+
+def test_direct_only_uses_target_host_and_clean_relative_path(monkeypatch):
+    monkeypatch.setattr(career_scan, "scanner_provider", lambda: "direct")
+    monkeypatch.setattr(career_scan, "_fetch_direct", lambda url: (
+        "[Careers](/careers/open-roles)",
+        ["https://elsewhere.example/jobs", "https://acme.com.evil.example/jobs",
+         "http://127.0.0.1/jobs", "https://@acme.com/jobs"],
+    ))
+    assert career_scan.find_career_url("acme.com") == "https://acme.com/careers/open-roles"
+
+
+def test_career_links_accept_employer_subdomain_but_reject_other_tenants():
+    careers = "https://careers.acme.com/jobs"
+    links = [careers, "https://acme.com.evil.org/jobs", "https://linkedin.com/jobs", "https://other.com/jobs"]
+    assert career_scan._career_links("https://acme.com", links) == [careers]
+    assert career_scan._career_links("https://acme.com", ["https://careers.acme.com/"]) == ["https://careers.acme.com/"]
+    assert not career_scan._career_links("https://first.duckdns.org", ["https://second.duckdns.org/jobs"])
+    assert not career_scan._career_links("https://first.github.io", ["https://careers.first.github.io/jobs"])
+
+
+def test_direct_no_unverified_fallback_when_missing(monkeypatch):
+    monkeypatch.setattr(career_scan, "scanner_provider", lambda: "direct")
+    monkeypatch.setattr(career_scan, "_fetch_direct", lambda url: ("", []))
+    assert career_scan.find_career_url("acme.com") == ""
+
+
+def test_mocked_firecrawl_takes_precedence_over_jina(monkeypatch):
+    monkeypatch.setenv("JOBHUB_JINA_API_KEY", "jina_" + "a" * 32)
+    monkeypatch.setattr(career_scan, "_post", _fake_post)
+    assert career_scan.scanner_provider() == "firecrawl"
+
+
+def test_run_checks_jina_cooldown_before_scanning(monkeypatch):
+    monkeypatch.setenv("JOBHUB_JINA_API_KEY", "jina_" + "a" * 32)
+    monkeypatch.setattr(career_scan.keys, "failed", lambda service: "Jina unavailable" if service == "jina" else "")
+    monkeypatch.setattr(career_scan, "scan_company", lambda *a: pytest.fail("Must not scan during cooldown"))
+    assert career_scan.run({"companies": ["acme.com"]}) == {"error": "Jina unavailable"}

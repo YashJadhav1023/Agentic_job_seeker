@@ -9,8 +9,9 @@ import os, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".browsers"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import browser_runtime  # noqa: E402
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(ROOT))
 from naukri_discover import chrome_major  # noqa: E402
 
 PROFILE_URL = "https://www.naukri.com/mnjuser/profile"

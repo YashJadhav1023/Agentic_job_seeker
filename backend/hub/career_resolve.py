@@ -510,10 +510,11 @@ def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, fi
     if not use_firecrawl:
         return {"why": ats_note or "no public ATS board; careers page scan is off", "domain": domain}
     try:
+        import autopilot
         import career_scan
         fc = firecrawl or career_scan
-        if not career_scan.api_key() and firecrawl is None:
-            return {"why": ats_note or "no public ATS board and no scanner key to read the careers page", "domain": domain}
+        if autopilot.stopped():
+            return {"why": "careers page scan stopped", "domain": domain}
         page = fc.find_career_url(domain)
         if not page:
             return {"why": "; ".join(filter(None, (ats_note, f"no careers page found on {domain}"))), "domain": domain}

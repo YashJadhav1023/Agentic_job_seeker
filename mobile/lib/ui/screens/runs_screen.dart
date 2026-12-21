@@ -417,8 +417,8 @@ class _RunCard extends StatelessWidget {
                       ? Icons.error_outline_rounded
                       : Icons.task_alt_rounded,
                   color: runIsFailed(run)
-                      ? AppTheme.error
-                      : AppTheme.primaryLight,
+                      ? AppTheme.errorOf(context)
+                      : AppTheme.primaryOf(context),
                   size: 24,
                 ),
                 const SizedBox(width: 14),
@@ -428,9 +428,9 @@ class _RunCard extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                const Icon(
+                Icon(
                   Icons.chevron_right_rounded,
-                  color: AppTheme.textMuted,
+                  color: AppTheme.textMutedOf(context),
                 ),
               ],
             ),

@@ -7,10 +7,10 @@ import '../api/client.dart';
 import '../models/tool_spec.dart';
 import '../notifications/fcm_service.dart';
 
-/// Runtime Light / Dark theme mode (defaults to Dark for existing contrast baseline).
+/// Runtime Light / Dark theme mode (defaults to Light to match NextRole design).
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.dark;
+  ThemeMode build() => ThemeMode.light;
 
   void toggle() =>
       state = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;

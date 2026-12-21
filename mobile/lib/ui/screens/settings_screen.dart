@@ -147,9 +147,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             children: [
               Text(
                 file.name,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
-                  color: AppTheme.textSecondary,
+                  color: AppTheme.textSecondaryOf(context),
                 ),
               ),
               const SizedBox(height: 8),
@@ -350,12 +350,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             // Connection Status Card
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.card,
+                color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: connected
                       ? AppTheme.success.withValues(alpha: 0.3)
-                      : AppTheme.borderSubtle,
+                      : AppTheme.borderOf(context),
                 ),
               ),
               padding: const EdgeInsets.all(16),
@@ -369,7 +369,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         decoration: BoxDecoration(
                           color: connected
                               ? AppTheme.success.withValues(alpha: 0.12)
-                              : AppTheme.surface,
+                              : AppTheme.surfaceOf(context),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(
@@ -378,8 +378,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               : Icons.cloud_off_rounded,
                           size: 20,
                           color: connected
-                              ? AppTheme.successLight
-                              : AppTheme.textMuted,
+                              ? AppTheme.successOf(context)
+                              : AppTheme.textMutedOf(context),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -393,10 +393,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   : connected
                                   ? 'Connection saved'
                                   : 'Connect your server',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary,
+                                color: AppTheme.textOf(context),
                               ),
                             ),
                             Text(
@@ -408,8 +408,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               style: TextStyle(
                                 fontSize: 12,
                                 color: connected
-                                    ? AppTheme.successLight
-                                    : AppTheme.textMuted,
+                                    ? AppTheme.successOf(context)
+                                    : AppTheme.textMutedOf(context),
                               ),
                             ),
                           ],
@@ -515,7 +515,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 : Icons.error_outline_rounded,
                             size: 16,
                             color: _testSuccess
-                                ? AppTheme.successLight
+                                ? AppTheme.successOf(context)
                                 : AppTheme.error,
                           ),
                           const SizedBox(width: 8),
@@ -525,8 +525,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               style: TextStyle(
                                 fontSize: 12,
                                 color: _testSuccess
-                                    ? AppTheme.successLight
-                                    : AppTheme.errorLight,
+                                    ? AppTheme.successOf(context)
+                                    : AppTheme.errorOf(context),
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -539,9 +539,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Text(
                     'App build: ${_appBuildNumber.isEmpty ? 'local' : _appBuildNumber} '
                     '(${_appBuildSha.isEmpty ? 'local' : _appBuildSha})',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AppTheme.textMuted,
+                      color: AppTheme.textMutedOf(context),
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -563,9 +563,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       }
                       return Text(
                         'Server commit: $commitText',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppTheme.textMuted,
+                          color: AppTheme.textMutedOf(context),
                         ),
                       );
                     },
@@ -584,9 +584,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           Container(
             decoration: BoxDecoration(
-              color: AppTheme.card,
+              color: AppTheme.surfaceOf(context),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.borderSubtle),
+              border: Border.all(color: AppTheme.borderOf(context)),
             ),
             child: Column(
               children: [
@@ -599,10 +599,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         color: AppTheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.badge_rounded,
                         size: 20,
-                        color: AppTheme.primaryLight,
+                        color: AppTheme.primaryOf(context),
                       ),
                     ),
                     title: const Text(
@@ -612,16 +612,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         fontSize: 14,
                       ),
                     ),
-                    subtitle: const Text(
+                    subtitle: Text(
                       'Target cities, keywords, compensation, notice period & safety toggle',
                       style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
-                    trailing: const Icon(
+                    trailing: Icon(
                       Icons.chevron_right_rounded,
-                      color: AppTheme.textMuted,
+                      color: AppTheme.textMutedOf(context),
                     ),
                     onTap: () => context.push('/settings/profile'),
                   ),
@@ -635,10 +635,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       color: AppTheme.primary.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.picture_as_pdf_rounded,
                       size: 20,
-                      color: AppTheme.primaryLight,
+                      color: AppTheme.primaryOf(context),
                     ),
                   ),
                   title: Text(
@@ -654,15 +654,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   subtitle: Text(
                     resumeText,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AppTheme.textSecondary,
+                      color: AppTheme.textSecondaryOf(context),
                     ),
                   ),
                   isThreeLine: res['exists'] == true,
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.upload_file_rounded,
-                    color: AppTheme.textSecondary,
+                    color: AppTheme.textSecondaryOf(context),
                     size: 20,
                   ),
                   onTap: () =>
@@ -695,9 +695,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.card,
+                color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderSubtle),
+                border: Border.all(color: AppTheme.borderOf(context)),
               ),
               child: Column(
                 children: [
@@ -711,8 +711,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       leading: Icon(
                         icon,
                         color: sessions[id] == true
-                            ? AppTheme.successLight
-                            : AppTheme.textMuted,
+                            ? AppTheme.successOf(context)
+                            : AppTheme.textMutedOf(context),
                       ),
                       title: Text(
                         label,
@@ -725,9 +725,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         sessions[id] == true
                             ? 'Signed in — saved on your server'
                             : 'Not signed in — tap Link to sign in once',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                       trailing: sessions[id] == true
@@ -750,8 +750,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     leading: Icon(
                       Icons.mail_lock_rounded,
                       color: creds['gmail_app_password'] == true
-                          ? AppTheme.successLight
-                          : AppTheme.textMuted,
+                          ? AppTheme.successOf(context)
+                          : AppTheme.textMutedOf(context),
                     ),
                     title: const Text(
                       'Gmail',
@@ -765,9 +765,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               gmailUser.isNotEmpty
                           ? 'Linked · $gmailUser'
                           : 'Not linked — emails and applications are sent from here',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
                     trailing: FilledButton.tonal(
@@ -787,17 +787,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.card,
+                color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderSubtle),
+                border: Border.all(color: AppTheme.borderOf(context)),
               ),
               child: Column(
                 children: [
                   _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(
+                    leading: Icon(
                       Icons.notifications_active_rounded,
-                      color: AppTheme.primaryLight,
+                      color: AppTheme.primaryOf(context),
                     ),
                     title: const Text(
                       'Phone alerts',
@@ -806,16 +806,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         fontSize: 14,
                       ),
                     ),
-                    subtitle: const Text(
+                    subtitle: Text(
                       'Pop-ups on this phone when the bot has a question',
                       style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
-                    trailing: const Icon(
+                    trailing: Icon(
                       Icons.chevron_right_rounded,
-                      color: AppTheme.textMuted,
+                      color: AppTheme.textMutedOf(context),
                     ),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -829,8 +829,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     leading: Icon(
                       Icons.psychology_rounded,
                       color: llm['ready'] == true
-                          ? AppTheme.successLight
-                          : AppTheme.textMuted,
+                          ? AppTheme.successOf(context)
+                          : AppTheme.textMutedOf(context),
                     ),
                     title: Text(
                       'Smart assistant: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
@@ -843,9 +843,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       llm['ready'] == true
                           ? 'Ready — helps read job posts, forms, and resumes'
                           : '${llm['reason'] ?? 'Not set up'} · Configured in your server profile',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
                   ),
@@ -854,9 +854,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'ollama') ...[
                     _SettingsTile(
                       enabled: connected,
-                      leading: const Icon(
+                      leading: Icon(
                         Icons.memory_rounded,
-                        color: AppTheme.successLight,
+                        color: AppTheme.successOf(context),
                       ),
                       title: const Text(
                         'Local AI on server (Ollama)',
@@ -867,18 +867,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       subtitle: Text(
                         'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Runs on your server with no API fee',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                     ),
                     const Divider(height: 1),
                     _SettingsTile(
                       enabled: connected,
-                      leading: const Icon(
+                      leading: Icon(
                         Icons.bolt_rounded,
-                        color: AppTheme.primaryLight,
+                        color: AppTheme.primaryOf(context),
                       ),
                       title: const Text(
                         'Cloud backup key (Groq)',
@@ -891,9 +891,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         creds['llm_api_key'] == true
                             ? 'Key saved on server'
                             : 'Optional cloud backup key',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                       onTap: () => _setSecret(
@@ -906,9 +906,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'kiro') ...[
                     _SettingsTile(
                       enabled: connected,
-                      leading: const Icon(
+                      leading: Icon(
                         Icons.vpn_key_rounded,
-                        color: AppTheme.primaryLight,
+                        color: AppTheme.primaryOf(context),
                       ),
                       title: const Text(
                         'Kiro API key',
@@ -921,9 +921,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         creds['kiro_api_key'] == true
                             ? 'Saved on server'
                             : 'Used when your server profile selects Kiro (Kiro Pro and above)',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                       onTap: () => _setSecret(
@@ -935,9 +935,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ] else ...[
                     _SettingsTile(
                       enabled: connected,
-                      leading: const Icon(
+                      leading: Icon(
                         Icons.bolt_rounded,
-                        color: AppTheme.primaryLight,
+                        color: AppTheme.primaryOf(context),
                       ),
                       title: const Text(
                         'Groq / OpenAI API key',
@@ -950,9 +950,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         creds['llm_api_key'] == true
                             ? 'Saved on server'
                             : 'API key for cloud smart analysis (Groq / OpenRouter / OpenAI)',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppTheme.textSecondary,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                       onTap: () => _setSecret(
@@ -965,9 +965,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const Divider(height: 1),
                   _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(
+                    leading: Icon(
                       Icons.notifications_active_rounded,
-                      color: AppTheme.primaryLight,
+                      color: AppTheme.primaryOf(context),
                     ),
                     title: const Text(
                       'Telegram Alerts & Check Prompts',
@@ -980,9 +980,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       creds['telegram_bot_token'] == true
                           ? 'Bot active — instant alerts for sign-in checks, recruiter replies & missing answers'
                           : 'Add a bot token to get alerts when a site needs your input',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
                     onTap: () => _setSecret(
@@ -1001,17 +1001,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.card,
+                color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderSubtle),
+                border: Border.all(color: AppTheme.borderOf(context)),
               ),
               child: Column(
                 children: [
                   _SettingsTile(
                     enabled: connected,
-                    leading: const Icon(
+                    leading: Icon(
                       Icons.auto_fix_high_rounded,
-                      color: AppTheme.successLight,
+                      color: AppTheme.successOf(context),
                     ),
                     title: const Text(
                       'Recruiter inbox',
@@ -1022,11 +1022,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: connected ? () => context.push('/inbox') : null,
-                    subtitle: const Text(
+                    subtitle: Text(
                       'Read recruiter replies, review and edit drafts, then choose what to send.',
                       style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondary,
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
                   ),
@@ -1037,9 +1037,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             // Safety & Guardrails Card
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.card,
+                color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderSubtle),
+                border: Border.all(color: AppTheme.borderOf(context)),
               ),
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -1047,18 +1047,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.shield_outlined,
                         size: 18,
-                        color: AppTheme.primaryLight,
+                        color: AppTheme.primaryOf(context),
                       ),
                       const SizedBox(width: 8),
-                      const Text(
+                      Text(
                         'Safety & Operational Policy',
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
+                          color: AppTheme.textOf(context),
                         ),
                       ),
                     ],
@@ -1071,9 +1071,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     '• Email send window: ${status?['send_window'] ?? 'any time, every day'}\n'
                     '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
                     '• Instant pause switch in Autopilot controls on Home',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
-                      color: AppTheme.textSecondary,
+                      color: AppTheme.textSecondaryOf(context),
                       height: 1.5,
                     ),
                   ),
@@ -1151,9 +1151,9 @@ class _SecretInputDialogState extends State<_SecretInputDialog> {
           children: [
             Text(
               widget.help,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: AppTheme.textSecondary,
+                color: AppTheme.textSecondaryOf(context),
                 height: 1.4,
               ),
             ),
@@ -1226,13 +1226,13 @@ class _GmailLinkDialogState extends State<_GmailLinkDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Applications and recruiter emails are sent from this Gmail account with your resume attached.\n'
               'Create a 16-character App Password at myaccount.google.com → Security → App passwords '
               '(2-step verification must be on). It is stored on your server only and never shown again.',
               style: TextStyle(
                 fontSize: 12.5,
-                color: AppTheme.textSecondary,
+                color: AppTheme.textSecondaryOf(context),
                 height: 1.4,
               ),
             ),

@@ -202,11 +202,11 @@ class _Shell extends StatelessWidget {
                 labelType: width >= 1120 && !largeText
                     ? NavigationRailLabelType.none
                     : NavigationRailLabelType.all,
-                leading: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Icon(
                     Icons.north_east_rounded,
-                    color: AppTheme.primaryLight,
+                    color: AppTheme.primaryOf(context),
                     size: 28,
                   ),
                 ),
@@ -229,9 +229,9 @@ class _Shell extends StatelessWidget {
     return Scaffold(
       body: shell,
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           border: Border(
-            top: BorderSide(color: AppTheme.borderSubtle, width: 1),
+            top: BorderSide(color: AppTheme.borderOf(context), width: 1),
           ),
         ),
         child: MediaQuery.withClampedTextScaling(
@@ -307,8 +307,7 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
-      // Keep dark mode active until all legacy screens migrate from hardcoded dark constants to ColorScheme.
-      themeMode: ThemeMode.dark,
+      themeMode: ref.watch(themeModeProvider),
       routerConfig: _router,
     );
   }

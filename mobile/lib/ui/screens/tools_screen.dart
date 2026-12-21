@@ -144,7 +144,7 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
                       ? Center(
                           child: Text(
                             'No tools found for "$_q"',
-                            style: const TextStyle(color: AppTheme.textMuted),
+                            style: TextStyle(color: AppTheme.textMutedOf(context)),
                           ),
                         )
                       : RefreshIndicator(
@@ -178,9 +178,9 @@ class _ToolTile extends StatelessWidget {
       onTap: () => context.push('/tools/${t.name}'),
       child: Container(
         decoration: BoxDecoration(
-          color: AppTheme.card,
+          color: AppTheme.surfaceOf(context),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppTheme.borderSubtle),
+          border: Border.all(color: AppTheme.borderOf(context)),
         ),
         padding: const EdgeInsets.all(14),
         child: Row(
@@ -195,10 +195,10 @@ class _ToolTile extends StatelessWidget {
                       Flexible(
                         child: Text(
                           t.title,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary,
+                            color: AppTheme.textOf(context),
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -211,15 +211,15 @@ class _ToolTile extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: AppTheme.surface,
+                          color: AppTheme.surfaceOf(context),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: AppTheme.borderSubtle),
+                          border: Border.all(color: AppTheme.borderOf(context)),
                         ),
                         child: Text(
                           t.category,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 10.5,
-                            color: AppTheme.textMuted,
+                            color: AppTheme.textMutedOf(context),
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -229,9 +229,9 @@ class _ToolTile extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     t.description,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AppTheme.textSecondary,
+                      color: AppTheme.textSecondaryOf(context),
                       height: 1.3,
                     ),
                     maxLines: 2,
@@ -248,17 +248,17 @@ class _ToolTile extends StatelessWidget {
                   color: AppTheme.warning.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.bolt_rounded,
                   size: 16,
-                  color: AppTheme.warningLight,
+                  color: AppTheme.warnOf(context),
                 ),
               )
             else
-              const Icon(
+              Icon(
                 Icons.chevron_right_rounded,
                 size: 20,
-                color: AppTheme.textMuted,
+                color: AppTheme.textMutedOf(context),
               ),
           ],
         ),

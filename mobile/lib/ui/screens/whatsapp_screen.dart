@@ -262,7 +262,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Icon(linked ? Icons.check_circle_rounded : Icons.link_off_rounded,
-                          color: linked ? AppTheme.success : AppTheme.textMuted),
+                          color: linked ? AppTheme.success : AppTheme.textMutedOf(context)),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -288,13 +288,13 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                     if (!configured)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
-                        child: Text('${s['hint'] ?? ''}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12.5)),
+                        child: Text('${s['hint'] ?? ''}', style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 12.5)),
                       ),
                     if (s['gateway_error'] != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text('${s['gateway_error']}. If it says 503, finish the one-time license registration in the gateway Manager page.',
-                            style: const TextStyle(color: AppTheme.warningLight, fontSize: 12.5)),
+                            style: TextStyle(color: AppTheme.warnOf(context), fontSize: 12.5)),
                       ),
                     if (configured && !linked)
                       Padding(
@@ -360,7 +360,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                     const SizedBox(height: 6),
                     Wrap(spacing: 6, children: [
                       for (final e in counts.entries) Chip(visualDensity: VisualDensity.compact, label: Text('${e.key}  ${e.value}')),
-                      if (counts.isEmpty) const Text('No numbers yet.', style: TextStyle(color: AppTheme.textSecondary)),
+                      if (counts.isEmpty) Text('No numbers yet.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
                     ]),
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
@@ -445,7 +445,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                           padding: const EdgeInsets.only(top: 10),
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text('To +${d['to']}${(d['name'] ?? '').toString().isEmpty ? '' : '  (${d['name']})'}',
-                                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                                style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 12)),
                             Text('${d['message']}'),
                           ]),
                         ),

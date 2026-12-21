@@ -278,14 +278,16 @@ class JobCard extends StatelessWidget {
     final canSelect = canSelectJob(job);
     return Card(
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         side: BorderSide(
-          color: selected ? AppTheme.primaryLight : AppTheme.borderSubtle,
-          width: selected ? 1.5 : 1,
+          color: selected
+              ? AppTheme.primaryOf(context)
+              : AppTheme.borderOf(context),
+          width: selected ? 1.6 : 1,
         ),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         onTap: () => showJobDetails(
           context,
           job,
@@ -304,15 +306,15 @@ class JobCard extends StatelessWidget {
                     height: 42,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: AppTheme.secondaryContainer,
+                      color: AppTheme.primarySoftOf(context),
                       borderRadius: BorderRadius.circular(13),
                     ),
                     child: Text(
                       company.characters.first.toUpperCase(),
-                      style: const TextStyle(
-                        color: AppTheme.secondaryLight,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+                      style: TextStyle(
+                        color: AppTheme.primaryTextOf(context),
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
@@ -385,17 +387,26 @@ class JobCard extends StatelessWidget {
               ],
               if (jobNeedsReview(job)) ...[
                 const SizedBox(height: 12),
-                Text(
-                  jobText(
-                    job,
-                    'reason',
-                    state == 'form_unconfirmed' || state == 'form_submitted'
-                        ? 'The site did not confirm submission. Check the original posting before trying again.'
-                        : 'Open the details to resolve the next step.',
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warnSoftOf(context),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  style: const TextStyle(
-                    color: AppTheme.warningLight,
-                    height: 1.5,
+                  child: Text(
+                    jobText(
+                      job,
+                      'reason',
+                      state == 'form_unconfirmed' || state == 'form_submitted'
+                          ? 'The site did not confirm submission. Check the original posting before trying again.'
+                          : 'Open the details to resolve the next step.',
+                    ),
+                    style: TextStyle(
+                      color: AppTheme.warnOf(context),
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
                   ),
                 ),
               ],
@@ -513,7 +524,7 @@ class _MetaLabel extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 15, color: AppTheme.textMuted),
+      Icon(icon, size: 15, color: AppTheme.textMutedOf(context)),
       const SizedBox(width: 5),
       Flexible(
         child: Text(label, style: Theme.of(context).textTheme.bodySmall),
@@ -808,9 +819,9 @@ Future<bool?> reviewApplications(
           for (final job in jobs) ...[
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(
+              leading: Icon(
                 Icons.work_outline_rounded,
-                color: AppTheme.primaryLight,
+                color: AppTheme.primaryOf(context),
               ),
               title: Text(jobText(job, 'title', 'Untitled role')),
               subtitle: Text(

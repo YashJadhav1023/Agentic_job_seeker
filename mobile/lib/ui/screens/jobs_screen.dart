@@ -907,9 +907,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
               top: false,
               child: Container(
                 width: double.infinity,
-                decoration: const BoxDecoration(
-                  color: AppTheme.cardElevated,
-                  border: Border(top: BorderSide(color: AppTheme.borderSubtle)),
+                decoration: BoxDecoration(
+                  color: AppTheme.softOf(context),
+                  border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
                 ),
                 padding: const EdgeInsets.all(16),
                 child: ContentFrame(

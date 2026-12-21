@@ -51,10 +51,10 @@ class JsonView extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 16, 44, 16),
             child: SelectableText(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 12.5,
-                color: AppTheme.textPrimary,
+                color: AppTheme.textOf(context),
                 height: 1.4,
               ),
             ),
@@ -64,10 +64,10 @@ class JsonView extends StatelessWidget {
             top: 4,
             child: IconButton(
               tooltip: 'Copy',
-              icon: const Icon(
+              icon: Icon(
                 Icons.copy,
                 size: 18,
-                color: AppTheme.textSecondary,
+                color: AppTheme.textSecondaryOf(context),
               ),
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: text));
@@ -100,13 +100,13 @@ class AsyncBody<T> extends StatelessWidget {
     return value.when(
       skipLoadingOnRefresh: true,
       data: data,
-      loading: () => const Center(
+      loading: () => Center(
         child: SizedBox(
           width: 32,
           height: 32,
           child: CircularProgressIndicator(
             strokeWidth: 2.5,
-            color: AppTheme.primaryLight,
+            color: AppTheme.primaryOf(context),
           ),
         ),
       ),
@@ -144,13 +144,13 @@ class ErrorPanel extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AppTheme.error.withValues(alpha: 0.12),
+                color: AppTheme.errorSoftOf(context),
                 shape: BoxShape.circle,
               ),
               child: Icon(
                 notConfigured ? Icons.settings_ethernet : Icons.cloud_off,
                 size: 40,
-                color: AppTheme.error,
+                color: AppTheme.errorOf(context),
               ),
             ),
             const SizedBox(height: 16),
@@ -163,15 +163,15 @@ class ErrorPanel extends StatelessWidget {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
+                color: AppTheme.textOf(context),
               ),
             ),
             const SizedBox(height: 8),
             Text(
               hint,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppTheme.textSecondary,
+              style: TextStyle(
+                color: AppTheme.textSecondaryOf(context),
                 fontSize: 13.5,
                 height: 1.4,
               ),
@@ -180,8 +180,8 @@ class ErrorPanel extends StatelessWidget {
             Text(
               raw,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppTheme.textMuted,
+              style: TextStyle(
+                color: AppTheme.textMutedOf(context),
                 fontSize: 12.5,
               ),
             ),
@@ -214,24 +214,28 @@ class StatusChip extends StatelessWidget {
       'valid' ||
       'logged in' ||
       'replied' => (
-        AppTheme.success.withValues(alpha: 0.14),
-        AppTheme.successLight,
-        AppTheme.success,
+        AppTheme.successSoftOf(context),
+        AppTheme.isDark(context)
+            ? AppTheme.successLight
+            : AppTheme.lightSuccess,
+        AppTheme.successOf(context),
       ),
       'running' || 'in_progress' => (
-        AppTheme.primary.withValues(alpha: 0.18),
-        AppTheme.primaryLight,
-        AppTheme.primaryLight,
+        AppTheme.primarySoftOf(context),
+        AppTheme.primaryTextOf(context),
+        AppTheme.primaryOf(context),
       ),
       'new' || 'queued' || 'ok' || 'high' || 'active' => (
-        AppTheme.secondary.withValues(alpha: 0.15),
-        AppTheme.secondaryLight,
-        AppTheme.secondary,
+        AppTheme.softOf(context),
+        AppTheme.isDark(context)
+            ? AppTheme.secondaryLight
+            : AppTheme.lightTextSecondary,
+        AppTheme.textMutedOf(context),
       ),
       'failed' || 'error' || 'invalid' || 'blocked' => (
-        AppTheme.error.withValues(alpha: 0.15),
-        AppTheme.errorLight,
-        AppTheme.error,
+        AppTheme.errorSoftOf(context),
+        AppTheme.isDark(context) ? AppTheme.errorLight : AppTheme.lightError,
+        AppTheme.errorOf(context),
       ),
       'dry_run' ||
       'dry-run' ||
@@ -246,11 +250,17 @@ class StatusChip extends StatelessWidget {
       'pending_review' ||
       'send_uncertain' ||
       'login_required' => (
-        AppTheme.warning.withValues(alpha: 0.14),
-        AppTheme.warningLight,
-        AppTheme.warning,
+        AppTheme.warnSoftOf(context),
+        AppTheme.isDark(context)
+            ? AppTheme.warningLight
+            : AppTheme.lightWarning,
+        AppTheme.warnOf(context),
       ),
-      _ => (AppTheme.cardElevated, AppTheme.textSecondary, AppTheme.textMuted),
+      _ => (
+        AppTheme.softOf(context),
+        AppTheme.textSecondaryOf(context),
+        AppTheme.textMutedOf(context),
+      ),
     };
 
     return Container(
@@ -311,16 +321,16 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 18, color: AppTheme.primaryLight),
+            Icon(icon, size: 18, color: AppTheme.primaryOf(context)),
             const SizedBox(width: 8),
           ],
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.textOf(context),
                 letterSpacing: -0.3,
               ),
             ),
@@ -399,11 +409,11 @@ class EmptyState extends StatelessWidget {
       children: [
         Container(
           padding: const EdgeInsets.all(18),
-          decoration: const BoxDecoration(
-            color: AppTheme.primaryContainer,
+          decoration: BoxDecoration(
+            color: AppTheme.primarySoftOf(context),
             shape: BoxShape.circle,
           ),
-          child: Icon(icon, size: 30, color: AppTheme.primaryLight),
+          child: Icon(icon, size: 30, color: AppTheme.primaryOf(context)),
         ),
         const SizedBox(height: 20),
         Text(
@@ -440,12 +450,14 @@ class InfoNotice extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: attention ? AppTheme.warningContainer : AppTheme.surface,
-      borderRadius: BorderRadius.circular(16),
+      color: attention
+          ? AppTheme.warnSoftOf(context)
+          : AppTheme.surfaceOf(context),
+      borderRadius: BorderRadius.circular(18),
       border: Border.all(
         color: attention
-            ? AppTheme.warning.withValues(alpha: 0.35)
-            : AppTheme.borderSubtle,
+            ? AppTheme.warnOf(context).withValues(alpha: 0.35)
+            : AppTheme.borderOf(context),
       ),
     ),
     child: Column(
@@ -457,7 +469,9 @@ class InfoNotice extends StatelessWidget {
             Icon(
               icon,
               size: 20,
-              color: attention ? AppTheme.warningLight : AppTheme.primaryLight,
+              color: attention
+                  ? AppTheme.warnOf(context)
+                  : AppTheme.primaryOf(context),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -465,9 +479,9 @@ class InfoNotice extends StatelessWidget {
                 message,
                 style: TextStyle(
                   color: attention
-                      ? AppTheme.warningLight
-                      : AppTheme.textSecondary,
-                  height: 1.5,
+                      ? AppTheme.warnOf(context)
+                      : AppTheme.textSecondaryOf(context),
+                  height: 1.45,
                 ),
               ),
             ),
@@ -503,11 +517,7 @@ class MetricCard extends StatelessWidget {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppTheme.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.borderSubtle),
-        ),
+        decoration: AppTheme.cardDecoration(context, radius: 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -525,10 +535,10 @@ class MetricCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(
-                      color: AppTheme.textSecondary,
+                    style: TextStyle(
+                      color: AppTheme.textSecondaryOf(context),
                       fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w600,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -543,30 +553,30 @@ class MetricCard extends StatelessWidget {
               children: [
                 Text(
                   '$value',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
+                    color: AppTheme.textOf(context),
                     letterSpacing: -0.5,
                   ),
                 ),
                 Text(
                   ' / $cap',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: AppTheme.textMuted,
+                    color: AppTheme.textMutedOf(context),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(999),
               child: LinearProgressIndicator(
                 value: progress,
-                minHeight: 5,
-                backgroundColor: AppTheme.surface,
+                minHeight: 6,
+                backgroundColor: AppTheme.softOf(context),
                 valueColor: AlwaysStoppedAnimation<Color>(accentColor),
               ),
             ),

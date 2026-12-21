@@ -123,7 +123,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'Ready',
         'scored',
         _stageTotal(JobFilter(status: 'scored', runId: _runId)),
-        AppTheme.primarySkyOf(context),
+        AppTheme.nextRoleBlue,
       ),
       (
         'review',
@@ -158,7 +158,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'Retryable',
         'retryable',
         _stageTotal(JobFilter(status: 'retryable', runId: _runId)),
-        AppTheme.warnAccentOf(context),
+        const Color(0xFFB45309),
       ),
       (
         'failed',

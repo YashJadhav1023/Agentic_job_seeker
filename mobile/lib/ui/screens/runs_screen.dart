@@ -781,7 +781,7 @@ List<Widget> runReceiptPills(BuildContext context, Map<String, dynamic> run) {
   addPill(
     'Needs review',
     summary['applications_needing_review'],
-    AppTheme.warnAccentOf(context),
+    AppTheme.warnOf(context),
     AppTheme.warnSoftOf(context),
   );
   addPill(
@@ -921,8 +921,12 @@ class _RunCard extends StatelessWidget {
                     runSpacing: 4,
                     children: receipt,
                   ),
-                ] else if (runOutcomeText(run).isNotEmpty)
-                  Text(runOutcomeText(run), style: muted),
+                ],
+                if (runOutcomeText(run).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(runOutcomeText(run), style: muted),
+                  ),
                 if (runOriginLabel(run).isNotEmpty)
                   Text(runOriginLabel(run), style: muted),
                 if (runNotice(run) case final notice

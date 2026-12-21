@@ -329,4 +329,33 @@ const lucideIconData = <String, List<LucideShape>>{
       'M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z',
     ),
   ],
+  'check': [LucidePath('M20 6 9 17l-5-5')],
+  'circle-check-big': [
+    LucidePath('M21.801 10A10 10 0 1 1 17 3.335'),
+    LucidePath('m9 11 3 3L22 4'),
+  ],
+  'loader': [
+    LucidePath('M12 2v4'),
+    LucidePath('m16.2 7.8 2.9-2.9'),
+    LucidePath('M18 12h4'),
+    LucidePath('m16.2 16.2 2.9 2.9'),
+    LucidePath('M12 18v4'),
+    LucidePath('m4.9 19.1 2.9-2.9'),
+    LucidePath('M2 12h4'),
+    LucidePath('m4.9 4.9 2.9 2.9'),
+  ],
+  'map-pin': [
+    LucidePath(
+      'M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0',
+    ),
+    LucideCircle(12.0, 10.0, 3.0),
+  ],
+  'octagon-alert': [
+    LucidePath('M12 16h.01'),
+    LucidePath('M12 8v4'),
+    LucidePath(
+      'M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z',
+    ),
+  ],
+  'plus': [LucidePath('M5 12h14'), LucidePath('M12 5v14')],
 };

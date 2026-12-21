@@ -8,6 +8,7 @@ import '../theme.dart';
 import 'application_outcome_review.dart';
 import 'common.dart';
 import 'match_ring.dart';
+import 'nextrole.dart';
 import 'resume_match_panel.dart';
 import 'review_widgets.dart';
 
@@ -250,6 +251,174 @@ class ApplicationRunsNotice extends StatelessWidget {
   }
 }
 
+/// What a review item needs from the owner and why, for the card message
+/// (`/api/v1/review` `need`, `questions` and `reason` / `detail`).
+String jobNeedMessage(Map<String, dynamic> job) {
+  final state = jobState(job);
+  final need = jobText(job, 'need');
+  final why = jobText(job, 'reason', jobText(job, 'detail'));
+  final questions = (job['questions'] as List? ?? const [])
+      .whereType<Map>()
+      .map((q) => '${q['question'] ?? ''}'.trim())
+      .where((q) => q.isNotEmpty)
+      .toList();
+  final needed = switch (need) {
+    'answer' =>
+      questions.isEmpty
+          ? 'Needed: answer the screening questions once.'
+          : 'Needed: answer ${questions.length == 1 ? '"${questions.first}"' : '${questions.length} questions, starting with "${questions.first}"'} once.',
+    'check_sent' =>
+      'Needed: check on the employer site whether it was sent.',
+    'company_site' => 'Needed: apply on the company site.',
+    'human_check' => 'Needed: complete a human check on the site.',
+    'sign_in' => 'Needed: sign in to the job site again.',
+    'error' => 'Needed: review the error, then retry or skip.',
+    _ when state == 'requires_input' =>
+      'Needed: answer the open screening questions once.',
+    _ when state == 'login_required' => 'Needed: sign in to the job site again.',
+    _ when state == 'form_unconfirmed' || state == 'form_submitted' =>
+      'Needed: check the original posting before trying again.',
+    _ => 'Needed: open the details to resolve the next step.',
+  };
+  final reason = why.isNotEmpty
+      ? 'Why: $why'
+      : state == 'form_unconfirmed' || state == 'form_submitted'
+      ? 'Why: the site did not confirm submission.'
+      : '';
+  final memory = need == 'answer' || state == 'requires_input'
+      ? ' Saved answers fill matching questions in future applications.'
+      : '';
+  return [needed, if (reason.isNotEmpty) reason].join(' ') + memory;
+}
+
+/// Pipeline stage of a job card: badge text and colours.
+(String, Color, Color) jobStageBadge(BuildContext context, Map<String, dynamic> job) {
+  final state = jobState(job);
+  final need = jobText(job, 'need');
+  final warn = (AppTheme.warnAccentOf(context), AppTheme.warnSoftOf(context));
+  if (need == 'answer' || state == 'requires_input') {
+    return ('Needs 1-Time Answer', warn.$1, warn.$2);
+  }
+  if (const {'failed', 'error'}.contains(state) || need == 'error') {
+    return ('Failed', AppTheme.errorOf(context), AppTheme.errorSoftOf(context));
+  }
+  if (need.isNotEmpty || jobNeedsReview(job)) {
+    return (
+      need.isNotEmpty ? reviewNeedLabel(need) : statusLabel(state),
+      warn.$1,
+      warn.$2,
+    );
+  }
+  return switch (state) {
+    'previewed' => (
+      'Autofilled Â· not sent',
+      AppTheme.lavenderOf(context),
+      AppTheme.lavenderSoftOf(context),
+    ),
+    'emailed' => (
+      'Auto-Applied by email',
+      AppTheme.primaryTextOf(context),
+      AppTheme.primarySoftOf(context),
+    ),
+    'applied' || 'already_applied' => (
+      'Applied âœ“',
+      AppTheme.successOf(context),
+      AppTheme.successSoftOf(context),
+    ),
+    _ => (
+      statusLabel(state),
+      AppTheme.textSecondaryOf(context),
+      AppTheme.softOf(context),
+    ),
+  };
+}
+
+String _jobCardMessage(Map<String, dynamic> job) {
+  final state = jobState(job);
+  if (jobText(job, 'need').isNotEmpty || jobNeedsReview(job)) {
+    return jobNeedMessage(job);
+  }
+  final reason = jobText(job, 'reason');
+  final matches = (job['matched'] as List? ?? const [])
+      .map((e) => '$e')
+      .take(4)
+      .toList();
+  return switch (state) {
+    'previewed' =>
+      'Filled in preview with your saved answers. Nothing was submitted; approve it to apply for real.',
+    'emailed' =>
+      'Autopilot emailed this application to a recruiter${jobText(job, 'contact').isEmpty ? '' : ' (${jobText(job, 'contact')})'}.',
+    'applied' || 'already_applied' =>
+      reason.isNotEmpty ? reason : 'The site confirmed this application.',
+    'queued' || 'running' => 'An application task is working on this job.',
+    _ when matches.isNotEmpty =>
+      'Matching skills: ${matches.join(', ')}. ${jobMethod(job)}.',
+    _ => reason.isNotEmpty ? reason : '${jobMethod(job)}.',
+  };
+}
+
+/// Full-width `.btn-primary` that is still a [FilledButton] (tests and
+/// accessibility tooling look for one).
+class NrFilledGradientButton extends StatelessWidget {
+  const NrFilledGradientButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.soft = false,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final bool soft;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    final style = FilledButton.styleFrom(
+      minimumSize: const Size.fromHeight(42),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      backgroundColor: soft ? AppTheme.primarySoftOf(context) : Colors.transparent,
+      disabledBackgroundColor: soft
+          ? AppTheme.primarySoftOf(context)
+          : Colors.transparent,
+      foregroundColor: soft ? AppTheme.primaryTextOf(context) : Colors.white,
+      disabledForegroundColor: soft
+          ? AppTheme.primaryTextOf(context).withValues(alpha: 0.6)
+          : Colors.white70,
+      shadowColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      textStyle: const TextStyle(
+        fontFamily: AppTheme.fontFamily,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+    final button = FilledButton(
+      style: style,
+      onPressed: onPressed,
+      child: Text(label, maxLines: 2, textAlign: TextAlign.center),
+    );
+    if (soft) return SizedBox(width: double.infinity, child: button);
+    return Opacity(
+      opacity: enabled ? 1 : 0.6,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: AppTheme.buttonGradient,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x3D2563EB),
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: SizedBox(width: double.infinity, child: button),
+      ),
+    );
+  }
+}
+
 class JobCard extends StatelessWidget {
   const JobCard({
     super.key,
@@ -270,191 +439,129 @@ class JobCard extends StatelessWidget {
     final title = jobText(job, 'title', 'Untitled role');
     final company = jobText(job, 'company', 'Company not provided');
     final score = job['score'] as num?;
-    final matches = (job['matched'] as List? ?? const [])
-        .map((e) => '$e')
-        .take(4);
     final state = jobState(job);
     final eligible = canApplyToJob(job);
     final canSelect = canSelectJob(job);
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: BorderSide(
-          color: selected
-              ? AppTheme.primaryOf(context)
-              : AppTheme.borderOf(context),
-          width: selected ? 1.6 : 1,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
-        onTap: () => showJobDetails(
-          context,
-          job,
-          onReview: eligible && !busy ? onReview : null,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
+    final review = jobNeedsReview(job) || jobText(job, 'need').isNotEmpty;
+    final (badge, badgeFg, badgeBg) = jobStageBadge(context, job);
+    final activeRun = jobText(job, 'active_run_id');
+    void details() => showJobDetails(
+      context,
+      job,
+      onReview: eligible && !busy ? onReview : null,
+    );
+    final failed = const {'failed', 'error'}.contains(state);
+    final done = const {'applied', 'already_applied', 'emailed'}.contains(state);
+    final (String ctaLabel, VoidCallback? ctaAction, bool ctaSoft) = review
+        ? (
+            jobText(job, 'need') == 'answer' || state == 'requires_input'
+                ? 'Answer Once & Remember'
+                : 'Review application',
+            busy ? null : details,
+            failed,
+          )
+        : onReview != null && eligible
+        ? (
+            state == 'previewed'
+                ? 'Approve & Send'
+                : failed
+                ? 'Retry Application'
+                : 'Review application',
+            busy ? null : onReview,
+            failed,
+          )
+        : activeRun.isNotEmpty
+        ? (
+            'View progress',
+            () => context.push('/runs/${Uri.encodeComponent(activeRun)}'),
+            true,
+          )
+        : ('View details', details, true);
+    final meta = [
+      company,
+      jobText(job, 'location'),
+      if (jobText(job, 'source', jobText(job, 'platform')).isNotEmpty)
+        jobSource(job),
+    ].where((s) => s.isNotEmpty).join(' Â· ');
+    return NrCard(
+      onTap: details,
+      borderColor: selected ? AppTheme.primaryOf(context) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: AppTheme.primarySoftOf(context),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: Text(
-                      company.characters.first.toUpperCase(),
-                      style: TextStyle(
-                        color: AppTheme.primaryTextOf(context),
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          company,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (score != null) ...[
-                    MatchRing(score: score, size: 40),
-                    const SizedBox(width: 6),
-                  ],
-                  if (onSelect != null)
-                    Checkbox(
-                      semanticLabel: 'Select $title at $company',
-                      value: selected,
-                      onChanged: canSelect && !busy
-                          ? (value) => onSelect!(value ?? false)
-                          : null,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  StatusChip(state),
-                  if (score != null)
-                    _MetaLabel(
-                      Icons.auto_awesome_outlined,
-                      '${score.round()} / 100 match',
-                    ),
-                  _MetaLabel(Icons.public, jobSource(job)),
-                  if (jobText(job, 'location').isNotEmpty)
-                    _MetaLabel(Icons.place_outlined, jobText(job, 'location')),
-                ],
-              ),
-              if (matches.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text(
-                  'Matching skills',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final skill in matches)
-                      Chip(
-                        label: Text(skill),
-                        visualDensity: VisualDensity.compact,
+                    NrBadge(
+                      badge,
+                      background: badgeBg,
+                      foreground: badgeFg,
+                      fontSize: 10,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      title,
+                      style: nrText(
+                        context,
+                        size: 14.5,
+                        weight: FontWeight.w800,
+                        height: 1.375,
                       ),
+                    ),
+                    Text(
+                      meta,
+                      style: nrText(
+                        context,
+                        size: 12,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
                   ],
                 ),
-              ],
-              if (jobNeedsReview(job)) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warnSoftOf(context),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    jobText(
-                      job,
-                      'reason',
-                      state == 'form_unconfirmed' || state == 'form_submitted'
-                          ? 'The site did not confirm submission. Check the original posting before trying again.'
-                          : 'Open the details to resolve the next step.',
-                    ),
-                    style: TextStyle(
-                      color: AppTheme.warnOf(context),
-                      fontSize: 12.5,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (jobNeedsReview(job))
-                    FilledButton.tonalIcon(
-                      onPressed: busy
-                          ? null
-                          : () => showJobDetails(
-                              context,
-                              job,
-                              onReview: eligible && !busy ? onReview : null,
-                            ),
-                      icon: const Icon(Icons.fact_check_outlined, size: 18),
-                      label: const Text('Review application'),
-                    )
-                  else if (onReview != null && eligible)
-                    FilledButton.tonalIcon(
-                      onPressed: busy ? null : onReview,
-                      icon: const Icon(Icons.fact_check_outlined, size: 18),
-                      label: const Text('Review application'),
-                    )
-                  else if (jobText(job, 'active_run_id').isNotEmpty)
-                    TextButton.icon(
-                      onPressed: () => context.push(
-                        '/runs/${Uri.encodeComponent(jobText(job, 'active_run_id'))}',
-                      ),
-                      icon: const Icon(Icons.timelapse_rounded, size: 18),
-                      label: const Text('View progress'),
-                    ),
-                  TextButton(
-                    onPressed: () => showJobDetails(
-                      context,
-                      job,
-                      onReview: eligible && !busy ? onReview : null,
-                    ),
-                    child: const Text('View details'),
-                  ),
-                ],
               ),
+              if (score != null) ...[
+                const SizedBox(width: 12),
+                MatchRing(score: score),
+              ],
+              if (onSelect != null)
+                Checkbox(
+                  semanticLabel: 'Select $title at $company',
+                  value: selected,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: canSelect && !busy
+                      ? (value) => onSelect!(value ?? false)
+                      : null,
+                ),
             ],
           ),
-        ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppTheme.softOf(context),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              _jobCardMessage(job),
+              style: nrText(
+                context,
+                size: 11.5,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          NrFilledGradientButton(
+            label: ctaLabel,
+            onPressed: ctaAction,
+            soft: ctaSoft || done,
+          ),
+        ],
       ),
     );
   }
@@ -514,23 +621,6 @@ class _JobReviewBridge extends ConsumerWidget {
       ],
     );
   }
-}
-
-class _MetaLabel extends StatelessWidget {
-  const _MetaLabel(this.icon, this.label);
-  final IconData icon;
-  final String label;
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 15, color: AppTheme.textMutedOf(context)),
-      const SizedBox(width: 5),
-      Flexible(
-        child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ),
-    ],
-  );
 }
 
 Future<void> openJobPosting(BuildContext context, String url) async {

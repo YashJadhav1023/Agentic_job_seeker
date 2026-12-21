@@ -31,9 +31,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('88'), findsOneWidget);
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('100'), findsOneWidget);
+    expect(find.text('88%'), findsOneWidget);
+    expect(find.text('0%'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
   });
 
   testWidgets('FeatureMenuScreen shows AI Memory Vault and key real features', (tester) async {

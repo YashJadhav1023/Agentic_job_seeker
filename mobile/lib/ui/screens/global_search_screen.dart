@@ -7,8 +7,11 @@ import 'package:go_router/go_router.dart';
 import '../../api/client.dart';
 import '../../models/application_launch.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 const _boards = [
@@ -20,6 +23,8 @@ const _boards = [
 ];
 
 enum _Phase { form, searching, results }
+
+enum _SearchMode { jobs, hr }
 
 class GlobalSearchScreen extends ConsumerStatefulWidget {
   const GlobalSearchScreen({super.key, this.now = DateTime.now});
@@ -34,6 +39,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     with WidgetsBindingObserver {
   final _query = TextEditingController();
   final _location = TextEditingController();
+  final _company = TextEditingController();
+  _SearchMode _mode = _SearchMode.jobs;
+  bool _prefsOpen = false;
   final _cities = <String>[];
   final _sites = <String>{'linkedin', 'indeed', 'naukri', 'google'};
   bool _autoApply = false;
@@ -105,6 +113,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     WidgetsBinding.instance.removeObserver(this);
     _query.dispose();
     _location.dispose();
+    _company.dispose();
     super.dispose();
   }
 
@@ -427,237 +436,688 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   Widget build(BuildContext context) {
     _visible = TickerMode.valuesOf(context).enabled;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Search Jobs'),
-        actions: [
-          if (_phase == _Phase.results)
-            TextButton.icon(
-              onPressed: _applying
-                  ? null
-                  : () {
-                      _timer?.cancel();
-                      ++_generation;
-                      setState(() {
-                        _phase = _Phase.form;
-                        _error = null;
-                      });
-                    },
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('New search'),
+      body: SafeArea(
+        bottom: false,
+        child: ContentFrame(
+          maxWidth: 960,
+          child: switch (_phase) {
+            _Phase.form => Column(
+              children: [
+                // Pinned so it stays visible after scrolling to the button.
+                if (_error != null && _mode == _SearchMode.jobs)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: InfoNotice(message: _error!, attention: true),
+                  ),
+                Expanded(child: _form()),
+              ],
             ),
-        ],
-      ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: switch (_phase) {
-          _Phase.form => Column(
-            children: [
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                  child: InfoNotice(message: _error!, attention: true),
-                ),
-              Expanded(child: _form()),
-            ],
-          ),
-          _Phase.searching => _searching(),
-          _Phase.results => _results(),
-        },
+            _Phase.searching => _searching(),
+            _Phase.results => _results(),
+          },
+        ),
       ),
     );
   }
 
+  Widget _header({Widget? trailing}) => NrScreenHeader(
+    title: 'Search & Discover',
+    subtitle: _mode == _SearchMode.jobs
+        ? 'Find your next right-fit role across boards.'
+        : 'Discover & reach HR contacts directly.',
+    trailing: trailing,
+  );
+
+  void _newSearch() {
+    _timer?.cancel();
+    ++_generation;
+    setState(() {
+      _phase = _Phase.form;
+      _error = null;
+    });
+  }
+
   Widget _form() => ListView(
     key: const ValueKey('search-form'),
-    padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+    padding: nrScreenPadding,
     children: [
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
+      _header(),
+      const SizedBox(height: 14),
+      NrSegmented<_SearchMode>(
         key: const ValueKey('search-mode-bar'),
-        child: Row(
+        segments: const [
+          NrSegment(
+            _SearchMode.jobs,
+            'Jobs',
+            key: ValueKey('search-mode:jobs'),
+          ),
+          NrSegment(
+            _SearchMode.hr,
+            'HR Emails',
+            key: ValueKey('search-mode:hr'),
+          ),
+        ],
+        selected: _mode,
+        onChanged: (mode) => setState(() => _mode = mode),
+      ),
+      const SizedBox(height: 14),
+      if (_mode == _SearchMode.jobs) ..._jobsForm() else ..._hrView(),
+    ],
+  );
+
+  Widget _helper(String text) => Padding(
+    padding: const EdgeInsets.only(left: 4, top: 4),
+    child: Text(
+      text,
+      style: nrText(context, size: 10.5, color: AppTheme.textMutedOf(context)),
+    ),
+  );
+
+  Widget _fieldIcon(String icon) => Padding(
+    padding: const EdgeInsets.only(left: 14, right: 8),
+    child: LucideIcon(icon, size: 16, color: AppTheme.textMutedOf(context)),
+  );
+
+  static const _iconBox = BoxConstraints(minWidth: 38, minHeight: 20);
+
+  List<Widget> _jobsForm() {
+    final fieldStyle = nrText(context, size: 13);
+    return [
+      NrCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ChoiceChip(
-              key: const ValueKey('search-mode:jobs'),
-              label: const Text('Jobs'),
-              selected: true,
-              onSelected: (_) {},
+            Text(
+              'What are you looking for?',
+              style: nrText(context, size: 14.5, weight: FontWeight.w800),
             ),
-            const SizedBox(width: 8),
-            ActionChip(
-              key: const ValueKey('search-mode:hr'),
-              avatar: const Icon(Icons.person_search_outlined, size: 18),
-              label: const Text('HR Emails'),
-              onPressed: () => context.push('/tools/find_hr_emails'),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _query,
+              style: fieldStyle,
+              textInputAction: TextInputAction.next,
+              decoration: nrInputDecoration(
+                context,
+                hintText: 'Role or keywords',
+                prefixIcon: _fieldIcon('briefcase'),
+              ).copyWith(prefixIconConstraints: _iconBox),
             ),
-            const SizedBox(width: 8),
-            ActionChip(
-              key: const ValueKey('search-mode:career'),
-              avatar: const Icon(Icons.domain_outlined, size: 18),
-              label: const Text('Career Scan'),
-              onPressed: () => context.push('/tools/career_scan'),
-            ),
-            const SizedBox(width: 8),
-            ActionChip(
-              key: const ValueKey('search-mode:posts'),
-              avatar: const Icon(Icons.feed_outlined, size: 18),
-              label: const Text('Hiring Posts'),
-              onPressed: () => context.push(
-                '/tools/scan_hiring_posts',
-                extra: {'auto_apply': false, 'dry_run': true},
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 16),
-      Text(
-        'Find your next\nright-fit role.',
-        style: Theme.of(context).textTheme.displaySmall,
-      ),
-      const SizedBox(height: 12),
-      const Text(
-        'Search across boards, compare matches to your resume, then choose the applications you want to pursue.',
-      ),
-      const SizedBox(height: 28),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'What are you looking for?',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _query,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Role or keywords',
-                  hintText: 'For example, Flutter developer',
-                  helperText: 'Leave empty to use roles from your profile.',
-                  helperMaxLines: 2,
-                  prefixIcon: Icon(Icons.work_outline_rounded),
-                ),
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _location,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _addCities(),
-                decoration: InputDecoration(
-                  labelText: 'City or Remote',
-                  helperText: 'Add several locations, separated by commas.',
-                  helperMaxLines: 2,
-                  prefixIcon: const Icon(Icons.place_outlined),
-                  suffixIcon: IconButton(
-                    tooltip: 'Add location',
-                    onPressed: _addCities,
-                    icon: const Icon(Icons.add_rounded),
+            _helper('Leave empty to use roles from your profile.'),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _location,
+              style: fieldStyle,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _addCities(),
+              decoration:
+                  nrInputDecoration(
+                    context,
+                    hintText: 'City or Remote',
+                    prefixIcon: _fieldIcon('map-pin'),
+                    suffixIcon: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Material(
+                        color: AppTheme.softOf(context),
+                        borderRadius: BorderRadius.circular(8),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: _addCities,
+                          child: Tooltip(
+                            message: 'Add location',
+                            child: SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: Center(
+                                child: LucideIcon(
+                                  'plus',
+                                  size: 16,
+                                  color: AppTheme.textOf(context),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ).copyWith(
+                    prefixIconConstraints: _iconBox,
+                    suffixIconConstraints: const BoxConstraints(
+                      minWidth: 38,
+                      minHeight: 32,
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(height: 12),
+            ),
+            _helper('Add several locations, separated by commas.'),
+            if (_cities.isNotEmpty) ...[
+              const SizedBox(height: 8),
               Wrap(
-                spacing: 8,
-                runSpacing: 4,
+                spacing: 6,
+                runSpacing: 6,
                 children: [
                   for (final city in _cities)
                     InputChip(
                       label: Text(city),
+                      labelStyle: nrText(
+                        context,
+                        size: 11.5,
+                        weight: FontWeight.w600,
+                      ),
+                      backgroundColor: AppTheme.softOf(context),
+                      side: BorderSide(color: AppTheme.borderOf(context)),
+                      shape: const StadiumBorder(),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      labelPadding: const EdgeInsets.only(left: 6),
+                      deleteIcon: LucideIcon(
+                        'x',
+                        size: 12,
+                        color: AppTheme.textMutedOf(context),
+                      ),
                       onDeleted: () => setState(() => _cities.remove(city)),
                     ),
                 ],
               ),
-              if (_cities.isEmpty)
-                const Text(
-                  'Your profile locations will be used when available. Add a location to make the search specific.',
-                ),
-              const SizedBox(height: 20),
-              Text(
-                'Search these boards',
-                style: Theme.of(context).textTheme.titleMedium,
+            ] else
+              _helper(
+                'Your profile locations will be used when available. Add a location to make the search specific.',
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (id, name) in _boards)
-                    FilterChip(
-                      label: Text(name),
-                      selected: _sites.contains(id),
-                      onSelected: (selected) => setState(
-                        () => selected ? _sites.add(id) : _sites.remove(id),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
+            const SizedBox(height: 18),
+            Text(
+              'Search these boards',
+              style: nrText(context, size: 12.5, weight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (id, name) in _boards) _boardChip(id, name),
+              ],
+            ),
+          ],
         ),
       ),
-      const SizedBox(height: 16),
-      ExpansionTile(
-        title: const Text('Application preferences'),
-        subtitle: Text(
-          _autoApply
-              ? (_preview
-                    ? 'Prepare matching applications in preview'
-                    : 'Apply to matching jobs live')
-              : 'Review matches before applying',
-        ),
-        children: [
-          SwitchListTile(
-            title: const Text('Prepare matching applications automatically'),
-            subtitle: const Text(
-              'Optional. The default search lets you choose jobs first.',
-            ),
-            value: _autoApply,
-            onChanged: (value) => setState(() => _autoApply = value),
-          ),
-          if (_autoApply)
-            SwitchListTile(
-              title: const Text('Preview only'),
-              value: _preview,
-              subtitle: Text(
-                _preview
-                    ? 'Nothing is sent or submitted.'
-                    : 'Live applications require confirmation before search.',
-              ),
-              onChanged: (value) => setState(() => _preview = value),
-            ),
-        ],
-      ),
+      const SizedBox(height: 14),
+      _preferences(),
       if (_error != null && _runId != null)
         TextButton(
           onPressed: () =>
               context.push('/runs/${Uri.encodeComponent(_runId!)}'),
           child: const Text('View search progress'),
         ),
-      const SizedBox(height: 20),
-      FilledButton.icon(
+      const SizedBox(height: 14),
+      NrGradientButton(
+        label: _autoApply
+            ? (_preview
+                  ? 'Search and prepare previews'
+                  : 'Search and apply live')
+            : 'Find matching jobs',
+        icon: 'search',
         onPressed: _search,
-        icon: const Icon(Icons.search_rounded),
-        label: Text(
-          _autoApply
-              ? (_preview
-                    ? 'Search and prepare previews'
-                    : 'Search and apply live')
-              : 'Find matching jobs',
+      ),
+      const SizedBox(height: 14),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          _moreLink(
+            const ValueKey('search-mode:career'),
+            'building-2',
+            'Career Scan',
+            () => context.push('/tools/career_scan'),
+          ),
+          _moreLink(
+            const ValueKey('search-mode:posts'),
+            'newspaper',
+            'Hiring Posts',
+            () => context.push(
+              '/tools/scan_hiring_posts',
+              extra: {'auto_apply': false, 'dry_run': true},
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _moreLink(Key key, String icon, String label, VoidCallback onTap) =>
+      TextButton.icon(
+        key: key,
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          foregroundColor: AppTheme.textSecondaryOf(context),
+          visualDensity: VisualDensity.compact,
+          textStyle: nrText(context, size: 12, weight: FontWeight.w700),
+        ),
+        icon: LucideIcon(icon, size: 14, color: AppTheme.textMutedOf(context)),
+        label: Text(label),
+      );
+
+  Widget _boardChip(String id, String name) {
+    final on = _sites.contains(id);
+    return FilterChip(
+      label: Text(name),
+      selected: on,
+      showCheckmark: true,
+      checkmarkColor: AppTheme.primaryTextOf(context),
+      labelStyle: nrText(
+        context,
+        size: 11.5,
+        weight: FontWeight.w700,
+        color: on
+            ? AppTheme.primaryTextOf(context)
+            : AppTheme.textSecondaryOf(context),
+      ),
+      backgroundColor: AppTheme.surfaceOf(context),
+      selectedColor: AppTheme.primarySoftOf(context),
+      side: BorderSide(
+        color: on ? AppTheme.primarySkyOf(context) : AppTheme.borderOf(context),
+      ),
+      shape: const StadiumBorder(),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      onSelected: (selected) =>
+          setState(() => selected ? _sites.add(id) : _sites.remove(id)),
+    );
+  }
+
+  Widget _preferences() {
+    final summary = _autoApply
+        ? (_preview
+              ? 'Prepare matching applications in preview'
+              : 'Apply to matching jobs live')
+        : 'Review matches before applying';
+    Widget row(String title, String subtitle, bool value, ValueChanged<bool> on) =>
+        InkWell(
+          onTap: () => on(!value),
+          borderRadius: BorderRadius.circular(10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: nrText(context, size: 12, weight: FontWeight.w700),
+                    ),
+                    Text(
+                      subtitle,
+                      style: nrText(
+                        context,
+                        size: 10.5,
+                        color: AppTheme.textMutedOf(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              NrSwitch(value: value, onChanged: on, semanticLabel: title),
+            ],
+          ),
+        );
+    return NrCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            button: true,
+            expanded: _prefsOpen,
+            child: InkWell(
+              onTap: () => setState(() => _prefsOpen = !_prefsOpen),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Application preferences',
+                          style: nrText(
+                            context,
+                            size: 13,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          summary,
+                          style: nrText(
+                            context,
+                            size: 11,
+                            color: AppTheme.textMutedOf(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  LucideIcon(
+                    _prefsOpen ? 'chevron-up' : 'chevron-down',
+                    size: 16,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_prefsOpen) ...[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: AppTheme.borderOf(context)),
+            const SizedBox(height: 12),
+            row(
+              'Prepare matching applications automatically',
+              'Optional. The default search lets you choose jobs first.',
+              _autoApply,
+              (value) => setState(() => _autoApply = value),
+            ),
+            if (_autoApply) ...[
+              const SizedBox(height: 12),
+              row(
+                'Preview only',
+                _preview
+                    ? 'Nothing is sent or submitted.'
+                    : 'Live applications require confirmation before search.',
+                _preview,
+                (value) => setState(() => _preview = value),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _findHr() {
+    final text = _company.text.trim();
+    if (text.isEmpty) {
+      context.push('/tools/find_hr_emails');
+      return;
+    }
+    final isDomain = RegExp(r'^[^\s/]+\.[a-z]{2,}$', caseSensitive: false)
+        .hasMatch(text);
+    context.push(
+      '/tools/find_company_emails',
+      extra: {isDomain ? 'domain' : 'company': text},
+    );
+  }
+
+  List<Widget> _hrView() {
+    final contacts = ref.watch(clientProvider) == null
+        ? null
+        : ref.watch(contactsProvider);
+    final query = _company.text.trim().toLowerCase();
+    return [
+      TextField(
+        controller: _company,
+        style: nrText(context, size: 13),
+        textInputAction: TextInputAction.search,
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => _findHr(),
+        decoration: nrInputDecoration(
+          context,
+          hintText: 'Company or domain (e.g. particle41.com)...',
+          prefixIcon: _fieldIcon('search'),
+          fillColor: AppTheme.surfaceOf(context),
+        ).copyWith(prefixIconConstraints: _iconBox),
+      ),
+      const SizedBox(height: 14),
+      Row(
+        children: [
+          Expanded(
+            child: NrGradientButton(
+              key: const ValueKey('search-hr:find'),
+              label: 'Find HR Emails',
+              icon: 'user-search',
+              height: 40,
+              onPressed: _findHr,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _softAction(
+              const ValueKey('search-hr:send'),
+              'send',
+              'Send HR Emails',
+              // Opens the bulk sender in preview; live sending is confirmed there.
+              () => context.push(
+                '/tools/send_hr_emails',
+                extra: {'dry_run': true},
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Material(
+        color: AppTheme.successSoftOf(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppTheme.borderOf(context)),
+        ),
+        child: InkWell(
+          key: const ValueKey('search-hr:whatsapp'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => context.push('/whatsapp'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                LucideIcon(
+                  'message-circle',
+                  size: 14,
+                  color: AppTheme.successOf(context),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'WhatsApp Bulk Outreach (Evolution API)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(
+                      context,
+                      size: 12,
+                      weight: FontWeight.w700,
+                      color: AppTheme.successOf(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
-    ],
+      const SizedBox(height: 14),
+      if (contacts == null)
+        _hrEmpty('Connect your server in Menu to see saved HR contacts.')
+      else
+        contacts.when(
+          loading: () => const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+          error: (error, _) => _hrEmpty('HR contacts could not be loaded: $error'),
+          data: (rows) {
+            final verified = rows
+                .where(
+                  (c) => '${c['confidence'] ?? ''}'.toLowerCase() == 'high',
+                )
+                .where(
+                  (c) =>
+                      query.isEmpty ||
+                      '${c['email'] ?? ''} ${c['company'] ?? ''}'
+                          .toLowerCase()
+                          .contains(query),
+                )
+                .toList();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Verified contacts (${verified.length})',
+                        style: nrText(
+                          context,
+                          size: 12.5,
+                          weight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => context.push('/contacts'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: Text('All ${rows.length} contacts'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                if (verified.isEmpty)
+                  _hrEmpty(
+                    query.isEmpty
+                        ? 'No high-confidence HR contacts yet. Find HR Emails discovers them by city or company.'
+                        : 'No verified contact matches "${_company.text.trim()}". Tap Find HR Emails to look it up.',
+                  ),
+                for (final c in verified.take(20)) ...[
+                  _contactCard(c),
+                  const SizedBox(height: 10),
+                ],
+              ],
+            );
+          },
+        ),
+    ];
+  }
+
+  Widget _hrEmpty(String message) => NrCard(
+    padding: const EdgeInsets.all(20),
+    child: Text(
+      message,
+      textAlign: TextAlign.center,
+      style: nrText(context, size: 12, color: AppTheme.textMutedOf(context)),
+    ),
   );
+
+  Widget _softAction(Key key, String icon, String label, VoidCallback onTap) =>
+      Material(
+        key: key,
+        color: AppTheme.primarySoftOf(context),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: SizedBox(
+            height: 40,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                LucideIcon(
+                  icon,
+                  size: 14,
+                  color: AppTheme.primaryTextOf(context),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(
+                      context,
+                      size: 12,
+                      weight: FontWeight.w700,
+                      color: AppTheme.primaryTextOf(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _contactCard(Map<String, dynamic> c) {
+    final email = '${c['email'] ?? ''}';
+    final company = '${c['company'] ?? ''}'.trim();
+    final sent = '${c['status'] ?? ''}' == 'emailed';
+    return NrCard(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          NrIconTile(
+            'shield-check',
+            background: AppTheme.successSoftOf(context),
+            foreground: AppTheme.successOf(context),
+            size: 40,
+            iconSize: 20,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  email,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(context, size: 12.5, weight: FontWeight.w700),
+                ),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      if (company.isNotEmpty) TextSpan(text: '$company Â· '),
+                      TextSpan(
+                        text: 'High confidence',
+                        style: TextStyle(
+                          color: AppTheme.successOf(context),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(
+                    context,
+                    size: 11,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          NrSoftButton(
+            label: sent ? 'Sent' : 'Email',
+            fontSize: 11.5,
+            // Drafts in preview first; sending is confirmed in the tool.
+            onPressed: sent
+                ? null
+                : () => context.push(
+                    '/tools/send_email',
+                    extra: {'to': email, 'dry_run': true},
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _searching() {
     final queued = _run?['queued'] == true || _run?['state'] == 'queued';
     return ListView(
       key: const ValueKey('search-progress'),
-      padding: const EdgeInsets.all(24),
+      padding: nrScreenPadding,
       children: [
-        const SizedBox(height: 32),
+        _header(),
+        const SizedBox(height: 40),
         const Center(
           child: SizedBox(
             width: 52,
@@ -671,17 +1131,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               ? 'Your search is queued.'
               : 'Looking for your next opportunity.',
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.headlineSmall,
+          style: nrText(context, size: 17, weight: FontWeight.w800),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         Text(
           queued ? 'It will begin when the server is ready.' : 'Searching selected boards and comparing results with your profile.',
           textAlign: TextAlign.center,
+          style: nrText(context, size: 12, color: AppTheme.textMutedOf(context)),
         ),
-        const SizedBox(height: 28),
-        Card(
+        const SizedBox(height: 24),
+        NrCard(
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.zero,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -689,7 +1150,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                   _query.text.trim().isEmpty
                       ? 'Roles from your profile'
                       : _query.text.trim(),
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: nrText(context, size: 14.5, weight: FontWeight.w800),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -747,16 +1208,38 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         }
       },
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        padding: nrScreenPadding,
         children: [
+          _header(
+            trailing: NrSoftButton(
+              label: 'New search',
+              onPressed: _applying ? null : _newSearch,
+            ),
+          ),
+          const SizedBox(height: 14),
           Text(
             '${_jobs.length} opportunities to explore',
-            style: Theme.of(context).textTheme.headlineSmall,
+            style: nrText(context, size: 14.5, weight: FontWeight.w800),
           ),
-          const SizedBox(height: 8),
-          const Text(
+          Text(
             'Review the original posting and your match details before applying. Pull down to refresh application outcomes.',
+            style: nrText(context, size: 12, color: AppTheme.textMutedOf(context)),
           ),
+          if (_runId != null) ...[
+            const SizedBox(height: 8),
+            // Bug 11: the Jobs tab filtered to this search run's found jobs.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('search-results:open-jobs'),
+                onPressed: () => context.go(
+                  '/jobs?run_id=${Uri.encodeQueryComponent(_runId!)}',
+                ),
+                icon: const LucideIcon('briefcase', size: 14),
+                label: const Text('Open these jobs in the Jobs tab'),
+              ),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 12),
             InfoNotice(message: _error!, attention: true),

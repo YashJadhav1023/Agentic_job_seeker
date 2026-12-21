@@ -53,13 +53,15 @@ def main(params):
     exc = re.compile(params["exclude"], re.I) if params.get("exclude") else None
     ua = f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major()}.0.0.0 Safari/537.36"
     sys.path.insert(0, str(ROOT / "hub"))
+    import browser_runtime
     import moli_client
     with sync_playwright() as p:
         ctx = moli_client.sync_moli_context(p, platform="naukri", user_agent=ua)
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
                 str(ROOT / ".profiles" / "naukri"), headless=True, channel="chromium", user_agent=ua,
-                viewport={"width": 1280, "height": 800})
+                viewport={"width": 1280, "height": 800},
+                args=browser_runtime.launch_args("naukri", base=()))
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         for kw, loc in params["queries"]:
             if found >= max_total:

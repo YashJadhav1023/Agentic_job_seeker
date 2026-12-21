@@ -1197,7 +1197,7 @@ class BrowserExecutor:
                     str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
                     headless=headless,
                     viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
-                    args=["--password-store=basic"])
+                    args=browser_runtime.launch_args(method))
 
             try:
                 # Keep dispatcher and scheduler sweeps out until Chromium owns the profile.

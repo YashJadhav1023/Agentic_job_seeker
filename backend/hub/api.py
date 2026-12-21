@@ -495,6 +495,11 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @app.post("/api/v1/review/confirm-email", dependencies=auth)
+    def post_review_confirm_email():
+        import apply_confirm
+        return apply_confirm.reconcile(core.load_profile())
+
     @app.post("/api/v1/form-questions/answer", dependencies=auth)
     def answer_form_question(body: dict = Body(...)):
         import form_qa

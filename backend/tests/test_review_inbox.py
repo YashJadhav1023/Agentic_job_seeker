@@ -290,7 +290,7 @@ def test_not_applied_only_for_check_sent_and_allows_retry(monkeypatch, tmp_profi
 
     # Retry before not_applied refuses check_sent job
     called = []
-    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry: called.append((ids, dry)) or {"run_id": "applications-selected-1", "routes": [{"job_id": i} for i in ids], "skipped": []})
+    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry, fresh_preview=False: called.append((ids, dry)) or {"run_id": "applications-selected-1", "routes": [{"job_id": i} for i in ids], "skipped": []})
     r1 = review_inbox.act("retry", [j_unconfirmed])
     assert r1["done"] == [] and len(r1["skipped"]) == 1 and r1["skipped"][0]["job_id"] == j_unconfirmed
     assert called == []
@@ -314,7 +314,7 @@ def test_retry_calls_enqueue_respects_dry_run_default_and_caps(monkeypatch, tmp_
 
     seen = {}
 
-    def fake_enqueue(profile, ids, dry):
+    def fake_enqueue(profile, ids, dry, fresh_preview=False):
         seen["ids"] = ids
         seen["dry"] = dry
         return {

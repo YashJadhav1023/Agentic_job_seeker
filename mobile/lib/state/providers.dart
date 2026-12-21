@@ -150,11 +150,13 @@ class JobFilter {
     this.minScore,
     this.offset = 0,
     this.needsReview = false,
+    this.runId,
   });
   final String? status;
   final double? minScore;
   final int offset;
   final bool needsReview;
+  final String? runId;
 
   @override
   bool operator ==(Object other) =>
@@ -162,9 +164,11 @@ class JobFilter {
       other.status == status &&
       other.minScore == minScore &&
       other.offset == offset &&
-      other.needsReview == needsReview;
+      other.needsReview == needsReview &&
+      other.runId == runId;
   @override
-  int get hashCode => Object.hash(status, minScore, offset, needsReview);
+  int get hashCode =>
+      Object.hash(status, minScore, offset, needsReview, runId);
 }
 
 final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
@@ -177,6 +181,7 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
     if (f.needsReview) 'needs_review': true,
     if (f.status != null) 'status': f.status,
     if (f.minScore != null) 'min_score': f.minScore,
+    if (f.runId != null && f.runId!.isNotEmpty) 'run_id': f.runId,
   });
   if (r.isError) throw ApiException(r.error ?? 'list_jobs failed');
   return (r.result as Map).cast<String, dynamic>();

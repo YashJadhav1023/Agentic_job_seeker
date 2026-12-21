@@ -44,7 +44,12 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
         ),
         StatefulShellBranch(
           routes: [
-            GoRoute(path: '/jobs', builder: (_, _) => const JobsScreen()),
+            GoRoute(
+              path: '/jobs',
+              builder: (_, s) => JobsScreen(
+                initialRunId: s.uri.queryParameters['run_id'],
+              ),
+            ),
           ],
         ),
         StatefulShellBranch(

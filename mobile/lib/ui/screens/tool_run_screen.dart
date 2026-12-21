@@ -33,7 +33,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   bool _isLive(ToolSpec t, Map<String, dynamic> args) =>
       (t.destructive || args['auto_apply'] == true) && args['dry_run'] != true;
 
-  Future<bool> _confirmLive(ToolSpec t) async {
+  Future<bool> _confirmLive(ToolSpec t, {List<String> unlinked = const []}) async {
+    final warn = unlinked.isEmpty
+        ? ''
+        : '\n\nWarning: Not linked yet: ${unlinked.join(', ')}. Applications on unlinked platforms will be skipped until you sign in.';
     return await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
@@ -41,7 +44,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
             title: const Text('Run for real?'),
             content: Text(
               '${t.title} may submit applications or send emails from your account.\n\n'
-              'The server still enforces your daily caps, suppression list and the profile safety switch.',
+              'The server still enforces your daily caps, suppression list and the profile safety switch.$warn',
             ),
             actions: [
               TextButton(
@@ -80,7 +83,23 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       });
       return;
     }
-    if (_isLive(t, args) && !await _confirmLive(t)) return;
+    final unlinked = <String>[];
+    if (t.name == 'autopilot_run' && _isLive(t, args)) {
+      final acct = ref.read(accountsProvider).asData?.value;
+      if (acct != null) {
+        final platMap = (acct['platforms'] as Map?) ?? const {};
+        final rawPlats = args['platforms'];
+        final selected = rawPlats is List && rawPlats.isNotEmpty
+            ? rawPlats.map((e) => '$e'.toLowerCase()).toList()
+            : const ['linkedin', 'naukri'];
+        for (final p in selected) {
+          if (const {'linkedin', 'naukri'}.contains(p) && platMap[p] != true) {
+            unlinked.add(p == 'linkedin' ? 'LinkedIn' : 'Naukri');
+          }
+        }
+      }
+    }
+    if (_isLive(t, args) && !await _confirmLive(t, unlinked: unlinked)) return;
     if (!mounted) return;
     setState(() {
       _busy = true;
@@ -216,6 +235,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                   ),
                 ),
               if (_result != null) ..._resultWidgets(_result!),
+              if (widget.name == 'autopilot_run')
+                _AutopilotAccountsCard(
+                  accountsAsync: ref.watch(accountsProvider),
+                ),
               ],
             );
           },
@@ -342,6 +365,61 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         children: [JsonView(res)],
       ),
     ];
+  }
+}
+
+class _AutopilotAccountsCard extends StatelessWidget {
+  const _AutopilotAccountsCard({required this.accountsAsync});
+  final AsyncValue<Map<String, dynamic>> accountsAsync;
+
+  @override
+  Widget build(BuildContext context) {
+    final platforms = (accountsAsync.asData?.value['platforms'] as Map?) ?? const {};
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Linked accounts',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          for (final entry in const [
+            ('linkedin', 'LinkedIn'),
+            ('naukri', 'Naukri'),
+          ]) ...[
+            Builder(
+              builder: (context) {
+                final linked = platforms[entry.$1] == true;
+                return ActionChip(
+                  avatar: Icon(
+                    linked
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.error_outline_rounded,
+                    size: 16,
+                    color: linked
+                        ? AppTheme.successLight
+                        : AppTheme.warningLight,
+                  ),
+                  label: Text(
+                    '${entry.$2}: ${linked ? 'Linked' : 'Not linked'}',
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: linked
+                      ? null
+                      : () => context.push(
+                          '/tools/login_platform',
+                          extra: {'platform': entry.$1},
+                        ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 

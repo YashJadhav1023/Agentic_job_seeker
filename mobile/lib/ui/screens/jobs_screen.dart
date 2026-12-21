@@ -18,10 +18,12 @@ class JobsScreen extends StatelessWidget {
     this.reviewOnly = false,
     this.initialJobId,
     this.initialTaskId,
+    this.initialRunId,
   });
   final bool reviewOnly;
   final int? initialJobId;
   final int? initialTaskId;
+  final String? initialRunId;
 
   @override
   Widget build(BuildContext context) => ScaffoldMessenger(
@@ -29,6 +31,7 @@ class JobsScreen extends StatelessWidget {
       reviewOnly: reviewOnly,
       initialJobId: initialJobId,
       initialTaskId: initialTaskId,
+      initialRunId: initialRunId,
     ),
   );
 }
@@ -38,10 +41,12 @@ class _JobsView extends ConsumerStatefulWidget {
     required this.reviewOnly,
     this.initialJobId,
     this.initialTaskId,
+    this.initialRunId,
   });
   final bool reviewOnly;
   final int? initialJobId;
   final int? initialTaskId;
+  final String? initialRunId;
 
   @override
   ConsumerState<_JobsView> createState() => _JobsViewState();
@@ -50,6 +55,7 @@ class _JobsView extends ConsumerStatefulWidget {
 class _JobsViewState extends ConsumerState<_JobsView> {
   final _search = TextEditingController();
   String? _status;
+  String? _runId;
   bool _strongMatch = false;
   int _offset = 0;
   bool _busy = false;
@@ -62,11 +68,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     minScore: _strongMatch ? 45 : null,
     offset: _offset,
     needsReview: widget.reviewOnly,
+    runId: _runId,
   );
 
   @override
   void initState() {
     super.initState();
+    _runId = widget.initialRunId;
     if (widget.reviewOnly && widget.initialJobId != null) {
       Future.microtask(() {
         if (mounted) ref.invalidate(reviewProvider);
@@ -80,6 +88,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     if (oldWidget.initialJobId != widget.initialJobId ||
         oldWidget.reviewOnly != widget.reviewOnly) {
       _openedInitialJob = false;
+    }
+    if (oldWidget.initialRunId != widget.initialRunId) {
+      _runId = widget.initialRunId;
+      _offset = 0;
+      _selected.clear();
     }
   }
 
@@ -630,6 +643,15 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                               : (value) =>
                                     _filterChanged(() => _strongMatch = value),
                         ),
+                        if (_runId != null && _runId!.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          InputChip(
+                            label: Text('Run: $_runId'),
+                            onDeleted: _busy
+                                ? null
+                                : () => _filterChanged(() => _runId = null),
+                          ),
+                        ],
                       ],
                     ),
                   ],

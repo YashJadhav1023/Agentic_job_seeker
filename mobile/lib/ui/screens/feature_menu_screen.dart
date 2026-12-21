@@ -320,7 +320,8 @@ const featureGroups = <String, List<FeatureEntry>>{
 int get featureCount =>
     featureGroups.values.fold(0, (sum, items) => sum + items.length);
 
-/// Turn automated runs on or off (the hub's STOP switch).
+/// Turn automated runs on or off (the hub's STOP switch). The caller refreshes
+/// statusProvider after its own mounted check.
 Future<void> setAutomatedRuns(WidgetRef ref, bool allow) async {
   final response = await requireClientFrom(ref)
       .call('autopilot_stop', {'on': !allow});
@@ -329,7 +330,6 @@ Future<void> setAutomatedRuns(WidgetRef ref, bool allow) async {
       response.error ?? 'The pause setting could not be updated.',
     );
   }
-  ref.invalidate(statusProvider);
 }
 
 /// Menu & Memory tab: AI Memory Vault, resume, safety guardrails, every
@@ -835,6 +835,7 @@ class _GuardrailsCardState extends ConsumerState<_GuardrailsCard> {
     setState(() => _busy = true);
     try {
       await setAutomatedRuns(ref, allow);
+      if (mounted) ref.invalidate(statusProvider);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -875,7 +876,12 @@ class _GuardrailsCardState extends ConsumerState<_GuardrailsCard> {
           ),
         ),
         const SizedBox(width: 8),
-        trailing,
+        // Bounded so a long value (e.g. an irregular send window) clips
+        // instead of overflowing the row.
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 170),
+          child: trailing,
+        ),
       ],
     ),
   );
@@ -951,11 +957,34 @@ class _GuardrailsCardState extends ConsumerState<_GuardrailsCard> {
 
 /// '09:00-18:00, every day (autopilot...)' -> '09:00-18:00'.
 String _shortWindow(String raw) {
-  final parts = raw.split(' (').first.split(',');
-  final hours = parts.first.trim();
-  final days = parts.length > 1 ? parts[1].trim() : '';
+  // "09:00-18:00, mon,tue,wed (...)": hours, then the day list after ", ".
+  final text = raw.split(' (').first;
+  final cut = text.indexOf(',');
+  final hours = (cut < 0 ? text : text.substring(0, cut)).trim();
+  final days = cut < 0 ? '' : text.substring(cut + 1).trim();
   final h = hours == 'any time' ? 'Any time' : hours;
-  return days.isEmpty || days == 'every day' ? h : '$h · $days';
+  return days.isEmpty || days == 'every day' ? h : '$h · ${_dayRanges(days)}';
+}
+
+/// "mon,tue,wed,thu,fri" -> "mon-fri"; days the hub does not name stay as is.
+String _dayRanges(String days) {
+  const order = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  final names = days.split(',').map((d) => d.trim()).toList();
+  final idx = names.map(order.indexOf).toList();
+  if (idx.any((i) => i < 0)) return days;
+  final runs = <String>[];
+  var start = 0;
+  for (var i = 1; i <= idx.length; i++) {
+    if (i < idx.length && idx[i] == idx[i - 1] + 1) continue;
+    final len = i - start;
+    runs.add(
+      len >= 3
+          ? '${names[start]}-${names[i - 1]}'
+          : names.sublist(start, i).join(','),
+    );
+    start = i;
+  }
+  return runs.join(',');
 }
 
 class _AppearanceCard extends ConsumerWidget {

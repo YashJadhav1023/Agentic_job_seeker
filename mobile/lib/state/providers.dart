@@ -119,7 +119,11 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
     try {
       final current = state.value ?? await future;
       if (current.themeMode == mode) return;
-      await save(current.copyWith(themeMode: mode));
+      // Update state before the write so a quick second toggle compares
+      // against this choice and a slower earlier write cannot revert it.
+      final next = current.copyWith(themeMode: mode);
+      state = AsyncData(next);
+      await ref.read(settingsStoreProvider).save(next);
     } catch (_) {
       // Storage unavailable: keep the in-memory choice for this session.
     }

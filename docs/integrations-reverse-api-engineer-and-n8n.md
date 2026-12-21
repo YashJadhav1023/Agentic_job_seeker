@@ -35,8 +35,8 @@ It is a developer-time code generator, not a runtime component.
 
 | Use | Fit | Why |
 | --- | --- | --- |
-| Company career sites that load jobs from a public JSON endpoint (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, custom careers APIs) | Good | `career_scan` / `career_resolve` parse HTML today. A generated client for the public JSON feed is faster and breaks less. |
-| Public job-board search endpoints that need no login | Possible, case by case | Only where the site's terms allow automated access. |
+| Company career sites with a public JSON feed the hub does not cover yet (SmartRecruiters, custom careers APIs) | Good | Greenhouse, Ashby and Workday public endpoints are already used by `backend/hub/ats_preflight.py` and `backend/hub/ats/`; reuse those. For other sites a generated client for the public feed is faster and breaks less than parsing HTML. |
+| Public job-board search endpoints that need no login | Possible, case by case | Only where the site's terms allow automated access, and never for an endpoint behind a bot challenge, captcha token, anti-bot header or rate limit. |
 | Logged-in LinkedIn / Naukri / Indeed flows | No | Needs your session cookies (its `chrome-mcp` mode drives your real Chrome). Risks account bans, puts cookies in HAR files, and conflicts with the rule never to bypass bot protection, captchas or rate limits. Keep the existing browser-session apply path. |
 | Inside the APK | No | It needs Python, Node, a browser and an LLM key. Android cannot run it, and the APK does not talk to job sites anyway. |
 
@@ -76,8 +76,8 @@ workflows needs a running n8n instance (self-hosted Docker or n8n Cloud).
 
 ### Rules for the n8n side
 
-- Call only the hub API with a dedicated token stored in n8n's credential store (never in workflow JSON committed to git, never in the brain).
-- Read-only or `dry_run: true` by default. Anything live goes through the app's confirmation.
+- Call only the hub API. The hub has one bearer token today (`JOBHUB_API_TOKEN`, `backend/hub/api.py`) with full authority, including live `apply_jobs` and `send_hr_emails`; there is no scoped or read-only token. Either add a read-only token to the hub first, or accept that n8n holds the full token. Keep it in n8n's credential store (never in workflow JSON committed to git, never in the brain).
+- Until a scoped token exists, "read-only" is only a rule inside the workflows: call READ tools, or `dry_run: true`, and nothing live. Anything live goes through the app's confirmation.
 - No n8n node talks to LinkedIn/Naukri/Indeed directly.
 - Run n8n next to the hub (same Docker network) so the token never crosses the internet; the APK needs no change.
 - Import catalogue workflows only after reading their nodes; community JSON can contain hard-coded webhooks or credentials placeholders.

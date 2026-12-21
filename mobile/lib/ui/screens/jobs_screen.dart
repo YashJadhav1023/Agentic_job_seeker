@@ -238,6 +238,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     }
     if (oldWidget.initialRunId != widget.initialRunId) {
       _runId = widget.initialRunId;
+      // A run link shows that run's jobs, not the (unfiltered) review inbox.
+      _reviewStage = false;
       _offset = 0;
       _selected.clear();
     }
@@ -422,6 +424,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ref.invalidate(attentionProvider);
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
+      ref.invalidate(jobsProvider);
       showReviewActionFeedback(context, result);
     } catch (error) {
       if (mounted) showLaunchError(context, error);

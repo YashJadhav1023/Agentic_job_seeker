@@ -475,11 +475,9 @@ class JobCard extends StatelessWidget {
           )
         : onReview != null && eligible
         ? (
-            state == 'previewed'
-                ? 'Approve & Send'
-                : failed
-                ? 'Retry Application'
-                : 'Review application',
+            // Opens the review sheet, which starts in preview; failed jobs
+            // already take the review branch above.
+            'Review application',
             busy ? null : onReview,
             failed,
           )

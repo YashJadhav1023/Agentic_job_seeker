@@ -290,6 +290,7 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
     try {
       await setAutomatedRuns(ref, allow);
       if (!mounted) return;
+      ref.invalidate(statusProvider);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -787,18 +788,17 @@ class _PendingCard extends ConsumerWidget {
     if (questions.isLoading && !questions.hasValue) {
       return const SizedBox.shrink();
     }
-    if (questions.hasError && review.hasError) {
-      return InfoNotice(
-        message: 'Pending answers could not be loaded.',
-        action: TextButton(
-          onPressed: () {
-            ref.invalidate(pendingQuestionsProvider);
-            ref.invalidate(reviewProvider);
-          },
-          child: const Text('Try again'),
-        ),
-      );
-    }
+    final loadFailed = InfoNotice(
+      message: 'Pending answers could not be loaded.',
+      action: TextButton(
+        onPressed: () {
+          ref.invalidate(pendingQuestionsProvider);
+          ref.invalidate(reviewProvider);
+        },
+        child: const Text('Try again'),
+      ),
+    );
+    if (questions.hasError && review.hasError) return loadFailed;
     final q = questions.value?.length ?? 0;
     final counts = (review.value?['counts'] as Map? ?? const {})
         .cast<String, dynamic>();
@@ -807,6 +807,9 @@ class _PendingCard extends ConsumerWidget {
       (a, b) => a + b,
     );
     if (q == 0 && reviewTotal == 0) {
+      // Only say "caught up" when both lists actually loaded.
+      if (questions.hasError || review.hasError) return loadFailed;
+      if (!review.hasValue) return const SizedBox.shrink();
       return NrCard(
         key: const ValueKey('home-caught-up'),
         color: AppTheme.successSoftOf(context),

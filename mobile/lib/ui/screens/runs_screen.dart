@@ -12,6 +12,7 @@ import '../widgets/common.dart';
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
+import '../widgets/queue_banner.dart';
 import 'schedule_screen.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
@@ -427,6 +428,7 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                 ),
                 const SizedBox(height: 12),
               ],
+              const QueueBanner(),
               SingleChildScrollView(
                 key: const ValueKey('runs-filter-pills'),
                 scrollDirection: Axis.horizontal,
@@ -839,7 +841,8 @@ class RunsWeekChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final today = DateUtils.dateOnly(now ?? DateTime.now());
     final days = [
-      for (var i = 6; i >= 0; i--) today.subtract(Duration(days: i)),
+      for (var i = 6; i >= 0; i--)
+        DateTime(today.year, today.month, today.day - i),
     ];
     final emails = List<double>.filled(7, 0);
     final applied = List<double>.filled(7, 0);

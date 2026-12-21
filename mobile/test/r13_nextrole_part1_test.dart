@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/api/client.dart';
@@ -53,56 +54,62 @@ final _questions = [
   {'id': 7, 'question': 'Earliest joining date?', 'answer': null, 'seen': 1},
 ];
 
-ApiClient _client(List<String> calls, {Map<String, dynamic>? toolBody}) =>
-    ApiClient(
-      baseUrl: 'https://jobs.example.com',
-      token: 'x' * 40,
-      httpClient: MockClient((req) async {
-        calls.add('${req.method} ${req.url.path}');
-        if (req.url.path == '/api/v1/form-questions') {
-          final all = req.url.queryParameters['all'] == 'true';
-          return http.Response(
-            jsonEncode({
-              'questions': all
-                  ? _questions
-                  : _questions.where((q) => q['answer'] == null).toList(),
-            }),
-            200,
-          );
-        }
-        if (req.url.path == '/api/v1/notifications/test') {
-          return http.Response(jsonEncode({'sent': true}), 200);
-        }
-        if (req.url.path == '/api/v1/profile') {
-          return http.Response(
-            jsonEncode({
-              'autopilot': {
-                'company_blocklist': ['acme'],
-              },
-            }),
-            200,
-          );
-        }
-        if (req.url.path.startsWith('/api/v1/tools/')) {
-          return http.Response(
-            jsonEncode({
-              'tool': req.url.pathSegments.last,
-              'is_error': false,
-              'result': toolBody ?? {'ok': true},
-            }),
-            200,
-          );
-        }
-        return http.Response('{}', 200);
-      }),
-    );
+ApiClient _client(
+  List<String> calls, {
+  Map<String, dynamic>? toolBody,
+  bool failQuestions = false,
+}) => ApiClient(
+  baseUrl: 'https://jobs.example.com',
+  token: 'x' * 40,
+  httpClient: MockClient((req) async {
+    calls.add('${req.method} ${req.url.path}');
+    if (req.url.path == '/api/v1/form-questions') {
+      if (failQuestions) return http.Response('{"detail":"boom"}', 500);
+      final all = req.url.queryParameters['all'] == 'true';
+      return http.Response(
+        jsonEncode({
+          'questions': all
+              ? _questions
+              : _questions.where((q) => q['answer'] == null).toList(),
+        }),
+        200,
+      );
+    }
+    if (req.url.path == '/api/v1/notifications/test') {
+      return http.Response(jsonEncode({'sent': true}), 200);
+    }
+    if (req.url.path == '/api/v1/profile') {
+      return http.Response(
+        jsonEncode({
+          'autopilot': {
+            'company_blocklist': ['acme'],
+          },
+        }),
+        200,
+      );
+    }
+    if (req.url.path.startsWith('/api/v1/tools/')) {
+      return http.Response(
+        jsonEncode({
+          'tool': req.url.pathSegments.last,
+          'is_error': false,
+          'result': toolBody ?? {'ok': true},
+        }),
+        200,
+      );
+    }
+    return http.Response('{}', 200);
+  }),
+);
 
 Widget _app(
   Widget home, {
   required ApiClient client,
   ThemeMode mode = ThemeMode.light,
   Map<String, dynamic> status = _status,
+  bool noRetry = false,
 }) => ProviderScope(
+  retry: noRetry ? (_, _) => null : null,
   overrides: [
     clientProvider.overrideWithValue(client),
     statusProvider.overrideWith((ref) async => status),
@@ -467,4 +474,105 @@ void main() {
     expect(GoRouter.of(tester.element(find.byType(Scaffold).last)), router);
     await tester.pumpWidget(const SizedBox());
   });
+
+  group('review fixes', () {
+    test(
+      'a quick second theme toggle is not undone by the first save',
+      () async {
+        final store = _SlowStore();
+        final c = ProviderContainer(
+          overrides: [settingsStoreProvider.overrideWithValue(store)],
+        );
+        addTearDown(c.dispose);
+        c.listen(themeModeProvider, (_, _) {});
+        await c.read(settingsProvider.future);
+        c.read(themeModeProvider.notifier).setMode(ThemeMode.dark);
+        await Future<void>.delayed(Duration.zero);
+        c.read(themeModeProvider.notifier).setMode(ThemeMode.light);
+        await Future<void>.delayed(Duration.zero);
+        store.release();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(c.read(themeModeProvider), ThemeMode.light);
+        expect(store.current.themeMode, ThemeMode.light);
+      },
+    );
+
+    testWidgets('Guardrails send window keeps every weekday', (tester) async {
+      _phone(tester);
+      await tester.pumpWidget(
+        _app(
+          const FeatureMenuScreen(),
+          client: _client([]),
+          status: {
+            ..._status,
+            'send_window': '09:00-18:00, mon,tue,wed,thu,fri (autopilot.send_window / send_days in the profile)',
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('09:00-18:00 · mon-fri'), findsOneWidget);
+    });
+
+    testWidgets('bottom nav tabs expose a semantic tap action', (tester) async {
+      var selected = -1;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Scaffold(
+            bottomNavigationBar: NextRoleNavBar(
+              selectedIndex: 0,
+              onSelected: (i) => selected = i,
+            ),
+          ),
+        ),
+      );
+      final jobs = tester.widget<Semantics>(
+        find.byKey(const ValueKey('nav:Jobs')),
+      );
+      expect(jobs.properties.onTap, isNotNull);
+      jobs.properties.onTap!();
+      expect(selected, 2);
+    });
+
+    testWidgets('Home is not "caught up" when pending answers fail to load', (
+      tester,
+    ) async {
+      _phone(tester);
+      await tester.pumpWidget(
+        _app(
+          const HomeScreen(),
+          client: _client([], failQuestions: true),
+          noRetry: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-caught-up')), findsNothing);
+      expect(find.text('Pending answers could not be loaded.'), findsOneWidget);
+    });
+  });
+}
+
+/// Holds every save until [release], like a slow keystore write.
+class _SlowStore implements SettingsStore {
+  ServerSettings current = const ServerSettings();
+  final _pending = <Completer<void>>[];
+
+  @override
+  Future<ServerSettings> load() async => current;
+
+  @override
+  Future<void> save(ServerSettings s) async {
+    final done = Completer<void>();
+    _pending.add(done);
+    await done.future;
+    current = s;
+  }
+
+  void release() {
+    for (final c in _pending) {
+      c.complete();
+    }
+    _pending.clear();
+  }
 }

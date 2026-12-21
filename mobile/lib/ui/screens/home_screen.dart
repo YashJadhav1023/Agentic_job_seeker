@@ -104,12 +104,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: AppTheme.primaryContainer,
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF0284C7),
+                    AppTheme.nextRoleBlue,
+                    AppTheme.nextRoleIndigo,
+                  ],
+                ),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
                 Icons.north_east_rounded,
-                color: AppTheme.primaryLight,
+                color: Colors.white,
                 size: 20,
               ),
             ),

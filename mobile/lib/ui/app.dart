@@ -302,12 +302,13 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       _syncFcmPermissionPrompted();
       unawaited(_fcm.setClient(next));
     });
+    final themeMode = ref.watch(themeModeProvider);
     return MaterialApp.router(
-      title: 'Agentic Job Seeker',
+      title: 'NextRole — Job Seeker',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
+      theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
-      themeMode: ThemeMode.dark,
+      themeMode: themeMode,
       routerConfig: _router,
     );
   }

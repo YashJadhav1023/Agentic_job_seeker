@@ -119,6 +119,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         AppTheme.primaryDeepOf(context),
       ),
       (
+        'ready',
+        'Ready',
+        'scored',
+        _stageTotal(JobFilter(status: 'scored', runId: _runId)),
+        AppTheme.primarySkyOf(context),
+      ),
+      (
         'review',
         'Needs Review',
         null,
@@ -145,6 +152,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'applied',
         _stageTotal(JobFilter(status: 'applied', runId: _runId)),
         AppTheme.successOf(context),
+      ),
+      (
+        'retryable',
+        'Retryable',
+        'retryable',
+        _stageTotal(JobFilter(status: 'retryable', runId: _runId)),
+        AppTheme.warnAccentOf(context),
       ),
       (
         'failed',

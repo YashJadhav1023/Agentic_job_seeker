@@ -184,6 +184,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         const QueueBanner(),
                         _Cooldowns(data),
                         _DailyCaps(data),
+                        const _BacklogQueueCard(),
                         const SizedBox(height: nrBlockGap),
                         _SetupCard(data),
                         const SizedBox(height: nrBlockGap),
@@ -668,6 +669,89 @@ class _CapCard extends StatelessWidget {
           const SizedBox(height: 10),
           NrProgressBar(value: ratio.toDouble(), colors: colors),
         ],
+      ),
+    );
+  }
+}
+
+/// Backlog-first queue card showing real unapplied `scored` and safe
+/// `retryable` totals from the server so users work existing jobs before
+/// starting more searches.
+class _BacklogQueueCard extends ConsumerWidget {
+  const _BacklogQueueCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final readyRaw = ref
+        .watch(jobsProvider(const JobFilter(status: 'scored')))
+        .value?['total'];
+    final retryRaw = ref
+        .watch(jobsProvider(const JobFilter(status: 'retryable')))
+        .value?['total'];
+    final ready = readyRaw is num ? readyRaw.toInt() : 0;
+    final retryable = retryRaw is num ? retryRaw.toInt() : 0;
+    if (ready <= 0 && retryable <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: nrBlockGap),
+      child: NrCard(
+        key: const ValueKey('home-backlog-card'),
+        padding: const EdgeInsets.all(14),
+        onTap: () => context.go('/jobs'),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppTheme.primarySoftOf(context),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              alignment: Alignment.center,
+              child: LucideIcon(
+                'layers',
+                size: 18,
+                color: AppTheme.primaryOf(context),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    ready > 0
+                        ? 'Work backlog · $ready ready'
+                        : '$retryable safe to retry',
+                    style: nrText(
+                      context,
+                      size: 13.5,
+                      weight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    retryable > 0 && ready > 0
+                        ? 'Review ready jobs and $retryable retryable before searching more.'
+                        : 'Open Jobs to review and apply in batches.',
+                    style: nrText(
+                      context,
+                      size: 11,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            NrBadge(
+              'Open',
+              background: AppTheme.primarySoftOf(context),
+              foreground: AppTheme.primaryTextOf(context),
+              fontSize: 11,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            ),
+          ],
+        ),
       ),
     );
   }

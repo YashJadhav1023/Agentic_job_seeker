@@ -27,8 +27,17 @@ OBFUSCATED = [  # "name [at] acme [dot] com", "name (at) acme.com", "name at acm
 ]
 JUNK_DOMAINS = {"example.com", "domain.com", "email.com", "yourcompany.com", "sentry.io", "wixpress.com",
                 "linkedin.com", "naukri.com", "indeed.com", "glassdoor.com", "ambitionbox.com", "w3.org", "schema.org"}
-JUNK_LOCAL = re.compile(r"^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|abuse|privacy|webmaster|"
-                        r"unsubscribe|bounce|notifications?)$", re.I)
+AUTOMATED_LOCAL_TOKENS = (
+    r"no[._-]?reply|do[._-]?not[._-]?reply|donotreply|mailer[._-]?daemon|postmaster|abuse|"
+    r"opt[._-]?out|unsub(?:scribe)?|bounce[sd]?|notifications?|webmaster|"
+    r"dpo|gdpr|eeo|accommodations?|accessibility|spam|dmca|copyright"
+)
+NON_RECRUITING_DEPT_TOKENS = r"privacy|legal|compliance|security|billing|fraud"
+JUNK_LOCAL = re.compile(rf"(?:^|[._+\-])(?:{AUTOMATED_LOCAL_TOKENS})(?:$|[._+\-])", re.I)
+NON_RECRUITING_DEPT = re.compile(rf"(?:^|[._+\-])(?:{NON_RECRUITING_DEPT_TOKENS})(?:$|[._+\-])", re.I)
+RECRUITING_LOCAL_TOKEN = re.compile(
+    r"(?:^|[._+\-])(?:hr|careers?|jobs?|recruiting|recruitment|recruiter|talent|hiring)(?:$|[._+\-])", re.I
+)
 JUNK_SUFFIX = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
 PERSONAL_PROVIDERS = {"gmail.com", "yahoo.com", "yahoo.in", "yahoo.co.in", "outlook.com", "hotmail.com", "rediffmail.com",
                       "live.com", "icloud.com", "proton.me", "protonmail.com"}
@@ -54,15 +63,30 @@ def deobfuscate(text: str) -> str:
     return text
 
 
+def is_junk_local(local: str) -> bool:
+    """True for automated/opt-out locals always, and non-recruiting department locals unless paired with a recruiting token."""
+    loc = (local or "").strip().lower()
+    if not loc or JUNK_LOCAL.search(loc):
+        return True
+    return bool(NON_RECRUITING_DEPT.search(loc) and not RECRUITING_LOCAL_TOKEN.search(loc))
+
+
+def is_junk_email(email: str) -> bool:
+    """True for non-recruiting, automated, opt-out, privacy, legal, compliance or asset-like addresses."""
+    e = (email or "").strip().lower().rstrip(".")
+    local, sep, dom = e.partition("@")
+    if not sep or not local or not dom:
+        return True
+    return (dom in JUNK_DOMAINS or is_junk_local(local)
+            or e.endswith(JUNK_SUFFIX) or bool(re.search(r"@\d+x\.", e)))
+
+
 def extract_emails(text: str) -> list:
     """Unique, lower-cased, junk-filtered addresses found in free text (JD, web page). Order of appearance."""
     seen, out = set(), []
     for m in EMAIL_RE.finditer(deobfuscate(text or "")):
         e = m.group(0).lower().rstrip(".")
-        local, _, dom = e.partition("@")
-        if e in seen or dom in JUNK_DOMAINS or JUNK_LOCAL.match(local) or e.endswith(JUNK_SUFFIX):
-            continue
-        if re.search(r"@\d+x\.", e):  # image names like logo@2x.png
+        if e in seen or is_junk_email(e):
             continue
         seen.add(e)
         out.append(e)
@@ -195,7 +219,7 @@ def smtp_probe(email: str, mail_from: str, timeout: int = 12) -> str:
     if dom in JUNK_DOMAINS or dom in AGGREGATOR_DOMAINS:
         return "invalid"
     local = email.split("@")[0].lower()
-    if JUNK_LOCAL.match(local):
+    if is_junk_local(local):
         return "invalid"
 
     h0 = hosts[0].lower()

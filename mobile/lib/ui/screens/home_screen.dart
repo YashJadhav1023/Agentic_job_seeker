@@ -213,9 +213,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ? ''
         : name.split(RegExp(r'\s+')).first;
     if (data == null) return first.isEmpty ? 'Welcome' : 'Hi $first';
+    final linked = linkedPlatforms(data);
     final ready =
         (data['resume'] as Map?)?['exists'] == true &&
-        linkedPlatforms(data).isNotEmpty;
+        homePlatforms.every((p) => linked.contains(p.$2));
     final hello = first.isEmpty ? 'Hi' : 'Hi $first';
     return ready
         ? "$hello, you're all set 👋"
@@ -768,11 +769,12 @@ class _SetupCard extends ConsumerWidget {
       for (final p in homePlatforms)
         if (!linked.contains(p.$2)) p.$2,
     ];
+    final allLinked = linked.isNotEmpty && missing.isEmpty;
     final vault = ref.watch(memoryVaultProvider);
     final learned = vault.value?.length;
     final ready = [
       hasResume,
-      linked.isNotEmpty,
+      allLinked,
       (learned ?? 0) > 0,
     ].where((done) => done).length;
     final success = AppTheme.successOf(context);
@@ -813,7 +815,7 @@ class _SetupCard extends ConsumerWidget {
           const SizedBox(height: 6),
           NrSoftRow(
             onTap: () => context.push('/tools/login_platform'),
-            trailing: check(linked.isNotEmpty),
+            trailing: check(allLinked),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

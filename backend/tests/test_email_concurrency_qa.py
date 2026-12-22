@@ -69,11 +69,11 @@ def test_custom_rejects_unverified_mailbox(profile, monkeypatch, verification):
 @pytest.mark.parametrize("other", ["custom", "autopilot"])
 @pytest.mark.parametrize("constraint", ["cap", "company"])
 def test_concurrent_outreach_respects_cap_and_company(profile, monkeypatch, other, constraint):
-    first_email = "first@example.com"
-    second_email = "second@example.com" if constraint == "company" else "second@example.org"
+    first_email = "first@fixture.example.com"
+    second_email = "second@fixture.example.com" if constraint == "company" else "second@fixture.example.org"
     profile["hr_outreach"]["max_emails_per_day"] = 1 if constraint == "cap" else 10
     monkeypatch.setattr(core, "eligible_contacts", lambda *a: [
-        {"email": first_email, "domain": "example.com", "company": "Fixture", "confidence": "high"}])
+        {"email": first_email, "domain": "fixture.example.com", "company": "Fixture", "confidence": "high"}])
     with core.db() as db:
         jid = db.execute("INSERT INTO jobs(source,url,title,company,status,apply_type,jd_emails) VALUES(?,?,?,?,?,?,?)",
                          ("fixture", "https://example.org/job", "Engineer", "Fixture", "scored", "external", "[]")).lastrowid

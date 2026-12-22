@@ -56,6 +56,31 @@ def saved(profile: Path) -> bool:
     return profile.exists() and any(profile.rglob("Cookies"))
 
 
+LOGIN_BLOCK_REASONS = (
+    "link or refresh",
+    "refresh your ",
+    "needs an account / login",
+    "sign in",
+    "log in",
+    "login required",
+    "session expired",
+)
+
+
+def _clear_login_block(platform: str) -> None:
+    """Clear a stale login-reason cooldown and cached session_check entry after a fresh sign-in.
+    Non-login cooldowns (rate limit, captcha, manual pause) are left untouched."""
+    sys.path.insert(0, str(ROOT / "hub"))
+    import core
+    with core.db() as db:
+        row = db.execute("SELECT reason FROM platform_state WHERE platform=?", (platform,)).fetchone()
+        reason = (row[0] or "").strip().lower() if row else ""
+        if row and (reason == "login" or any(tok in reason for tok in LOGIN_BLOCK_REASONS)):
+            db.execute("DELETE FROM platform_state WHERE platform=?", (platform,))
+            print(f"cleared stale {platform} sign-in cooldown", flush=True)
+        db.execute("DELETE FROM kv WHERE key=?", (f"session_check:{platform}",))
+
+
 def main(platform: str) -> int:
     import browser_runtime
     from playwright.sync_api import sync_playwright
@@ -103,6 +128,10 @@ def main(platform: str) -> int:
         print("ERROR: no login session was saved (window closed before signing in?). Try again.", flush=True)
         return 1
     print("login session saved", flush=True)
+    try:
+        _clear_login_block(platform)
+    except Exception as e:
+        print(f"note: could not clear sign-in cooldown: {e}", flush=True)
     try:
         sys.path.insert(0, str(ROOT / "hub"))
         import moli_client

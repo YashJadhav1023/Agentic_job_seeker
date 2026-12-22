@@ -199,6 +199,8 @@ def send_email(a):
     if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to.strip()):
         return {"error": "Exactly one valid recipient email address is required."}
     to = to.strip().lower()
+    if contacts.is_junk_email(to):
+        return {"error": "recipient is not a recruiting contact (opt-out / privacy / automated inbox)"}
     if dry:
         return {"dry_run": True, "from": p["hr_outreach"]["gmail_user"], "to": to, "subject": a["subject"],
                 "attach_resume": a.get("attach_resume", True)}

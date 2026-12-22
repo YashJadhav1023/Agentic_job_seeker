@@ -20,6 +20,50 @@ String jobText(Map<String, dynamic> job, String key, [String fallback = '']) {
 int? jobId(Map<String, dynamic> job) =>
     int.tryParse('${job['id'] ?? job['job_id'] ?? ''}');
 
+/// Only hand off the original Naukri listing, with clear evidence that
+/// nothing was sent. Older servers keep pre-submit refusals in Failed.
+String? naukriPhoneUrl(Map<String, dynamic> job) {
+  if (jobText(job, 'platform', jobText(job, 'application_method')) != 'naukri' ||
+      jobText(job, 'active_run_id').isNotEmpty ||
+      !const {'needs_review', 'retryable', 'failed'}.contains(jobState(job))) {
+    return null;
+  }
+  final outcome = job['application_outcome'];
+  final need = jobText(job, 'need');
+  if (outcome is Map &&
+      (outcome['submission_attempted'] == true ||
+          outcome['submission_confirmed'] == true)) {
+    return null;
+  }
+  if (need != 'company_site') {
+    if (need.isNotEmpty ||
+        outcome is! Map ||
+        outcome['submission_attempted'] != false ||
+        !const {'access_denied', 'navigation_stalled', 'apply_yourself'}
+            .contains(outcome['reason_code'])) {
+      return null;
+    }
+  }
+  final uri = Uri.tryParse(jobText(job, 'url'));
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.userInfo.isNotEmpty ||
+      uri.port != 443 ||
+      !const {'naukri.com', 'www.naukri.com'}.contains(uri.host) ||
+      !RegExp(r'^/job-listings-[\w.-]+-\d+/?$').hasMatch(uri.path)) {
+    return null;
+  }
+  final original = Uri.https(uri.host, uri.path).toString();
+  final supplied = jobText(job, 'handoff_url');
+  if (supplied.isNotEmpty && supplied != original) return null;
+  if (need == 'company_site' && supplied.isEmpty &&
+      jobText(job, 'apply_url').isNotEmpty &&
+      jobText(job, 'apply_url') != original) {
+    return null;
+  }
+  return original;
+}
+
 String jobState(Map<String, dynamic> job) {
   final status = jobText(job, 'status');
   final state = jobText(job, 'application_state');
@@ -68,6 +112,7 @@ bool jobHasUncertainOutcome(Map<String, dynamic> job) {
 bool canApplyToJob(Map<String, dynamic> job) =>
     jobId(job) != null &&
     jobText(job, 'active_run_id').isEmpty &&
+    naukriPhoneUrl(job) == null &&
     !jobHasUncertainOutcome(job) &&
     !const {
       'applied',
@@ -252,6 +297,9 @@ class ApplicationRunsNotice extends StatelessWidget {
 /// What a review item needs from the owner and why, for the card message
 /// (`/api/v1/review` `need`, `questions` and `reason` / `detail`).
 String jobNeedMessage(Map<String, dynamic> job) {
+  if (naukriPhoneUrl(job) != null) {
+    return 'Finish on Naukri from your phone. Nothing was sent. Return here to record the result.';
+  }
   final state = jobState(job);
   final need = jobText(job, 'need');
   final why = readableReason(jobText(job, 'reason', jobText(job, 'detail')));
@@ -311,6 +359,9 @@ String readableReason(String reason) {
   final state = jobState(job);
   final need = jobText(job, 'need');
   final warn = (AppTheme.warnAccentOf(context), AppTheme.warnSoftOf(context));
+  if (naukriPhoneUrl(job) != null) {
+    return ('Apply on phone', warn.$1, warn.$2);
+  }
   if (need == 'answer' || state == 'requires_input') {
     return ('Needs 1-Time Answer', warn.$1, warn.$2);
   }
@@ -357,7 +408,7 @@ String readableReason(String reason) {
 
 String _jobCardMessage(Map<String, dynamic> job) {
   final state = jobState(job);
-  if (jobText(job, 'need').isNotEmpty || jobNeedsReview(job)) {
+  if (jobText(job, 'need').isNotEmpty || jobNeedsReview(job) || naukriPhoneUrl(job) != null) {
     return jobNeedMessage(job);
   }
   final reason = jobText(job, 'reason');
@@ -479,7 +530,9 @@ class JobCard extends StatelessWidget {
       'already_applied',
       'emailed',
     }.contains(state);
-    final (String ctaLabel, VoidCallback? ctaAction, bool ctaSoft) = review
+    final (String ctaLabel, VoidCallback? ctaAction, bool ctaSoft) = naukriPhoneUrl(job) != null
+        ? ('Continue on phone', busy ? null : details, false)
+        : review
         ? (
             jobText(job, 'need') == 'answer' || state == 'requires_input'
                 ? 'Answer Once & Remember'
@@ -648,7 +701,7 @@ class _JobReviewBridge extends ConsumerWidget {
   }
 }
 
-Future<void> openJobPosting(BuildContext context, String url) async {
+Future<bool> openJobPosting(BuildContext context, String url) async {
   final uri = Uri.tryParse(url);
   if (uri == null ||
       !const {'http', 'https'}.contains(uri.scheme) ||
@@ -658,22 +711,23 @@ Future<void> openJobPosting(BuildContext context, String url) async {
         content: Text('This job does not have a valid posting link.'),
       ),
     );
-    return;
+    return false;
   }
   try {
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
-        context.mounted) {
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return true;
+    if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('The posting could not be opened.')),
       );
     }
-  } catch (error) {
+  } catch (_) {
     if (context.mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Could not open posting: $error')));
+      ).showSnackBar(const SnackBar(content: Text('The posting could not be opened.')));
     }
   }
+  return false;
 }
 
 Future<void> showJobDetails(
@@ -694,7 +748,7 @@ Future<void> showJobDetails(
       minChildSize: 0.4,
       maxChildSize: 0.95,
       builder: (_, controller) {
-        final isReviewJob = jobText(job, 'need').isNotEmpty;
+        final isReviewJob = jobText(job, 'need').isNotEmpty || naukriPhoneUrl(job) != null;
         return ListView(
           controller: controller,
           padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),

@@ -40,7 +40,26 @@ def _nav_error(exc):
     return m.group(1) if m else None
 
 
-async def safe_goto(page, url: str, *, wait_until: str = "domcontentloaded", timeout: int | None = None, attempts: int = 2):
+def _naukri_denied(card):
+    """A hard HTTP denial is not an interactive login or a CAPTCHA. Stop the scanner."""
+    att = _attention()
+    saved = False
+    if card and os.getenv("JOBHUB_HUB_DIR"):
+        try:
+            import core
+            import naukri_routes
+            saved = naukri_routes.save_for_review(card, core.load_profile())
+        except Exception as exc:
+            print(f"Could not save the Naukri job for review ({type(exc).__name__}).", flush=True)
+    if not DRY_RUN and att is not None:
+        att.pause_platform("naukri", "Naukri HTTP 403 Access Denied")
+    print("Naukri returned HTTP 403 Access Denied. Stopping this board."
+          + (" Open this posting on your phone from Review." if saved else ""), flush=True)
+    raise SystemExit(3)
+
+
+async def safe_goto(page, url: str, *, wait_until: str = "domcontentloaded", timeout: int | None = None, attempts: int = 2,
+                    naukri_card: dict | None = None):
     """Navigate with bounded retries for transient transport errors (e.g. ERR_HTTP2_PROTOCOL_ERROR) and timeouts."""
     attempts = max(1, attempts)
     last_exc = None
@@ -50,7 +69,10 @@ async def safe_goto(page, url: str, *, wait_until: str = "domcontentloaded", tim
             kwargs = {"wait_until": wait_until}
             if timeout is not None:
                 kwargs["timeout"] = timeout
-            return await page.goto(url, **kwargs)
+            response = await page.goto(url, **kwargs)
+            if getattr(response, "status", None) == 403 and re.match(r"^https://(?:www\.)?naukri\.com/", url, re.I):
+                _naukri_denied(naukri_card)
+            return response
         except Exception as exc:  # noqa: BLE001 - re-raised below unless it is a transient navigation failure
             code = _nav_error(exc)
             if not isinstance(exc, PlaywrightTimeout) and code not in TRANSIENT_NETWORK_CODES:

@@ -195,7 +195,7 @@ index ffc5f2d..ee8bb36 100644
      try:
 -        await page.goto(url, wait_until="domcontentloaded")
 -        await page.wait_for_timeout(2000)
-+        await safe_goto(page, url, wait_until="domcontentloaded")
++        await safe_goto(page, url, wait_until="domcontentloaded", naukri_card=dict(url=url, title=title, company=company, location=location))
 +        await page.wait_for_timeout(2500)
 +        if not await clear_or_wait(page, f"{title} @ {company}"):
 +            return False

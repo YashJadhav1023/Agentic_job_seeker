@@ -23,6 +23,50 @@ def test_human_check_text(monkeypatch):
     assert not g.human_check("DevOps Engineer\nApply\n3-5 years\nThe applicant has access denied lists")
 
 
+def test_naukri_403_in_board_scanner_stops_immediately_and_keeps_the_posting(monkeypatch):
+    from types import SimpleNamespace
+    import attention
+    import core
+    import pytest
+    import review_inbox
+    g = _guard(monkeypatch)
+    monkeypatch.setattr(g, "DRY_RUN", False)
+    monkeypatch.setattr(core, "load_profile", lambda: {"search": {"title_include": "DevOps", "title_exclude": "Senior"}})
+    monkeypatch.setattr(attention, "request", lambda *a: pytest.fail("403 is not a user-solvable challenge"))
+    paused = []
+    monkeypatch.setattr(attention, "pause_platform", lambda platform, reason: paused.append(platform))
+    calls = []
+    url = "https://www.naukri.com/job-listings-devops-engineer-acme-123"
+
+    async def goto(target, **kwargs):
+        calls.append(target)
+        return SimpleNamespace(status=403)
+
+    with pytest.raises(SystemExit):
+        asyncio.run(g.safe_goto(SimpleNamespace(goto=goto), url, naukri_card={
+            "title": "DevOps Engineer", "url": url, "company": "Acme", "location": "Pune"}))
+    assert calls == [url] and paused == ["naukri"]
+    [item] = review_inbox.items()
+    assert item["handoff_url"] == url
+
+
+def test_naukri_board_scanner_403_in_preview_does_not_pause_or_touch_other_sites(monkeypatch):
+    from types import SimpleNamespace
+    import attention
+    import pytest
+    g = _guard(monkeypatch)
+    monkeypatch.setattr(g, "DRY_RUN", True)
+    monkeypatch.setattr(attention, "pause_platform", lambda *args: pytest.fail("preview cannot block live runs"))
+
+    async def goto(*args, **kwargs):
+        return SimpleNamespace(status=403)
+
+    page = SimpleNamespace(goto=goto)
+    with pytest.raises(SystemExit):
+        asyncio.run(g.safe_goto(page, "https://www.naukri.com/mnjuser/homepage"))
+    assert asyncio.run(g.safe_goto(page, "https://example.com/")).status == 403
+
+
 def test_unique_cards_keeps_order_drops_dupes_and_empty(monkeypatch):
     g = _guard(monkeypatch)
     rows = [{"title": "DevOps Engineer", "url": "https://www.naukri.com/job-listings-a-1?src=x", "company": "A "},

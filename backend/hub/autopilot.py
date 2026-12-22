@@ -225,6 +225,14 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
     for line in r.stdout.splitlines():
         if line.startswith("BLOCKED"):
             block_platform("naukri_search", 6, line)
+        elif line.startswith("REVIEW ") and new < budget:
+            import naukri_routes
+            try:
+                card = json.loads(line[7:])
+                if isinstance(card, dict) and naukri_routes.save_for_review(card, profile):
+                    new += 1
+            except (json.JSONDecodeError, KeyError):
+                continue
         elif line.startswith("JOB "):
             try:
                 if save_job(json.loads(line[4:])):
@@ -341,11 +349,14 @@ def high_match_alert(profile: dict, j: dict, sc: float, matched: list) -> bool:
 
 # ---------------------------------------------------------------- ranked platform apply + restriction detection
 def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
-    if platform_blocked(platform):
-        return {"platform": platform, "skipped": f"cooldown: {platform_blocked(platform)}"}
+    blocked = platform_blocked(platform)
+    if blocked and platform != "naukri":
+        return {"platform": platform, "skipped": f"cooldown: {blocked}"}
     import session_check
-    naukri_preview = platform == "naukri" and dry  # X-01: a Naukri preview never opens Naukri in a browser
-    if not naukri_preview:
+    naukri_preview = platform == "naukri" and dry
+    # The selected worker checks the Naukri session only for jobs using the board.
+    # Public employer links require no board login and keep working during a cooldown.
+    if platform != "naukri":
         with core.profile_lock(core.ROOT / ".profiles" / platform):
             gate_ok = session_check.gate(platform, profile)  # expired / missing sign-in: asked once
         if not gate_ok:
@@ -389,7 +400,7 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
                 continue
             ids.append(job["id"])
     if not ids:
-        out = {"platform": platform, "skipped": "No ranked postings are ready for this platform."}
+        out = {"platform": platform, "skipped": f"cooldown: {blocked}" if blocked else "No ranked postings are ready for this platform."}
         if held:
             out["held_jobs"] = held
         return out

@@ -186,22 +186,33 @@ def test_android_release_workflow_publishes_rolling_latest_apk():
     assert flutter["with"] == {"flutter-version": "3.47.8", "channel": "stable", "cache": True}
 
     named = {s["name"]: s for s in steps if "name" in s}
-    assert "Decode release keystore (optional)" in named
-    assert "ANDROID_KEYSTORE_BASE64" in named["Decode release keystore (optional)"]["env"]["KEYSTORE_BASE64"]
+    assert "Decode release keystore" in named
+    assert "ANDROID_KEYSTORE_BASE64" in named["Decode release keystore"]["env"]["KEYSTORE_BASE64"]
     assert "GOOGLE_SERVICES_JSON_B64" in text
     assert "android/app/google-services.json" in text
     assert "python3 tool/build_apk.py" in text
+    assert "python3 tool/publish_update.py" in text
     assert "build/app/outputs/flutter-apk/app-release.apk" in text
     assert "build/agentic-job-seeker.apk" in text
+    assert "Clean up release keystore" in named
+    assert named["Clean up release keystore"]["if"] == "always()"
 
     artifact = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@"))
     assert artifact["with"]["name"] == "agentic-job-seeker-apk"
-    assert artifact["with"]["path"] == "mobile/build/agentic-job-seeker.apk"
+    assert artifact["with"]["path"].splitlines() == [
+        "mobile/build/agentic-job-seeker.apk",
+        "mobile/build/nextrole-update.json",
+    ]
+    assert artifact["with"]["if-no-files-found"] == "error"
 
     release = next(s for s in steps if s.get("uses", "").startswith("softprops/action-gh-release@"))
     assert release["with"]["tag_name"] == "latest"
     assert release["with"]["name"] == "Latest Android APK"
     assert release["with"]["prerelease"] is True
     assert release["with"]["make_latest"] == "false"
-    assert release["with"]["files"] == "mobile/build/agentic-job-seeker.apk"
+    assert release["with"]["fail_on_unmatched_files"] is True
+    assert release["with"]["files"].splitlines() == [
+        "mobile/build/agentic-job-seeker.apk",
+        "mobile/build/nextrole-update.json",
+    ]
     assert release["with"]["generate_release_notes"] is False

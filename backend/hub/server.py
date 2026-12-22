@@ -252,8 +252,8 @@ def apply_jobs(a):
                        p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 100))
     headless = bool(a.get("headless", (p.get("browser") or {}).get("headless", True)))
     import attention
-    if platform == "naukri" and "headless" not in a and attention.available(p):
-        headless = False  # Naukri blocks headless Chrome; visible on the server display so a human check can be handed to you
+    if platform == "naukri" and "headless" not in a and (attention.available(p) or bool(os.environ.get("DISPLAY"))):
+        headless = False  # Naukri blocks headless Chrome; open visible whenever a display is available
     import browser_runtime
     try:
         chrome = browser_runtime.installed_executable()

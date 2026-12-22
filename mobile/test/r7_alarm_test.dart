@@ -86,6 +86,9 @@ void main() {
       await openEditor(tester);
       await tester.tap(find.text('Save alarm'));
       await tester.pumpAndSettle();
+      // The disabled original alarm is an exact duplicate: warn, then save anyway.
+      await tester.tap(find.text('Save anyway'));
+      await tester.pumpAndSettle();
       expect(requests.single['days'], ['thu']);
       expect(requests.single['dry_run'], isTrue);
       expect(requests.single.containsKey('id'), isFalse);

@@ -22,6 +22,143 @@ const _dayLabel = {
   'sun': 'Sun',
 };
 
+/// A ready-made alarm. Every preset is preview-only (dry run) and never turns on auto-apply, so picking one cannot
+/// start real applications or messages. The user can still switch preview off in the editor, which asks to confirm.
+class AlarmPreset {
+  const AlarmPreset(this.id, this.label, this.description, this.tasks);
+  final String id;
+  final String label;
+  final String description;
+  final List<String> tasks;
+}
+
+const alarmPresets = [
+  AlarmPreset(
+    'discovery',
+    'Discovery-only',
+    'Finds HR emails and searches job boards. Preview only, nothing is sent or applied.',
+    ['find_emails', 'global_search'],
+  ),
+  AlarmPreset(
+    'apply_backlog',
+    'Apply-backlog',
+    'Runs LinkedIn and Naukri apply flows as a preview (dry run). Live sends stay off.',
+    ['linkedin_apply', 'naukri_apply'],
+  ),
+  AlarmPreset(
+    'hiring_posts_scan',
+    'Hiring-posts-scan',
+    'Scans public LinkedIn hiring posts (preview only). Gmail recruiter replies are scanned separately in Recruiter inbox.',
+    ['scan_posts'],
+  ),
+];
+
+/// Parses "HH:mm" into (hour, minute), or null when malformed or out of range.
+(int, int)? _hourMinute(Object? raw) {
+  final parts = '${raw ?? ''}'.split(':');
+  final h = int.tryParse(parts.first);
+  final m = parts.length > 1 ? int.tryParse(parts[1]) : 0;
+  if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return (h, m);
+}
+
+String alarmClock(Object? raw) {
+  final hm = _hourMinute(raw);
+  if (hm == null) return '${raw ?? ''}';
+  final (h, m) = hm;
+  final hour = h % 12 == 0 ? 12 : h % 12;
+  return '$hour:${m.toString().padLeft(2, '0')} ${h < 12 ? 'AM' : 'PM'}';
+}
+
+List<String> _alarmDays(Map<String, dynamic> al) =>
+    ((al['days'] as List?) ?? const []).cast<String>();
+
+/// One plain sentence: when it repeats, what it runs and whether it is a preview or live.
+String alarmSummary(Map<String, dynamic> al, Map<String, dynamic> catalogue) {
+  final days = _alarmDays(al);
+  final when = days.isEmpty
+      ? 'Every day'
+      : _days.every(days.toSet().contains)
+      ? 'Every day'
+      : 'Every ${days.map((d) => _dayLabel[d] ?? d).join(', ')}';
+  final taskNames = ((al['tasks'] as List?) ?? const [])
+      .map((t) => '${catalogue[t] ?? t}')
+      .join(', ');
+  final tasks = taskNames.isEmpty ? 'no tasks selected' : taskNames;
+  final dry = al['dry_run'];
+  final mode = dry == true
+      ? 'preview only, nothing is sent'
+      : dry == false
+      ? 'LIVE actions'
+      : 'follows your Safety settings';
+  return '$when at ${alarmClock(al['time'])} (server time): $tasks ($mode)'
+      '${al['enabled'] == false ? ' [disabled]' : ''}';
+}
+
+/// Existing alarms that clash with [candidate]: same days and time, or a shared task within [windowMinutes]
+/// on a shared day. Disabled alarms count. [candidate]'s own id is skipped. Pure; never changes anything.
+List<({Map<String, dynamic> alarm, bool exact})> alarmConflicts(
+  Map<String, dynamic> candidate,
+  Iterable<Map<String, dynamic>> existing, {
+  int windowMinutes = 30,
+}) {
+  Set<String> dayset(Map<String, dynamic> a) {
+    final d = _alarmDays(a);
+    return (d.isEmpty ? _days.toSet() : d.toSet())..retainAll(_days);
+  }
+
+  int? minutes(Object? t) {
+    final hm = _hourMinute(t);
+    return hm == null ? null : hm.$1 * 60 + hm.$2;
+  }
+
+  // Weekly offsets in [0, 7 * 1440); an empty day list means every day.
+  List<int> offsets(Map<String, dynamic> a, int mins) => [
+    for (final d in dayset(a)) _days.indexOf(d) * 1440 + mins,
+  ];
+
+  bool near(List<int> xs, List<int> ys) {
+    const week = 7 * 1440;
+    for (final x in xs) {
+      for (final y in ys) {
+        final diff = (x - y).abs();
+        if (diff < week &&
+            (diff <= windowMinutes || week - diff <= windowMinutes)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Set<String> taskset(Map<String, dynamic> a) =>
+      ((a['tasks'] as List?) ?? const []).cast<String>().toSet();
+
+  final out = <({Map<String, dynamic> alarm, bool exact})>[];
+  final cMin = minutes(candidate['time']);
+  for (final e in existing) {
+    if (candidate['id'] != null && e['id'] == candidate['id']) continue;
+    final eMin = minutes(e['time']);
+    if (cMin == null || eMin == null) continue;
+    final sharedDays = dayset(candidate).intersection(dayset(e));
+    final sameTime = cMin == eMin && sharedDays.isNotEmpty;
+    final sharedTask = taskset(candidate).intersection(taskset(e)).isNotEmpty;
+    final close =
+        sharedTask && near(offsets(candidate, cMin), offsets(e, eMin));
+    if (!(sameTime || close)) continue;
+    final exact =
+        sameTime &&
+        dayset(candidate).length == dayset(e).length &&
+        sharedDays.length == dayset(e).length &&
+        taskset(candidate).length == taskset(e).length &&
+        taskset(candidate).containsAll(taskset(e));
+    out.add((alarm: e, exact: exact));
+  }
+  return out;
+}
+
 /// Alarm-style schedule: at a clock time the server runs a list of tasks by itself (find HR emails, send emails, bulk
 /// email, LinkedIn apply, Naukri apply ...). Tasks that start together wait in the run queue, six at a time.
 class ScheduleScreen extends ConsumerStatefulWidget {
@@ -129,8 +266,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
           children: [
             ...widget.leading,
             const NotConnectedCard(
-              message:
-                  'Connect your server to create alarms and run scheduled tasks.',
+              message: 'Connect your server to create alarms and run scheduled tasks.',
             ),
           ],
         );
@@ -143,8 +279,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
             padding: const EdgeInsets.all(16),
             children: const [
               NotConnectedCard(
-                message:
-                    'Connect your server to create alarms and run scheduled tasks.',
+                message: 'Connect your server to create alarms and run scheduled tasks.',
               ),
             ],
           ),
@@ -531,11 +666,18 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     Map<String, dynamic>? al,
     Map<String, dynamic> tasks,
   ) async {
+    final d = ref.read(alarmsProvider).value;
+    final existing = [
+      ..._confirmedAlarms.values,
+      for (final a
+          in ((d?['alarms'] as List?) ?? const []).cast<Map<String, dynamic>>())
+        if (!_confirmedAlarms.containsKey(a['id'])) a,
+    ];
     final saved = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _AlarmEditor(al: al, tasks: tasks),
+      builder: (_) => _AlarmEditor(al: al, tasks: tasks, existing: existing),
     );
     if (saved == null || !context.mounted) return;
     setState(() {
@@ -631,16 +773,6 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
     }
   }
 
-  /// `09:00` from the server shown as `9:00 AM`, like the design.
-  static String _clock(Object? raw) {
-    final parts = '${raw ?? ''}'.split(':');
-    final h = int.tryParse(parts.first);
-    final m = parts.length > 1 ? parts[1].padLeft(2, '0') : '00';
-    if (h == null || h < 0 || h > 23) return '${raw ?? ''}';
-    final hour = h % 12 == 0 ? 12 : h % 12;
-    return '$hour:$m ${h < 12 ? 'AM' : 'PM'}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final al = widget.al;
@@ -677,7 +809,7 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _clock(al['time']),
+                        alarmClock(al['time']),
                         style: nrText(
                           context,
                           size: 16,
@@ -752,8 +884,14 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                   ),
               ],
             ),
+            const SizedBox(height: 6),
+            Text(
+              alarmSummary(al, tasks),
+              key: ValueKey('alarm-summary:${al['id']}'),
+              style: nrText(context, size: 10.5, color: muted),
+            ),
             if (status.isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(status, style: nrText(context, size: 10.5, color: muted)),
             ],
             const SizedBox(height: 10),
@@ -807,9 +945,14 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
 }
 
 class _AlarmEditor extends ConsumerStatefulWidget {
-  const _AlarmEditor({required this.al, required this.tasks});
+  const _AlarmEditor({
+    required this.al,
+    required this.tasks,
+    this.existing = const [],
+  });
   final Map<String, dynamic>? al;
   final Map<String, dynamic> tasks;
+  final List<Map<String, dynamic>> existing;
 
   @override
   ConsumerState<_AlarmEditor> createState() => _AlarmEditorState();
@@ -823,6 +966,78 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
   late bool _autoApply;
   bool _saving = false;
   String? _error;
+  AlarmPreset? _preset;
+
+  void _applyPreset(AlarmPreset p) => setState(() {
+    final avail = widget.tasks.isEmpty
+        ? p.tasks
+        : p.tasks.where(widget.tasks.containsKey).toList();
+    if (avail.isEmpty) {
+      _preset = null;
+      _error = 'Those tasks are not available on this server (${p.label}).';
+      return;
+    }
+    _taskSet = avail.toSet();
+    _preview = true;
+    _autoApply = false;
+    if (avail.length != p.tasks.length) {
+      final missing = p.tasks.where((t) => !avail.contains(t)).join(', ');
+      _preset = null;
+      _error =
+          'Not available on this server: $missing. Only the other tasks were selected.';
+    } else {
+      _preset = p;
+      _error = null;
+    }
+  });
+
+  Future<bool> _confirmDuplicates(Map<String, dynamic> candidate) async {
+    final hits = alarmConflicts(candidate, widget.existing);
+    if (hits.isEmpty) return true;
+    final exact = hits.any((h) => h.exact);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        key: const ValueKey('alarm-conflict-dialog'),
+        icon: const Icon(Icons.warning_amber_rounded),
+        title: Text(exact ? 'Duplicate alarm' : 'Overlapping alarm'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                exact
+                    ? 'An alarm with the same days, time and tasks already exists.'
+                    : 'Another alarm runs at an overlapping time on the same days.',
+              ),
+              const SizedBox(height: 8),
+              for (final h in hits)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    '• ${h.alarm['label'] ?? 'Alarm'}: ${alarmSummary(h.alarm, widget.tasks)}',
+                  ),
+                ),
+              const SizedBox(height: 4),
+              const Text('Existing alarms are not changed.'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Save anyway'),
+          ),
+        ],
+      ),
+    );
+    return ok == true && mounted;
+  }
 
   @override
   void initState() {
@@ -852,6 +1067,13 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       setState(() => _error = 'Pick at least one task.');
       return;
     }
+    final candidate = <String, dynamic>{
+      if (widget.al != null) 'id': widget.al!['id'],
+      'time': _hhmm,
+      'days': _daySet.toList(),
+      'tasks': _taskSet.toList(),
+    };
+    if (!await _confirmDuplicates(candidate) || !mounted || _saving) return;
     if (widget.al == null && !_preview) {
       final ok = await showDialog<bool>(
         context: context,
@@ -882,6 +1104,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
     try {
       final r = await requireClientFrom(ref).call('alarm_set', {
         if (widget.al != null) 'id': widget.al!['id'],
+        if (_preset != null) 'label': _preset!.label,
         'time': _hhmm,
         'days': _daySet.toList(),
         'tasks': _taskSet.toList(),
@@ -933,6 +1156,34 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 12),
+            if (widget.al == null) ...[
+              const Text(
+                'Templates',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final p in alarmPresets)
+                    ActionChip(
+                      key: ValueKey('alarm-preset:${p.id}'),
+                      label: Text(p.label),
+                      tooltip: p.description,
+                      onPressed: () => _applyPreset(p),
+                    ),
+                ],
+              ),
+              if (_preset != null)
+                Text(
+                  _preset!.description,
+                  style: TextStyle(
+                    color: AppTheme.textMutedOf(context),
+                    fontSize: 12,
+                  ),
+                ),
+              const SizedBox(height: 12),
+            ],
             InkWell(
               key: const ValueKey('alarm-editor-time'),
               borderRadius: BorderRadius.circular(14),
@@ -1006,17 +1257,20 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const Spacer(),
-                TextButton(
-                  onPressed: () => setState(
-                    () => _taskSet = {
-                      'find_emails',
-                      'send_emails',
-                      'bulk_email',
-                      'linkedin_apply',
-                      'naukri_apply',
-                    },
+                Flexible(
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _preset = null;
+                      _taskSet = {
+                        'find_emails',
+                        'send_emails',
+                        'bulk_email',
+                        'linkedin_apply',
+                        'naukri_apply',
+                      };
+                    }),
+                    child: const Text('All daily tasks'),
                   ),
-                  child: const Text('All daily tasks'),
                 ),
               ],
             ),
@@ -1028,9 +1282,10 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                   FilterChip(
                     label: Text('${e.value}'),
                     selected: _taskSet.contains(e.key),
-                    onSelected: (v) => setState(
-                      () => v ? _taskSet.add(e.key) : _taskSet.remove(e.key),
-                    ),
+                    onSelected: (v) => setState(() {
+                      _preset = null;
+                      v ? _taskSet.add(e.key) : _taskSet.remove(e.key);
+                    }),
                   ),
               ],
             ),
@@ -1057,6 +1312,20 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                 _error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            Text(
+              key: const ValueKey('alarm-editor-summary'),
+              alarmSummary({
+                'time': _hhmm,
+                'days': _days.where(_daySet.contains).toList(),
+                'tasks': _taskSet.toList(),
+                'dry_run': _preview ? true : null,
+                if (widget.al != null) 'enabled': widget.al!['enabled'],
+              }, widget.tasks),
+              style: TextStyle(
+                color: AppTheme.textMutedOf(context),
+                fontSize: 12,
+              ),
+            ),
             const SizedBox(height: 8),
             Row(
               children: [
@@ -1065,16 +1334,21 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                   child: const Text('Cancel'),
                 ),
                 const Spacer(),
-                FilledButton.icon(
-                  onPressed: _saving ? null : _save,
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.alarm_on_rounded),
-                  label: const Text('Save alarm'),
+                Flexible(
+                  child: FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.alarm_on_rounded),
+                    label: const Text(
+                      'Save alarm',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
               ],
             ),

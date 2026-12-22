@@ -279,9 +279,16 @@ def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: d
     if row:
         try:
             data = json.loads(row[0])
+            until_dt = datetime.fromisoformat(data["until"])
             if fresh and data.get("status") in PREVIEW_COOLDOWN_STATUSES:
                 pass
-            elif datetime.fromisoformat(data["until"]) > datetime.now(timezone.utc):
+            elif until_dt > datetime.now(timezone.utc):
+                if data.get("status") == "no_form":
+                    when = until_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                    return (
+                        "Paused on 24-hour cooldown because no verified application form was found on the last attempt. "
+                        f"Retry after {when}."
+                    )
                 return f"Application route on cooldown ({data['status']}); retry after {data['until']}."
         except (ValueError, TypeError, KeyError):
             pass

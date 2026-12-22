@@ -190,8 +190,8 @@ BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   document.querySelectorAll('[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  for (const el of root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href]')) {
-    if (!vis(el) || el.closest('nav,[role=search]') || (root === document && el.closest('header,footer'))) continue;
+  for (const el of root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply')) {
+    if (!vis(el) || el.getAttribute('aria-hidden') === 'true' || el.closest('nav,[role=search]') || (root === document && el.closest('header,footer'))) continue;
     if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
     const aria = (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/)
       .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || '').trim().slice(0,250);
@@ -203,6 +203,7 @@ BUTTONS_JS = r"""() => {
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
         .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
+      smart_entry: el.matches('button[data-test="apply-button"],button[data-testid="apply-button"],a.js-oneclick[data-sr-track="apply"],#st-apply'),
       portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message'),
       // LinkedIn Easy Apply's own navigation attributes, independent of the UI language
       li: el.matches('[data-easy-apply-next-button],[data-live-test-easy-apply-next-button]') ? 'next'

@@ -39,6 +39,7 @@ public final class DirectUpdates {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // Access only on the worker. No URL or filesystem path comes from Flutter.
     private JSONObject offer;
+    private volatile HttpURLConnection activeConnection;
 
     public DirectUpdates(Activity activity, BinaryMessenger messenger) {
         this.activity = activity;
@@ -78,6 +79,13 @@ public final class DirectUpdates {
     public void close() {
         channel.setMethodCallHandler(null);
         worker.shutdownNow();
+        HttpURLConnection conn = activeConnection;
+        activeConnection = null;
+        if (conn != null) {
+            Thread closer = new Thread(conn::disconnect, "nextrole-update-close");
+            closer.setDaemon(true);
+            closer.start();
+        }
     }
 
     private void complete(Runnable action) {
@@ -86,16 +94,31 @@ public final class DirectUpdates {
         });
     }
 
-    private static HttpURLConnection open(String asset) throws Exception {
+    private static int remainingMs(long startNanos, int maxSeconds, int capMs) throws IOException {
+        UpdateTrust.checkTime(startNanos, maxSeconds);
+        long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+        long left = maxSeconds * 1000L - elapsedMs;
+        if (left <= 0L) throw new IOException("Update timed out");
+        return (int) Math.min(capMs, left);
+    }
+
+    private HttpURLConnection open(String asset, long startNanos, int maxSeconds) throws Exception {
         URL url = new URL(asset);
         for (int i = 0; i < 5; i++) {
+            UpdateTrust.checkTime(startNanos, maxSeconds);
             UpdateTrust.require(UpdateTrust.allowed(url.toString()));
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
             connection.setUseCaches(false);
             connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(25000);
+            connection.setConnectTimeout(remainingMs(startNanos, maxSeconds, 10000));
+            connection.setReadTimeout(remainingMs(startNanos, maxSeconds, 25000));
             connection.setRequestProperty("Accept-Encoding", "identity");
+            activeConnection = connection;
+            if (worker.isShutdown()) {
+                activeConnection = null;
+                connection.disconnect();
+                throw new IOException("Update cancelled");
+            }
             try {
                 int status = connection.getResponseCode();
                 if (status == 200) return connection;
@@ -103,9 +126,11 @@ public final class DirectUpdates {
                 if (status < 300 || status >= 400 || next == null) throw new IOException("Release unavailable");
                 url = new URL(url, next);
             } catch (Exception e) {
+                activeConnection = null;
                 connection.disconnect();
                 throw e;
             }
+            activeConnection = null;
             connection.disconnect();
         }
         throw new IOException("Too many redirects");
@@ -119,7 +144,7 @@ public final class DirectUpdates {
     @SuppressWarnings("deprecation")
     private static byte[] signer(PackageInfo info) {
         android.content.pm.Signature[] certs = Build.VERSION.SDK_INT >= 28
-                ? info.signingInfo.getApkContentsSigners() : info.signatures;
+                ? (info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners()) : info.signatures;
         UpdateTrust.require(certs != null && certs.length == 1);
         return certs[0].toByteArray();
     }
@@ -138,18 +163,19 @@ public final class DirectUpdates {
         PackageInfo current = installed();
         byte[] cert = signer(current);
         UpdateTrust.require(UpdateTrust.PIN.equals(UpdateTrust.digest(cert)));
-        HttpURLConnection response = open(META);
+        long start = System.nanoTime();
+        HttpURLConnection response = open(META, start, 30);
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         try (InputStream in = response.getInputStream()) {
             byte[] buffer = new byte[4096];
             int n;
-            long start = System.nanoTime();
             while ((n = in.read(buffer)) != -1) {
                 UpdateTrust.checkTime(start, 30);
                 UpdateTrust.require(raw.size() + n <= 16384);
                 raw.write(buffer, 0, n);
             }
         } finally {
+            activeConnection = null;
             response.disconnect();
         }
         JSONObject envelope = new JSONObject(raw.toString("UTF-8"));
@@ -170,15 +196,47 @@ public final class DirectUpdates {
         result.put("bytes", size);
         result.put("name", release.getString("versionName"));
         result.put("notes", release.getString("changelog"));
-        if (code > version(current)) offer = release;
+        if (code > version(current)) {
+            offer = release;
+            pruneCache(release.getString("sha256"));
+        } else {
+            pruneCache(null);
+        }
         return result;
+    }
+
+    private File cacheDir() throws IOException {
+        File dir = new File(activity.getCacheDir(), "nextrole-updates");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cache unavailable");
+        return dir;
+    }
+
+    private void pruneCache(String keepSha256) {
+        File dir = new File(activity.getCacheDir(), "nextrole-updates");
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        String keepName = null;
+        if (keepSha256 != null) {
+            try {
+                keepName = UpdateTrust.cacheName(keepSha256);
+            } catch (Exception ignored) {
+                keepName = null;
+            }
+        }
+        for (File entry : files) {
+            if (!entry.isFile()) continue;
+            String name = entry.getName();
+            if (name.startsWith("download-") && name.endsWith(".part")) {
+                entry.delete();
+            } else if (name.endsWith(".apk") && !name.equals(keepName)) {
+                entry.delete();
+            }
+        }
     }
 
     private File cache() throws Exception {
         UpdateTrust.require(offer != null);
-        File dir = new File(activity.getCacheDir(), "nextrole-updates");
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cache unavailable");
-        return new File(dir, UpdateTrust.cacheName(offer.getString("sha256")));
+        return new File(cacheDir(), UpdateTrust.cacheName(offer.getString("sha256")));
     }
 
     private void download() throws Exception {
@@ -193,13 +251,16 @@ public final class DirectUpdates {
                 if (!file.delete()) throw new IOException("Cannot replace stale update");
             }
         }
+        pruneCache(sum);
         // Android may still have a previous version open. Publish a complete, immutable file.
-        File partial = File.createTempFile("download-", ".part", activity.getCacheDir());
+        File partial = File.createTempFile("download-", ".part", cacheDir());
         try {
-            HttpURLConnection response = open(APK);
+            long start = System.nanoTime();
+            HttpURLConnection response = open(APK, start, 300);
             try (InputStream input = response.getInputStream()) {
                 UpdateTrust.copy(input, partial, bytes, sum);
             } finally {
+                activeConnection = null;
                 response.disconnect();
             }
             if (!partial.renameTo(file)) throw new IOException("Cannot finish update");
@@ -237,7 +298,6 @@ public final class DirectUpdates {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private void install(File file, MethodChannel.Result result) {
         try {
             if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
@@ -245,7 +305,8 @@ public final class DirectUpdates {
                 return;
             }
             Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".updates", file);
-            Intent intent = new Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
+            Intent intent = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             activity.startActivity(intent);
             result.success("opened");

@@ -108,7 +108,18 @@ class _Updates extends Notifier<_Status> {
       };
       state = _Status(next, release: release);
     } catch (error) {
-      if (ref.mounted) state = _failure(error);
+      if (!ref.mounted) return;
+      final failure = _failure(error);
+      if (error is PlatformException &&
+          (error.code == 'settings' || error.code == 'installer')) {
+        state = _Status(
+          error.code == 'settings' ? _Stage.permission : _Stage.ready,
+          release: release,
+          message: failure.message,
+        );
+      } else {
+        state = failure;
+      }
     }
   }
 }

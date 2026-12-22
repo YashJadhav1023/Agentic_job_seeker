@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: android-release-latest
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -44,7 +44,9 @@ jobs:
           set -euo pipefail
           test -n "$KEYSTORE_BASE64" || { echo "Release signing is required"; exit 1; }
           umask 077
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks" && echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks" || { echo "Decoded keystore is empty"; exit 1; }
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - name: Write google-services.json
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
@@ -88,3 +90,6 @@ jobs:
             mobile/build/agentic-job-seeker.apk
             mobile/build/nextrole-update.json
           generate_release_notes: false
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

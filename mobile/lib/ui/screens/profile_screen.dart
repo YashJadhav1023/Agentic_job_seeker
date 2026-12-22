@@ -2057,7 +2057,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       if (_qaFilter == 'unresolved' && hasAnswer) return false;
       if (_qaFilter == 'answered' && !hasAnswer) return false;
       if (query.isEmpty) return true;
-      final hay = '${q['question'] ?? ''} ${q['company'] ?? ''} ${q['answer'] ?? ''}'
+      final hay = '${q['question'] ?? ''} ${q['context'] ?? ''} ${q['company'] ?? ''} ${q['answer'] ?? ''}'
           .toLowerCase();
       return hay.contains(query);
     }).toList();
@@ -2216,7 +2216,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
 
   Widget _buildQaItem(dynamic q) {
     final qMap = q as Map<String, dynamic>;
-    final question = '${qMap['question'] ?? ''}';
+    final question = questionLabel(qMap);
     final answer = '${qMap['answer'] ?? ''}';
     final qid = qMap['id'] as int;
     final company = '${qMap['company'] ?? ''}'.trim();

@@ -941,6 +941,12 @@ def _navigate_initial(page, url, res):
             else:
                 res.update(status="error", reason_code="access_denied" if status in (401, 403) else "rate_limited" if status == 429 else "http_error",
                            reason=f"Posting returned HTTP {status}; no application action was taken")
+                host = (urlparse(url).hostname or "").lower()
+                if status in (401, 403) and (host == "naukri.com" or host.endswith(".naukri.com")):
+                    # Naukri's edge answers the server's automated browser with 403 Access Denied while plain
+                    # clients get the page (measured 22 Dec 2026). Say so, and hand the posting to the owner.
+                    res["reason"] = ("Naukri refused to show this posting to the server's browser (HTTP 403 Access Denied). "
+                                     "Open it on your phone and apply yourself. Nothing was sent.")
             return False
         return True
     return False
@@ -1839,7 +1845,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         if d["kind"] != "file" and intent(d) != "marketing":
                             form_qa.record_unanswered(d.get("label") or d.get("name") or "",
                                                       [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")],
-                                                      job.get("company", ""))
+                                                      job.get("company", ""), group=d.get("group") or "")
                 except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                     pass
                 res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +

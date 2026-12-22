@@ -35,6 +35,7 @@ _PLAIN_REASONS = {
     "restricted": "The site blocked the bot from opening this page.",
     "rate_limited": "The site asked the bot to slow down; try again later.",
     "navigation_failed": "The bot could not load this job page.",
+    "navigation_stalled": "The job page did not open in time, so nothing was sent. Apply yourself or retry later.",
     "http_error": "The bot could not load this job page.",
     "browser_action_error": "The browser ran into an error while filling this form.",
     "unstable_form": "The form kept changing while the bot was filling it.",
@@ -144,6 +145,7 @@ def _questions_for(
         matched.append({
             "id": q["id"],
             "question": q["question"],
+            "context": q.get("context") or "",
             "options": q.get("options") or [],
             "answer": q.get("answer") or None,
         })
@@ -164,6 +166,7 @@ def _questions_for(
             matched.append({
                 "id": q["id"],
                 "question": q["question"],
+                "context": q.get("context") or "",
                 "options": q.get("options") or [],
                 "answer": q.get("answer") or None,
             })

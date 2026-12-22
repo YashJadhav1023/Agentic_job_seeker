@@ -331,7 +331,7 @@ class _ReviewWhatsNeededSectionState
             Builder(
               builder: (context) {
                 final qId = int.tryParse('${q['id'] ?? ''}');
-                final questionText = '${q['question'] ?? 'Question'}';
+                final questionText = '${q['question'] ?? ''}'.trim().isEmpty ? 'Question' : questionLabel(q);
                 final options = (q['options'] as List? ?? const [])
                     .map((o) => '$o')
                     .where((o) => o.isNotEmpty)

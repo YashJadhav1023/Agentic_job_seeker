@@ -10,6 +10,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/job_widgets.dart' show jobSource;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -128,8 +129,8 @@ String runOutcomeText(Map<String, dynamic> run) {
       'need review / failed',
     ),
     'applications_retryable': (
-      'technical error · retry later',
-      'technical errors · retry later',
+      'technical error (retry later)',
+      'technical errors (retry later)',
     ),
     'applications_closed': ('closed posting', 'closed postings'),
     'applications_cancelled': (
@@ -176,7 +177,7 @@ bool _isLoginRun(Map<String, dynamic> run) {
 String? _runModeLabel(Map<String, dynamic> run) {
   if (_isLoginRun(run)) return null;
   if (_isContactLookup(run) ||
-      const {'career', 'multi-board-search'}.contains(run['kind'])) {
+      const {'career', 'multi-board-search', 'search-global', 'global-search'}.contains(run['kind'])) {
     return 'Lookup only';
   }
   return run['dry_run'] == true ? 'Preview' : null;
@@ -1573,8 +1574,9 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                   '${job['company']}',
                                 if ('${job['location'] ?? ''}'.isNotEmpty)
                                   '${job['location']}',
-                                if ('${job['source'] ?? ''}'.isNotEmpty)
-                                  '${job['source']}',
+                                if ('${job['source'] ?? ''}'.trim().isNotEmpty ||
+                                    '${job['platform'] ?? ''}'.trim().isNotEmpty)
+                                  jobSource(job),
                               ].join(' · '),
                             ),
                             trailing: job['score'] is num
@@ -1594,19 +1596,20 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FilledButton.tonalIcon(
-                        onPressed: () => context.go(
-                          hasRunJobs
-                              ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}'
-                              : '/jobs',
+                      if (!_isLoginRun(run))
+                        FilledButton.tonalIcon(
+                          onPressed: () => context.go(
+                            hasRunJobs
+                                ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}'
+                                : '/jobs',
+                          ),
+                          icon: const Icon(Icons.work_outline_rounded),
+                          label: Text(
+                            hasRunJobs
+                                ? 'View jobs from this run'
+                                : 'View applications',
+                          ),
                         ),
-                        icon: const Icon(Icons.work_outline_rounded),
-                        label: Text(
-                          hasRunJobs
-                              ? 'View jobs from this run'
-                              : 'View applications',
-                        ),
-                      ),
                       if (runNeedsReview(run))
                         OutlinedButton.icon(
                           onPressed: () => context.go('/jobs?stage=review'),
@@ -1728,13 +1731,31 @@ class _RunLinkedAccountsCard extends ConsumerWidget {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          platform.$2,
-                          style: nrText(
-                            context,
-                            size: 12.5,
-                            weight: FontWeight.w700,
-                          ),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              platform.$2,
+                              style: nrText(
+                                context,
+                                size: 12.5,
+                                weight: FontWeight.w700,
+                              ),
+                            ),
+                            if (platform.$1 == 'naukri')
+                              NrBadge(
+                                'Phone apply',
+                                background: AppTheme.primarySoftOf(context),
+                                foreground: AppTheme.primaryTextOf(context),
+                                fontSize: 10,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       Text(

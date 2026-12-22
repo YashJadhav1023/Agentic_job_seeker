@@ -62,7 +62,7 @@ void main() {
     final section = find.text('Saved form answers');
     final scroll = find
         .descendant(
-          of: find.byType(ListView).first,
+          of: find.byType(SingleChildScrollView).first,
           matching: find.byType(Scrollable),
         )
         .first;

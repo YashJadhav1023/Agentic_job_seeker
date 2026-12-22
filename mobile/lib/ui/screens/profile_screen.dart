@@ -25,7 +25,9 @@ typedef _FormDraft = ({
 /// Modern collapsible accordion Profile Editor supporting structured compensation,
 /// experience, ATS facts, demographics, and screening Q&A.
 class ProfileEditorScreen extends ConsumerStatefulWidget {
-  const ProfileEditorScreen({super.key});
+  const ProfileEditorScreen({super.key, this.initialSection});
+
+  final String? initialSection;
 
   @override
   ConsumerState<ProfileEditorScreen> createState() =>
@@ -33,6 +35,8 @@ class ProfileEditorScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
+  final _savedAnswersKey = GlobalKey();
+  bool _scrolledToInitialSection = false;
   bool _loading = true;
   bool _loadFailed = false;
   bool _saving = false;
@@ -478,7 +482,24 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _isError = true;
       _loadFailed = true;
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        if (!_loadFailed &&
+            widget.initialSection == 'answers' &&
+            !_scrolledToInitialSection) {
+          _scrolledToInitialSection = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final ctx = _savedAnswersKey.currentContext;
+            if (ctx != null) {
+              Scrollable.ensureVisible(
+                ctx,
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOut,
+              );
+            }
+          });
+        }
+      }
     }
   }
 
@@ -1010,7 +1031,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Candidate Profile'),
+        title: const Text('Profile'),
         actions: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1062,12 +1083,15 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
               )
             : RefreshIndicator(
                 onRefresh: _load,
-                child: ListView(
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 12,
                   ),
-                  children: [
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                   if (_msg != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -1642,6 +1666,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   ),
                   const SizedBox(height: 12),
                   _buildAccordion(
+                    key: _savedAnswersKey,
+                    initiallyExpanded: widget.initialSection == 'answers',
                     icon: Icons.quiz_outlined,
                     iconColor: AppTheme.warnOf(context),
                     title: 'Saved form answers',
@@ -1704,7 +1730,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   ),
 
                   const SizedBox(height: 32),
-                  ],
+                    ],
+                  ),
                 ),
               ),
       ),
@@ -1733,11 +1760,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         child: ExpansionTile(
           initiallyExpanded: initiallyExpanded,
           tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          childrenPadding: const EdgeInsets.only(
-            left: 16,
-            right: 16,
-            bottom: 16,
-          ),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           leading: Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -2098,8 +2121,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     }
 
     return [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
         children: [
           Text(
             '$total Saved Questions',

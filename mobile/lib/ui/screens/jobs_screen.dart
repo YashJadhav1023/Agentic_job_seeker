@@ -889,7 +889,12 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                       if (_strongMatch) 'Match score 45+',
                                     ].join(' · '),
                                   ),
-                            childrenPadding: const EdgeInsets.only(bottom: 12),
+                            childrenPadding: const EdgeInsets.fromLTRB(
+                              0,
+                              8,
+                              0,
+                              12,
+                            ),
                             children: [
                               DropdownButtonFormField<String>(
                                 initialValue: _status ?? 'all',
@@ -1063,12 +1068,26 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                     ? 'No matches on this page'
                                     : _reviewOnly
                                     ? 'No applications need review here'
-                                    : 'Your next opportunity starts here',
+                                    : switch (_status) {
+                                        'previewed' => 'No draft previews yet',
+                                        'emailed' => 'No emailed applications yet',
+                                        'applied' => 'No applied jobs yet',
+                                        jobsFailedGroup || 'failed' || 'error' || 'retryable' => 'No failed applications',
+                                        'scored' => 'No ready jobs right now',
+                                        _ => 'Your next opportunity starts here',
+                                      },
                                 message: query.isNotEmpty
                                     ? 'Try another keyword or clear the filter.'
                                     : _reviewOnly
                                     ? 'Any sign-in requests or missing answers will appear above.'
-                                    : 'Discover jobs that match your profile, then review the ones you want to pursue.',
+                                    : switch (_status) {
+                                        'previewed' => 'Run a preview search or review a job in preview mode to save a draft here.',
+                                        'emailed' => 'Applications sent to recruiters by email will appear here.',
+                                        'applied' => 'Confirmed applications you submit will appear here.',
+                                        jobsFailedGroup || 'failed' || 'error' || 'retryable' => 'Great news — nothing is stuck in a failed state.',
+                                        'scored' => 'Run Search & Discover to find new matching roles.',
+                                        _ => 'Discover jobs that match your profile, then review the ones you want to pursue.',
+                                      },
                                 action: query.isNotEmpty
                                     ? OutlinedButton(
                                         onPressed: () =>

@@ -268,6 +268,48 @@ def max_years(profile: dict, c: dict) -> int:
     return (int(nums[-1]) if nums else 2) + c["max_years_tolerance"]
 
 
+FOREIGN_REMOTE_COUNTRIES = {
+    "india": (
+        "argentina", "mexico", "brazil", "colombia", "chile", "peru", "uruguay", "costa rica",
+        "latam", "latin america", "south america", "poland", "romania", "ukraine", "bulgaria",
+        "spain", "portugal", "germany", "france", "italy", "netherlands", "belgium", "sweden",
+        "norway", "denmark", "finland", "ireland", "united kingdom", "canada", "australia",
+        "new zealand", "japan", "philippines", "vietnam", "indonesia", "malaysia", "thailand",
+        "singapore", "egypt", "nigeria", "kenya", "south africa", "united states", "usa",
+    ),
+}
+_FOREIGN_ONLY_RX = re.compile(r"\b(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)\s+only\b", re.I)
+_FOREIGN_REMOTE_PREFIX_RX = re.compile(r"\b(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)\s*(?:[-/,(: ]+)\s*remote\b", re.I)
+_FOREIGN_REMOTE_SUFFIX_RX = re.compile(r"\bremote\s*(?:[-/,(: ]+)\s*(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)(?!\w)", re.I)
+
+
+def _foreign_remote_mismatch(profile: dict, location: str) -> str:
+    """Return a skip reason when a remote posting is scoped strictly to another country."""
+    loc = (location or "").strip().lower()
+    if not loc or "remote" not in loc:
+        return ""
+    applicant = profile.get("applicant")
+    ap_loc = applicant.get("location") if isinstance(applicant, dict) else None
+    home = ap_loc.get("country") if isinstance(ap_loc, dict) else ""
+    home = str(home or "").strip().lower()
+    if not home:
+        return ""
+    # Explicit home country, global, or anywhere listings always pass.
+    if re.search(rf"\b{re.escape(home)}\b", loc) or any(w in loc for w in ("global", "worldwide", "anywhere")):
+        return ""
+    for pref in (profile.get("search") or {}).get("locations") or []:
+        p = str(pref).strip().lower()
+        if p and p != "remote" and re.search(rf"\b{re.escape(p)}\b", loc):
+            return ""
+    if home == "india":
+        for country in FOREIGN_REMOTE_COUNTRIES["india"]:
+            if re.search(rf"\b{re.escape(country)}\b", loc):
+                return f"remote restricted to {country.title()}"
+        if _FOREIGN_REMOTE_PREFIX_RX.search(loc) or _FOREIGN_REMOTE_SUFFIX_RX.search(loc) or _FOREIGN_ONLY_RX.search(loc):
+            return "remote restricted outside India"
+    return ""
+
+
 def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     """-> (score 0-100, matched skills, reason). reason is set when the job is rejected."""
     title, jd = job["title"], job.get("description") or ""
@@ -275,6 +317,9 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
         return 0, [], "title filter"
     if any(b.lower() in (job.get("company") or "").lower() for b in c["company_blocklist"]):
         return 0, [], "company blocklist"
+    geo_reason = _foreign_remote_mismatch(profile, job.get("location") or "")
+    if geo_reason:
+        return 0, [], geo_reason
     parsed = composer.parse_jd(title, job.get("company", ""), jd, profile)
     req_years = parsed["min_years"]
     if req_years and req_years > 15:

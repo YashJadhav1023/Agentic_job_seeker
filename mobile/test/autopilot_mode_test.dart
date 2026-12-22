@@ -97,7 +97,7 @@ void main() {
       await tester.ensureVisible(link);
       await tester.tap(link);
       await tester.pumpAndSettle();
-      expect(find.text('Candidate Profile'), findsOneWidget);
+      expect(find.text('Profile'), findsOneWidget);
       expect(find.text('Enable live emails and applications'), findsOneWidget);
       expect(profileReads, 1);
       expect(find.byType(NextRoleNavBar), findsNothing);

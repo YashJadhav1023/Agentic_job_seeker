@@ -487,6 +487,12 @@ def send_approved_reply(reply_id: int, profile: dict | None = None, *, draft: st
         recipient = (item.get("from_email") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", recipient):
             return {"ok": False, "error": "The reply has no valid recipient address"}
+        import contacts
+        rec_local, _, rec_domain = recipient.partition("@")
+        rec_local, rec_domain = rec_local.lower(), rec_domain.lower()
+        _placeholder_domains = {"example.com", "domain.com", "email.com", "yourcompany.com", "sentry.io", "wixpress.com", "w3.org", "schema.org"}
+        if AUTOMATED_SENDER_RX.match(rec_local) or contacts.is_junk_local(rec_local) or rec_domain in _placeholder_domains:
+            return {"ok": False, "error": "This looks like an automated or non-recruiting sender and cannot be replied to."}
         if expected_recipient is not None and (not isinstance(expected_recipient, str) or
                                                expected_recipient.strip().casefold() != recipient.casefold()):
             return {"ok": False, "error": "The recipient changed. Reload and review the reply before sending."}

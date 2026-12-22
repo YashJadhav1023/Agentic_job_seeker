@@ -77,6 +77,9 @@ class ReleaseTests(unittest.TestCase):
             message = str(ctx.exception)
             self.assertIn(f"expected={EXPECTED}", message)
             self.assertIn(fragment, message)
+            self.assertIn("lines=", message)
+            if output.strip():
+                self.assertIn(output.strip()[:200], message)
             self.assertNotIn("KEYSTORE", message)
 
     def test_signed_envelope_and_android_trust_checks(self):

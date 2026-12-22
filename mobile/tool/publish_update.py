@@ -27,7 +27,8 @@ def certificate_diagnostic(signers, verification):
         "APK must use the original NextRole signing certificate: "
         f"expected={PIN} found={[s.lower() for s in signers]} "
         f"signer_lines={sum(line.startswith('Signer #') for line in lines)} "
-        f"output_lines={len(lines)} notes={notes}"
+        f"output_lines={len(lines)} notes={notes} "
+        f"lines={[line[:200] for line in lines[:8]]}"
     )
 
 
@@ -94,6 +95,7 @@ def main():
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools"
     installed = [p for p in tools.iterdir() if re.fullmatch(r"\d+\.\d+\.\d+", p.name)]
     latest = max(installed, key=lambda path: tuple(map(int, path.name.split("."))))
+    print(f"build-tools={latest.name}")
     verify = subprocess.check_output(
         [str(latest / "apksigner"), "verify", "--print-certs", str(apk)], text=True
     )

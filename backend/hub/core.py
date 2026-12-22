@@ -310,6 +310,9 @@ def db() -> sqlite3.Connection:
       dry_run INTEGER, args TEXT, parent TEXT, queued_at TEXT);
     CREATE TABLE IF NOT EXISTS form_attempts(
       id INTEGER PRIMARY KEY, job_id INTEGER, at TEXT, status TEXT, reason TEXT, screenshot TEXT, dry INTEGER DEFAULT 1);
+    CREATE TABLE IF NOT EXISTS phone_handoffs(
+        job_id INTEGER NOT NULL, event TEXT NOT NULL CHECK(event IN ('opened','confirmed')),
+        recorded_at TEXT NOT NULL, PRIMARY KEY(job_id,event));
     CREATE TABLE IF NOT EXISTS application_tasks(
       id INTEGER PRIMARY KEY, batch_id TEXT NOT NULL, job_id INTEGER NOT NULL, run_id TEXT NOT NULL DEFAULT '',
       method TEXT NOT NULL, target_url TEXT NOT NULL, dry_run INTEGER NOT NULL, state TEXT NOT NULL,

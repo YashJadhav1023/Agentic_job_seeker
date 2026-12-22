@@ -17,6 +17,7 @@ def tmp_db(tmp_path, monkeypatch):
     """Every test gets its own empty hub DB and run dir; the real data/hub.db is never touched."""
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "hub.db")
     monkeypatch.setattr(core, "RUNS", tmp_path)
+    monkeypatch.setattr(core, "TOOLS", tmp_path)  # core.sync_applications must not import a local legacy bot DB
     return tmp_path
 
 

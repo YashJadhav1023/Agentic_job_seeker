@@ -6,6 +6,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/conversion.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
@@ -297,6 +298,8 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
             )
             .toList(),
     };
+    final showResults = configured &&
+        'application results conversion rates job sources naukri phone apply'.contains(_query);
     final showAdvanced =
         _query.isEmpty ||
         'advanced developer tools'.contains(_query) ||
@@ -379,6 +382,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
               ],
               if (sections.values.every((items) => items.isEmpty) &&
                   tabHomesMatching(_query).isEmpty &&
+                  !showResults &&
                   !showAdvanced) ...[
                 const SizedBox(height: 10),
                 const InfoNotice(
@@ -399,6 +403,10 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                     ),
                   ),
                 ],
+              if (showResults) ...[
+                const SizedBox(height: 10),
+                const ConversionPanel(),
+              ],
               if (showAdvanced) ...[
                 const SizedBox(height: nrBlockGap),
                 _FeatureGroup(

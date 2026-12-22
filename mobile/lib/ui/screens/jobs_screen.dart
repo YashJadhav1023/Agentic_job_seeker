@@ -8,6 +8,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/conversion.dart';
 import '../widgets/job_widgets.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -87,6 +88,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     onPressed: () {
       if (_reviewOnly) {
         ref.invalidate(reviewProvider);
+      ref.invalidate(conversionProvider);
       } else {
         ref.invalidate(jobsProvider(filter));
       }
@@ -462,6 +464,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         _selected.clear();
       });
       ref.invalidate(reviewProvider);
+      ref.invalidate(conversionProvider);
       ref.invalidate(attentionProvider);
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
@@ -553,6 +556,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       value: reviewResult,
       onRetry: () {
         ref.invalidate(reviewProvider);
+      ref.invalidate(conversionProvider);
         if (ref.read(clientProvider) == null) context.go('/settings');
       },
       data: (data) {

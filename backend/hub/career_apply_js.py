@@ -126,6 +126,15 @@ COLLECT_JS = r"""() => {
     } else {
       el.setAttribute('data-ajs', 'e' + (++n)); d.i = el.getAttribute('data-ajs');
       d.label = type === 'checkbox' ? (labelOf(el) || groupQuestion(el)) : type === 'file' ? fileLabel : labelOf(el);
+      // A checkbox that is one option of a "select all that apply" group: remember the group's prompt so the app can
+      // show it. The label (the option text) stays the match key.
+      if (type === 'checkbox') {
+        const cg = el.closest('fieldset,[role=group]');
+        if (cg && cg.querySelectorAll('input[type=checkbox]').length > 1) {
+          const gq = groupQuestion(el);
+          if (gq && gq !== d.label) d.group = gq;
+        }
+      }
       d.required = el.required || el.getAttribute('aria-required') === 'true' || (/\*/.test(d.label) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));

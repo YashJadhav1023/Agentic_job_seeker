@@ -254,10 +254,10 @@ class ApplicationRunsNotice extends StatelessWidget {
 String jobNeedMessage(Map<String, dynamic> job) {
   final state = jobState(job);
   final need = jobText(job, 'need');
-  final why = jobText(job, 'reason', jobText(job, 'detail'));
+  final why = readableReason(jobText(job, 'reason', jobText(job, 'detail')));
   final questions = (job['questions'] as List? ?? const [])
       .whereType<Map>()
-      .map((q) => '${q['question'] ?? ''}'.trim())
+      .map((q) => questionLabel(q))
       .where((q) => q.isNotEmpty)
       .toList();
   final needed = switch (need) {
@@ -282,11 +282,25 @@ String jobNeedMessage(Map<String, dynamic> job) {
       ? 'Why: $why'
       : state == 'form_unconfirmed' || state == 'form_submitted'
       ? 'Why: the site did not confirm submission.'
+      : state == 'needs_review' || state == 'failed' || state == 'error'
+      ? 'Why: the last attempt did not finish. Open the details to see what happened.'
       : '';
   final memory = need == 'answer' || state == 'requires_input'
       ? ' Saved answers fill matching questions in future applications.'
       : '';
   return [needed, if (reason.isNotEmpty) reason].join(' ') + memory;
+}
+
+/// The server stores bare status words ("sent", "queued"...) in a job's reason
+/// when nothing more specific was recorded. Those are not reasons; show none
+/// instead of "Why: sent".
+String readableReason(String reason) {
+  final r = reason.trim();
+  const internal = {
+    'sent', 'queued', 'ok', 'done', 'applied', 'emailed', 'replied', 'new',
+    'scored', 'skip', 'error', 'failed', 'running', 'none', 'null',
+  };
+  return internal.contains(r.toLowerCase()) ? '' : r;
 }
 
 /// Pipeline stage of a job card: badge text and colours.

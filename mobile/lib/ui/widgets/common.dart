@@ -417,6 +417,15 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
+/// Question text to show for a saved/pending form question. A checkbox option
+/// (e.g. "$36,000 to $45,000 per year") carries the group's prompt as
+/// `context`; show both so it reads as a question, not a bare option.
+String questionLabel(Map<dynamic, dynamic> q) {
+  final question = '${q['question'] ?? ''}'.trim();
+  final context = '${q['context'] ?? ''}'.trim();
+  return context.isEmpty ? question : '$context: $question';
+}
+
 String statusLabel(String status) => switch (status.toLowerCase()) {
   'failed_group' => 'Failed or retryable',
   'new' => 'Discovered',

@@ -17,7 +17,7 @@ from screening_answers import NEGATION_RX, skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
-  asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '')"""
+  asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '')"""
 
 _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
                          r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
@@ -176,6 +176,12 @@ def _storage_key(question: str, company: str = "") -> tuple[str, str]:
 def _db():
     c = core.db()
     c.execute(_TABLE)
+    if "context" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+        # Additive: the group prompt of a checkbox option. Concurrent workers migrate under the write lock.
+        c.execute("BEGIN IMMEDIATE")
+        if "context" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+            c.execute("ALTER TABLE form_qa ADD COLUMN context TEXT NOT NULL DEFAULT ''")
+        c.commit()
     if "scope" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
         # Acquire the SQLite write lock before checking again; concurrent workers can migrate safely.
         c.execute("BEGIN IMMEDIATE")
@@ -315,16 +321,26 @@ def claim_skill_question(question: str, company: str = "") -> bool:
                               (k, canonical, "[]", "", core.now_iso(), scope)).rowcount)
 
 
-def record_unanswered(question: str, options: list, company: str = "") -> None:
+def record_unanswered(question: str, options: list, company: str = "", group: str = "") -> None:
+    """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
+    (shown by the app); it never changes the saved key, so answers keep matching on the option text."""
     skill = skill_question(question)
     if skill:
-        question, options, company = f"Skill experience years: {skill}", [], ""
+        question, options, company, group = f"Skill experience years: {skill}", [], "", ""
     k, scope = _storage_key(question, company)
     if len(key(question)) < 3:
         return
+    group = str(group or "").strip()[:300]
+    if group and key(group) == key(question):
+        group = ""
     inserted = False
     with _db() as c:
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
+            if group:
+                # Fill an empty context. If a different group asks the same option text (e.g. "Yes"), the context is
+                # ambiguous, so clear it and let the app show the bare option rather than the wrong prompt.
+                c.execute("UPDATE form_qa SET context=CASE WHEN context='' THEN ? WHEN context=? THEN context ELSE '' END "
+                          "WHERE qkey=?", (group, group, k))
             if options:
                 existing = c.execute("SELECT options FROM form_qa WHERE qkey=?", (k,)).fetchone()
                 cur_opts = []
@@ -337,8 +353,9 @@ def record_unanswered(question: str, options: list, company: str = "") -> None:
                     c.execute("UPDATE form_qa SET options=? WHERE qkey=?",
                               (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
-        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope) VALUES(?,?,?,?,?,?)",
-                  (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120], core.now_iso(), scope))
+        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context) VALUES(?,?,?,?,?,?,?)",
+                  (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120],
+                   core.now_iso(), scope, group))
         inserted = True
     if inserted:
         try:

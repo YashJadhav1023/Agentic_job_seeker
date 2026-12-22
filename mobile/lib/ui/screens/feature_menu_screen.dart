@@ -671,7 +671,7 @@ class _VaultCard extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${a['question'] ?? ''}',
+                      questionLabel(a),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: nrText(

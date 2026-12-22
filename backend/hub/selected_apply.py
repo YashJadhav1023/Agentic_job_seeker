@@ -39,8 +39,17 @@ class JobTimedOut(BaseException):
     """One selected job ran past its time limit (BaseException: form code must not swallow it)."""
 
 
-def job_time_limit_sec(profile: dict) -> float:
-    return max(1.0, min(3600.0, float((profile.get("limits") or {}).get("apply_job_timeout_sec") or 360)))
+NAUKRI_DEFAULT_JOB_LIMIT_SEC = 150
+
+
+def job_time_limit_sec(profile: dict, method: str = "") -> float:
+    """Per-job time limit. Naukri defaults lower: when its edge refuses the server's browser, the page never opens,
+    and waiting the full 360 s per posting only delays the owner's next job. Profile limits always win."""
+    limits = profile.get("limits") or {}
+    explicit = limits.get("apply_job_timeout_sec")
+    if method == "naukri":
+        explicit = limits.get("naukri_job_timeout_sec") or explicit or NAUKRI_DEFAULT_JOB_LIMIT_SEC
+    return max(1.0, min(3600.0, float(explicit or 360)))
 
 
 STAGES = (
@@ -52,6 +61,10 @@ STAGES = (
     "drawer",
     "confirmation",
 )
+
+
+# Stages before the application form is scanned; a timeout here means nothing was submitted.
+_PRE_FORM_STAGES = ("browser_start", "session_check", "navigation")
 
 
 def report_stage(job: dict | None, stage: str) -> None:
@@ -77,7 +90,7 @@ def clear_job_marks(job: dict | None) -> None:
         (job or {}).pop(key, None)
 
 
-def timeout_outcome(job: dict | None, limit: float, dry: bool) -> dict:
+def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "") -> dict:
     """Result for a job its time limit interrupted. If the form was waiting for the user's answer in the app and
     nothing had been submitted, the job was never sent: it asks for that answer and stays retryable."""
     waiting = str((job or {}).get("_awaiting_answer") or "")
@@ -91,6 +104,16 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool) -> dict:
                          "Answer it in the app, then retry this posting."}
         if last_stage:
             out["last_stage"] = last_stage
+        return out
+    if last_stage in _PRE_FORM_STAGES and not progress.get("submission_attempted"):
+        # The posting never opened (or never reached the form), so nothing was sent and a retry is safe.
+        who = ("Naukri did not open this posting for the server's browser (it blocks automated browsers). "
+               "Open it on your phone and apply yourself, or retry later. "
+               if (method or (job or {}).get("application_method")) == "naukri" else
+               "The posting did not open in time. ")
+        out = {"status": "error", "reason_code": "navigation_stalled", "submission_attempted": False,
+               "submission_confirmed": False, "last_stage": last_stage,
+               "reason": f"{who}Nothing was sent (stopped at {limit:g} s while opening the page)."}
         return out
     # The page may have been mid-submit. End this job, never retry it automatically.
     out = {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
@@ -1411,6 +1434,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                           "submission_attempted": False, "submission_confirmed": False}
             if result is None:
                 _emit_progress(emit, task["id"], task["job_id"], task["method"], state="running")
+                limit = job_time_limit_sec(profile, task["method"])
                 ends = time.monotonic() + limit
                 try:
                     if task["method"] == "career":
@@ -1538,6 +1562,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     if autopilot.stopped() or not can_apply or (not dry and not core.live_apply_allowed(profile)[0]):
                                         result = {"status": "cancelled", "reason": "Application paused or cap reached.", "submission_attempted": False}
                                     else:
+                                        # The employer's own form gets the career budget, not the shorter Naukri one
+                                        # the board attempt used (a slow form must not be cut off mid-fill).
+                                        limit = job_time_limit_sec(profile, "career")
+                                        ends = time.monotonic() + limit
                                         result = _within(ends, execute, job, "career", dry)
                                     if not isinstance(result, dict) or not result.get("status"):
                                         raise ValueError("The employer form runner returned an invalid result")
@@ -1557,7 +1585,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     result["reason"] = ("Apply on the company website yourself: " if manual
                                                         else result["fallback_reason"] + " Review it: ") + link
                 except JobTimedOut:
-                    result = timeout_outcome(job, limit, dry)
+                    result = timeout_outcome(job, limit, dry, task["method"])
                     if executor is not None:
                         executor.abandon()
                 except Exception as exc:

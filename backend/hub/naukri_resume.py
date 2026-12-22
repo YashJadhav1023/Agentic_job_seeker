@@ -29,7 +29,7 @@ def main(resume: str, dry: bool) -> int:
         ctx = moli_client.sync_moli_context(p, platform="naukri", user_agent=ua, viewport={"width": 1280, "height": 900})
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
-                str(ROOT / ".profiles" / "naukri"), headless=True, channel="chromium", user_agent=ua,
+                str(ROOT / ".profiles" / "naukri"), headless=not bool(os.environ.get("DISPLAY")), channel="chromium", user_agent=ua,
                 viewport={"width": 1280, "height": 900},
                 args=browser_runtime.launch_args("naukri", base=()))
         page = ctx.pages[0] if ctx.pages else ctx.new_page()

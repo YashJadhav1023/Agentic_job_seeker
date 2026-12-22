@@ -263,7 +263,7 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return "fill", str(ans), note
         return out
     # A saved amount cannot supply missing profile facts or override money's unit and currency checks.
-    if d["kind"] == "file" or it == "marketing" or out[2] == "prefilled":
+    if d["kind"] == "file" or it in ("marketing", "f2f_interview") or out[2] == "prefilled":
         return out
     if it == "skill_years" and skill_question(d.get("label", "")):
         # Profile, saved numeric facts and explicit resume lines are resolved in _decide.
@@ -408,6 +408,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return unresolved("required marketing opt-in needs manual review")
         return ("uncheck", None, "marketing opt-in removed") if d.get("checked") else ("skip", None, "marketing opt-in left off")
 
+    # Availability is specific to this invitation, even if the form remembers a previous answer.
+    if it == "f2f_interview":
+        loc = str(job.get("location") or "").strip()
+        note = f"Confirm f2f interview availability for {loc}" if loc else "Confirm f2f interview availability"
+        return "unresolved", None, note
+
     # ---- already answered by the page (prefilled), leave it
     if kind in ("text", "textarea") and d.get("value"):
         return ("skip", None, "prefilled")
@@ -475,10 +481,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     value = None
     want_yes = None
     if it in ("first", "last", "name", "email", "linkedin", "github", "current_company", "current_title", "university", "degree",
-              "state", "country", "city", "skills", "cover", "branch"):
+              "state", "country", "city", "postal_code", "skills", "cover", "branch"):
         key = {"name": "name", "first": "first", "last": "last", "email": "email", "linkedin": "linkedin", "github": "github",
                "current_company": "company", "current_title": "title", "university": "university", "degree": "degree",
-               "state": "state", "country": "country", "city": "city", "skills": "skills", "cover": "cover_note",
+               "state": "state", "country": "country", "city": "city", "postal_code": "postal_code", "skills": "skills", "cover": "cover_note",
                "branch": "branch"}[it]
         value = F.get(key) or (branch_of(F.get("degree", "")) if it == "branch" else None) or None
         if it == "skills":

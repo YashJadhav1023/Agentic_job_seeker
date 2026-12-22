@@ -326,7 +326,9 @@ String jobNeedMessage(Map<String, dynamic> job) {
       'Needed: check the original posting before trying again.',
     _ => 'Needed: open the details to resolve the next step.',
   };
-  final reason = why.isNotEmpty
+  final status = jobText(job, 'status').toLowerCase();
+  final hideSentWhy = status == 'emailed' && why.toLowerCase() == 'sent';
+  final reason = why.isNotEmpty && !hideSentWhy
       ? 'Why: $why'
       : state == 'form_unconfirmed' || state == 'form_submitted'
       ? 'Why: the site did not confirm submission.'
@@ -381,6 +383,15 @@ String readableReason(String reason) {
       warn.$1,
       warn.$2,
     );
+  }
+  final applyType = jobText(job, 'apply_type').toLowerCase();
+  final applyUrl = jobText(job, 'apply_url');
+  final host = Uri.tryParse(jobText(job, 'url'))?.host.toLowerCase() ?? '';
+  if (state == 'scored' &&
+      applyUrl.isEmpty &&
+      applyType != 'easy' &&
+      (host == 'indeed.com' || host.endsWith('.indeed.com'))) {
+    return ('Needs employer link', warn.$1, warn.$2);
   }
   return switch (state) {
     'previewed' => (

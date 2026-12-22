@@ -31,13 +31,14 @@ _CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|please (?:enter|provide)) 
                             r"year of (?:passing|graduation)|(?:c?gpa)|(?:current )?(?:city|location)|"
                             r"state|country|postal code|skills)(?:\b|$)", re.I)
 _SENSITIVE_INTENTS = {"work_auth", "sponsorship", "adult", "prev_employee", "consent", "marketing",
-                      "current_ctc", "expected_ctc", "min_ctc", "demographic", "nationality"}
+                      "current_ctc", "expected_ctc", "min_ctc", "demographic", "nationality", "f2f_interview"}
 _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]ation)|right to work|"
                         r"authori[sz]\w*|citizen\w*|eligib\w*|consent\w*|agree\w*|acknowledg\w*|"
                         r"gdpr|privacy|policy|terms|certif\w*|decl\w*|background|criminal|disclos\w*|"
                         r"conflict|non.?compete|salary|salaries|ctc|compensation|pay|wage\w*|remuneration|"
                         r"previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)|"
-                        r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18)\b", re.I)
+                        r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18|"
+                        r"\bf2f\b|face[\s-]to[\s-]face|in[\s-]person.{0,30}interview)\b", re.I)
 
 
 def is_sensitive(question: str, intent_name: str = "") -> bool:

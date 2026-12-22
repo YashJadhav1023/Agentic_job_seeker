@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../models/application_launch.dart';
 import '../../state/providers.dart';
 import 'common.dart';
+import 'conversion.dart';
 import 'job_widgets.dart';
 
 final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -180,6 +182,7 @@ class _ReviewWhatsNeededSectionState
       final result = await client.reviewAction(action, [id], dryRun: preview);
       if (!mounted) return;
       ref.invalidate(reviewProvider);
+      ref.invalidate(conversionProvider);
       ref.invalidate(jobsProvider);
       ref.invalidate(attentionProvider);
       ref.invalidate(runsProvider);
@@ -207,7 +210,16 @@ class _ReviewWhatsNeededSectionState
   Future<void> _openNaukri(String url) async {
     if (_busy) return;
     setState(() => _busy = true);
+    final client = ref.read(clientProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final taskId = int.tryParse('${widget.job['task_id'] ?? ''}');
     final opened = await openJobPosting(context, url);
+    if (opened && client != null && taskId != null) {
+      // A slow or older server must never block the owner's confirmation.
+      unawaited(client.phoneHandoffOpened(taskId).then<void>((_) {
+        container.invalidate(conversionProvider);
+      }).catchError((Object _) {}));
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;

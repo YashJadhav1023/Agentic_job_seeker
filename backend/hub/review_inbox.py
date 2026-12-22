@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import career_apply
+import conversion
 import core
 import form_qa
 import naukri_routes
@@ -195,8 +196,7 @@ def items() -> list[dict]:
         result = _parse_result(row["result"])
         detail = str(result.get("reason") or row["job_reason"] or "")
         need = _need_for(row["state"], result)
-        phone = (naukri_routes.posting_url(row["url"]) if row["method"] == "naukri" and need == "company_site"
-                 and result.get("reason_code") == "apply_yourself" and result.get("submission_attempted") is False else "")
+        phone = naukri_routes.phone_url(row["method"], row["state"], row["url"], result)
         questions = _questions_for(
             pending_rows,
             row["company"] or "",
@@ -291,21 +291,39 @@ def act(action: str, job_ids, dry_run: bool | None = None) -> dict:
         return {"done": done, "skipped": skipped, "run_id": None}
 
     if action == "mark_applied":
+        import selected_apply as _sa
         for jid in known_ids:
             job = jobs[jid]
             if job.get("status") == "applied":
                 skipped.append({"job_id": jid, "reason": "already applied"})
                 continue
+            outcome = {"status": "applied", "submission_confirmed": True,
+                       "reason": "Marked applied by owner in review inbox"}
             platform = _platform_for(job, tasks.get(jid))
-            career_apply.record(
-                job,
-                {"status": "applied", "submission_confirmed": True, "reason": "Marked applied by owner in review inbox"},
-                dry=False,
-                platform=platform,
-            )
             now = core.now_iso()
             with core.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                live_job = db.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+                if live_job and live_job["status"] == "applied":
+                    skipped.append({"job_id": jid, "reason": "already applied"})
+                    continue
+                latest = db.execute(
+                    "SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",
+                    (jid,),
+                ).fetchone()
+                latest_task = dict(latest) if latest else None
+                platform = _platform_for(dict(live_job) if live_job else job, latest_task)
+                career_apply.record(
+                    dict(live_job) if live_job else job,
+                    outcome,
+                    dry=False,
+                    platform=platform,
+                    db=db,
+                )
+                if latest_task:
+                    conversion.record(db, latest_task["id"], "confirmed", review_states=selected_apply.REVIEW_STATES)
                 _close_review_tasks(db, jid, "applied", now)
+            _sa.remember_route(platform, job["url"], False, outcome)
             done.append(jid)
         return {"done": done, "skipped": skipped, "run_id": None}
 

@@ -46,6 +46,8 @@ import browser_access  # noqa: E402
 import core  # noqa: E402
 import keys  # noqa: E402
 import resume  # noqa: E402
+import selected_apply  # noqa: E402
+import conversion  # noqa: E402
 import review_inbox  # noqa: E402
 import scheduler  # noqa: E402
 import server  # noqa: E402
@@ -483,6 +485,21 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "id must be a positive SQLite integer")
         return {"deleted": form_qa.delete_question(qid)}
 
+    @app.get("/api/v1/conversion", dependencies=auth)
+    def get_conversion():
+        return conversion.report()
+
+    @app.post("/api/v1/conversion/opened", dependencies=auth)
+    def phone_opened(body: dict = Body(...)):
+        task_id = body.get("task_id")
+        if type(task_id) is not int or not 0 < task_id < 2**63:
+            raise HTTPException(422, "Invalid task number")
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not conversion.record(db, task_id, "opened", review_states=selected_apply.REVIEW_STATES):
+                raise HTTPException(409, "Phone handoff is no longer available")
+        return {"ok": True}
+
     @app.get("/api/v1/review", dependencies=auth)
     def get_review_inbox():
         inbox_items = review_inbox.items()
@@ -514,7 +531,6 @@ def create_app() -> FastAPI:
         try:
             saved = form_qa.save_answer(qid, ans)
             if saved:
-                import selected_apply
                 rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
                 comp = rows[0].get("company", "") if rows else ""
                 scope = rows[0].get("scope", "") if rows else ""

@@ -419,6 +419,22 @@ class ApiClient {
     ),
   );
 
+  Future<Map<String, dynamic>> conversion() async {
+    final res = await _send(() => _http.get(_u('/api/v1/conversion'), headers: _headers));
+    if (res is! Map<String, dynamic> || res['platforms'] is! List || res['phone'] is! Map) {
+      throw ApiException('Unexpected conversion response format');
+    }
+    return res;
+  }
+
+  Future<void> phoneHandoffOpened(int taskId) async {
+    await _send(() => _http.post(
+      _u('/api/v1/conversion/opened'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'task_id': taskId}),
+    ));
+  }
+
   /// Needs-review inbox grouped by what the owner must do.
   Future<Map<String, dynamic>> review() async =>
       (await _send(() => _http.get(_u('/api/v1/review'), headers: _headers)))

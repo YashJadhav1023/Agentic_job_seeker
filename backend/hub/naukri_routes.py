@@ -26,6 +26,14 @@ def handoff(url: str, reason: str = DENIED) -> dict:
             "job_url": posting_url(url), "submission_attempted": False, "submission_confirmed": False, "filled": 0}
 
 
+def phone_url(method: str, state: str, url: str, result: dict) -> str:
+    """The same actionable handoff must drive both review cards and conversion counts."""
+    if (method != "naukri" or state == "login_required" or result.get("status") == "captcha"
+            or result.get("reason_code") != "apply_yourself" or result.get("submission_attempted") is not False):
+        return ""
+    return posting_url(url)
+
+
 def posting_url(value: str) -> str:
     """Return a plain Naukri job URL, never a search, login or redirect URL."""
     try:

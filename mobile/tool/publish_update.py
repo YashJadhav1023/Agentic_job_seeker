@@ -13,6 +13,12 @@ TOOL = Path(__file__).resolve().parent
 PACKAGE = "com.yashjadhav.agentic_job_seeker"
 PIN = "dde1a681a67757e8afbf9655e00167901b0df3bad65807cc72c69068cd1b5c13"
 DOWNLOAD = "https://github.com/YashJadhav1023/Agentic_job_seeker/releases/download/latest/agentic-job-seeker.apk"
+# apksigner prints "Signer #1 ..." (older) or "V2 Signer: ..." (build-tools 37+).
+SIGNER_DIGEST = re.compile(
+    r"^(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: #\d+)?:)[ \t]+certificate SHA-256 digest:[ \t]*([0-9a-fA-F]+)[ \t]*\r?$",
+    re.MULTILINE,
+)
+SIGNER_LINE = re.compile(r"^(?:Signer #|V\d+(?:\.\d+)? Signer)")
 
 
 def certificate_diagnostic(signers, verification):
@@ -26,18 +32,14 @@ def certificate_diagnostic(signers, verification):
     return (
         "APK must use the original NextRole signing certificate: "
         f"expected={PIN} found={[s.lower() for s in signers]} "
-        f"signer_lines={sum(line.startswith('Signer #') for line in lines)} "
+        f"signer_lines={sum(bool(SIGNER_LINE.match(line)) for line in lines)} "
         f"output_lines={len(lines)} notes={notes} "
         f"lines={[line[:200] for line in lines[:8]]}"
     )
 
 
 def metadata(apk, badging, verification, build, changelog):
-    signers = re.findall(
-        r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)",
-        verification,
-        re.MULTILINE,
-    )
+    signers = SIGNER_DIGEST.findall(verification)
     if [s.lower() for s in signers] != [PIN]:
         raise ValueError(certificate_diagnostic(signers, verification))
     line = next(

@@ -6,6 +6,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/direct_update.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import '../widgets/polling_helper.dart';
@@ -109,6 +110,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               padding: nrScreenPadding,
               children: [
                 _HomeHeader(greeting: _greeting(null), pending: 0),
+                const DirectUpdatePanel(),
                 const SizedBox(height: 24),
                 const NotConnectedCard(
                   title: 'Your next chapter starts here.',
@@ -146,7 +148,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         .fold<int>(0, (a, b) => a + b.toInt());
     final pending = qCount > 0 ? qCount : reviewCount;
     final data = status.value;
-    final header = _HomeHeader(greeting: _greeting(data), pending: pending);
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _HomeHeader(greeting: _greeting(data), pending: pending),
+        const DirectUpdatePanel(),
+      ],
+    );
     return Scaffold(
       body: SafeArea(
         bottom: false,

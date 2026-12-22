@@ -7,6 +7,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/direct_update.dart';
 import '../widgets/nextrole.dart';
 import 'phone_alerts_screen.dart';
 import 'resume_ats_screen.dart';
@@ -695,6 +696,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+            const DirectUpdatePanel(settings: true),
             const SizedBox(height: 18),
           ],
           // Resume & ATS owns resume upload and the keyword check.

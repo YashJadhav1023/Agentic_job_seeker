@@ -64,6 +64,21 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.metadata(**kwargs)
 
+    def test_certificate_mismatch_reports_public_digests_only(self):
+        other = "0" * 64
+        cases = (
+            ("\n", "found=[]"),
+            (f"Signer #1 certificate SHA-256 digest: {other}\n", f"found=['{other}']"),
+            ("WARNING: something odd\n", "WARNING: something odd"),
+        )
+        for output, fragment in cases:
+            with self.subTest(output=output), self.assertRaises(ValueError) as ctx:
+                self.metadata(signer=output)
+            message = str(ctx.exception)
+            self.assertIn(f"expected={EXPECTED}", message)
+            self.assertIn(fragment, message)
+            self.assertNotIn("KEYSTORE", message)
+
     def test_signed_envelope_and_android_trust_checks(self):
         # Exercise the same JDK signer and pure Java verifier used on Android.
         secret = secrets.token_hex(20)

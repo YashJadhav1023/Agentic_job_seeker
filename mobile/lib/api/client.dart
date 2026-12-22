@@ -394,6 +394,10 @@ class ApiClient {
     ),
   );
 
+  Future<Map<String, dynamic>> ignoreReply(int id) async => (await _send(
+    () => _http.post(_u('/api/v1/email_replies/$id/ignore'), headers: _headers),
+  )) as Map<String, dynamic>;
+
   Future<Map<String, dynamic>> sendRecruiterReply(
     int id, {
     required String draft,

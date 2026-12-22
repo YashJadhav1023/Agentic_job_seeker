@@ -13,7 +13,7 @@ import '../widgets/job_widgets.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
-import 'whatsapp_screen.dart' show whatsappProvider;
+import 'whatsapp_screen.dart' show whatsappGatewayMessage, whatsappProvider;
 
 const _boards = [
   ('linkedin', 'LinkedIn'),
@@ -1249,7 +1249,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       bg = AppTheme.warnSoftOf(context);
       fg = AppTheme.warnOf(context);
       badgeText = 'Unavailable';
-      subtitle = 'Evolution Go gateway error. Tap to inspect.';
+      subtitle = whatsappGatewayMessage('${data?['gateway_error']}');
       onTap = () => context.push('/whatsapp');
     } else if (!linked) {
       bg = AppTheme.warnSoftOf(context);

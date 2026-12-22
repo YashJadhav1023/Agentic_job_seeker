@@ -701,6 +701,15 @@ def create_app() -> FastAPI:
             raise HTTPException(400, res.get("error", "Failed to send reply"))
         return res
 
+    @app.post("/api/v1/email_replies/{reply_id}/ignore", dependencies=auth)
+    def ignore_email_reply(reply_id: int):
+        import email_scanner
+        res = email_scanner.ignore_reply(reply_id)
+        if not res.get("ok"):
+            raise HTTPException(404 if res.get("code") == "not_found" else 409,
+                                res.get("error", "Cannot dismiss reply"))
+        return res
+
     # ------------------------------------------------------------ MCP over HTTP (JSON response mode)
     @app.post("/mcp", dependencies=auth)
     async def mcp(req: Request):

@@ -462,6 +462,28 @@ def update_draft(reply_id: int, new_draft: str) -> bool:
         return res.rowcount > 0
 
 
+def ignore_reply(reply_id: int) -> dict:
+    """Dismiss a reply without sending. Idempotent; never touches sent or in-flight replies."""
+    _init_db()
+    with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM email_replies WHERE id=?", (reply_id,)).fetchone()
+        if not row:
+            return {"ok": False, "code": "not_found", "error": f"Reply #{reply_id} not found"}
+        status = row["status"]
+        if status == "ignored":
+            return {"ok": True, "id": reply_id, "status": "ignored", "already_ignored": True}
+        if status == "sent":
+            return {"ok": False, "code": "conflict", "status": status,
+                    "error": "This reply was already sent and cannot be dismissed."}
+        if status in ("sending", "send_uncertain"):
+            return {"ok": False, "code": "conflict", "status": status,
+                    "error": "This reply is sending or its delivery needs review. Check Gmail before dismissing it."}
+        db.execute("UPDATE email_replies SET classification='ignored', status='ignored', reviewed_at=? WHERE id=?",
+                   (core.now_iso(), reply_id))
+    return {"ok": True, "id": reply_id, "status": "ignored", "already_ignored": False}
+
+
 def send_approved_reply(reply_id: int, profile: dict | None = None, *, draft: str | None = None,
                         attach_resume: bool = True, expected_recipient: str | None = None) -> dict:
     """Claim one reviewed reply before SMTP; uncertain sends must never auto-retry."""

@@ -298,13 +298,24 @@ class ApplicationRunsNotice extends StatelessWidget {
 
 /// What a review item needs from the owner and why, for the card message
 /// (`/api/v1/review` `need`, `questions` and `reason` / `detail`).
+/// First readable text across `reason` and `detail`. A bare token such as
+/// 'failed' in one field must not hide a useful message in the other.
+/// Set [detailFirst] to preserve detail-first precedence (e.g. retry sheets).
+String jobUsefulReason(Map<String, dynamic> job, {bool detailFirst = false}) {
+  final first = readableReason(
+    jobText(job, detailFirst ? 'detail' : 'reason'),
+  );
+  if (first.isNotEmpty) return first;
+  return readableReason(jobText(job, detailFirst ? 'reason' : 'detail'));
+}
+
 String jobNeedMessage(Map<String, dynamic> job) {
   if (naukriPhoneUrl(job) != null) {
     return 'Finish on Naukri from your phone. Nothing was sent. Return here to record the result.';
   }
   final state = jobState(job);
   final need = jobText(job, 'need');
-  final why = readableReason(jobText(job, 'reason', jobText(job, 'detail')));
+  final why = jobUsefulReason(job);
   final questions = (job['questions'] as List? ?? const [])
       .whereType<Map>()
       .map((q) => questionLabel(q))
@@ -1021,10 +1032,8 @@ Future<bool?> reviewApplications(
                   jobMethod(job),
                   if (const {'failed', 'error', 'retryable'}
                           .contains(jobState(job)) &&
-                      readableReason(
-                        jobText(job, 'detail', jobText(job, 'reason')),
-                      ).isNotEmpty)
-                    'Last failure: ${readableReason(jobText(job, 'detail', jobText(job, 'reason')))}',
+                      jobUsefulReason(job, detailFirst: true).isNotEmpty)
+                    'Last failure: ${jobUsefulReason(job, detailFirst: true)}',
                 ].join('\n'),
               ),
               isThreeLine: true,

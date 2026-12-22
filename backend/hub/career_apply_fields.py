@@ -361,6 +361,10 @@ def intent(d: dict) -> str | None:
             return "relocate_and_shifts"
         return _screening_intent(label, boolean_only=True)
     label = norm(d.get("label") or d.get("name"))
+    if re.search(r"\b(?:security|verification|one[- ]time|access)\s+pin\b", label):
+        return None
+    if re.fullmatch(r"zip\s*[:*]?", label):
+        return "postal_code"
     if skill_question(label) or SKILL_EXP_RX.search(label):
         return "skill_years"
     if _relocate_and_shifts(label):

@@ -33,6 +33,20 @@ void main() {
               'apply_url': '',
             });
             badgeText = badge.$1;
+            for (final extra in [
+              {'url': 'https://example.org/apply?from=indeed.com'},
+              {'url': 'https://indeed.com.example.org/job'},
+              {'url': 'https://notindeed.com/job'},
+              {'apply_url': 'https://example.org/apply'},
+              {'apply_type': 'easy'},
+            ]) {
+              final other = jobStageBadge(context, {
+                'status': 'scored',
+                'url': 'https://in.indeed.com/viewjob',
+                ...extra,
+              });
+              expect(other.$1, isNot('Needs employer link'));
+            }
             return Text(badgeText);
           },
         ),

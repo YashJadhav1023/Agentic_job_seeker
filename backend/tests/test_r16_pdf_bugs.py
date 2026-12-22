@@ -25,6 +25,8 @@ import server_apply
         "Postal Code / Zip Code / Pin Code / EIR Code",
         "Postal code",
         "ZIP Code",
+        "ZIP",
+        "Eircode",
         "Pincode",
         "Pin Code",
         "Postcode",
@@ -75,3 +77,21 @@ def test_f2f_interview_always_asks_with_job_location_and_ignores_vault(label):
     assert "Pune, Maharashtra" in note
     assert form_qa.is_sensitive(label) is True
     assert career_apply_fields.intent(field) == "f2f_interview"
+
+
+@pytest.mark.parametrize("kind,attrs", [
+    ("checkbox", {"checked": True}), ("checkbox", {}), ("select", {"value": "yes"}),
+    ("radio", {"checked": True}), ("text", {"value": "Yes"}), ("text", {"required": False}),
+])
+def test_interview_prompts_even_if_optional_or_prefilled(kind, attrs):
+    label = "Can you attend an in-person interview?"
+    field = {"kind": kind, "label": label, "required": True, **attrs}
+    facts = {"qa": {form_qa.answer_key(label): "Yes"}}
+    action, value, note = career_apply_decide.decide(field, facts, {"location": "Mumbai"})
+    assert (action, value) == ("unresolved", None)
+    assert "Mumbai" in note
+
+
+def test_postal_does_not_confuse_security_pin_with_address():
+    for label in ("Enter security PIN", "Verification PIN code", "One-time PIN code"):
+        assert career_apply_fields.intent({"kind": "text", "label": label}) != "postal_code"

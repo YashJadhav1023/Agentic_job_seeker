@@ -335,11 +335,11 @@ String readableReason(String reason) {
   }
   final applyType = jobText(job, 'apply_type').toLowerCase();
   final applyUrl = jobText(job, 'apply_url');
-  final postingUrl = jobText(job, 'url').toLowerCase();
+  final host = Uri.tryParse(jobText(job, 'url'))?.host.toLowerCase() ?? '';
   if (state == 'scored' &&
       applyUrl.isEmpty &&
       applyType != 'easy' &&
-      postingUrl.contains('indeed.')) {
+      (host == 'indeed.com' || host.endsWith('.indeed.com'))) {
     return ('Needs employer link', warn.$1, warn.$2);
   }
   return switch (state) {

@@ -141,7 +141,8 @@ def _nav_kind(b, platform="career", kind=None):
 
 
 def _apply_candidates(page, platform="career"):
-    cands = [b for b in _buttons(page) if not b["disabled"] and _button_match(b, APPLY_RX)
+    buttons = _buttons(page)
+    cands = [b for b in buttons if not b["disabled"] and _button_match(b, APPLY_RX)
              and not (b.get("form") and b.get("type") == "submit")]
     if platform == "linkedin":
         easy = [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)
@@ -151,6 +152,12 @@ def _apply_candidates(page, platform="career"):
         return easy
     if platform == "naukri":
         return [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)]
+    if platform == "career":
+        from ats import portals
+        url = getattr(page, "url", "") or ""
+        portal = portals.detect(urlparse(url))
+        if portal:
+            return portals.entry_buttons(portal, url, buttons, cands)
     return cands
 
 
@@ -294,6 +301,15 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
     page_ok = _same_application_origin(origin, page.url)
     scope_ok = scope is None or _same_application_origin(origin, scope.url) or _same_application_origin(scope_origin, scope.url)
     if page_ok and scope_ok:
+        from ats import portals
+        if res.get("application_method", "career") == "career":
+            allowed_pub = job.get("_smartrecruiters_publication")
+            for source, target in [(origin, page.url), (scope_origin, scope.url if scope is not None else scope_origin)]:
+                if not portals.consistent(source, target, allowed_publication=allowed_pub):
+                    attempted = bool(res.get("submission_attempted"))
+                    res.update(status="unconfirmed" if attempted else "no_form", reason_code="posting_mismatch",
+                               reason="The application changed employer or posting. Check the job before continuing.")
+                    return True
         return False
 
     def allowed_ats(url: str) -> bool:
@@ -360,6 +376,11 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
         if not parts:
             return False
         slug = parts[0]
+        from ats import portals
+        if kind in portals.HOSTS and (kind != "smartrecruiters" or not portals.identity(kind, url)
+                                      or not portals.identity(kind, url)[1].isdigit()):
+            # New helpers do not authorize a hop to a different tenant's or publication's form.
+            return False
         if kind == "greenhouse" and slug == "embed":
             slug = (parse_qs(dst.query).get("for") or [""])[0].lower()
         board_slug = re.sub(r"[^a-z0-9]", "", slug)
@@ -522,7 +543,14 @@ def _apply_link(page, job, buttons):
     if len(urls) != 1:
         return "", "ambiguous"
     url = next(iter(urls))
-    return url, ("ats" if ats.detect(url) else "not_ats")
+    kind = ats.detect(url)
+    if kind:
+        from ats import portals
+        if kind in portals.HOSTS and (kind != "smartrecruiters" or not portals.identity(kind, url)
+                                      or not portals.identity(kind, url)[1].isdigit()):
+            return url, "not_ats"
+        return url, "ats"
+    return url, "not_ats"
 
 
 def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True):
@@ -1273,6 +1301,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             # is unclear, never retry it or hand off to a different route.
             # (Workday / Greenhouse / Lever / Ashby Apply only opens their form; they submit with an explicit Submit.)
             res["submission_attempted"] = True
+        if res.get("ats") == "smartrecruiters" and not job.get("_smartrecruiters_publication"):
+            from ats import portals
+            pub = portals.capture_publication("smartrecruiters", page)
+            if pub:
+                job["_smartrecruiters_publication"] = pub
         mark("apply_click")
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:

@@ -38,10 +38,14 @@ def detect(url: str) -> str | None:
         return None
     if is_workday_host(host):
         return "workday"
-    return next((name for name, rx in HOSTS if rx.match(host)), None)
+    from ats import portals
+    return next((name for name, rx in HOSTS if rx.match(host)), None) or portals.detect(u)
 
 
 def _module(kind: str):
+    from ats import portals
+    if kind in portals.HOSTS:
+        return portals
     return importlib.import_module(MODULES[kind]) if kind in MODULES else None
 
 

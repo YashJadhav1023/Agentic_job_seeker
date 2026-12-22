@@ -1,0 +1,175 @@
+import 'dart:async';
+
+import 'package:agentic_job_seeker/ui/widgets/direct_update.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const bridge = MethodChannel('nextrole/updates');
+  late List<String> calls;
+  late Map<String, Object> release;
+  String? failure;
+  bool needsPermission = false;
+
+  setUp(() {
+    calls = [];
+    failure = null;
+    needsPermission = false;
+    release = {
+      'installed': 20,
+      'code': 21,
+      'name': '1.0.0',
+      'notes': 'A safer update',
+      'bytes': 60470847,
+    };
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(bridge, (call) async {
+          calls.add(call.method);
+          if (failure == call.method) {
+            throw PlatformException(
+              code: 'untrusted',
+              message: 'do not show internal trace',
+            );
+          }
+          if (call.method == 'check') return release;
+          if (call.method == 'install') {
+            return needsPermission ? 'permission' : 'opened';
+          }
+          return null;
+        });
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(bridge, null);
+  });
+
+  Future<void> show(WidgetTester t, {bool settings = false}) async {
+    await t.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 292,
+                child: DirectUpdatePanel(settings: settings),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester t, String title) async {
+    await t.tap(find.text(title));
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('build number decides, never download without a tap', (t) async {
+    await show(t);
+    expect(find.textContaining('Build 21'), findsOneWidget);
+    expect(find.text('A safer update'), findsOneWidget);
+    expect(calls, ['check']);
+    await tap(t, 'Download update');
+    expect(calls, ['check', 'download']);
+    await tap(t, 'Install update');
+    expect(calls.last, 'install');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a delayed Home check cannot block Settings or overwrite a newer result',
+    (t) async {
+      final waiting = Completer<Object?>();
+      var count = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bridge, (call) async {
+            if (count++ == 0) return waiting.future;
+            return {...release, 'code': 20};
+          });
+      await t.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  DirectUpdatePanel(),
+                  DirectUpdatePanel(settings: true),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tap(t, 'Check for updates');
+      waiting.complete(release);
+      await t.pumpAndSettle();
+      expect(find.textContaining('up to date'), findsOneWidget);
+      expect(find.text('Download update'), findsNothing);
+    },
+  );
+
+  for (final code in [19, 20]) {
+    testWidgets('no home banner for build $code', (t) async {
+      release['code'] = code;
+      await show(t);
+      expect(find.text('Download update'), findsNothing);
+      expect(find.byType(Card), findsNothing);
+      expect(calls, ['check']);
+    });
+  }
+
+  testWidgets('settings checks explicitly and reports installed build', (
+    t,
+  ) async {
+    release['code'] = 20;
+    await show(t, settings: true);
+    await tap(t, 'Check for updates');
+    expect(find.textContaining('up to date'), findsOneWidget);
+    expect(find.text('Download update'), findsNothing);
+  });
+
+  testWidgets(
+    'untrusted manifest does not enable download or expose internals',
+    (t) async {
+      failure = 'check';
+      await show(t, settings: true);
+      await tap(t, 'Check for updates');
+      expect(find.textContaining('verification failed'), findsOneWidget);
+      expect(find.textContaining('internal trace'), findsNothing);
+      expect(find.text('Download update'), findsNothing);
+    },
+  );
+
+  testWidgets('failed verification cannot open installer', (t) async {
+    failure = 'download';
+    await show(t);
+    await tap(t, 'Download update');
+    expect(find.text('Install update'), findsNothing);
+    expect(calls, ['check', 'download']);
+  });
+
+  testWidgets('permission requires explicit owner action, then retry', (
+    t,
+  ) async {
+    needsPermission = true;
+    await show(t);
+    await tap(t, 'Download update');
+    await tap(t, 'Install update');
+    expect(calls.last, 'install');
+    expect(find.textContaining('Allow from this source'), findsOneWidget);
+    await tap(t, 'Open Android settings');
+    expect(calls.last, 'permission');
+    needsPermission = false;
+    await tap(t, 'Install update');
+    expect(calls.last, 'install');
+    expect(find.textContaining('Allow from this source'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+}

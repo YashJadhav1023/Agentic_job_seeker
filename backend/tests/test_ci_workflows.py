@@ -167,7 +167,7 @@ def test_android_release_workflow_publishes_rolling_latest_apk():
     assert wf["permissions"] == {"contents": "write"}
     assert wf["concurrency"] == {
         "group": "android-release-latest",
-        "cancel-in-progress": True,
+        "cancel-in-progress": False,
     }
 
     job = wf["jobs"]["release"]

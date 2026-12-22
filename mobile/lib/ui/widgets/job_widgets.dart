@@ -156,6 +156,8 @@ String jobSource(Map<String, dynamic> job) {
     'indeed' => 'Indeed',
     'glassdoor' => 'Glassdoor',
     'google' => 'Google Jobs',
+    'careerops' => 'Career site',
+    'post' => 'Hiring post',
     _ => source.replaceAll('_', ' '),
   };
 }
@@ -434,6 +436,11 @@ String _jobCardMessage(Map<String, dynamic> job) {
     'applied' || 'already_applied' =>
       reason.isNotEmpty ? reason : 'The site confirmed this application.',
     'queued' || 'running' => 'An application task is working on this job.',
+    // 'failed' and 'error' are handled above via jobNeedMessage().
+    'retryable' =>
+      readableReason(jobText(job, 'detail', reason)).isNotEmpty
+          ? readableReason(jobText(job, 'detail', reason))
+          : 'Last attempt failed. Open details to retry or apply manually.',
     _ when matches.isNotEmpty =>
       'Matching skills: ${matches.join(', ')}. ${jobMethod(job)}.',
     _ => reason.isNotEmpty ? reason : '${jobMethod(job)}.',
@@ -1009,7 +1016,16 @@ Future<bool?> reviewApplications(
               ),
               title: Text(jobText(job, 'title', 'Untitled role')),
               subtitle: Text(
-                '${jobText(job, 'company', 'Company not provided')}\n${jobMethod(job)}',
+                [
+                  jobText(job, 'company', 'Company not provided'),
+                  jobMethod(job),
+                  if (const {'failed', 'error', 'retryable'}
+                          .contains(jobState(job)) &&
+                      readableReason(
+                        jobText(job, 'detail', jobText(job, 'reason')),
+                      ).isNotEmpty)
+                    'Last failure: ${readableReason(jobText(job, 'detail', jobText(job, 'reason')))}',
+                ].join('\n'),
               ),
               isThreeLine: true,
             ),

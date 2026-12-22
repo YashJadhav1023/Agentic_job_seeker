@@ -38,7 +38,7 @@ TITLES = {
     "/contacts": "Recruiter Directory",
     "/inbox": "Recruiter inbox",
     "/settings/resume": "Resume & ATS",
-    "/settings/profile": "Candidate Profile",
+    "/settings/profile": "Profile",
     "/schedule": "New alarm",
     "/runs": "Run History",
     "/report": "Progress report",

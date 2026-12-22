@@ -90,8 +90,21 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'Read replies and check every draft before sending. Connect Gmail in Account to scan your inbox.',
+                Builder(
+                  builder: (context) {
+                    final status = ref.watch(statusProvider).value;
+                    final creds = status?['credentials'] is Map
+                        ? status!['credentials'] as Map
+                        : const {};
+                    final gmailLinked = creds['gmail_app_password'] == true &&
+                        '${creds['gmail_user'] ?? ''}'.trim().isNotEmpty;
+                    final gmailKnownMissing = status != null && !gmailLinked;
+                    return Text(
+                      gmailKnownMissing
+                          ? 'Read replies and check every draft before sending. Connect Gmail in Settings to scan your inbox.'
+                          : 'Read replies and review every draft before sending.',
+                    );
+                  },
                 ),
                 const SizedBox(height: 16),
                 Wrap(

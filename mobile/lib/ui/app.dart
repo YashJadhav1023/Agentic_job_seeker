@@ -107,7 +107,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
     // screen with a different shell branch. Keep the existing URL.
     GoRoute(
       path: '/settings/profile',
-      builder: (_, _) => const ProfileEditorScreen(),
+      builder: (_, s) => ProfileEditorScreen(
+        key: ValueKey('profile:${s.uri.query}'),
+        initialSection: s.uri.queryParameters['section'],
+      ),
     ),
     // Purpose-built screens for tools that used to open as a raw form + JSON dump.
     GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),

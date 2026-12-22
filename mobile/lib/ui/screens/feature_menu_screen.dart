@@ -579,7 +579,7 @@ class _VaultCard extends ConsumerWidget {
     final muted = AppTheme.textMutedOf(context);
     return NrCard(
       key: const ValueKey('menu-vault'),
-      onTap: () => context.push('/settings/profile'),
+      onTap: () => context.push('/settings/profile?section=answers'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -653,7 +653,7 @@ class _VaultCard extends ConsumerWidget {
                 key: ValueKey('vault-answer:${a['id']}'),
                 // The rows sit inside the card; without their own tap they
                 // swallowed taps meant for "open Candidate Profile".
-                onTap: () => context.push('/settings/profile'),
+                onTap: () => context.push('/settings/profile?section=answers'),
                 trailing: (a['seen'] as num? ?? 0) > 0
                     ? Text(
                         'Seen ${a['seen']}×',

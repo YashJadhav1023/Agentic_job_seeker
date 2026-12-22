@@ -859,7 +859,7 @@ class _SetupCard extends ConsumerWidget {
           const SizedBox(height: 6),
           NrSoftRow(
             color: AppTheme.lavenderSoftOf(context),
-            onTap: () => context.go('/menu'),
+            onTap: () => context.push('/settings/profile?section=answers'),
             trailing: Text(
               'View',
               style:

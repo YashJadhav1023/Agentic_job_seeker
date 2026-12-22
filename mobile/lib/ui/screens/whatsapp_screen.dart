@@ -302,11 +302,20 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                         padding: const EdgeInsets.only(top: 8),
                         child: Text('${s['hint'] ?? ''}', style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 12.5)),
                       ),
-                    if (s['gateway_error'] != null)
+                    if ('${s['gateway_error'] ?? ''}'.trim().isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
-                        child: Text('${s['gateway_error']}. If it says 503, finish the one-time license registration in the gateway Manager page.',
-                            style: TextStyle(color: AppTheme.warnOf(context), fontSize: 12.5)),
+                        child: Text(
+                          () {
+                            final err = '${s['gateway_error']}'.toLowerCase();
+                            return err.contains('not activated') ||
+                                    err.contains('503') ||
+                                    err.contains('license')
+                                ? "WhatsApp messaging isn't activated yet. Finish the one-time license registration on your server, then link your number."
+                                : 'WhatsApp is temporarily unavailable. Check your server connection and try again.';
+                          }(),
+                          style: TextStyle(color: AppTheme.warnOf(context), fontSize: 12.5),
+                        ),
                       ),
                     if (configured && !linked)
                       Padding(

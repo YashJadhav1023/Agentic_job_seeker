@@ -7,6 +7,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/nextrole.dart';
 import 'phone_alerts_screen.dart';
 import 'resume_ats_screen.dart';
 import 'tool_run_screen.dart';
@@ -112,22 +113,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
       return;
     }
+    final saved = ref.read(settingsProvider).value ?? const ServerSettings();
+    final token = _token.text.trim();
+    final savedHost = Uri.tryParse(saved.baseUrl)?.host.toLowerCase() ?? '';
+    final newHost = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (savedHost.isNotEmpty &&
+        newHost.isNotEmpty &&
+        savedHost != newHost &&
+        saved.token.isNotEmpty &&
+        token == saved.token) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Server address changed'),
+          content: Text(
+            'Your saved server changed from $savedHost to $newHost.\n\n'
+            'For safety, confirm before sending your existing API token to $newHost.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Send & connect'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+    }
     setState(() {
       _testing = true;
       _urlError = null;
       _tokenError = null;
       _testMsg = null;
     });
-    final c = ApiClient(baseUrl: url, token: _token.text.trim());
+    final c = ApiClient(baseUrl: url, token: token);
     try {
       final h = await c.health();
       if (!mounted) return;
       final tools = await c.tools();
       if (!mounted) return;
-      final saved = ref.read(settingsProvider).value ?? const ServerSettings();
       await ref
           .read(settingsProvider.notifier)
-          .save(saved.copyWith(baseUrl: url, token: _token.text.trim()));
+          .save(saved.copyWith(baseUrl: url, token: token));
       if (!mounted) return;
       ref
         ..invalidate(toolsProvider)
@@ -141,9 +172,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
     } catch (e) {
       if (!mounted) return;
+      final triedHost = Uri.tryParse(url)?.host ?? url;
       setState(() {
         _testSuccess = false;
-        _testMsg = 'Connection failed: $e';
+        _testMsg = isUnreachableError(e)
+            ? 'Could not reach $triedHost: $e\nIf your server moved, update Server URL above and confirm your API token. Your token is never forwarded to another host automatically.'
+            : 'Connection failed: $e';
       });
     } finally {
       c.close();
@@ -362,11 +396,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               '\nUsed for job search, scoring, emails and applications'
         : 'No resume on the server yet. Upload one to start.';
 
-    return Scaffold(
+    final savedHost =
+        Uri.tryParse(s.value?.baseUrl ?? '')?.host.trim() ?? '';
+    final savedFailed =
+        connected && !verified && statusSnapshot.hasError && savedHost.isNotEmpty;
+    final router = GoRouter.maybeOf(context);
+    final canPop = widget.resumeOnly || router == null || router.canPop();
+    return PopScope(
+      canPop: canPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !widget.resumeOnly && router != null) {
+          router.go('/menu');
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: BackButton(
-          onPressed: () =>
-              context.canPop() ? context.pop() : context.go('/menu'),
+          onPressed: () {
+            if (router != null) {
+              router.canPop() ? router.pop() : router.go('/menu');
+            } else {
+              Navigator.maybeOf(context)?.maybePop();
+            }
+          },
         ),
         title: Text(
           widget.resumeOnly ? 'Resume & ATS' : 'Settings & Linked Accounts',
@@ -470,6 +522,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       labelText: 'Server URL',
                       hintText: 'https://your-server.example.com',
                       helperText: 'Web address of your Job Seeker server.',
+                      helperMaxLines: 2,
                       errorText: _urlError,
                       prefixIcon: const Icon(Icons.dns_rounded),
                     ),
@@ -488,7 +541,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     decoration: InputDecoration(
                       labelText: 'API Token',
                       helperText:
-                          'Private access code from your server setup (at least 32 characters).',
+                          'Private access code from server setup (32+ chars).',
+                      helperMaxLines: 2,
                       errorText: _tokenError,
                       prefixIcon: const Icon(Icons.key_rounded),
                       suffixIcon: IconButton(
@@ -522,6 +576,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
+                  if (savedFailed && _testMsg == null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      key: const ValueKey('settings-host-hint'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.warnSoftOf(context),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppTheme.warnOf(context).withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Text(
+                        'Could not connect to $savedHost. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.warnOf(context),
+                          fontWeight: FontWeight.w500,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
                   if (_testMsg != null) ...[
                     const SizedBox(height: 10),
                     Container(
@@ -711,15 +791,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ? AppTheme.successOf(context)
                             : AppTheme.textMutedOf(context),
                       ),
-                      title: Text(
-                        label,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
+                      title: id == 'naukri'
+                          ? Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  label,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                NrBadge(
+                                  'Phone apply',
+                                  background: AppTheme.primarySoftOf(context),
+                                  foreground: AppTheme.primaryTextOf(context),
+                                  fontSize: 10,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              label,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
+                            ),
                       subtitle: Text(
-                        sessions[id] == true
+                        id == 'naukri'
+                            ? '${sessions[id] == true ? 'Signed in — saved on your server' : 'Not signed in — tap Link to sign in once'}\nPhone apply — finish applications on your phone'
+                            : sessions[id] == true
                             ? 'Signed in — saved on your server'
                             : 'Not signed in — tap Link to sign in once',
                         style: TextStyle(
@@ -727,16 +834,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
+                      isThreeLine: id == 'naukri',
                       trailing: sessions[id] == true
                           ? TextButton(
-                              onPressed: () => _unlink(id),
+                              onPressed: connected ? () => _unlink(id) : null,
                               child: const Text('Disconnect'),
                             )
                           : FilledButton.tonal(
-                              onPressed: () => context.push(
-                                '/tools/login_platform',
-                                extra: {'platform': id},
-                              ),
+                              onPressed: connected
+                                  ? () => context.push(
+                                      '/tools/login_platform',
+                                      extra: {'platform': id},
+                                    )
+                                  : null,
                               child: const Text('Link'),
                             ),
                     ),
@@ -768,7 +878,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     trailing: FilledButton.tonal(
-                      onPressed: () => _setGmail(gmailUser),
+                      onPressed: connected ? () => _setGmail(gmailUser) : null,
                       child: Text(
                         creds['gmail_app_password'] == true ? 'Change' : 'Link',
                       ),
@@ -1116,6 +1226,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
         ),
       ),
+    ),
     );
   }
 }

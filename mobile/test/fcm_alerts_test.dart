@@ -371,12 +371,29 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Needs your review'), findsNothing);
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/');
 
     fcm.emitOpened({'kind': 'question'});
     await tester.pumpAndSettle();
 
-    expect(find.text('Needs your review'), findsOneWidget);
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/jobs');
+    expect(
+      router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
+      'review',
+    );
+    expect(find.text('Jobs Pipeline'), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('jobs-stage:review')),
+              matching: find.byType(Semantics),
+            ).first,
+          )
+          .properties
+          .selected,
+      isTrue,
+    );
 
     await tester.pumpWidget(const SizedBox());
   });
@@ -459,7 +476,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Needs your review'), findsOneWidget);
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/jobs');
+      expect(
+        router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
+        'review',
+      );
       expect(find.text("What's needed"), findsOneWidget);
       expect(
         find.descendant(

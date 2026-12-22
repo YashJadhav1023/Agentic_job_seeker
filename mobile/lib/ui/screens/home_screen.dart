@@ -98,6 +98,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget build(BuildContext context) {
     _poller.setVisible(TickerMode.valuesOf(context).enabled);
     final configured = ref.watch(clientProvider) != null;
+    if (!configured) {
+      _poller.setActive(false);
+      return Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: ContentFrame(
+            maxWidth: 720,
+            child: ListView(
+              padding: nrScreenPadding,
+              children: [
+                _HomeHeader(greeting: _greeting(null), pending: 0),
+                const SizedBox(height: 24),
+                const NotConnectedCard(
+                  title: 'Your next chapter starts here.',
+                  message:
+                      'Connect your server, upload your resume, and start a focused job search.',
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final status = ref.watch(statusProvider);
     final runs = ref.watch(runsProvider).value;
     final statusRuns = status.value?['runs'] as Map?;
@@ -115,9 +138,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // The run just ended: bring the status counts up to date once.
       WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
     }
-    final pending = configured
-        ? ref.watch(pendingQuestionsProvider).value?.length ?? 0
-        : 0;
+    final qCount = ref.watch(pendingQuestionsProvider).value?.length ?? 0;
+    final reviewCounts =
+        (ref.watch(reviewProvider).value?['counts'] as Map? ?? const {});
+    final reviewCount = reviewCounts.values
+        .whereType<num>()
+        .fold<int>(0, (a, b) => a + b.toInt());
+    final pending = qCount > 0 ? qCount : reviewCount;
     final data = status.value;
     final header = _HomeHeader(greeting: _greeting(data), pending: pending);
     return Scaffold(
@@ -125,25 +152,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         bottom: false,
         child: ContentFrame(
           maxWidth: 720,
-          child: !configured
-              ? ListView(
-                  padding: nrScreenPadding,
-                  children: [
-                    header,
-                    const SizedBox(height: 32),
-                    EmptyState(
-                      icon: Icons.north_east_rounded,
-                      title: 'Your next chapter starts here.',
-                      message: 'Connect your server, upload your resume, and start a focused job search.',
-                      action: FilledButton.icon(
-                        onPressed: () => context.go('/settings'),
-                        icon: const Icon(Icons.link_rounded),
-                        label: const Text('Connect your server'),
-                      ),
-                    ),
-                  ],
-                )
-              : RefreshIndicator(
+          child: RefreshIndicator(
                   onRefresh: _refresh,
                   child: status.when(
                     skipLoadingOnRefresh: true,
@@ -177,7 +186,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       children: [
                         header,
                         const SizedBox(height: nrBlockGap),
-                        _AutopilotHero(data),
+                        _AutopilotHero(data, pending: pending),
                         const SizedBox(height: nrBlockGap),
                         const AttentionBanner(),
                         const QueueBanner(),
@@ -234,7 +243,7 @@ class _HomeHeader extends StatelessWidget {
         child: InkWell(
           key: const ValueKey('home-bell'),
           customBorder: const CircleBorder(),
-          onTap: () => context.push('/review'),
+          onTap: () => context.go('/jobs?stage=review'),
           child: Container(
             width: 40,
             height: 40,
@@ -274,8 +283,9 @@ class _HomeHeader extends StatelessWidget {
 }
 
 class _AutopilotHero extends ConsumerStatefulWidget {
-  const _AutopilotHero(this.data);
+  const _AutopilotHero(this.data, {required this.pending});
   final Map<String, dynamic> data;
+  final int pending;
   @override
   ConsumerState<_AutopilotHero> createState() => _AutopilotHeroState();
 }
@@ -391,6 +401,21 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
                   icon: 'play',
                   filled: true,
                   onTap: () => fullAutopilot.open(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _HeroButton(
+                  key: ValueKey(
+                    widget.pending > 0 ? 'home-hero-review' : 'home-hero-search',
+                  ),
+                  label: widget.pending > 0
+                      ? 'Review ${widget.pending} pending'
+                      : 'Search Jobs',
+                  icon: widget.pending > 0 ? 'bell-ring' : 'search',
+                  onTap: () => widget.pending > 0
+                      ? context.go('/jobs?stage=review')
+                      : context.go('/search'),
                 ),
               ),
             ],
@@ -789,13 +814,44 @@ class _SetupCard extends ConsumerWidget {
           NrSoftRow(
             onTap: () => context.push('/tools/login_platform'),
             trailing: check(linked.isNotEmpty),
-            child: Text(
-              linked.isEmpty
-                  ? '2. Link ${_joinNames(missing)}'
-                  : missing.isEmpty
-                  ? '2. ${_joinNames(linked)} linked'
-                  : '2. ${_joinNames(linked)} linked · add ${_joinNames(missing)}',
-              style: rowStyle,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  linked.isEmpty
+                      ? '2. Link ${_joinNames(missing)}'
+                      : missing.isEmpty
+                      ? '2. ${_joinNames(linked)} linked'
+                      : '2. ${_joinNames(linked)} linked · add ${_joinNames(missing)}',
+                  style: rowStyle,
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    NrBadge(
+                      'Naukri · Phone apply',
+                      background: AppTheme.primarySoftOf(context),
+                      foreground: AppTheme.primaryTextOf(context),
+                      fontSize: 10,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                    ),
+                    Text(
+                      'Finish Naukri applies on your phone',
+                      style: nrText(
+                        context,
+                        size: 10.5,
+                        color: AppTheme.textMutedOf(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 6),
@@ -918,7 +974,7 @@ class _PendingCard extends ConsumerWidget {
     return NrCard(
       key: const ValueKey('home-pending'),
       leftAccent: AppTheme.warnAccentOf(context),
-      onTap: () => context.push('/review'),
+      onTap: () => context.go('/jobs?stage=review'),
       child: Row(
         children: [
           NrIconTile(
@@ -953,7 +1009,7 @@ class _PendingCard extends ConsumerWidget {
           NrSoftButton(
             key: const ValueKey('home-review'),
             label: 'Review',
-            onPressed: () => context.push('/review'),
+            onPressed: () => context.go('/jobs?stage=review'),
           ),
         ],
       ),

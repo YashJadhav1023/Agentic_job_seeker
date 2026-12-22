@@ -1,4 +1,7 @@
+import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
@@ -13,6 +16,13 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(
+            ApiClient(
+              baseUrl: 'https://example.com',
+              token: 'tok',
+              httpClient: MockClient((_) async => http.Response('{}', 200)),
+            ),
+          ),
           runsProvider.overrideWith(
             (ref) async => [
               {
@@ -47,6 +57,13 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(
+            ApiClient(
+              baseUrl: 'https://example.com',
+              token: 'tok',
+              httpClient: MockClient((_) async => http.Response('{}', 200)),
+            ),
+          ),
           jobsProvider.overrideWith((ref, filter) async {
             if (filter.status == 'scored') return {'jobs': const [], 'total': 231};
             if (filter.status == jobsFailedGroup) return {'jobs': const [], 'total': 28};

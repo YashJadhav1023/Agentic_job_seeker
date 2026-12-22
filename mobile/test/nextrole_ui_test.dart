@@ -1,4 +1,7 @@
+import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:agentic_job_seeker/ui/screens/feature_menu_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
@@ -62,16 +65,13 @@ void main() {
     );
 
     for (final label in [
-      'Apply to Jobs',
+      'Full Autopilot',
       'Candidate Profile',
       'Recruiter Inbox',
       'Settings & Linked Accounts',
       'Verify Email',
-      'Company Career Search',
-      'Hiring Posts',
       'Server Status',
       'Reports',
-      'All Tools',
     ]) {
       await tester.enterText(find.byType(TextField), label);
       await tester.pumpAndSettle();
@@ -81,6 +81,10 @@ void main() {
         reason: 'Expected FeatureMenuScreen to expose $label',
       );
     }
+    // All Tools is found under Advanced (Developer Tools) when searched.
+    await tester.enterText(find.byType(TextField), 'All Tools');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('feature:All Tools')), findsOneWidget);
     // Zero duplication: these live in a bottom tab or in Settings.
     for (final label in [
       'AI Memory Vault',
@@ -91,6 +95,10 @@ void main() {
       'Apply on LinkedIn',
       'Apply on Naukri',
       'Apply on Indeed',
+      'Apply to Jobs',
+      'Company Career Search',
+      'Company Career Applications',
+      'Hiring Posts',
       'Search Jobs',
       'Saved Jobs & Applications',
       'Run History',
@@ -118,6 +126,15 @@ void main() {
   testWidgets('GlobalSearchScreen shows NextRole search quick-switch bar', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(
+            ApiClient(
+              baseUrl: 'https://jobs.example.com',
+              token: 't' * 40,
+              httpClient: MockClient((_) async => http.Response('{}', 200)),
+            ),
+          ),
+        ],
         child: MaterialApp(
           theme: AppTheme.darkTheme,
           home: const GlobalSearchScreen(),
@@ -127,17 +144,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('search-mode-bar')), findsOneWidget);
-    expect(find.byKey(const ValueKey('search-mode:jobs')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:boards')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:career')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:posts')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:hr')), findsOneWidget);
-    // Career Search and Hiring Posts have one home: the Menu.
-    expect(find.byKey(const ValueKey('search-mode:career')), findsNothing);
-    expect(find.byKey(const ValueKey('search-mode:posts')), findsNothing);
   });
 
   testWidgets('JobsScreen shows NextRole pipeline stage pills', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(
+            ApiClient(
+              baseUrl: 'https://jobs.example.com',
+              token: 't' * 40,
+              httpClient: MockClient((_) async => http.Response('{}', 200)),
+            ),
+          ),
           jobsProvider.overrideWith((ref, filter) async => {'jobs': const [], 'total': 0}),
         ],
         child: MaterialApp(
@@ -160,6 +183,13 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(
+            ApiClient(
+              baseUrl: 'https://jobs.example.com',
+              token: 't' * 40,
+              httpClient: MockClient((_) async => http.Response('{}', 200)),
+            ),
+          ),
           runsProvider.overrideWith((ref) async => const []),
         ],
         child: MaterialApp(

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'ui_regression_test.dart' show testClient;
+
 void main() {
   test('formatRunProgressLine converts PROGRESS JSON into readable text', () {
     expect(
@@ -39,6 +41,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(testClient()),
           runsProvider.overrideWith(
             (ref) async => [
               {

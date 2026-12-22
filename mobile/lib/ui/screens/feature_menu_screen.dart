@@ -43,7 +43,6 @@ class FeatureEntry {
       '/jobs',
       '/runs',
       '/menu',
-      '/settings',
     }.contains(route)) {
       context.go(route);
     } else {
@@ -70,45 +69,22 @@ const resumeAndAts = FeatureEntry(
   lucide: 'file-text',
 );
 
-/// The Menu tab lists each feature exactly once. Features that own a bottom
-/// tab (Search, Jobs, Runs & Schedule) or live inside one (Find/Send HR
-/// emails, HR contacts and WhatsApp in Search -> HR Emails) are not repeated
-/// here; their keywords point the search at the canonical tab instead.
+/// Raw server tool catalogue, tucked under Advanced (Developer Tools).
+const allToolsFeature = FeatureEntry(
+  'All Tools',
+  'Browse the raw server tool catalogue (developer forms).',
+  Icons.grid_view_rounded,
+  '/tools',
+  lucide: 'layout-grid',
+  keywords: 'developer raw json catalogue advanced tools',
+);
+
+/// The Menu tab lists each user-facing feature exactly once. Discovery tabs
+/// (Boards, Career Sites, Hiring Posts, HR Emails) live in Search; applying
+/// lives in Jobs Pipeline; raw developer forms live in Advanced below.
 const featureGroups = <String, List<FeatureEntry>>{
   'Job search & applications': [
     fullAutopilot,
-    FeatureEntry(
-      'Apply to Jobs',
-      'Apply on LinkedIn, Naukri or Indeed from one screen.',
-      Icons.send_outlined,
-      '/tools/apply_jobs',
-      extra: {'dry_run': true},
-      lucide: 'send',
-      keywords: 'apply linkedin naukri indeed easy apply boards',
-    ),
-    FeatureEntry(
-      'Company Career Search',
-      'Find roles on employer websites.',
-      Icons.domain_outlined,
-      '/tools/career_scan',
-      lucide: 'building-2',
-    ),
-    FeatureEntry(
-      'Company Career Applications',
-      'Prepare or submit forms on company career pages.',
-      Icons.assignment_outlined,
-      '/tools/career_apply',
-      extra: {'dry_run': true},
-      lucide: 'clipboard-list',
-    ),
-    FeatureEntry(
-      'Hiring Posts',
-      'Find matching LinkedIn hiring posts.',
-      Icons.feed_outlined,
-      '/tools/scan_hiring_posts',
-      extra: {'auto_apply': false, 'dry_run': true},
-      lucide: 'newspaper',
-    ),
   ],
   'HR contacts & email': [
     FeatureEntry(
@@ -194,13 +170,6 @@ const featureGroups = <String, List<FeatureEntry>>{
           'linkedin naukri indeed gmail whatsapp telegram link accounts phone alerts notifications api token server address ai',
       lucide: 'settings',
     ),
-    FeatureEntry(
-      'All Tools',
-      'Browse the full server tool catalogue.',
-      Icons.grid_view_rounded,
-      '/tools',
-      lucide: 'layout-grid',
-    ),
   ],
 };
 
@@ -210,9 +179,21 @@ typedef TabHome = ({String feature, String label, String route, String keywords}
 const tabHomes = <TabHome>[
   (
     feature: 'Job search',
-    label: 'Search > Jobs',
+    label: 'Search > Boards',
     route: '/search',
     keywords: 'search jobs find matching boards',
+  ),
+  (
+    feature: 'Company career search',
+    label: 'Search > Career Sites',
+    route: '/search',
+    keywords: 'company career search pages websites scan',
+  ),
+  (
+    feature: 'Hiring posts',
+    label: 'Search > Hiring Posts',
+    route: '/search',
+    keywords: 'hiring posts linkedin scan',
   ),
   (
     feature: 'HR emails, contacts and WhatsApp outreach',
@@ -224,12 +205,18 @@ const tabHomes = <TabHome>[
     feature: 'Saved jobs and applications',
     label: 'Jobs',
     route: '/jobs',
-    keywords: 'saved jobs applications pipeline applied failed retry autofilled',
+    keywords: 'saved jobs applications pipeline applied failed retry drafts emailed autofilled',
+  ),
+  (
+    feature: 'Apply to jobs',
+    label: 'Jobs',
+    route: '/jobs',
+    keywords: 'apply to jobs linkedin naukri indeed easy apply company career applications',
   ),
   (
     feature: 'Pending reviews',
     label: 'Jobs > Needs Review',
-    route: '/review',
+    route: '/jobs?stage=review',
     keywords: 'review pending actions answers questions needs review',
   ),
   (
@@ -289,6 +276,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
   final _search = TextEditingController();
   String _query = '';
   String? _openGroup = featureGroups.keys.first;
+  bool _advancedOpen = false;
 
   @override
   void dispose() {
@@ -309,6 +297,10 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
             )
             .toList(),
     };
+    final showAdvanced =
+        _query.isEmpty ||
+        'advanced developer tools'.contains(_query) ||
+        allToolsFeature.matches(_query);
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -330,19 +322,16 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 const _GuardrailsCard(),
                 const SizedBox(height: nrBlockGap),
               ] else ...[
-                InfoNotice(
-                  message: 'Connect your server to see your saved form answers, resume and safety guardrails.',
-                  action: TextButton(
-                    onPressed: () => context.go('/settings'),
-                    child: const Text('Connect your server'),
-                  ),
+                const NotConnectedCard(
+                  message:
+                      'Connect your server to view your saved form answers, resume, and safety guardrails.',
                 ),
                 const SizedBox(height: nrBlockGap),
               ],
               NrSectionTitle(
-                'All Features & Tools',
+                'Features',
                 trailing: NrBadge(
-                  '$featureCount tools',
+                  '$featureCount Features',
                   fontSize: 10.5,
                   background: AppTheme.primarySoftOf(context),
                   foreground: AppTheme.primaryTextOf(context),
@@ -354,7 +343,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 style: nrText(context, size: 13),
                 decoration: nrInputDecoration(
                   context,
-                  hintText: 'Search any tool (Naukri, verify, WhatsApp...)',
+                  hintText: 'Search features (Naukri, verify, WhatsApp...)',
                   fillColor: AppTheme.surfaceOf(context),
                   suffixIcon: _query.isEmpty
                       ? null
@@ -376,11 +365,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 const SizedBox(height: 10),
                 NrSoftRow(
                   key: ValueKey('menu-tab-home:${home.label}'),
-                  // Tabs switch with go; screens outside the tab shell
-                  // (/review) are pushed so Back returns to the Menu.
-                  onTap: () => home.route == '/review'
-                      ? context.push(home.route)
-                      : context.go(home.route),
+                  onTap: () => context.go(home.route),
                   trailing: LucideIcon(
                     'chevron-right',
                     size: 16,
@@ -393,7 +378,8 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 ),
               ],
               if (sections.values.every((items) => items.isEmpty) &&
-                  tabHomesMatching(_query).isEmpty) ...[
+                  tabHomesMatching(_query).isEmpty &&
+                  !showAdvanced) ...[
                 const SizedBox(height: 10),
                 const InfoNotice(
                   message: 'No matching features. Try another keyword or clear the search.',
@@ -413,6 +399,17 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                     ),
                   ),
                 ],
+              if (showAdvanced) ...[
+                const SizedBox(height: nrBlockGap),
+                _FeatureGroup(
+                  key: const ValueKey('menu-advanced-dev'),
+                  title: 'Advanced (Developer Tools)',
+                  items: const [allToolsFeature],
+                  open: _query.isNotEmpty || _advancedOpen,
+                  onToggle: () =>
+                      setState(() => _advancedOpen = !_advancedOpen),
+                ),
+              ],
               const SizedBox(height: nrBlockGap),
               const _AppearanceCard(),
             ],
@@ -425,6 +422,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
 
 class _FeatureGroup extends StatelessWidget {
   const _FeatureGroup({
+    super.key,
     required this.title,
     required this.items,
     required this.open,

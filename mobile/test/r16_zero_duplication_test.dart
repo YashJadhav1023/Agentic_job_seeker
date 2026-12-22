@@ -150,6 +150,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(testClient()),
           runsProvider.overrideWith((ref) async => const []),
           alarmsProvider.overrideWith(
             (ref) async => {'alarms': const [], 'tasks': const {}},

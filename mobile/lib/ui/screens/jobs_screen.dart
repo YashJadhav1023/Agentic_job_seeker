@@ -18,11 +18,13 @@ class JobsScreen extends StatelessWidget {
   const JobsScreen({
     super.key,
     this.reviewOnly = false,
+    this.initialStage,
     this.initialJobId,
     this.initialTaskId,
     this.initialRunId,
   });
   final bool reviewOnly;
+  final String? initialStage;
   final int? initialJobId;
   final int? initialTaskId;
   final String? initialRunId;
@@ -31,6 +33,7 @@ class JobsScreen extends StatelessWidget {
   Widget build(BuildContext context) => ScaffoldMessenger(
     child: _JobsView(
       reviewOnly: reviewOnly,
+      initialStage: initialStage,
       initialJobId: initialJobId,
       initialTaskId: initialTaskId,
       initialRunId: initialRunId,
@@ -41,11 +44,13 @@ class JobsScreen extends StatelessWidget {
 class _JobsView extends ConsumerStatefulWidget {
   const _JobsView({
     required this.reviewOnly,
+    this.initialStage,
     this.initialJobId,
     this.initialTaskId,
     this.initialRunId,
   });
   final bool reviewOnly;
+  final String? initialStage;
   final int? initialJobId;
   final int? initialTaskId;
   final String? initialRunId;
@@ -136,14 +141,14 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ),
       (
         'previewed',
-        'Autofilled',
+        'Drafts',
         'previewed',
         _stageTotal(JobFilter(status: 'previewed', runId: _runId)),
         AppTheme.lavenderOf(context),
       ),
       (
         'emailed',
-        'Auto-Applied',
+        'Emailed',
         'emailed',
         _stageTotal(JobFilter(status: 'emailed', runId: _runId)),
         AppTheme.primaryDeepOf(context),
@@ -167,57 +172,54 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     ];
     bool isOn(String key, String? status) =>
         key == 'review' ? _reviewStage : !_reviewStage && _status == status;
-    return SingleChildScrollView(
+    return Wrap(
       key: const ValueKey('jobs-pipeline-pills'),
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final (key, label, status, count, color) in stages) ...[
-            if (key != 'all') const SizedBox(width: 6),
-            Semantics(
-              selected: isOn(key, status),
-              button: true,
-              child: Material(
-                key: ValueKey('jobs-stage:$key'),
-                color: isOn(key, status) ? color : AppTheme.surfaceOf(context),
-                shape: StadiumBorder(
-                  side: BorderSide(
-                    color: isOn(key, status)
-                        ? Colors.transparent
-                        : AppTheme.borderOf(context),
-                  ),
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final (key, label, status, count, color) in stages)
+          Semantics(
+            selected: isOn(key, status),
+            button: true,
+            child: Material(
+              key: ValueKey('jobs-stage:$key'),
+              color: isOn(key, status) ? color : AppTheme.surfaceOf(context),
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: isOn(key, status)
+                      ? Colors.transparent
+                      : AppTheme.borderOf(context),
                 ),
-                child: InkWell(
-                  customBorder: const StadiumBorder(),
-                  onTap: _busy
-                      ? null
-                      : () => _filterChanged(() {
-                          _reviewStage = key == 'review';
-                          _status = status;
-                        }),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      count == null ? label : '$label ($count)',
-                      style: nrText(
-                        context,
-                        size: 11.5,
-                        weight: FontWeight.w700,
-                        color: isOn(key, status)
-                            ? Colors.white
-                            : AppTheme.textSecondaryOf(context),
-                      ),
+              ),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: _busy
+                    ? null
+                    : () => _filterChanged(() {
+                        _reviewStage = key == 'review';
+                        _status = status;
+                      }),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    count == null ? label : '$label ($count)',
+                    style: nrText(
+                      context,
+                      size: 11.5,
+                      weight: FontWeight.w700,
+                      color: isOn(key, status)
+                          ? Colors.white
+                          : AppTheme.textSecondaryOf(context),
                     ),
                   ),
                 ),
               ),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 
@@ -233,7 +235,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   void initState() {
     super.initState();
     _runId = widget.initialRunId;
-    if (widget.reviewOnly && widget.initialJobId != null) {
+    if (widget.initialStage == 'review') {
+      _reviewStage = true;
+      _status = null;
+    }
+    if (_reviewOnly && widget.initialJobId != null) {
       Future.microtask(() {
         if (mounted) ref.invalidate(reviewProvider);
       });
@@ -244,13 +250,27 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   void didUpdateWidget(covariant _JobsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialJobId != widget.initialJobId ||
-        oldWidget.reviewOnly != widget.reviewOnly) {
+        oldWidget.reviewOnly != widget.reviewOnly ||
+        oldWidget.initialStage != widget.initialStage) {
       _openedInitialJob = false;
+    }
+    if (oldWidget.initialStage != widget.initialStage) {
+      _reviewStage = widget.initialStage == 'review';
+      if (_reviewStage) {
+        _status = null;
+        _offset = 0;
+        _selected.clear();
+        if (widget.initialJobId != null) {
+          Future.microtask(() {
+            if (mounted) ref.invalidate(reviewProvider);
+          });
+        }
+      }
     }
     if (oldWidget.initialRunId != widget.initialRunId) {
       _runId = widget.initialRunId;
       // A run link shows that run's jobs, not the (unfiltered) review inbox.
-      _reviewStage = false;
+      if (widget.initialStage != 'review') _reviewStage = false;
       _offset = 0;
       _selected.clear();
     }
@@ -624,7 +644,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   }
 
   void _maybeOpenInitialJob(Map<String, dynamic> data) {
-    if (!widget.reviewOnly ||
+    if (!_reviewOnly ||
         widget.initialJobId == null ||
         _openedInitialJob) {
       return;
@@ -661,6 +681,35 @@ class _JobsViewState extends ConsumerState<_JobsView> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(clientProvider) == null) {
+      return Scaffold(
+        appBar: widget.reviewOnly
+            ? AppBar(title: const Text('Needs your review'))
+            : null,
+        body: SafeArea(
+          bottom: false,
+          child: ContentFrame(
+            maxWidth: 960,
+            child: ListView(
+              padding: nrScreenPadding,
+              children: [
+                if (!widget.reviewOnly) ...[
+                  const NrScreenHeader(
+                    title: 'Jobs Pipeline',
+                    subtitle: 'Answer once — future matches autofill automatically',
+                  ),
+                  const SizedBox(height: nrBlockGap),
+                ],
+                const NotConnectedCard(
+                  message:
+                      'Connect your server to view saved jobs, review pending questions, and track applications.',
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final filter = _filter;
     if (_reviewOnly) {
       ref.listen(reviewProvider, (_, next) {

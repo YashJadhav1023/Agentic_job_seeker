@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import 'nextrole.dart';
 
 /// Convert the hub's pause refusal into the name of the switch in the app.
 String? stopRefusalMessage(Object? reason) {
@@ -245,7 +246,7 @@ class ErrorPanel extends ConsumerWidget {
             if ((unreachable || unauth || notConfigured) && router != null) ...[
               FilledButton.icon(
                 key: const ValueKey('change-server-address'),
-                onPressed: () => router.go('/settings?focus=server'),
+                onPressed: () => router.push('/settings?focus=server'),
                 icon: const Icon(Icons.dns_rounded, size: 18),
                 label: Text(
                   notConfigured
@@ -470,6 +471,83 @@ class ContentFrame extends StatelessWidget {
       child: SizedBox(width: double.infinity, child: child),
     ),
   );
+}
+
+/// Reusable disconnected state used consistently across all five main tabs.
+/// Opens `/settings` on the root navigator so the active tab stays selected
+/// and Back returns directly to it.
+class NotConnectedCard extends StatelessWidget {
+  const NotConnectedCard({
+    super.key = const ValueKey('not-connected-card'),
+    this.title = 'Connect your server',
+    required this.message,
+    this.buttonLabel = 'Connect your server',
+    this.icon = 'wifi-off',
+    this.focusServer = false,
+    this.onConnect,
+  });
+
+  final String title;
+  final String message;
+  final String buttonLabel;
+  final String icon;
+  final bool focusServer;
+  final VoidCallback? onConnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    final handleConnect =
+        onConnect ??
+        (router == null
+            ? null
+            : () => router.push(
+                focusServer ? '/settings?focus=server' : '/settings',
+              ));
+    return NrCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: NrIconTile(
+              icon,
+              size: 52,
+              iconSize: 24,
+              radius: 16,
+              background: AppTheme.primarySoftOf(context),
+              foreground: AppTheme.primaryDeepOf(context),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: nrText(context, size: 16, weight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: nrText(
+              context,
+              size: 12.5,
+              color: AppTheme.textSecondaryOf(context),
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 16),
+          NrGradientButton(
+            key: const ValueKey('not-connected-connect'),
+            label: buttonLabel,
+            icon: 'link',
+            onPressed: handleConnect,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class EmptyState extends StatelessWidget {

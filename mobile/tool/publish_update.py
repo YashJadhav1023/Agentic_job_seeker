@@ -15,6 +15,22 @@ PIN = "dde1a681a67757e8afbf9655e00167901b0df3bad65807cc72c69068cd1b5c13"
 DOWNLOAD = "https://github.com/YashJadhav1023/Agentic_job_seeker/releases/download/latest/agentic-job-seeker.apk"
 
 
+def certificate_diagnostic(signers, verification):
+    """Describe a pin mismatch using only public certificate data."""
+    lines = verification.splitlines()
+    notes = [
+        line.strip()[:200]
+        for line in lines
+        if re.match(r"\s*(WARNING|DOES NOT VERIFY|ERROR)", line)
+    ][:5]
+    return (
+        "APK must use the original NextRole signing certificate: "
+        f"expected={PIN} found={[s.lower() for s in signers]} "
+        f"signer_lines={sum(line.startswith('Signer #') for line in lines)} "
+        f"output_lines={len(lines)} notes={notes}"
+    )
+
+
 def metadata(apk, badging, verification, build, changelog):
     signers = re.findall(
         r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)",
@@ -22,7 +38,7 @@ def metadata(apk, badging, verification, build, changelog):
         re.MULTILINE,
     )
     if [s.lower() for s in signers] != [PIN]:
-        raise ValueError("APK must use the original NextRole signing certificate")
+        raise ValueError(certificate_diagnostic(signers, verification))
     line = next(
         (line for line in badging.splitlines() if line.startswith("package: ")), ""
     )

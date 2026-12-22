@@ -600,6 +600,8 @@ def fresh_valid_contact(email: str, source: str = "", company: str = "") -> bool
     """Allow a fresh, proven mailbox or an undecided employer-published address with MX.
     Stored provenance and company take precedence over the current lookup."""
     email = (email or "").strip().lower()
+    if contacts.is_junk_email(email):
+        return False
     domain = contacts.domain_of(email)
 
     def cached_decision() -> bool | None:

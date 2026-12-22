@@ -1482,6 +1482,28 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
         stored = core.kv_get("linkedin_resume_sha256")
         meta = core.kv_get("linkedin_resume_card", {})
         blocked = core.kv_get("linkedin_resume_upload_blocked")
+        blocked_meta = core.kv_get("linkedin_resume_upload_blocked_meta", {})
+        if not isinstance(blocked_meta, dict):
+            blocked_meta = {}
+        # Auto-recover from an earlier refusal when the owner deleted some resumes or a 6-hour backoff
+        # passed (so a transient LinkedIn error never deadlocks future runs forever). A changed PDF alone
+        # does not bypass an account-side refusal (see test_upload_refusal_blocks_next_job_upload).
+        if blocked:
+            b_cards = blocked_meta.get("card_count")
+            b_at = blocked_meta.get("at")
+            has_cards = isinstance(b_cards, int) and not isinstance(b_cards, bool)
+            has_at = isinstance(b_at, (int, float)) and not isinstance(b_at, bool)
+            cards_reduced = has_cards and len(info["cards"]) < b_cards
+            backoff_elapsed = has_at and (time.time() - b_at >= 6 * 3600)
+            if cards_reduced or backoff_elapsed:
+                blocked = ""
+            elif not dry and info["cards"] and (not has_cards or not has_at):
+                # Lazily backfill legacy plain-string block rows so they can auto-recover later.
+                core.kv_set("linkedin_resume_upload_blocked_meta", {
+                    "sha256": blocked_meta.get("sha256") or digest,
+                    "card_count": b_cards if has_cards else len(info["cards"]),
+                    "at": b_at if has_at else time.time(),
+                })
         # A pending upload can be confirmed across page loads only by a new document ID.
         # Older pending records without a snapshot cannot confirm an upload.
         pending = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
@@ -1591,6 +1613,11 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                                 break
                         core.kv_set("linkedin_resume_card", meta)
                         core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
+                        core.kv_set("linkedin_resume_upload_blocked_meta", {
+                            "sha256": digest,
+                            "card_count": len(info["cards"]),
+                            "at": time.time(),
+                        })
                         return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
                     if time.monotonic() >= deadline:
                         return fail()
@@ -1608,6 +1635,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
         else:  # the refused upload's pending record must not outlive it
             core.kv_set("linkedin_resume_card", meta)
         core.kv_set("linkedin_resume_upload_blocked", "")
+        core.kv_set("linkedin_resume_upload_blocked_meta", {})
         if state is not None:
             state.update(sha256=digest, name=verified[0]["name"], identity=identity(verified[0]))
         if attempted_upload:  # LinkedIn's upload/refusal toast covers the footer and would intercept the Next click

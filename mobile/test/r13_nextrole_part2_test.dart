@@ -157,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     // A preview is shown as autofilled, never as auto-applied.
     expect(find.text('Autofilled · not sent'), findsOneWidget);
-    expect(find.text('Auto-Applied by email'), findsNothing);
+    expect(find.text('Emailed'), findsNothing);
     // The card opens the review sheet (preview first), so it never says Send.
     expect(find.text('Approve & Send'), findsNothing);
     expect(find.text('Review application'), findsWidgets);

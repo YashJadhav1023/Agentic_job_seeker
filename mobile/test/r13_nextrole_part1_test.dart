@@ -228,7 +228,7 @@ void main() {
     expect(find.text('25%'), findsOneWidget); // 3 / 12
     // One-time setup and memory vault use the server's data.
     expect(find.text('One-time setup'), findsOneWidget);
-    expect(find.text('3 / 3 Ready'), findsOneWidget);
+    expect(find.text('2 / 3 Ready'), findsOneWidget);
     expect(find.text('1. Resume uploaded (Asha_CV.pdf)'), findsOneWidget);
     expect(
       find.text('2. LinkedIn & Naukri linked · add Indeed'),

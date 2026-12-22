@@ -400,7 +400,7 @@ String readableReason(String reason) {
       AppTheme.lavenderSoftOf(context),
     ),
     'emailed' => (
-      'Auto-Applied by email',
+      'Emailed',
       AppTheme.primaryTextOf(context),
       AppTheme.primarySoftOf(context),
     ),

@@ -1360,6 +1360,9 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> l
             if c.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (r["email"].lower(), r["domain"].lower())).fetchone():
                 exclude("suppressed")
                 continue
+            if contacts.is_junk_email(r["email"]):
+                exclude("non_recruiting")
+                continue
             # 60-day company/domain deduplication
             if c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?",
                          (r["domain"], cutoff)).fetchone():
@@ -1416,6 +1419,8 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
     if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to):
         raise EmailRejected("Exactly one valid recipient email address is required.")
     to = to.lower()
+    if contacts.is_junk_email(to):
+        raise EmailRejected("recipient is not a recruiting contact (opt-out / privacy / automated inbox)")
     domain = contacts.domain_of(to)
     h = p["hr_outreach"]
     with email_dispatch_guard():

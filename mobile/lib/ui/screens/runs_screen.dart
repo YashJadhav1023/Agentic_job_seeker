@@ -38,6 +38,10 @@ String runTitle(String kind) => switch (kind) {
   'login-indeed' || 'login_indeed' => 'Indeed sign-in',
   'login-linkedin' || 'login_linkedin' => 'LinkedIn sign-in',
   'login-naukri' || 'login_naukri' => 'Naukri sign-in',
+  'task-send_hr_emails' ||
+  'task_send_hr_emails' ||
+  'send-hr-emails' ||
+  'send_hr_emails' => 'Send HR Emails',
   'career-apply' => 'Company applications',
   'career' => 'Company job discovery',
   'autopilot' => 'Full Autopilot',
@@ -164,7 +168,13 @@ bool _isContactLookup(Map<String, dynamic> run) {
       }.contains(kind);
 }
 
+bool _isLoginRun(Map<String, dynamic> run) {
+  final kind = '${run['kind'] ?? ''}';
+  return kind.startsWith('login-') || kind.startsWith('login_');
+}
+
 String? _runModeLabel(Map<String, dynamic> run) {
+  if (_isLoginRun(run)) return null;
   if (_isContactLookup(run) ||
       const {'career', 'multi-board-search'}.contains(run['kind'])) {
     return 'Lookup only';
@@ -189,6 +199,9 @@ String _runDescription(Map<String, dynamic> run) {
     return 'This task was stopped.';
   }
   if (run['state'] == 'ok') {
+    if (_isLoginRun(run)) {
+      return 'Sign-in saved on your server.';
+    }
     if (_isContactLookup(run)) {
       return 'Contact discovery finished. This does not send emails.';
     }

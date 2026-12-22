@@ -186,19 +186,19 @@ const tabHomes = <TabHome>[
   (
     feature: 'Company career search',
     label: 'Search > Career Sites',
-    route: '/search',
+    route: '/search?mode=career',
     keywords: 'company career search pages websites scan',
   ),
   (
     feature: 'Hiring posts',
     label: 'Search > Hiring Posts',
-    route: '/search',
+    route: '/search?mode=posts',
     keywords: 'hiring posts linkedin scan',
   ),
   (
     feature: 'HR emails, contacts and WhatsApp outreach',
     label: 'Search > HR Emails',
-    route: '/search',
+    route: '/search?mode=hr',
     keywords: 'hr emails find send contacts recruiter directory whatsapp outreach bulk',
   ),
   (

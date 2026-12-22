@@ -40,7 +40,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           routes: [
             GoRoute(
               path: '/search',
-              builder: (_, _) => const GlobalSearchScreen(),
+              builder: (_, s) => GlobalSearchScreen(
+                key: ValueKey('search:${s.uri.query}'),
+                initialMode: s.uri.queryParameters['mode'],
+              ),
             ),
           ],
         ),

@@ -172,53 +172,63 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     ];
     bool isOn(String key, String? status) =>
         key == 'review' ? _reviewStage : !_reviewStage && _status == status;
+    Color selectedFill(String key, Color color) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      if (!isDark && key == 'review') return const Color(0xFFB45309);
+      if (!isDark && key == 'applied') return const Color(0xFF047857);
+      return color;
+    }
+    Color selectedFg(Color fill) =>
+        fill.computeLuminance() > 0.25 ? const Color(0xFF0F172A) : Colors.white;
     return Wrap(
       key: const ValueKey('jobs-pipeline-pills'),
       spacing: 6,
       runSpacing: 6,
       children: [
         for (final (key, label, status, count, color) in stages)
-          Semantics(
-            selected: isOn(key, status),
-            button: true,
-            child: Material(
-              key: ValueKey('jobs-stage:$key'),
-              color: isOn(key, status) ? color : AppTheme.surfaceOf(context),
-              shape: StadiumBorder(
-                side: BorderSide(
-                  color: isOn(key, status)
-                      ? Colors.transparent
-                      : AppTheme.borderOf(context),
-                ),
-              ),
-              child: InkWell(
-                customBorder: const StadiumBorder(),
-                onTap: _busy
-                    ? null
-                    : () => _filterChanged(() {
-                        _reviewStage = key == 'review';
-                        _status = status;
-                      }),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 6,
+          () {
+            final on = isOn(key, status);
+            final fill = selectedFill(key, color);
+            return Semantics(
+              selected: on,
+              button: true,
+              child: Material(
+                key: ValueKey('jobs-stage:$key'),
+                color: on ? fill : AppTheme.surfaceOf(context),
+                shape: StadiumBorder(
+                  side: BorderSide(
+                    color: on ? Colors.transparent : AppTheme.borderOf(context),
                   ),
-                  child: Text(
-                    count == null ? label : '$label ($count)',
-                    style: nrText(
-                      context,
-                      size: 11.5,
-                      weight: FontWeight.w700,
-                      color: isOn(key, status)
-                          ? Colors.white
-                          : AppTheme.textSecondaryOf(context),
+                ),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: _busy
+                      ? null
+                      : () => _filterChanged(() {
+                          _reviewStage = key == 'review';
+                          _status = status;
+                        }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      count == null ? label : '$label ($count)',
+                      style: nrText(
+                        context,
+                        size: 11.5,
+                        weight: FontWeight.w700,
+                        color: on
+                            ? selectedFg(fill)
+                            : AppTheme.textSecondaryOf(context),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          }(),
       ],
     );
   }

@@ -28,13 +28,25 @@ enum _Phase { form, searching, results }
 enum _SearchMode { boards, career, posts, hr }
 
 class GlobalSearchScreen extends ConsumerStatefulWidget {
-  const GlobalSearchScreen({super.key, this.now = DateTime.now});
+  const GlobalSearchScreen({
+    super.key,
+    this.now = DateTime.now,
+    this.initialMode,
+  });
 
   final DateTime Function() now;
+  final String? initialMode;
 
   @override
   ConsumerState<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
 }
+
+_SearchMode _parseSearchMode(String? raw) => switch (raw?.toLowerCase()) {
+  'career' => _SearchMode.career,
+  'posts' => _SearchMode.posts,
+  'hr' => _SearchMode.hr,
+  _ => _SearchMode.boards,
+};
 
 class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     with WidgetsBindingObserver {
@@ -70,8 +82,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   @override
   void initState() {
     super.initState();
+    _mode = _parseSearchMode(widget.initialMode);
     WidgetsBinding.instance.addObserver(this);
     if (ref.read(clientProvider) != null) _loadCities();
+  }
+
+  @override
+  void didUpdateWidget(covariant GlobalSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialMode != oldWidget.initialMode &&
+        widget.initialMode != null) {
+      setState(() => _mode = _parseSearchMode(widget.initialMode));
+    }
   }
 
   Future<void> _loadCities() async {
@@ -511,61 +533,60 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         color: AppTheme.softOf(context),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const SizedBox(width: 4),
-              Builder(
-                builder: (context) {
-                  final (mode, label, icon) = items[i];
-                  final on = _mode == mode;
-                  final fg = on
-                      ? AppTheme.textOf(context)
-                      : AppTheme.textMutedOf(context);
-                  return Semantics(
-                    selected: on,
-                    button: true,
-                    child: Material(
-                      key: ValueKey('search-mode:${mode.name}'),
-                      color: on
-                          ? AppTheme.surfaceOf(context)
-                          : Colors.transparent,
-                      elevation: 0,
-                      shadowColor: Colors.transparent,
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Builder(
+              builder: (context) {
+                final (mode, label, icon) = items[i];
+                final on = _mode == mode;
+                final fg = on
+                    ? AppTheme.textOf(context)
+                    : AppTheme.textMutedOf(context);
+                return Semantics(
+                  selected: on,
+                  button: true,
+                  child: Material(
+                    key: ValueKey('search-mode:${mode.name}'),
+                    color: on
+                        ? AppTheme.surfaceOf(context)
+                        : Colors.transparent,
+                    elevation: 0,
+                    shadowColor: Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => setState(() => _mode = mode),
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 36),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 8,
-                          ),
-                          decoration: on
-                              ? BoxDecoration(
-                                  borderRadius: BorderRadius.circular(12),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x0D0F172A),
-                                      blurRadius: 2,
-                                      offset: Offset(0, 1),
-                                    ),
-                                  ],
-                                )
-                              : null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              LucideIcon(icon, size: 13.5, color: fg),
-                              const SizedBox(width: 5),
-                              Text(
+                      onTap: () => setState(() => _mode = mode),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 36),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: on
+                            ? BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x0D0F172A),
+                                    blurRadius: 2,
+                                    offset: Offset(0, 1),
+                                  ),
+                                ],
+                              )
+                            : null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            LucideIcon(icon, size: 13.5, color: fg),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
                                 label,
                                 maxLines: 1,
-                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
                                 style: nrText(
                                   context,
                                   size: 12,
@@ -573,17 +594,16 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                                   color: fg,
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  );
-                },
-              ),
-            ],
-          ],
-        ),
+                  ),
+                );
+              },
+            ),
+        ],
       ),
     );
   }
@@ -1238,8 +1258,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       subtitle = 'Gateway ready — link your WhatsApp number before sending.';
       onTap = () => context.push('/whatsapp');
     } else {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
       bg = AppTheme.successSoftOf(context);
-      fg = AppTheme.successOf(context);
+      fg = isDark ? AppTheme.successOf(context) : const Color(0xFF047857);
       badgeText = 'Ready';
       subtitle = 'Evolution Go connected — open bulk outreach.';
       onTap = () => context.push('/whatsapp');
@@ -1281,9 +1302,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                       style: nrText(
                         context,
                         size: 10.5,
-                        color: linked || !evoConfigured || isLoading || isError
-                            ? fg.withValues(alpha: 0.85)
-                            : AppTheme.textSecondaryOf(context),
+                        color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
                   ],

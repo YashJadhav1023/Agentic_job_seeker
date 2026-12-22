@@ -115,11 +115,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
     final saved = ref.read(settingsProvider).value ?? const ServerSettings();
     final token = _token.text.trim();
-    final savedHost = Uri.tryParse(saved.baseUrl)?.host.toLowerCase() ?? '';
-    final newHost = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    if (savedHost.isNotEmpty &&
-        newHost.isNotEmpty &&
-        savedHost != newHost &&
+    final savedUri = Uri.tryParse(saved.baseUrl);
+    final newUri = Uri.tryParse(url);
+    String originOf(Uri? u) {
+      if (u == null || u.host.isEmpty) return '';
+      final port = u.hasPort
+          ? u.port
+          : (u.scheme.toLowerCase() == 'https' ? 443 : 80);
+      return '${u.scheme.toLowerCase()}://${u.host.toLowerCase()}:$port';
+    }
+    final savedOrigin = originOf(savedUri);
+    final newOrigin = originOf(newUri);
+    if (savedOrigin.isNotEmpty &&
+        newOrigin.isNotEmpty &&
+        savedOrigin != newOrigin &&
         saved.token.isNotEmpty &&
         token == saved.token) {
       final confirm = await showDialog<bool>(
@@ -127,8 +136,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Server address changed'),
           content: Text(
-            'Your saved server changed from $savedHost to $newHost.\n\n'
-            'For safety, confirm before sending your existing API token to $newHost.',
+            'Your saved server changed from $savedOrigin to $newOrigin.\n\n'
+            'For safety, confirm before sending your existing API token to $newOrigin.',
           ),
           actions: [
             TextButton(

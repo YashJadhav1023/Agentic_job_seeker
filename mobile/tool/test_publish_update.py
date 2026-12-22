@@ -64,6 +64,25 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.metadata(**kwargs)
 
+    def test_accepts_build_tools_37_signer_format(self):
+        for version in ("V2", "V3"):
+            signer = f"{version} Signer: certificate SHA-256 digest: {EXPECTED}\n"
+            with self.subTest(version=version):
+                self.assertEqual(
+                    self.metadata(signer=signer)["signerSha256"], EXPECTED
+                )
+
+    def test_rejects_wrong_multiple_or_malformed_build_tools_37_signers(self):
+        v2 = f"V2 Signer: certificate SHA-256 digest: {EXPECTED}\n"
+        v3 = f"V3 Signer: certificate SHA-256 digest: {EXPECTED}\n"
+        for signer in (
+            v2.replace(EXPECTED, "0" * 64),
+            v2 + v3,
+            v2.replace(EXPECTED, EXPECTED + "zz"),
+        ):
+            with self.subTest(signer=signer), self.assertRaises(ValueError):
+                self.metadata(signer=signer)
+
     def test_certificate_mismatch_reports_public_digests_only(self):
         other = "0" * 64
         cases = (

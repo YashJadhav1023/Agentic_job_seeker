@@ -11,6 +11,17 @@ final recruiterInboxProvider = FutureProvider.autoDispose
       (ref, status) => requireClient(ref).recruiterReplies(status: status),
     );
 
+/// A reply can be dismissed unless it was sent, is mid-send, needs a delivery
+/// check, or is already ignored.
+bool canDismissReply(Map<String, dynamic> reply) =>
+    !const {
+      'sent',
+      'sending',
+      'send_uncertain',
+      'ignored',
+    }.contains('${reply['status']}') &&
+    reply['classification'] != 'ignored';
+
 class RecruiterInboxScreen extends ConsumerStatefulWidget {
   const RecruiterInboxScreen({super.key});
   @override
@@ -21,6 +32,7 @@ class RecruiterInboxScreen extends ConsumerStatefulWidget {
 class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
   String? _status;
   bool _scanning = false;
+  bool _dismissing = false;
   String? _notice;
   bool _error = false;
 
@@ -50,6 +62,54 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
       }
     } finally {
       if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _dismiss(Map<String, dynamic> reply) async {
+    final id = int.tryParse('${reply['id']}');
+    if (_dismissing || id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Dismiss this message?'),
+        content: const Text(
+          'It will be hidden from your to-review list. Nothing is sent.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Dismiss'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _dismissing = true);
+    try {
+      final result = await requireClientFrom(ref).ignoreReply(id);
+      if (!mounted) return;
+      if (result['ok'] != true) {
+        throw ApiException('${result['error'] ?? 'Could not dismiss.'}');
+      }
+      ref.invalidate(recruiterInboxProvider);
+      setState(() {
+        _error = false;
+        _notice = 'Message dismissed. Nothing was sent.';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = true;
+          _notice = '$error';
+        });
+        ref.invalidate(recruiterInboxProvider);
+      }
+    } finally {
+      if (mounted) setState(() => _dismissing = false);
     }
   }
 
@@ -213,14 +273,31 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
                                     ],
                                   ),
                                   const SizedBox(height: 8),
-                                  TextButton.icon(
-                                    onPressed: () => _open(reply),
-                                    icon: const Icon(Icons.edit_note_rounded),
-                                    label: Text(
-                                      reply['status'] == 'sent'
-                                          ? 'View conversation'
-                                          : 'Review reply',
-                                    ),
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      TextButton.icon(
+                                        onPressed: () => _open(reply),
+                                        icon: const Icon(
+                                          Icons.edit_note_rounded,
+                                        ),
+                                        label: Text(
+                                          reply['status'] == 'sent'
+                                              ? 'View conversation'
+                                              : 'Review reply',
+                                        ),
+                                      ),
+                                      if (canDismissReply(reply))
+                                        TextButton.icon(
+                                          onPressed: _dismissing
+                                              ? null
+                                              : () => _dismiss(reply),
+                                          icon: const Icon(
+                                            Icons.visibility_off_outlined,
+                                          ),
+                                          label: const Text('Dismiss'),
+                                        ),
+                                    ],
                                   ),
                                 ],
                               ),

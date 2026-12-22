@@ -18,6 +18,16 @@ final whatsappProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) 
   return (r.result as Map).cast<String, dynamic>();
 });
 
+/// Friendly WhatsApp gateway copy, shared with the Search screen.
+String whatsappGatewayMessage(String gatewayError) {
+  final err = gatewayError.toLowerCase();
+  return err.contains('not activated') ||
+          err.contains('503') ||
+          err.contains('license')
+      ? "WhatsApp messaging isn't activated yet. Finish the one-time license registration on your server, then link your number."
+      : 'WhatsApp is temporarily unavailable. Check your server connection and try again.';
+}
+
 /// WhatsApp: link the number (QR), upload a list of numbers (PDF / Word / Excel / CSV), set the message, preview, send.
 class WhatsAppScreen extends ConsumerStatefulWidget {
   const WhatsAppScreen({super.key});
@@ -306,14 +316,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
-                          () {
-                            final err = '${s['gateway_error']}'.toLowerCase();
-                            return err.contains('not activated') ||
-                                    err.contains('503') ||
-                                    err.contains('license')
-                                ? "WhatsApp messaging isn't activated yet. Finish the one-time license registration on your server, then link your number."
-                                : 'WhatsApp is temporarily unavailable. Check your server connection and try again.';
-                          }(),
+                          whatsappGatewayMessage('${s['gateway_error']}'),
                           style: TextStyle(color: AppTheme.warnOf(context), fontSize: 12.5),
                         ),
                       ),

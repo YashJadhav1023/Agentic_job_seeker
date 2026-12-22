@@ -208,11 +208,11 @@ SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (?:do you have )?(with|in|using|
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
 SALARY_INTENTS = {"expected_ctc", "current_ctc", "min_ctc"}
 NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
-          "gpa", "state", "country", "city", "current_company", "current_title", "university", "degree", "degree_level", "branch",
+          "gpa", "state", "country", "city", "postal_code", "current_company", "current_title", "university", "degree", "degree_level", "branch",
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill", "f2f_interview"}
 
 SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
               r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
@@ -220,13 +220,16 @@ SHIFT_WORK_RX = re.compile(SHIFT_WORK)
 RELOCATE_RX = re.compile(r"relocat|\bshift(?:ing)? (?:to|your base|base|location)\b")
 
 SCREENING_BOOLEAN_INTENTS = {"can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
-                             "has_valid_passport", "adult", "prev_employee", "relocate", "full_time_interest"}
+                             "has_valid_passport", "adult", "prev_employee", "relocate", "full_time_interest", "f2f_interview"}
 # "a current employee" means of the hiring company; "currently employed" only counts with a named employer, since
 # "Are you currently employed?" asks about employment anywhere.
 CURRENT_EMPLOYMENT_RX = re.compile(r"\bcurrent(?:ly)?\s+(?:an?\s+)?employee\b|"
                                    r"\bcurrent(?:ly)?\s+(?:employed|working)\s+(?:for|at|by|with)\b")
 SCREENING_RULES = [
     ("prev_employee", CURRENT_EMPLOYMENT_RX),
+    ("f2f_interview", re.compile(
+        r"\b(?:f2f|face[\s-]to[\s-]face|in[\s-]person)\b.{0,40}\b(?:interview|discussion|round|meeting)\b|"
+        r"\b(?:interview|discussion|round|meeting)\b.{0,30}\b(?:f2f|face[\s-]to[\s-]face|in[\s-]person)\b")),
     ("language_skill", re.compile(r"\blanguage (?:skills?|proficiency|level)\s*[(（]\s*[\w -]+|"
                                   r"\b(?:proficiency|fluency|skill level) (?:in|of) [\w -]+")),
     ("full_time_interest", re.compile(
@@ -299,6 +302,7 @@ RULES = [
     ("university", re.compile(r"universit|college|school|institut")),
     ("grad_year", re.compile(r"graduat|passing year|year of (passing|completion)")),
     ("gpa", re.compile(r"gpa|cgpa|percentage|grade")),
+    ("postal_code", re.compile(r"\b(?:postal|zip|pin|eir|post)[\s_-]*code\b|\bpincode\b|\bpostcode\b")),
     ("state", re.compile(r"\bstate\b|province")),
     ("country", re.compile(r"country|\b(?:pays|land|pa[ií]s|paese|nation)\b|"
                            r"(?:^|\s)(?:国|國|国名|國名|国家|國家|国家/地区|國家/地區)(?=$|[\s*：:|])")),

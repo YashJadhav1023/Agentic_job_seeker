@@ -35,6 +35,9 @@ String runTitle(String kind) => switch (kind) {
   'apply-linkedin' => 'LinkedIn applications',
   'apply-naukri' => 'Naukri applications',
   'apply-indeed' => 'Indeed applications',
+  'login-indeed' || 'login_indeed' => 'Indeed sign-in',
+  'login-linkedin' || 'login_linkedin' => 'LinkedIn sign-in',
+  'login-naukri' || 'login_naukri' => 'Naukri sign-in',
   'career-apply' => 'Company applications',
   'career' => 'Company job discovery',
   'autopilot' => 'Full Autopilot',
@@ -378,8 +381,20 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
   }
 
   Widget _timeline(BuildContext context) {
-    final runs = ref.watch(runsProvider);
     final header = _header();
+    if (ref.watch(clientProvider) == null) {
+      return ListView(
+        padding: nrScreenPadding,
+        children: [
+          ...header,
+          const NotConnectedCard(
+            message:
+                'Connect your server to view live tasks, run history, and weekly progress.',
+          ),
+        ],
+      );
+    }
+    final runs = ref.watch(runsProvider);
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(queueProvider);
@@ -1443,7 +1458,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                           final oJobId = outcome['job_id'];
                           final oTaskId = outcome['task_id'];
                           final reviewTarget = oJobId != null
-                              ? '/review?job_id=$oJobId${oTaskId != null ? '&task_id=$oTaskId' : ''}'
+                              ? '/jobs?stage=review&job_id=$oJobId${oTaskId != null ? '&task_id=$oTaskId' : ''}'
                               : null;
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 12),
@@ -1499,7 +1514,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                       const SizedBox(height: 12),
                                       FilledButton.tonalIcon(
                                         onPressed: () =>
-                                            context.push(reviewTarget),
+                                            context.go(reviewTarget),
                                         icon: Icon(
                                           needsAnswer
                                               ? Icons.question_answer_outlined
@@ -1581,7 +1596,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                       ),
                       if (runNeedsReview(run))
                         OutlinedButton.icon(
-                          onPressed: () => context.push('/review'),
+                          onPressed: () => context.go('/jobs?stage=review'),
                           icon: const Icon(Icons.fact_check_outlined),
                           label: const Text('Review pending actions'),
                         ),

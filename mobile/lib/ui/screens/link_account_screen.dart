@@ -8,6 +8,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 const _platforms = <(String, String, IconData)>[
@@ -423,8 +424,33 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                 Card(
                   child: ListTile(
                     leading: Icon(icon, color: linked[id] == true ? AppTheme.successOf(context) : AppTheme.textMutedOf(context)),
-                    title: Text(label),
-                    subtitle: Text(linked[id] == true ? 'Linked' : 'Not linked'),
+                    title: id == 'naukri'
+                        ? Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(label),
+                              NrBadge(
+                                'Phone apply',
+                                background: AppTheme.primarySoftOf(context),
+                                foreground: AppTheme.primaryTextOf(context),
+                                fontSize: 10,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text(label),
+                    subtitle: Text(
+                      id == 'naukri'
+                          ? '${linked[id] == true ? 'Linked' : 'Not linked'} · finish applications on your phone'
+                          : linked[id] == true
+                          ? 'Linked'
+                          : 'Not linked',
+                    ),
                     trailing: FilledButton.tonal(
                       onPressed: _busy != null ? null : () => _link(id),
                       child: Text(linked[id] == true ? 'Re-link' : 'Link'),

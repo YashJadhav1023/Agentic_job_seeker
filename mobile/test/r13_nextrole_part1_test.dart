@@ -309,8 +309,8 @@ void main() {
     expect(find.text('Safety Guardrails'), findsOneWidget);
     expect(find.text('09:00-18:00'), findsOneWidget);
     expect(find.text('1 blocked'), findsOneWidget);
-    expect(find.text('All Features & Tools'), findsOneWidget);
-    expect(find.text('$featureCount tools'), findsOneWidget);
+    expect(find.text('Features'), findsOneWidget);
+    expect(find.text('$featureCount Features'), findsOneWidget);
     // First group open, others collapsed until tapped.
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('feature:Full Autopilot')),

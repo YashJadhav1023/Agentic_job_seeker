@@ -116,6 +116,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(
+            fixtureClient((_) async => http.Response('{}', 200)),
+          ),
           jobsProvider.overrideWith((ref, filter) async {
             filters.add(filter);
             return {'jobs': [], 'total': 0, 'has_more': false};

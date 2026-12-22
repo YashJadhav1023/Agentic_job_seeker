@@ -121,6 +121,36 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(clientProvider) == null) {
+      if (widget.embedded) {
+        return ListView(
+          controller: _scrollController,
+          padding: nrScreenPadding,
+          children: [
+            ...widget.leading,
+            const NotConnectedCard(
+              message:
+                  'Connect your server to create alarms and run scheduled tasks.',
+            ),
+          ],
+        );
+      }
+      return Scaffold(
+        appBar: AppBar(title: const Text('Schedule')),
+        body: ContentFrame(
+          maxWidth: 960,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: const [
+              NotConnectedCard(
+                message:
+                    'Connect your server to create alarms and run scheduled tasks.',
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final alarms = ref.watch(alarmsProvider);
     // A subsequent successful refresh replaces our locally displayed save
     // receipts with the server's current list (including edits/deletions).

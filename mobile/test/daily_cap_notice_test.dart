@@ -23,6 +23,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          clientProvider.overrideWithValue(testClient()),
           runsProvider.overrideWith(
             (ref) async => [
               {

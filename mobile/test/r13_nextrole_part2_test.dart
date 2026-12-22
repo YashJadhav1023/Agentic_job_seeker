@@ -115,7 +115,7 @@ void main() {
     expect(find.text('talent@example.com'), findsOneWidget);
     expect(find.text('guess@example.com'), findsNothing);
     expect(find.text('Sent'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('search-mode:jobs')));
+    await tester.tap(find.byKey(const ValueKey('search-mode:boards')));
     await tester.pumpAndSettle();
     expect(find.text('What are you looking for?'), findsOneWidget);
   });
@@ -146,8 +146,8 @@ void main() {
     for (final label in [
       'All (12)',
       'Needs Review (4)',
-      'Autofilled (1)',
-      'Auto-Applied (3)',
+      'Drafts (1)',
+      'Emailed (3)',
       'Applied (6)',
       'Failed (2)',
     ]) {

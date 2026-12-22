@@ -16,9 +16,9 @@ abstract class FcmClient {
 String reviewLocationFromAlertData(Map<String, dynamic> data) {
   final jobId = int.tryParse('${data['job_id'] ?? ''}'.trim());
   if (jobId != null) {
-    return '/review?job_id=$jobId';
+    return '/jobs?stage=review&job_id=$jobId';
   }
-  return '/review';
+  return '/jobs?stage=review';
 }
 
 /// Safe default when Firebase is not wired (for widget and unit tests).

@@ -40,7 +40,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           routes: [
             GoRoute(
               path: '/search',
-              builder: (_, _) => const GlobalSearchScreen(),
+              builder: (_, s) => GlobalSearchScreen(
+                key: ValueKey('search:${s.uri.query}'),
+                initialMode: s.uri.queryParameters['mode'],
+              ),
             ),
           ],
         ),
@@ -48,8 +51,17 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           routes: [
             GoRoute(
               path: '/jobs',
-              builder: (_, s) =>
-                  JobsScreen(initialRunId: s.uri.queryParameters['run_id']),
+              builder: (_, s) => JobsScreen(
+                key: ValueKey('jobs:${s.uri.query}'),
+                initialStage: s.uri.queryParameters['stage'],
+                initialJobId: int.tryParse(
+                  s.uri.queryParameters['job_id'] ?? '',
+                ),
+                initialTaskId: int.tryParse(
+                  s.uri.queryParameters['task_id'] ?? '',
+                ),
+                initialRunId: s.uri.queryParameters['run_id'],
+              ),
             ),
           ],
         ),
@@ -71,13 +83,6 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
               path: '/menu',
               builder: (_, _) => const FeatureMenuScreen(),
             ),
-            GoRoute(
-              path: '/settings',
-              builder: (_, s) => SettingsScreen(
-                key: ValueKey('settings:${s.uri.query}'),
-                focusServer: s.uri.queryParameters['focus'] == 'server',
-              ),
-            ),
             // A sibling, not a child, of /settings: Back from Resume & ATS
             // returns to Menu instead of stepping through Settings.
             GoRoute(
@@ -87,6 +92,15 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
       ],
+    ),
+    // Settings sits on the root navigator so pushing /settings from any tab
+    // leaves the active bottom-nav tab intact and Back returns to it.
+    GoRoute(
+      path: '/settings',
+      builder: (_, s) => SettingsScreen(
+        key: ValueKey('settings:${s.uri.query}'),
+        focusServer: s.uri.queryParameters['focus'] == 'server',
+      ),
     ),
     // Full-screen editor on the root navigator. It must be pushable from
     // another root-level screen (e.g. Autopilot) without replacing that
@@ -100,11 +114,14 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
     GoRoute(path: '/tools', builder: (_, _) => const ToolsScreen()),
     GoRoute(
       path: '/review',
-      builder: (_, s) => JobsScreen(
-        reviewOnly: true,
-        initialJobId: int.tryParse(s.uri.queryParameters['job_id'] ?? ''),
-        initialTaskId: int.tryParse(s.uri.queryParameters['task_id'] ?? ''),
-      ),
+      redirect: (_, s) {
+        final params = <String, String>{'stage': 'review'};
+        final jobId = s.uri.queryParameters['job_id'];
+        final taskId = s.uri.queryParameters['task_id'];
+        if (jobId != null && jobId.isNotEmpty) params['job_id'] = jobId;
+        if (taskId != null && taskId.isNotEmpty) params['task_id'] = taskId;
+        return Uri(path: '/jobs', queryParameters: params).toString();
+      },
     ),
     GoRoute(path: '/inbox', builder: (_, _) => const RecruiterInboxScreen()),
     GoRoute(
@@ -268,8 +285,11 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
     fcm: ref.read(fcmClientProvider),
     onOpenRoute: (location) {
       if (mounted) {
-        if (location.startsWith('/review')) ref.invalidate(reviewProvider);
-        _router.push(location);
+        if (location.startsWith('/review') ||
+            location.contains('stage=review')) {
+          ref.invalidate(reviewProvider);
+        }
+        _router.go(location);
       }
     },
     permissionAlreadyPrompted:

@@ -13,6 +13,7 @@ import '../widgets/job_widgets.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
+import 'whatsapp_screen.dart' show whatsappProvider;
 
 const _boards = [
   ('linkedin', 'LinkedIn'),
@@ -24,23 +25,38 @@ const _boards = [
 
 enum _Phase { form, searching, results }
 
-enum _SearchMode { jobs, hr }
+enum _SearchMode { boards, career, posts, hr }
 
 class GlobalSearchScreen extends ConsumerStatefulWidget {
-  const GlobalSearchScreen({super.key, this.now = DateTime.now});
+  const GlobalSearchScreen({
+    super.key,
+    this.now = DateTime.now,
+    this.initialMode,
+  });
 
   final DateTime Function() now;
+  final String? initialMode;
 
   @override
   ConsumerState<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
 }
+
+_SearchMode _parseSearchMode(String? raw) => switch (raw?.toLowerCase()) {
+  'career' => _SearchMode.career,
+  'posts' => _SearchMode.posts,
+  'hr' => _SearchMode.hr,
+  _ => _SearchMode.boards,
+};
 
 class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     with WidgetsBindingObserver {
   final _query = TextEditingController();
   final _location = TextEditingController();
   final _company = TextEditingController();
-  _SearchMode _mode = _SearchMode.jobs;
+  final _careerCompanies = TextEditingController();
+  final _postKeywords = TextEditingController();
+  final _postLocations = TextEditingController();
+  _SearchMode _mode = _SearchMode.boards;
   bool _prefsOpen = false;
   final _cities = <String>[];
   final _sites = <String>{'linkedin', 'indeed', 'naukri', 'google'};
@@ -66,8 +82,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   @override
   void initState() {
     super.initState();
+    _mode = _parseSearchMode(widget.initialMode);
     WidgetsBinding.instance.addObserver(this);
-    _loadCities();
+    if (ref.read(clientProvider) != null) _loadCities();
+  }
+
+  @override
+  void didUpdateWidget(covariant GlobalSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialMode != oldWidget.initialMode &&
+        widget.initialMode != null) {
+      setState(() => _mode = _parseSearchMode(widget.initialMode));
+    }
   }
 
   Future<void> _loadCities() async {
@@ -114,6 +140,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     _query.dispose();
     _location.dispose();
     _company.dispose();
+    _careerCompanies.dispose();
+    _postKeywords.dispose();
+    _postLocations.dispose();
     super.dispose();
   }
 
@@ -432,26 +461,39 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   @override
   Widget build(BuildContext context) {
     _visible = TickerMode.valuesOf(context).enabled;
+    final configured = ref.watch(clientProvider) != null;
     return Scaffold(
       body: SafeArea(
         bottom: false,
         child: ContentFrame(
           maxWidth: 960,
-          child: switch (_phase) {
-            _Phase.form => Column(
-              children: [
-                // Pinned so it stays visible after scrolling to the button.
-                if (_error != null && _mode == _SearchMode.jobs)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: InfoNotice(message: _error!, attention: true),
+          child: !configured
+              ? ListView(
+                  padding: nrScreenPadding,
+                  children: [
+                    _header(),
+                    const SizedBox(height: nrBlockGap),
+                    const NotConnectedCard(
+                      message:
+                          'Connect your server to search job boards, career sites, hiring posts, and HR emails.',
+                    ),
+                  ],
+                )
+              : switch (_phase) {
+                  _Phase.form => Column(
+                    children: [
+                      // Pinned so it stays visible after scrolling to the button.
+                      if (_error != null && _mode == _SearchMode.boards)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: InfoNotice(message: _error!, attention: true),
+                        ),
+                      Expanded(child: _form()),
+                    ],
                   ),
-                Expanded(child: _form()),
-              ],
-            ),
-            _Phase.searching => _searching(),
-            _Phase.results => _results(),
-          },
+                  _Phase.searching => _searching(),
+                  _Phase.results => _results(),
+                },
         ),
       ),
     );
@@ -459,9 +501,12 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
 
   Widget _header({Widget? trailing}) => NrScreenHeader(
     title: 'Search & Discover',
-    subtitle: _mode == _SearchMode.jobs
-        ? 'Find your next right-fit role across boards.'
-        : 'Discover & reach HR contacts directly.',
+    subtitle: switch (_mode) {
+      _SearchMode.boards => 'Find your next right-fit role across boards.',
+      _SearchMode.career => 'Scan company career pages directly.',
+      _SearchMode.posts => 'Find recent LinkedIn hiring posts.',
+      _SearchMode.hr => 'Discover & reach HR contacts directly.',
+    },
     trailing: trailing,
   );
 
@@ -474,31 +519,109 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     });
   }
 
+  Widget _modeBar() {
+    const items = <(_SearchMode, String, String)>[
+      (_SearchMode.boards, 'Boards', 'search'),
+      (_SearchMode.career, 'Career Sites', 'building-2'),
+      (_SearchMode.posts, 'Hiring Posts', 'newspaper'),
+      (_SearchMode.hr, 'HR Emails', 'user-search'),
+    ];
+    return Container(
+      key: const ValueKey('search-mode-bar'),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppTheme.softOf(context),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Builder(
+              builder: (context) {
+                final (mode, label, icon) = items[i];
+                final on = _mode == mode;
+                final fg = on
+                    ? AppTheme.textOf(context)
+                    : AppTheme.textMutedOf(context);
+                return Semantics(
+                  selected: on,
+                  button: true,
+                  child: Material(
+                    key: ValueKey('search-mode:${mode.name}'),
+                    color: on
+                        ? AppTheme.surfaceOf(context)
+                        : Colors.transparent,
+                    elevation: 0,
+                    shadowColor: Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() => _mode = mode),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 36),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: on
+                            ? BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x0D0F172A),
+                                    blurRadius: 2,
+                                    offset: Offset(0, 1),
+                                  ),
+                                ],
+                              )
+                            : null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            LucideIcon(icon, size: 13.5, color: fg),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: nrText(
+                                  context,
+                                  size: 12,
+                                  weight: FontWeight.w700,
+                                  color: fg,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _form() => ListView(
     key: const ValueKey('search-form'),
     padding: nrScreenPadding,
     children: [
       _header(),
       const SizedBox(height: 14),
-      NrSegmented<_SearchMode>(
-        key: const ValueKey('search-mode-bar'),
-        segments: const [
-          NrSegment(
-            _SearchMode.jobs,
-            'Jobs',
-            key: ValueKey('search-mode:jobs'),
-          ),
-          NrSegment(
-            _SearchMode.hr,
-            'HR Emails',
-            key: ValueKey('search-mode:hr'),
-          ),
-        ],
-        selected: _mode,
-        onChanged: (mode) => setState(() => _mode = mode),
-      ),
+      _modeBar(),
       const SizedBox(height: 14),
-      if (_mode == _SearchMode.jobs) ..._jobsForm() else ..._hrView(),
+      ...switch (_mode) {
+        _SearchMode.boards => _jobsForm(),
+        _SearchMode.career => _careerView(),
+        _SearchMode.posts => _postsView(),
+        _SearchMode.hr => _hrView(),
+      },
     ],
   );
 
@@ -650,8 +773,164 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         icon: 'search',
         onPressed: _search,
       ),
-      // Company Career Search and Hiring Posts have one home: Menu ->
-      // Job search & applications.
+    ];
+  }
+
+  List<String> _splitCsv(String raw) => raw
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  List<Widget> _careerView() {
+    final fieldStyle = nrText(context, size: 13);
+    return [
+      NrCard(
+        key: const ValueKey('search-career-card'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                NrIconTile(
+                  'building-2',
+                  size: 36,
+                  iconSize: 18,
+                  background: AppTheme.primarySoftOf(context),
+                  foreground: AppTheme.primaryDeepOf(context),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Company Career Sites',
+                    style: nrText(context, size: 14.5, weight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Scan employer career pages for open roles and add matches to your Jobs pipeline. No applications are sent automatically.',
+              style: nrText(
+                context,
+                size: 12,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _careerCompanies,
+              style: fieldStyle,
+              textInputAction: TextInputAction.done,
+              decoration: nrInputDecoration(
+                context,
+                hintText: 'Companies or domains (e.g. acme.com, stripe.com)',
+                prefixIcon: _fieldIcon('building-2'),
+              ).copyWith(prefixIconConstraints: _iconBox),
+            ),
+            _helper(
+              'Separate multiple entries with commas, or leave empty to scan known companies.',
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+      NrGradientButton(
+        key: const ValueKey('search-career:open'),
+        label: 'Scan career sites',
+        icon: 'building-2',
+        onPressed: () {
+          final companies = _splitCsv(_careerCompanies.text);
+          context.push(
+            '/tools/career_scan',
+            extra: {if (companies.isNotEmpty) 'companies': companies},
+          );
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _postsView() {
+    final fieldStyle = nrText(context, size: 13);
+    return [
+      NrCard(
+        key: const ValueKey('search-posts-card'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                NrIconTile(
+                  'newspaper',
+                  size: 36,
+                  iconSize: 18,
+                  background: AppTheme.primarySoftOf(context),
+                  foreground: AppTheme.primaryDeepOf(context),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'LinkedIn Hiring Posts',
+                    style: nrText(context, size: 14.5, weight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Scan recent LinkedIn hiring posts for roles that fit your profile, saving published HR emails and apply links in preview.',
+              style: nrText(
+                context,
+                size: 12,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _postKeywords,
+              style: fieldStyle,
+              textInputAction: TextInputAction.next,
+              decoration: nrInputDecoration(
+                context,
+                hintText: 'Role or keywords (e.g. DevOps, SRE)',
+                prefixIcon: _fieldIcon('briefcase'),
+              ).copyWith(prefixIconConstraints: _iconBox),
+            ),
+            _helper('Separate with commas, or leave empty to use your profile.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _postLocations,
+              style: fieldStyle,
+              textInputAction: TextInputAction.done,
+              decoration: nrInputDecoration(
+                context,
+                hintText: 'Locations (e.g. Pune, Remote)',
+                prefixIcon: _fieldIcon('map-pin'),
+              ).copyWith(prefixIconConstraints: _iconBox),
+            ),
+            _helper('Opens the scanner in preview mode with auto-apply off.'),
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+      NrGradientButton(
+        key: const ValueKey('search-posts:open'),
+        label: 'Scan hiring posts',
+        icon: 'newspaper',
+        onPressed: () {
+          final keywords = _splitCsv(_postKeywords.text);
+          final locations = _splitCsv(_postLocations.text);
+          context.push(
+            '/tools/scan_hiring_posts',
+            extra: {
+              'auto_apply': false,
+              'dry_run': true,
+              if (keywords.isNotEmpty) 'keywords': keywords,
+              if (locations.isNotEmpty) 'locations': locations,
+            },
+          );
+        },
+      ),
     ];
   }
 
@@ -865,45 +1144,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         ],
       ),
       const SizedBox(height: 8),
-      Material(
-        color: AppTheme.successSoftOf(context),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: AppTheme.borderOf(context)),
-        ),
-        child: InkWell(
-          key: const ValueKey('search-hr:whatsapp'),
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => context.push('/whatsapp'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                LucideIcon(
-                  'message-circle',
-                  size: 14,
-                  color: AppTheme.successOf(context),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'WhatsApp Bulk Outreach (Evolution API)',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: nrText(
-                      context,
-                      size: 12,
-                      weight: FontWeight.w700,
-                      color: AppTheme.successOf(context),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      _whatsappCard(ref.watch(whatsappProvider)),
       const SizedBox(height: 14),
       if (contacts == null)
         _hrEmpty('Connect your server in Menu to see saved HR contacts.')
@@ -968,6 +1209,118 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
           },
         ),
     ];
+  }
+
+  Widget _whatsappCard(AsyncValue<Map<String, dynamic>> whatsapp) {
+    final data = whatsapp.value;
+    final evoConfigured = data?['configured'] == true;
+    final linked = evoConfigured && data?['linked'] == true;
+    final hasGatewayError =
+        evoConfigured &&
+        '${data?['gateway_error'] ?? ''}'.trim().isNotEmpty;
+    final isLoading = whatsapp.isLoading && !whatsapp.hasValue;
+    final isError = whatsapp.hasError && !whatsapp.hasValue;
+
+    final Color bg;
+    final Color fg;
+    final String badgeText;
+    final String subtitle;
+    final VoidCallback? onTap;
+
+    if (isLoading) {
+      bg = AppTheme.softOf(context);
+      fg = AppTheme.textMutedOf(context);
+      badgeText = 'Checking…';
+      subtitle = 'Checking Evolution Go gateway status.';
+      onTap = null;
+    } else if (isError) {
+      bg = AppTheme.softOf(context);
+      fg = AppTheme.textMutedOf(context);
+      badgeText = 'Unavailable';
+      subtitle = 'Could not check Evolution Go status. Tap to retry.';
+      onTap = () => ref.invalidate(whatsappProvider);
+    } else if (!evoConfigured) {
+      bg = AppTheme.softOf(context);
+      fg = AppTheme.textMutedOf(context);
+      badgeText = 'Not configured';
+      subtitle = 'Evolution Go gateway is not configured on this server.';
+      onTap = null;
+    } else if (hasGatewayError) {
+      bg = AppTheme.warnSoftOf(context);
+      fg = AppTheme.warnOf(context);
+      badgeText = 'Unavailable';
+      subtitle = 'Evolution Go gateway error. Tap to inspect.';
+      onTap = () => context.push('/whatsapp');
+    } else if (!linked) {
+      bg = AppTheme.warnSoftOf(context);
+      fg = AppTheme.warnOf(context);
+      badgeText = 'Unlinked';
+      subtitle = 'Gateway ready — link your WhatsApp number before sending.';
+      onTap = () => context.push('/whatsapp');
+    } else {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      bg = AppTheme.successSoftOf(context);
+      fg = isDark ? AppTheme.successOf(context) : const Color(0xFF047857);
+      badgeText = 'Ready';
+      subtitle = 'Evolution Go connected — open bulk outreach.';
+      onTap = () => context.push('/whatsapp');
+    }
+
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: AppTheme.borderOf(context)),
+      ),
+      child: InkWell(
+        key: const ValueKey('search-hr:whatsapp'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          child: Row(
+            children: [
+              LucideIcon('message-circle', size: 15, color: fg),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'WhatsApp Bulk Outreach',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(
+                        context,
+                        size: 12,
+                        weight: FontWeight.w700,
+                        color: fg,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: nrText(
+                        context,
+                        size: 10.5,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              NrBadge(
+                badgeText,
+                background: AppTheme.surfaceOf(context),
+                foreground: fg,
+                fontSize: 10,
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _hrEmpty(String message) => NrCard(

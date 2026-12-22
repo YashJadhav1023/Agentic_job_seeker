@@ -36,6 +36,32 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+def _denied(response, page):
+    return (response is not None and response.status == 403) or "access denied" in page.title().casefold()
+
+
+def _blocked(cards, remaining):
+    """Hand off only listings already visible in the results. Never request another page."""
+    for card in cards[:max(0, remaining)]:
+        print("REVIEW " + json.dumps(card), flush=True)
+    print("BLOCKED naukri access denied", flush=True)
+
+
+def with_employer_link(page, card, description):
+    """Keep a public ATS Apply link that inner_text() would otherwise discard."""
+    if "://" in description:
+        return description
+    import career_apply_browser
+    import naukri_routes
+    try:
+        link = career_apply_browser._external_route(
+            page, card, career_apply_browser._buttons(page), platform="naukri", dry=True)
+        candidate = naukri_routes.advertised_ats({**card, "description": f"Apply here: {link}"})
+    except Exception:  # A missing or changing control must not discard a visible listing.
+        return description
+    return f"{description}\nApply here: {candidate}".strip() if candidate else description
+
+
 def main(params):
     skip = set(params.get("skip_urls", []))
     if not skip:
@@ -75,9 +101,9 @@ def main(params):
                 suffix = "" if pg == 1 else f"-{pg}"
                 url = f"https://www.naukri.com/{slug}-jobs-in-{lslug}{suffix}?jobAge={age}&experience={experience}"
                 try:
-                    page.goto(url, wait_until="domcontentloaded")
+                    response = page.goto(url, wait_until="domcontentloaded")
                     page.wait_for_timeout(3500)
-                    if "Access Denied" in page.title():
+                    if _denied(response, page):
                         blocked = True
                         break
                     for c in page.query_selector_all("div.srp-jobtuple-wrapper, article.jobTuple")[:25]:
@@ -99,20 +125,20 @@ def main(params):
                     break
             if blocked:
                 log("blocked: Naukri returned Access Denied")
-                print("BLOCKED naukri access denied", flush=True)
+                _blocked(cards, max_total - found)
                 break
             log(f"{kw} / {loc}: {len(cards)} new cards")
-            for card in cards:
+            for index, card in enumerate(cards):
                 if found >= max_total:
                     break
                 if not card["url"] or card["url"] in skip:
                     continue
                 try:
                     page.wait_for_timeout(int(random.uniform(2500, 5000)))
-                    page.goto(card["url"], wait_until="domcontentloaded")
+                    response = page.goto(card["url"], wait_until="domcontentloaded")
                     page.wait_for_timeout(2500)
-                    if "Access Denied" in page.title():
-                        print("BLOCKED naukri access denied", flush=True)
+                    if _denied(response, page):
+                        _blocked(cards[index:], max_total - found)
                         ctx.close()
                         return
                     jd_el = page.query_selector("[class*='dang-inner-html']") or page.query_selector("[class*='job-desc']")
@@ -122,6 +148,8 @@ def main(params):
                                       if "apply" in (b.inner_text() or "").lower())
                     apply_type = ("external" if "company site" in btns else "easy" if "apply" in btns and "login" not in btns
                                   else "login" if "login" in btns else "unknown")
+                    if apply_type == "external":
+                        jd = with_employer_link(page, card, jd)
                     rec = page.query_selector("[class*='recruiter-name'], [class*='recruiter'] a")
                     card.update({"source": "naukri", "ext_id": card["url"].rsplit("-", 1)[-1], "description": jd,
                                  "company_site": site.get_attribute("href") if site else "", "apply_type": apply_type,

@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 import uuid
 
 import core
+import naukri_routes
 from posting_identity import canonical_posting_url, same_vacancy
 
 ACTIVE = ("queued", "running")
@@ -415,7 +416,7 @@ def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[d
 
 
 def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None,
-                          fresh_preview: bool = False) -> tuple[str, dict]:
+                          fresh_preview: bool = False, allow_phone: bool = False) -> tuple[str, dict]:
     import autopilot
     active = active_task(db, job, chosen["target_url"])
     if active:
@@ -433,7 +434,13 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
         return "The posting title is missing; verify the job before applying.", {"application_method": chosen["application_method"]}
     if any(str(x).lower() in str(job.get("company") or "").lower() for x in config.get("company_blocklist") or []):
         return "This company is excluded by your preferences.", {"application_method": chosen["application_method"]}
-    if chosen["application_method"] in ("linkedin", "naukri") and autopilot.platform_blocked(chosen["application_method"]):
+    employer_only = (chosen["application_method"] == "naukri" and config.get("career_apply", True)
+                     and naukri_routes.advertised_ats(job))
+    method = chosen["application_method"]
+    pause = autopilot.platform_blocked(method) if method in ("linkedin", "naukri") else ""
+    phone_only = (allow_phone and method == "naukri" and naukri_routes.denial_pause(pause)
+                  and naukri_routes.posting_url(chosen["target_url"]) and not naukri_routes.advertised_ats(job))
+    if pause and not employer_only and not phone_only:
         return "This platform is on cooldown; retry after it becomes available.", {"application_method": chosen["application_method"]}
     retry = retry_reason(db, chosen["application_method"], chosen["target_url"], dry, profile=profile, job=job,
                          fresh_preview=fresh_preview)
@@ -938,7 +945,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
             except ValueError as exc:
                 skipped.append({"job_id": jid, "reason": str(exc)})
                 continue
-            reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile, fresh_preview=fresh)
+            # An explicit selection may go to phone review. Autopilot's ranking must still skip held jobs.
+            reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile,
+                                                  fresh_preview=fresh, allow_phone=True)
             if reason:
                 skipped.append({"job_id": jid, "reason": reason, **extra})
                 continue
@@ -1321,18 +1330,33 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
     career_started = sum(task["method"] == "career" for task in tasks) + career_reserved
     native_started = 0
     last_attempt = None
+    naukri_denied = (any(t["method"] == "naukri" for t in tasks)
+                     and naukri_routes.denial_pause(autopilot.platform_blocked("naukri")))
     limit = job_time_limit_sec(profile)
     if session_ok is None and executor is not None:
         import session_check
         session_ok = session_check.gate
+    # Read only the application link in the saved description here. Verification happens
+    # outside the DB lock, through the same checks as a board's explicit Apply link.
+    employer_links = {}
+    if config.get("career_apply", True) and any(t["method"] == "naukri" for t in tasks):
+        with core.db() as db:
+            for t in tasks:
+                if t["method"] != "naukri" or t["state"] != "queued":
+                    continue
+                row = db.execute("SELECT * FROM jobs WHERE id=?", (t["job_id"],)).fetchone()
+                if row and canonical_posting_url(row["url"]) == t["target_url"]:
+                    link = naukri_routes.advertised_ats(dict(row))
+                    if link:
+                        employer_links[t["id"]] = link
     # Check each platform's saved sign-in once, before any browser of this run starts.
     signed_in = {}
     if session_ok is not None and not autopilot.stopped():
-        # A Naukri preview never opens Naukri (X-01), so it needs no sign-in check either.
-        for method in sorted({t["method"] for t in tasks if t["state"] == "queued"
-                              and not (t["method"] == "naukri" and t["dry_run"])} & {"linkedin", "naukri"}):
-            for t in tasks:
-                if t["state"] == "queued" and t["method"] == method and not (method == "naukri" and t["dry_run"]):
+        session_tasks = [t for t in tasks if t["state"] == "queued" and t["id"] not in employer_links
+                         and not (t["method"] == "naukri" and (t["dry_run"] or naukri_denied))]
+        for method in sorted({t["method"] for t in session_tasks} & {"linkedin", "naukri"}):
+            for t in session_tasks:
+                if t["method"] == method:
                     _emit_progress(emit, t["id"], t["job_id"], method, stage="session_check")
             try:
                 signed_in[method] = bool(session_ok(method, profile))
@@ -1373,7 +1397,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 continue
             job = {**dict(row), "board_url": row["url"], "url": task["target_url"], "_task_id": task["id"]} if row else None
             result = None
-            if executor is not None and last_attempt is not None:
+            phone_only = naukri_denied and task["method"] == "naukri" and task["id"] not in employer_links
+            if executor is not None and last_attempt is not None and not phone_only:
                 delay = max(0, min(300, float((profile.get("limits") or {}).get("delay_between_jobs_sec") or 0)))
                 deadline = last_attempt + delay
                 while time.monotonic() < deadline and not autopilot.stopped():
@@ -1426,9 +1451,12 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                               fresh_preview=fresh_preview is True and dry)
                         if reason:
                             result = {"status": "cancelled", "reason": reason, "submission_attempted": False}
-            if result is None and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
+            employer_link = employer_links.get(task["id"])
+            if result is None and phone_only:
+                result = naukri_routes.handoff(task["target_url"], naukri_routes.PAUSED)
+            if result is None and not employer_link and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
                 result = {"status": "cancelled", "reason": "Platform on cooldown", "submission_attempted": False}
-            if result is None and signed_in.get(task["method"]) is False:
+            if result is None and not employer_link and signed_in.get(task["method"]) is False:
                 result = {"status": "login", "reason_code": "login_expired", "filled": 0,
                           "reason": f"Your {task['method'].title()} sign-in has expired. Sign in again from the app, then retry this posting.",
                           "submission_attempted": False, "submission_confirmed": False}
@@ -1453,6 +1481,16 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     result = {"status": "cancelled", "reason": "Career application cap reached.", "submission_attempted": False}
                                 else:
                                     native_started += 1
+                    if result is None and employer_link:
+                        # Never contact Naukri on this path, even if the advertised link is no longer valid.
+                        if (naukri_routes.advertised_ats({**job, "url": job["board_url"]}) != employer_link
+                                or canonical_posting_url(job["board_url"]) != task["target_url"]):
+                            result = {"status": "cancelled", "reason": "The selected posting changed. Review it again.",
+                                      "submission_attempted": False, "submission_confirmed": False}
+                        else:
+                            result = {"status": "no_form", "reason_code": "external_route", "external_url": employer_link,
+                                      "external_evidence": "explicit_apply_link", "reason": "Employer link in the saved posting.",
+                                      "submission_attempted": False, "submission_confirmed": False}
                     if result is None and task["method"] == "naukri" and dry:
                         with core.db() as db:
                             target = _naukri_preview_employer_route(db, task, job, config, career_started, dry)
@@ -1460,6 +1498,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             task["method"], task["target_url"] = "career", target
                             job = _attach_stage_recorder({**job, "url": target})
                             career_started += 1
+                            limit = job_time_limit_sec(profile, "career")
+                            ends = time.monotonic() + limit
                             result = _within(ends, execute, job, "career", dry)
                             if isinstance(result, dict):
                                 result["fallback_from"] = "naukri"
@@ -1474,11 +1514,20 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     # Naukri refused or challenged the bot (not an expired sign-in, which keeps its own result).
                     _refused = (result.get("status") in ("captcha", "restricted")
                                 or result.get("reason_code") in ("human_verification", "rate_limited", "access_denied"))
-                    if task["method"] == "naukri" and dry and _refused:
-                        # A preview that Naukri refuses is listed for the owner and never pauses real runs.
-                        result = {"status": "manual", "reason_code": "apply_yourself", "reason": NAUKRI_PREVIEW_REASON,
-                                  "job_url": job.get("board_url") or task["target_url"], "filled": 0,
-                                  "submission_attempted": False, "submission_confirmed": False}
+                    if (task["method"] == "naukri" and result.get("http_status") == 403
+                            and result.get("reason_code") == "access_denied"
+                            and result.get("submission_attempted") is False and result.get("submission_confirmed") is False):
+                        # A denied page has no challenge to solve. Stop all further board requests
+                        # in this batch, while keeping the remaining jobs available on the phone.
+                        naukri_denied = True
+                        if not dry:
+                            autopilot.block_platform("naukri", min(48, max(1, float(config["platform_cooldown_hours"]))),
+                                                     naukri_routes.DENIED)
+                        result = {**naukri_routes.handoff(task["target_url"]), "http_status": 403}
+                    elif task["method"] == "naukri" and dry and _refused:
+                        # A preview never pauses real runs or erases a possible submission.
+                        if result.get("submission_attempted") is not True and result.get("submission_confirmed") is not True:
+                            result = naukri_routes.handoff(task["target_url"], NAUKRI_PREVIEW_REASON)
                     elif task["method"] in ("linkedin", "naukri"):
                         if _blocked:
                             autopilot.block_platform(task["method"], min(48, max(1, float(config["platform_cooldown_hours"]))),
@@ -1487,8 +1536,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                 and result.get("external_evidence") == "explicit_apply_link"
                                 and result.get("submission_attempted") is False and result.get("submission_confirmed") is False):
                             import career_resolve
-                            remember_route(task["method"], task["target_url"], dry, result)
+                            if not employer_link:
+                                remember_route(task["method"], task["target_url"], dry, result)
                             target = ""
+                            employer_deferred = ""
                             resolve_note = "verified explicit employer application link"
                             if (config.get("career_apply", True) and career_started < int(config["career_apply_max_per_run"])
                                     and not autopilot.stopped()):
@@ -1504,7 +1555,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     # The original platform was confirmed pre-submission.
                                     # A verification lookup failure is not a submitted form.
                                     result["fallback_reason"] = "Employer link could not be verified."
-                                if not target:
+                                if not target and not employer_link:
                                     clean = _web_url(link)
                                     parsed = urlsplit(clean) if clean else None
                                     # An owned company careers page advertised by the posting goes to the career lane without ATS preflight.
@@ -1519,6 +1570,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             result["fallback_reason"] = "The company link is a careers index, not this job's posting."
                                 if not target:
                                     result["verify_detail"] = verify_detail.get("why") or "error"
+                            elif employer_link:
+                                employer_deferred = "Employer application paused or run limit reached."
                             if target and not autopilot.stopped():
                                 with core.db() as db:
                                     db.execute("BEGIN IMMEDIATE")
@@ -1537,7 +1590,11 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     else:
                                         target = ""
                                         if guard and isinstance(guard, dict):
-                                            result = {**result, **guard}
+                                            # A durable duplicate/uncertainty decision supersedes the external route.
+                                            result = guard
+                                        elif employer_link:
+                                            employer_deferred = ("An application is already in progress for this posting."
+                                                                 if active else retry or "Employer application paused or cap reached.")
                                 if target:
                                     initial_result = result
                                     original_method = task["method"]
@@ -1574,9 +1631,16 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                         result["owner_help"] = initial_result.get("owner_help") or result.get("owner_help") or None
                                     if initial_result.get("model_answered") is True:
                                         result["model_answered"] = True
-                            if not target:
+                            if (employer_link and result.get("reason_code") == "external_route"
+                                    and (employer_deferred or autopilot.stopped())):
+                                result = {"status": "cancelled", "submission_attempted": False, "submission_confirmed": False,
+                                          "reason": employer_deferred or "Applications paused before employer transfer."}
+                            elif not target:
                                 result.setdefault("fallback_reason", "Employer link was not verified or route is not eligible.")
-                                if result.get("reason_code") == "external_route":
+                                if employer_link and result.get("reason_code") == "external_route":
+                                    result = naukri_routes.handoff(job["board_url"], "The employer link could not be verified "
+                                                                  "or used. Open the Naukri posting on your phone. Nothing was sent.")
+                                elif result.get("reason_code") == "external_route":
                                     # A company's own careers site (not a public ATS) stays manual by the owner's decision.
                                     link = result.get("external_url", "")
                                     manual = (not career_resolve.ATS_HOST_RX.search(urlsplit(link).hostname or "")

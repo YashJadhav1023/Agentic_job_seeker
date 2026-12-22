@@ -218,14 +218,22 @@ def apply_jobs(a):
     platform = a["platform"]
     import autopilot
     import selected_apply
-    blocked = autopilot.platform_blocked(platform)
-    if blocked and not a.get("ignore_cooldown"):
-        return {"error": f"{platform} is on cooldown: {blocked}",
-                "hint": "pass ignore_cooldown=true to override"}
     try:
         dry = selected_apply.dry_mode(a.get("dry_run"), p)
     except ValueError as exc:
         return {"error": str(exc)}
+    blocked = autopilot.platform_blocked(platform)
+    if platform == "naukri":
+        # The legacy board scanner requires a Naukri session. Exact employer
+        # applications use the guarded selected-job worker independently.
+        import naukri_routes
+        limit = min(a.get("limit", 100), p["limits"]["max_applies_per_run_per_platform"])
+        ids = naukri_routes.employer_jobs(p, autopilot.cfg(p), dry, limit)
+        if ids:
+            return selected_apply.enqueue(p, ids, dry)
+    if blocked and not a.get("ignore_cooldown"):
+        return {"error": f"{platform} is on cooldown: {blocked}",
+                "hint": "pass ignore_cooldown=true to override"}
     if autopilot.stopped():
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not _has_session(platform):

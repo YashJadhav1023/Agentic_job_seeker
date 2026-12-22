@@ -934,19 +934,23 @@ def _navigate_initial(page, url, res):
             return False
         status = response.status if response else None
         if status and status >= 400:
-            if _blocked(page, res):
+            blocked = _blocked(page, res)
+            host = (urlparse(url).hostname or "").lower()
+            if status == 403 and (host == "naukri.com" or host.endswith(".naukri.com")) and (
+                    not blocked or res.get("reason_code") == "access_denied"):
+                # The actual Access Denied HTML also matches the generic blocker.
+                # A real verification challenge still takes precedence.
+                res.update(status="error", reason_code="access_denied", http_status=403,
+                           reason="Naukri refused to show this posting to the server's browser (HTTP 403 Access Denied). "
+                                  "Open it on your phone and apply yourself. Nothing was sent.")
+                return False
+            if blocked:
                 return False
             if status in (404, 410):
                 res.update(status="closed", reason_code="posting_unavailable", reason=f"Posting unavailable (HTTP {status})")
             else:
                 res.update(status="error", reason_code="access_denied" if status in (401, 403) else "rate_limited" if status == 429 else "http_error",
                            reason=f"Posting returned HTTP {status}; no application action was taken")
-                host = (urlparse(url).hostname or "").lower()
-                if status in (401, 403) and (host == "naukri.com" or host.endswith(".naukri.com")):
-                    # Naukri's edge answers the server's automated browser with 403 Access Denied while plain
-                    # clients get the page (measured 22 Dec 2026). Say so, and hand the posting to the owner.
-                    res["reason"] = ("Naukri refused to show this posting to the server's browser (HTTP 403 Access Denied). "
-                                     "Open it on your phone and apply yourself. Nothing was sent.")
             return False
         return True
     return False

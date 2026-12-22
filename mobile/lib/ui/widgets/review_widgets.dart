@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -17,6 +17,7 @@ final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
 const reviewNeedOrder = <String>[
   'answer',
   'check_sent',
+  'naukri_phone',
   'company_site',
   'human_check',
   'sign_in',
@@ -26,6 +27,7 @@ const reviewNeedOrder = <String>[
 String reviewNeedLabel(String need) => switch (need) {
   'answer' => 'Answer questions',
   'check_sent' => 'Check if it was sent',
+  'naukri_phone' => 'Apply on Naukri',
   'company_site' => 'Apply on company site',
   'human_check' => 'Human check',
   'sign_in' => 'Sign in',
@@ -34,7 +36,8 @@ String reviewNeedLabel(String need) => switch (need) {
 };
 
 bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
-    jobs.isNotEmpty && jobs.every((j) => j['need'] != 'check_sent');
+    jobs.isNotEmpty &&
+    jobs.every((j) => j['need'] != 'check_sent' && naukriPhoneUrl(j) == null);
 
 bool canMarkNotSentSelection(Iterable<Map<String, dynamic>> jobs) =>
     jobs.isNotEmpty && jobs.every((j) => j['need'] == 'check_sent');
@@ -111,6 +114,7 @@ class _ReviewWhatsNeededSectionState
   final Map<int, TextEditingController> _controllers = {};
   final Map<int, String> _chipAnswers = {};
   bool _busy = false;
+  bool _confirmingNaukri = false;
 
   List<Map<String, dynamic>> get _questions =>
       (widget.job['questions'] as List? ?? const [])
@@ -176,6 +180,7 @@ class _ReviewWhatsNeededSectionState
       final result = await client.reviewAction(action, [id], dryRun: preview);
       if (!mounted) return;
       ref.invalidate(reviewProvider);
+      ref.invalidate(jobsProvider);
       ref.invalidate(attentionProvider);
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
@@ -197,6 +202,83 @@ class _ReviewWhatsNeededSectionState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _openNaukri(String url) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final opened = await openJobPosting(context, url);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _confirmingNaukri = opened;
+    });
+  }
+
+  Future<void> _copyLink(String url) async {
+    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Naukri link copied.')));
+      }
+    } on PlatformException {
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Could not copy the link.')));
+      }
+    }
+  }
+
+  Widget _naukriActions(BuildContext context, String url) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _confirmingNaukri ? 'Did you submit this application?' : 'Apply on your phone',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        Text(_confirmingNaukri
+            ? 'Only mark it applied if Naukri or the employer confirmed it.'
+            : 'Nothing was sent. Open this posting in the Naukri app or your browser, then come back to record the result.'),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (_confirmingNaukri) ...[
+              FilledButton(
+                onPressed: _busy ? null : () => _runAction('mark_applied'),
+                child: const Text('Yes, mark applied'),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => setState(() => _confirmingNaukri = false),
+                child: const Text('Not yet'),
+              ),
+            ] else ...[
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _openNaukri(url),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open in Naukri'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _copyLink(url),
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('Copy link'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => setState(() => _confirmingNaukri = true),
+                child: const Text('I already applied'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _runAction('skip'),
+                child: const Text('Skip job'),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
   }
 
   Future<void> _checkEmails() async {
@@ -298,6 +380,8 @@ class _ReviewWhatsNeededSectionState
 
   @override
   Widget build(BuildContext context) {
+    final phoneUrl = naukriPhoneUrl(widget.job);
+    if (phoneUrl != null) return _naukriActions(context, phoneUrl);
     final need = jobText(widget.job, 'need');
     final reason = jobText(widget.job, 'reason');
     final detail = jobText(widget.job, 'detail');

@@ -75,7 +75,7 @@ def classify(platform: str, seen: dict) -> tuple[str, str]:
     if on_site and (LOGIN_PATH.search(parts.path or "/") or (platform == "naukri" and "nlogin" in final.lower())):
         return "expired", f"{SITE[platform]} sent the saved session to its sign-in page"
     status = seen.get("status")
-    if isinstance(status, int) and (status >= 500 or status == 429):
+    if isinstance(status, int) and (status >= 500 or status in (401, 403, 429)):
         return "unknown", f"{SITE[platform]} answered HTTP {status}"
     if "access denied" in str(seen.get("title") or "").lower():
         return "unknown", f"{SITE[platform]} denied access from this network"

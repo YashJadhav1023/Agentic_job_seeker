@@ -6,6 +6,7 @@ import json
 import career_apply
 import core
 import form_qa
+import naukri_routes
 import selected_apply
 
 NEED_ORDER = ("answer", "check_sent", "company_site", "human_check", "sign_in", "error")
@@ -194,6 +195,8 @@ def items() -> list[dict]:
         result = _parse_result(row["result"])
         detail = str(result.get("reason") or row["job_reason"] or "")
         need = _need_for(row["state"], result)
+        phone = (naukri_routes.posting_url(row["url"]) if row["method"] == "naukri" and need == "company_site"
+                 and result.get("reason_code") == "apply_yourself" and result.get("submission_attempted") is False else "")
         questions = _questions_for(
             pending_rows,
             row["company"] or "",
@@ -208,9 +211,10 @@ def items() -> list[dict]:
             "company": row["company"] or "",
             "platform": row["method"],
             "url": row["url"] or "",
-            "apply_url": row["apply_url"] or None,
+            "apply_url": phone or row["apply_url"] or None,
+            **({"handoff_url": phone} if phone else {}),
             "need": need,
-            "reason": _plain_reason(row["state"], result, questions, detail),
+            "reason": detail if phone and detail else _plain_reason(row["state"], result, questions, detail),
             "detail": detail,
             "questions": questions,
             "screenshot": result.get("screenshot") or None,

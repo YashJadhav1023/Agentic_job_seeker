@@ -9,6 +9,10 @@ if [ ! -f "$JOBHUB_PROFILE" ]; then
 fi
 chmod 700 /app/.secrets 2>/dev/null || true
 
+# This container owns display :99. A restart can leave both X11 files behind.
+if [ "$DISPLAY" = ":99" ]; then
+    rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+fi
 # Xvfb gives Chromium a screen even for "visible" runs (login_platform, headless=false).
 Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
 sleep 1

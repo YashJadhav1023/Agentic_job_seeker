@@ -37,6 +37,18 @@ def test_context_is_filled_in_later_if_first_seen_without_it():
     assert row["seen"] == 2
 
 
+def test_same_option_under_two_different_prompts_shows_no_wrong_prompt():
+    form_qa.record_unanswered("Yes", [], "Acme", group="Are you over 18?")
+    form_qa.record_unanswered("Yes", [], "Acme", group="Can you start next month?")
+    row = [r for r in form_qa.all_questions() if r["question"] == "Yes"][0]
+    assert row["context"] == ""
+    # Seeing the same prompt again keeps it.
+    form_qa.record_unanswered("Python", [], "Acme", group="Which languages do you use?")
+    form_qa.record_unanswered("Python", [], "Acme", group="Which languages do you use?")
+    row = [r for r in form_qa.all_questions() if r["question"] == "Python"][0]
+    assert row["context"] == "Which languages do you use?"
+
+
 def test_existing_database_without_context_column_is_migrated():
     with core.db() as c:
         c.execute("DROP TABLE IF EXISTS form_qa")

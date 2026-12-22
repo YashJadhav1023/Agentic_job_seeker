@@ -337,7 +337,10 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
     with _db() as c:
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
             if group:
-                c.execute("UPDATE form_qa SET context=? WHERE qkey=? AND context=''", (group, k))
+                # Fill an empty context. If a different group asks the same option text (e.g. "Yes"), the context is
+                # ambiguous, so clear it and let the app show the bare option rather than the wrong prompt.
+                c.execute("UPDATE form_qa SET context=CASE WHEN context='' THEN ? WHEN context=? THEN context ELSE '' END "
+                          "WHERE qkey=?", (group, group, k))
             if options:
                 existing = c.execute("SELECT options FROM form_qa WHERE qkey=?", (k,)).fetchone()
                 cur_opts = []

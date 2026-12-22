@@ -1562,6 +1562,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     if autopilot.stopped() or not can_apply or (not dry and not core.live_apply_allowed(profile)[0]):
                                         result = {"status": "cancelled", "reason": "Application paused or cap reached.", "submission_attempted": False}
                                     else:
+                                        # The employer's own form gets the career budget, not the shorter Naukri one
+                                        # the board attempt used (a slow form must not be cut off mid-fill).
+                                        limit = job_time_limit_sec(profile, "career")
+                                        ends = time.monotonic() + limit
                                         result = _within(ends, execute, job, "career", dry)
                                     if not isinstance(result, dict) or not result.get("status"):
                                         raise ValueError("The employer form runner returned an invalid result")

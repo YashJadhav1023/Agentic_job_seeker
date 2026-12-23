@@ -684,7 +684,7 @@ void main() {
       expect(uri.queryParameters['stage'], 'review');
       expect(uri.queryParameters['job_id'], '42');
       expect(uri.queryParameters['task_id'], '9');
-      expect(find.text('Needs Review (1)'), findsOneWidget);
+      expect(find.text('Needs Review (0)'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

@@ -5,6 +5,7 @@ Never raises: a failed alert must not break a scan. Returns True when the messag
 """
 from __future__ import annotations
 
+import concurrent.futures
 import inspect
 import json
 import os
@@ -173,7 +174,7 @@ def fcm(title: str, text: str, kind: str = "alert", job_id: str | int = "") -> b
                 headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - fixed Firebase FCM v1 host
+            with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - fixed Firebase FCM v1 host
                 if getattr(r, "status", 200) < 300:
                     sent_any = True
         except urllib.error.HTTPError as exc:
@@ -206,7 +207,7 @@ def telegram(profile: dict, text: str) -> bool:
             f"https://api.telegram.org/bot{_token()}/sendMessage",
             data=json.dumps({"chat_id": n["telegram_chat_id"], "text": text[:4000], "disable_web_page_preview": True}).encode(),
             headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - fixed Telegram API host
+        with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - fixed Telegram API host
             return json.loads(r.read().decode()).get("ok", False)
     except Exception:  # noqa: BLE001
         return False
@@ -269,7 +270,7 @@ def ntfy(profile: dict, title: str, text: str, click: str = "", answer_action: b
                 if answer_action is not False and _own_answer_link(click):
                     headers["Actions"] = f"view, Answer now, {click}, clear=true"
         req = urllib.request.Request(f"{server}/{topic}", data=text[:3000].encode(), headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - https only, server from the profile
+        with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - https only, server from the profile
             return getattr(r, "status", 200) < 300
     except Exception:  # noqa: BLE001
         return False
@@ -287,36 +288,47 @@ def _accepts_answer_action(fn) -> bool:
 
 def push(profile: dict, title: str, text: str, url: str = "", skip: tuple = (), sent: dict | None = None,
          answer_action: bool = False, kind: str = "alert", job_id: str | int = "") -> bool:
-    """Every configured channel (ntfy, Telegram, FCM) not in `skip`. True when at least one accepted the message.
-    sent, when given, gets {channel: accepted} for each configured channel that was tried (for per-channel retries)."""
-    a = b = c = None
+    """Every configured channel (ntfy, Telegram, FCM) not in `skip`, dispatched concurrently so a slow channel
+    never delays the others. True when at least one accepted the message."""
+    tasks = {}
     if "ntfy" not in skip:
-        try:
-            a = (ntfy(profile, title, text, url, answer_action=bool(answer_action))
-                 if _accepts_answer_action(ntfy) else ntfy(profile, title, text, url))
-        except Exception:  # noqa: BLE001
-            a = False
+        tasks["ntfy"] = lambda: (
+            ntfy(profile, title, text, url, answer_action=bool(answer_action))
+            if _accepts_answer_action(ntfy) else ntfy(profile, title, text, url)
+        )
     if "telegram" not in skip:
-        try:
-            b = telegram(profile, f"{title}\n{text}" + (f"\n{url}" if url else ""))
-        except Exception:  # noqa: BLE001
-            b = False
+        tasks["telegram"] = lambda: telegram(profile, f"{title}\n{text}" + (f"\n{url}" if url else ""))
     if "fcm" not in skip:
-        try:
-            c = fcm(title, text, kind=kind, job_id=job_id)
-        except Exception:  # noqa: BLE001
-            c = False
+        tasks["fcm"] = lambda: fcm(title, text, kind=kind, job_id=job_id)
+
+    results: dict[str, bool] = {}
+    if len(tasks) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futs = {name: pool.submit(fn) for name, fn in tasks.items()}
+            for name, fut in futs.items():
+                try:
+                    results[name] = bool(fut.result())
+                except Exception:  # noqa: BLE001
+                    results[name] = False
+    else:
+        for name, fn in tasks.items():
+            try:
+                results[name] = bool(fn())
+            except Exception:  # noqa: BLE001
+                results[name] = False
+
     if sent is not None:
-        for name, ok, ready in (("ntfy", a, ntfy_ready), ("telegram", b, telegram_ready), ("fcm", c, fcm_ready)):
-            if ok is None:
+        for name, ready in (("ntfy", ntfy_ready), ("telegram", telegram_ready), ("fcm", fcm_ready)):
+            if name not in results:
                 continue
+            ok = results[name]
             try:
                 is_ready = bool(ok) or bool(ready(profile))
             except Exception:  # noqa: BLE001
                 is_ready = bool(ok)
             if is_ready:
                 sent[name] = bool(ok)
-    return bool(a or b or c)
+    return any(results.values())
 
 
 def post_alert(profile: dict, v: dict, author: str, excerpt: str, emails: list, links: list) -> bool:

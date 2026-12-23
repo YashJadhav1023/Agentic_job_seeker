@@ -412,6 +412,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final keyEnvOverrides = ((status?['key_env_overrides'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final firecrawlEnv = keyEnvOverrides['firecrawl'] == true;
+    final telegramReady =
+        creds['telegram_ready'] == true ||
+        (creds['telegram_ready'] == null && creds['telegram_bot_token'] == true);
+    final telegramTokenOnly =
+        creds['telegram_ready'] == false && creds['telegram_bot_token'] == true;
     final jinaEnv = keyEnvOverrides['jina'] == true;
     final firecrawlCooldown = '${keyCooldowns['firecrawl'] ?? ''}'.trim();
     final jinaCooldown = '${keyCooldowns['jina'] ?? ''}'.trim();
@@ -936,8 +941,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     shortLabel: 'T',
                     brandColor: const Color(0xFF0284C7),
                     title: 'Telegram',
-                    subtitle: 'Optional · Bot run notifications',
-                    linked: creds['telegram_bot_token'] == true,
+                    subtitle: telegramTokenOnly
+                        ? 'Token saved \u00B7 add chat ID in profile'
+                        : 'Optional \u00B7 Bot run notifications',
+                    linked: telegramReady,
                     enabled: connected,
                     onTap: () => _setSecret(
                       'telegram_bot_token',
@@ -1214,7 +1221,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ? '$jinaCooldown · tap to swap key'
                           : creds['jina_api_key'] == true
                           ? 'Saved on server · tap to swap when out of credits'
-                          : 'Optional · backup page reader for public career pages',
+                          : 'Optional \u00B7 page reader (used before Firecrawl if set)',
                       style: TextStyle(
                         fontSize: 12,
                         color: jinaCooldown.isNotEmpty

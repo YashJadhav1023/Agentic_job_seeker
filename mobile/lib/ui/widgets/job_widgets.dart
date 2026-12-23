@@ -205,6 +205,39 @@ String jobMethod(Map<String, dynamic> job) =>
       _ => 'Method checked before applying',
     };
 
+/// Compact age label from found_at / posted / updated_at, or '' if unknown.
+String jobRelativeDate(Map<String, dynamic> job, {DateTime? now}) {
+  DateTime? parsed;
+  final hasZoneRx = RegExp(r'(Z|[+-]\d\d:?\d\d)$', caseSensitive: false);
+  final hasTimeRx = RegExp(r'[T ]\d\d:\d\d', caseSensitive: false);
+  for (final k in const ['found_at', 'posted', 'updated_at']) {
+    final raw = '${job[k] ?? ''}'.trim();
+    if (raw.isEmpty) continue;
+    final candidate = hasTimeRx.hasMatch(raw) && !hasZoneRx.hasMatch(raw)
+        ? '${raw}Z'
+        : raw;
+    parsed = DateTime.tryParse(candidate);
+    if (parsed != null) break;
+  }
+  if (parsed == null) return '';
+  final at = parsed.toLocal();
+  final ref = (now ?? DateTime.now()).toLocal();
+  final diff = ref.difference(at);
+  if (diff.isNegative) return 'Today';
+  if (diff.inHours < 24) return 'Today';
+  final days = DateTime(ref.year, ref.month, ref.day)
+      .difference(DateTime(at.year, at.month, at.day))
+      .inDays;
+  if (days <= 1) return '1d ago';
+  if (days < 7) return '${days}d ago';
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final label = '${months[at.month - 1]} ${at.day}';
+  return at.year == ref.year ? label : '$label, ${at.year}';
+}
+
 String jobSource(Map<String, dynamic> job) {
   final source = jobText(job, 'source', jobText(job, 'platform'));
   if (source.isEmpty) return 'Source not provided';
@@ -648,6 +681,7 @@ class JobCard extends StatelessWidget {
       jobText(job, 'location'),
       if (jobText(job, 'source', jobText(job, 'platform')).isNotEmpty)
         jobSource(job),
+      jobRelativeDate(job),
     ].where((s) => s.isNotEmpty).join(' · ');
     return NrCard(
       onTap: details,

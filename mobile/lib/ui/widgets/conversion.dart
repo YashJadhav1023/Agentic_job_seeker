@@ -52,17 +52,22 @@ class _ConversionPanelState extends ConsumerState<ConversionPanel> {
 }
 
 String _source(String value) {
-  final key = value.startsWith('jobspy-') ? value.substring(7) : value;
-  return switch (key) {
+  String pretty(String key) => key.isEmpty
+      ? 'Other'
+      : key[0].toUpperCase() + key.substring(1).replaceAll('_', ' ');
+  return switch (value) {
     'linkedin' => 'LinkedIn',
+    'jobspy-linkedin' => 'LinkedIn (JobSpy)',
     'naukri' => 'Naukri',
-    'careerops' || 'career' => 'Career sites',
+    'jobspy-naukri' => 'Naukri (JobSpy)',
+    'career' => 'Career forms',
+    'careerops' => 'Career sites',
     'indeed' => 'Indeed',
+    'jobspy-indeed' => 'Indeed (JobSpy)',
     'google_jobs' => 'Google Jobs',
-    _ =>
-      key.isEmpty
-          ? 'Other'
-          : key[0].toUpperCase() + key.substring(1).replaceAll('_', ' '),
+    _ when value.startsWith('jobspy-') =>
+      '${pretty(value.substring(7))} (JobSpy)',
+    _ => pretty(value),
   };
 }
 

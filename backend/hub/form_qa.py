@@ -22,14 +22,21 @@ _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
 _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
                          r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
                          r"certif|declare|confirm|background|criminal|disclos|conflict|non.?compete", re.I)
-_CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|please (?:enter|provide)) )?(?:your )?(?:"
+_CANDIDATE_FACT = re.compile(r"^(?:(?:what (?:is|are)|how many|please (?:enter|provide)) )?(?:your )?(?:"
                             r"(?:first|last|full|given|family) name|name|e ?mail(?: address)?|phone(?: number)?|"
                             r"mobile(?: number)?|(?:linkedin|github|portfolio)(?: (?:profile|url|link))?|"
                             r"notice period|"
-                            r"(?:total |overall |relevant )?experience|years of experience|"
+                            r"(?:years of )?(?:total |overall |relevant )?(?:work )?experience|"
                             r"(?:highest )?(?:education|qualification|degree)|university|college|graduation year|"
                             r"year of (?:passing|graduation)|(?:c?gpa)|(?:current )?(?:city|location)|"
-                            r"state|country|postal code|skills)(?:\b|$)", re.I)
+                            r"state|country|(?:postal|zip|eir|pin) ?code|postcode|skills)(?:\b|$)", re.I)
+_POSTAL_EXPLICIT_RX = re.compile(r"\b(?:postal\s*code|postcode|zip\s*code|zipcode|eir\s*code|eircode)\b", re.I)
+_PIN_CODE_RX = re.compile(r"\b(?:pin\s*code|pincode)\b", re.I)
+_PIN_SECURITY_RX = re.compile(
+    r"\b(?:security|atm|upi|otp|debit|credit|bank|card|login|pass|password|passcode|"
+    r"verification|mpin|account|one\s+time|secret|cvv|wallet)\b",
+    re.I,
+)
 _SENSITIVE_INTENTS = {"work_auth", "sponsorship", "adult", "prev_employee", "consent", "marketing",
                       "current_ctc", "expected_ctc", "min_ctc", "demographic", "nationality", "f2f_interview"}
 _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]ation)|right to work|"
@@ -152,21 +159,39 @@ def key(question: str) -> str:
     return re.sub(r"\s+", " ", q).strip()[:200]
 
 
+def _full_norm(question: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#]+", " ", str(question or "").lower())).strip()
+
+
+def _is_postal_fact(question: str) -> bool:
+    full = _full_norm(question)
+    if _PIN_SECURITY_RX.search(full):
+        return False
+    return bool(_POSTAL_EXPLICIT_RX.search(full) or _PIN_CODE_RX.search(full))
+
+
 def scope_for(question: str, company: str = "") -> str:
     if skill_question(question):
         return ""
     q = key(question)
+    full = _full_norm(question)
     if re.fullmatch(r"(?:do you have|have you got) a valid passport", q):
         return ""  # possession of a passport is a candidate fact, not permission to work for an employer
-    if not _CONTEXTUAL.search(q) and _CANDIDATE_FACT.match(q):
+    if (_POSTAL_EXPLICIT_RX.search(full) or _PIN_CODE_RX.search(full)) and _PIN_SECURITY_RX.search(full):
+        return key(company) or "__unknown_company__"
+    if not _CONTEXTUAL.search(q) and (_is_postal_fact(question) or _CANDIDATE_FACT.match(q)):
         return ""
     return key(company) or "__unknown_company__"
 
 
 def answer_key(question: str) -> str:
-    """All equivalent skill-amount questions share one key, including aliases."""
+    """All equivalent skill-amount and postal-code questions share one canonical key."""
     skill = skill_question(question)
-    return "skill experience years:" + skill if skill else key(question)
+    if skill:
+        return "skill experience years:" + skill
+    if _is_postal_fact(question) and not _CONTEXTUAL.search(key(question)):
+        return "postal code"
+    return key(question)
 
 
 def _storage_key(question: str, company: str = "") -> tuple[str, str]:

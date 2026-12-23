@@ -64,6 +64,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   final _search = TextEditingController();
   String? _status;
   String? _runId;
+  String _sort = 'newest';
   bool _strongMatch = false;
   int _offset = 0;
   bool _busy = false;
@@ -106,18 +107,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   }
 
   int? _reviewTotal() {
-    if (_reviewStage) {
-      final data = ref.watch(reviewProvider).value;
-      if (data != null) {
-        final counts = data['counts'];
-        if (counts is Map && counts.values.every((v) => v is num)) {
-          return counts.values.fold<num>(0, (a, b) => a + (b as num)).toInt();
-        }
-        return (data['items'] as List? ?? const []).length;
-      }
-    }
     return _stageTotal(
-      JobFilter(needsReview: true, excludeFailed: true, runId: _runId),
+      JobFilter(
+        needsReview: true,
+        excludeFailed: true,
+        runId: _runId,
+        sort: _sort,
+      ),
     );
   }
 
@@ -127,14 +123,16 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'all',
         'All',
         null,
-        _stageTotal(JobFilter(activeOnly: _runId == null, runId: _runId)),
+        _stageTotal(
+          JobFilter(activeOnly: _runId == null, runId: _runId, sort: _sort),
+        ),
         AppTheme.primaryDeepOf(context),
       ),
       (
         'ready',
         'Ready',
         'scored',
-        _stageTotal(JobFilter(status: 'scored', runId: _runId)),
+        _stageTotal(JobFilter(status: 'scored', runId: _runId, sort: _sort)),
         AppTheme.nextRoleBlue,
       ),
       (
@@ -148,21 +146,21 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'previewed',
         'Drafts',
         'previewed',
-        _stageTotal(JobFilter(status: 'previewed', runId: _runId)),
+        _stageTotal(JobFilter(status: 'previewed', runId: _runId, sort: _sort)),
         AppTheme.lavenderOf(context),
       ),
       (
         'emailed',
         'Emailed',
         'emailed',
-        _stageTotal(JobFilter(status: 'emailed', runId: _runId)),
+        _stageTotal(JobFilter(status: 'emailed', runId: _runId, sort: _sort)),
         AppTheme.primaryDeepOf(context),
       ),
       (
         'applied',
         'Applied',
         'applied',
-        _stageTotal(JobFilter(status: 'applied', runId: _runId)),
+        _stageTotal(JobFilter(status: 'applied', runId: _runId, sort: _sort)),
         AppTheme.successOf(context),
       ),
       // One Failed tab: technical errors and retryable failures together,
@@ -171,14 +169,18 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'failed',
         'Failed',
         jobsFailedGroup,
-        _stageTotal(JobFilter(status: jobsFailedGroup, runId: _runId)),
+        _stageTotal(
+          JobFilter(status: jobsFailedGroup, runId: _runId, sort: _sort),
+        ),
         const Color(0xFFDC2626),
       ),
       (
         'archived',
         'Skipped / Closed',
         jobsArchivedGroup,
-        _stageTotal(JobFilter(status: jobsArchivedGroup, runId: _runId)),
+        _stageTotal(
+          JobFilter(status: jobsArchivedGroup, runId: _runId, sort: _sort),
+        ),
         AppTheme.textSecondaryOf(context),
       ),
     ];
@@ -252,6 +254,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     needsReview: widget.reviewOnly,
     activeOnly: !widget.reviewOnly && !_reviewStage && _status == null && _runId == null,
     runId: _runId,
+    sort: _sort,
   );
 
   @override
@@ -657,6 +660,15 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
             children: [
               const AttentionBanner(),
+              if (queryMatched.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${queryMatched.length} review ${queryMatched.length == 1 ? 'item' : 'items'}',
+                    key: const ValueKey('review-items-count'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               if (orderedAllNeeds.length > 1) ...[
                 const SizedBox(height: 6),
                 SingleChildScrollView(
@@ -1223,6 +1235,28 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                               ),
                               const SizedBox(height: 16),
                             ],
+                            Wrap(
+                              key: const ValueKey('jobs-sort-toggle'),
+                              spacing: 8,
+                              children: [
+                                for (final (value, label) in const [
+                                  ('newest', 'Newest'),
+                                  ('score', 'Best match'),
+                                ])
+                                  ChoiceChip(
+                                    label: Text(label),
+                                    selected: _sort == value,
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    onSelected: _busy
+                                        ? null
+                                        : (_) => _filterChanged(
+                                            () => _sort = value,
+                                          ),
+                                  ),
+                              ],
+                            ),
                             Row(
                               children: [
                                 Expanded(

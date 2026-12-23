@@ -232,6 +232,7 @@ class JobFilter {
     this.excludeFailed = false,
     this.activeOnly = false,
     this.runId,
+    this.sort,
   });
   final String? status;
   final double? minScore;
@@ -244,6 +245,7 @@ class JobFilter {
   /// Exclude skipped and closed postings from the default active pipeline view.
   final bool activeOnly;
   final String? runId;
+  final String? sort;
 
   @override
   bool operator ==(Object other) =>
@@ -254,10 +256,11 @@ class JobFilter {
       other.needsReview == needsReview &&
       other.excludeFailed == excludeFailed &&
       other.activeOnly == activeOnly &&
-      other.runId == runId;
+      other.runId == runId &&
+      other.sort == sort;
   @override
   int get hashCode =>
-      Object.hash(status, minScore, offset, needsReview, excludeFailed, activeOnly, runId);
+      Object.hash(status, minScore, offset, needsReview, excludeFailed, activeOnly, runId, sort);
 }
 
 /// Jobs Pipeline "Failed" tab: every failed outcome, retryable or not.
@@ -287,6 +290,7 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
       'active_only': true,
     if (f.minScore != null) 'min_score': f.minScore,
     if (f.runId != null && f.runId!.isNotEmpty) 'run_id': f.runId,
+    if (f.sort != null && f.sort!.isNotEmpty) 'sort': f.sort,
   });
   if (r.isError) throw ApiException(r.error ?? 'list_jobs failed');
   return (r.result as Map).cast<String, dynamic>();

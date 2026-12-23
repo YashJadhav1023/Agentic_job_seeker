@@ -266,7 +266,9 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
                                       StatusChip(
                                         '${reply['status'] ?? 'pending_review'}',
                                       ),
-                                      if (reply['classification'] != null)
+                                      if ('${reply['classification'] ?? ''}'.trim().isNotEmpty &&
+                                          '${reply['classification']}'.trim().toLowerCase() !=
+                                              '${reply['status'] ?? 'pending_review'}'.trim().toLowerCase())
                                         StatusChip(
                                           '${reply['classification']}',
                                         ),

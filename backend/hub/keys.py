@@ -63,6 +63,22 @@ def get(name: str) -> str:
     return ""
 
 
+def source(name: str) -> str:
+    """Where `get(name)` resolves from: 'env', 'file', or ''. Never returns a key value."""
+    envs, secret = KNOWN[name]
+    for e in envs:
+        if _clean(os.environ.get(e)):
+            return "env"
+    try:
+        if _clean(core.read_secret(secret)):
+            return "file"
+    except PermissionError:
+        return ""
+    if name == "llm":
+        return source("groq")
+    return ""
+
+
 def present(name: str) -> bool:
     return bool(get(name))
 

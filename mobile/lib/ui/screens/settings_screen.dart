@@ -301,7 +301,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _setSecret(String name, String title, String help) async {
+  Future<void> _setSecret(
+    String name,
+    String title,
+    String help, {
+    bool envOverridden = false,
+  }) async {
     final v = await showDialog<String>(
       context: context,
       builder: (_) => _SecretInputDialog(title: title, help: help),
@@ -310,10 +315,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       await requireClientFrom(ref).setSecret(name, v);
       if (!mounted) return;
-      _snack('$title saved on the server');
+      _snack(
+        envOverridden
+            ? '$title saved in secret file — update server .env to override'
+            : name.endsWith('_api_key')
+            ? '$title saved — any cooldown cleared'
+            : '$title saved on the server',
+      );
       ref.invalidate(statusProvider);
-    } catch (e) {
-      _snack('$e');
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _snack(
+        e.status == 422
+            ? 'Invalid $title format.'
+            : 'Could not save $title (HTTP ${e.status ?? "error"}).',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _snack('Could not save $title.');
     }
   }
 
@@ -388,6 +407,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final verified = statusSnapshot.hasValue && !statusSnapshot.hasError;
     final creds = ((status?['credentials'] as Map?) ?? const {})
         .cast<String, dynamic>();
+    final keyCooldowns = ((status?['key_cooldowns'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    final keyEnvOverrides = ((status?['key_env_overrides'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    final firecrawlEnv = keyEnvOverrides['firecrawl'] == true;
+    final jinaEnv = keyEnvOverrides['jina'] == true;
+    final firecrawlCooldown = '${keyCooldowns['firecrawl'] ?? ''}'.trim();
+    final jinaCooldown = '${keyCooldowns['jina'] ?? ''}'.trim();
+    final anyScraperCooldown =
+        firecrawlCooldown.isNotEmpty || jinaCooldown.isNotEmpty;
     final sessions = ((status?['login_sessions_saved'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final res = ((status?['resume'] as Map?) ?? const {})
@@ -945,10 +974,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     subtitle: Text(
-                      'Smart assistant provider and API keys',
+                      anyScraperCooldown
+                          ? 'Action needed: swap API key'
+                          : 'Smart assistant provider and API keys',
                       style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
+                        color: anyScraperCooldown
+                            ? AppTheme.warnOf(context)
+                            : AppTheme.textSecondaryOf(context),
+                        fontWeight: anyScraperCooldown
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
                     ),
                     children: [
@@ -1090,6 +1126,121 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ],
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    key: const ValueKey('settings-firecrawl-key'),
+                    enabled: connected,
+                    leading: Icon(
+                      firecrawlCooldown.isNotEmpty
+                          ? Icons.warning_amber_rounded
+                          : Icons.travel_explore_rounded,
+                      color: firecrawlCooldown.isNotEmpty
+                          ? AppTheme.warnOf(context)
+                          : creds['firecrawl_api_key'] == true
+                          ? AppTheme.successOf(context)
+                          : AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'Firecrawl API key',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      firecrawlEnv
+                          ? (firecrawlCooldown.isNotEmpty
+                                ? '$firecrawlCooldown · set in server .env (update .env to replace)'
+                                : 'Set in server .env — update .env to replace')
+                          : firecrawlCooldown.isNotEmpty
+                          ? '$firecrawlCooldown · tap to swap key'
+                          : creds['firecrawl_api_key'] == true
+                          ? 'Saved on server · tap to swap when out of credits'
+                          : 'Optional · reads public company career pages',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: firecrawlCooldown.isNotEmpty
+                            ? AppTheme.warnOf(context)
+                            : AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    trailing: Text(
+                      creds['firecrawl_api_key'] == true ||
+                              firecrawlCooldown.isNotEmpty
+                          ? 'Swap'
+                          : 'Add',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryTextOf(context),
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'firecrawl_api_key',
+                      'Firecrawl API key',
+                      firecrawlEnv
+                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
+                          : 'Paste a Firecrawl key (fc-...). When credits run out, swap it here — cooldown lifts automatically.',
+                      envOverridden: firecrawlEnv,
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    key: const ValueKey('settings-jina-key'),
+                    enabled: connected,
+                    leading: Icon(
+                      jinaCooldown.isNotEmpty
+                          ? Icons.warning_amber_rounded
+                          : Icons.menu_book_rounded,
+                      color: jinaCooldown.isNotEmpty
+                          ? AppTheme.warnOf(context)
+                          : creds['jina_api_key'] == true
+                          ? AppTheme.successOf(context)
+                          : AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'Jina Reader API key',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      jinaEnv
+                          ? (jinaCooldown.isNotEmpty
+                                ? '$jinaCooldown · set in server .env (update .env to replace)'
+                                : 'Set in server .env — update .env to replace')
+                          : jinaCooldown.isNotEmpty
+                          ? '$jinaCooldown · tap to swap key'
+                          : creds['jina_api_key'] == true
+                          ? 'Saved on server · tap to swap when out of credits'
+                          : 'Optional · backup page reader for public career pages',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: jinaCooldown.isNotEmpty
+                            ? AppTheme.warnOf(context)
+                            : AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    trailing: Text(
+                      creds['jina_api_key'] == true || jinaCooldown.isNotEmpty
+                          ? 'Swap'
+                          : 'Add',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryTextOf(context),
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'jina_api_key',
+                      'Jina Reader API key',
+                      jinaEnv
+                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
+                          : 'Paste a Jina Reader key (jina_...). When credits run out, swap it here — cooldown lifts automatically.',
+                      envOverridden: jinaEnv,
+                    ),
+                  ),
                     ],
                   ),
                   ),
@@ -1322,6 +1473,7 @@ class _LinkedAccountRow extends StatelessWidget {
 
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
+    super.key,
     this.enabled = true,
     this.isThreeLine = false,
     this.leading,

@@ -126,8 +126,9 @@ def launch_visible(p):
     import browser_runtime
     (ROOT / ".profiles" / "career").mkdir(parents=True, exist_ok=True)
     sc = p.chromium.launch_persistent_context(str(ROOT / ".profiles" / "career"), headless=False,
-                                              viewport={"width": 1280, "height": 860}, locale="en-IN",
-                                              executable_path=browser_runtime.executable(p))
+                                              viewport={"width": 1280, "height": 780}, locale="en-IN",
+                                              executable_path=browser_runtime.executable(p),
+                                              args=browser_runtime.launch_args(visible=True))
     if not sc.pages:
         sc.new_page()
     return sc

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/common.dart' show SectionHeader;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -202,12 +203,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Answer questions'), findsOneWidget);
-    expect(find.textContaining('Check if it was sent'), findsOneWidget);
-    expect(find.textContaining('Apply on company site'), findsOneWidget);
-    expect(find.textContaining('Human check'), findsOneWidget);
-    expect(find.textContaining('Sign in'), findsOneWidget);
-    expect(find.textContaining('Errors'), findsOneWidget);
+    final headers = find.byType(SectionHeader);
+    expect(find.descendant(of: headers, matching: find.textContaining('Answer questions')), findsOneWidget);
+    expect(find.descendant(of: headers, matching: find.textContaining('Check if it was sent')), findsOneWidget);
+    expect(find.descendant(of: headers, matching: find.textContaining('Apply on company site')), findsOneWidget);
+    expect(find.descendant(of: headers, matching: find.textContaining('Human check')), findsOneWidget);
+    expect(find.descendant(of: headers, matching: find.textContaining('Sign in')), findsOneWidget);
+    expect(find.descendant(of: headers, matching: find.textContaining('Errors')), findsOneWidget);
 
     expect(find.text('Site Reliability Engineer'), findsOneWidget);
     expect(find.text('Platform Engineer'), findsOneWidget);

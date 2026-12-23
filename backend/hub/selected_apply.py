@@ -1313,8 +1313,9 @@ class BrowserExecutor:
                 return self.playwright.chromium.launch_persistent_context(
                     str(profile_dir), executable_path=browser_runtime.executable(self.playwright),
                     headless=headless,
-                    viewport={"width": 1280, "height": 900}, locale="en-IN", accept_downloads=False,
-                    args=browser_runtime.launch_args(method))
+                    viewport={"width": 1280, "height": 780 if not headless else 900},
+                    locale="en-IN", accept_downloads=False,
+                    args=browser_runtime.launch_args(method, visible=not headless))
 
             try:
                 # Keep dispatcher and scheduler sweeps out until Chromium owns the profile.
@@ -1332,6 +1333,12 @@ class BrowserExecutor:
             self.context.set_default_timeout(15000)
             self.context.set_default_navigation_timeout(45000)
             self.method = method
+            if method == "career" and not dry:
+                try:
+                    import career_sessions
+                    career_sessions.load_into(self.context)
+                except Exception as exc:  # noqa: BLE001 - cookie sharing must never break applying
+                    print(f"[career_sessions] load failed: {type(exc).__name__}", flush=True)
         resume_path = (self.profile.get("applicant") or {}).get("resume_path", "")
         facts = career_apply.facts(self.profile, composer.resume_text(resume_path))
         facts["qa"] = form_qa.answers(
@@ -1344,6 +1351,15 @@ class BrowserExecutor:
             account=career_apply.make_account(self.profile, facts, job) if method == "career" and not dry else None,
             ask_user=None if dry else career_apply.make_user_asker(self.profile, job), platform=method)
         result["application_method"] = method
+        if method == "career" and not dry:
+            try:
+                import career_sessions
+                career_sessions.save_from(
+                    self.context,
+                    result.get("verified_url") or result.get("url") or job.get("url") or "",
+                )
+            except Exception as exc:  # noqa: BLE001 - cookie sharing must never drop an outcome
+                print(f"[career_sessions] save failed: {type(exc).__name__}", flush=True)
         self._retire_if_tab_left(before)
         return result
 

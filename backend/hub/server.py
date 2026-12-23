@@ -84,7 +84,7 @@ def login_platform(a):
         with core.db() as c:
             recent = [row["id"] for row in c.execute("SELECT id FROM runs WHERE kind=? ORDER BY started DESC LIMIT 3", (kind,))]
             queued_row = c.execute("SELECT id FROM run_queue WHERE kind=? ORDER BY n LIMIT 1", (kind,)).fetchone()
-        live = next((i for i in recent if core.run_status(i, 1).get("running")), None)
+        live = next((i for i in recent if core.run_status(i, 1, include_details=False).get("running")), None)
         return live, queued_row
 
     with _LOGIN_LOCK:

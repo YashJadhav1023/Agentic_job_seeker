@@ -14,7 +14,7 @@ Guards (no human prompt needed): data/STOP kill-switch, daily/run caps, one emai
 bounce + unsubscribe handling, send window, recipient only from JD/site/verified inbox (never from free text args),
 dry-run unless profile safety allows live actions.
 """
-import imaplib, json, os, random, re, subprocess, sys, time
+import imaplib, json, math, os, random, re, subprocess, sys, time
 import email as emaillib
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -773,7 +773,7 @@ def _plain_contact_reason(reason: str, route_kept: bool) -> str:
 def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -> dict:
     h = profile["hr_outreach"]
     out = {"emailed": 0, "dry_drafts": [], "no_contact": 0, "deferred": 0, "skipped_dupe": 0, "lookups": 0,
-           "reasons": {}, "jobs": []}
+           "reasons": {}, "jobs": [], "sent_emails": []}
 
     def note(j, result, reason, **extra):
         """Every no_contact / skipped / deferred job carries a reason in the summary (never an address)."""
@@ -897,6 +897,8 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         log(f"{res}: {j['title']} @ {j['company']} -> {ct['email']} ({ct['source']})")
         if res == "sent":
             out["emailed"] += 1
+            out["sent_emails"].append({"job_id": j["id"], "company": j.get("company", ""), "title": j.get("title", ""),
+                                       "to_email": ct["email"], "subject": mail["subject"]})
             time.sleep(random.uniform(*h["send_delay_sec"]))
         elif "Authentication" in res or "password" in res.lower():
             out["error"] = res
@@ -973,6 +975,7 @@ def run(opts: dict) -> dict:
     if not opts.get("discover", True) and not opts.get("apply", True):
         for k in ("posts", "career", "careerops", "form"):
             opts.setdefault(k, False)
+    max_job_id = _max_job_id()
     if opts.get("discover", True):
         budget = opts.get("max_discover", c["max_discover"])
         found = {}
@@ -1002,6 +1005,8 @@ def run(opts: dict) -> dict:
             summary["careerops"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
     log("phase: scoring")
     summary["scoring"] = score_new(p, c)
+    if max_job_id is not None:  # without a baseline every job would look newly discovered
+        summary["discovered_jobs"], summary["discovered_jobs_total"] = _discovered_jobs(max_job_id)
     log("phase: sync contacts")
     summary["synced_contacts"] = sync_existing_job_contacts()
     if opts.get("apply", True) and not stopped():
@@ -1041,13 +1046,184 @@ def run(opts: dict) -> dict:
     return summary
 
 
+def _max_job_id() -> int | None:
+    """Highest job id before discovery, or None when it cannot be read."""
+    try:
+        with core.db() as db:
+            return int(db.execute("SELECT COALESCE(MAX(id), 0) FROM jobs").fetchone()[0])
+    except Exception:  # noqa: BLE001 - details are optional
+        return None
+
+
+def _discovered_jobs(after_id: int) -> tuple:
+    """Jobs added by this run: (newest first, at most 50 with their scoring verdict, exact total)."""
+    try:
+        with core.db() as db:
+            rows = db.execute("SELECT id, title, company, location, source, score, status, reason FROM jobs"
+                              " WHERE id > ? ORDER BY id DESC LIMIT 50", (after_id,)).fetchall()
+            total = int(db.execute("SELECT COUNT(*) FROM jobs WHERE id > ?", (after_id,)).fetchone()[0])
+        return ([{"job_id": r["id"], "title": r["title"], "company": r["company"], "location": r["location"],
+                  "source": r["source"], "score": r["score"], "status": r["status"], "reason": r["reason"]}
+                 for r in rows], total)
+    except Exception:  # noqa: BLE001 - details are optional
+        return [], 0
+
+
+def _s(v, n=200) -> str:
+    return core.redact(str(v if v is not None else ""))[:n]
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _phase_notes(summary: dict, dry: bool) -> list:
+    notes = []
+    jobs = summary.get("discovered_jobs")
+    sc = summary.get("scoring")
+    if isinstance(sc, dict):
+        scored, skipped = int(sc.get("scored", 0)), int(sc.get("skipped", 0))
+        total = summary.get("discovered_jobs_total")
+        if type(total) is int and total >= 0:
+            n = total
+        else:
+            n = len(jobs) if isinstance(jobs, list) else scored + skipped
+        if n == scored + skipped:
+            found = f"{_plural(n, 'new job')} found" if n else "no new jobs found"
+            notes.append(f"Discovery: {found} ({scored} scored, {skipped} skipped).")
+        else:  # scoring also covers older unscored jobs, so the two counts are not the same population
+            notes.append(f"Discovery: {_plural(n, 'new job')} added.")
+            notes.append(f"Scoring: {scored} scored, {skipped} skipped.")
+    for ph in summary.get("platform_apply") or []:
+        if not isinstance(ph, dict):
+            continue
+        name = {"linkedin": "LinkedIn"}.get(str(ph.get("platform")), str(ph.get("platform") or "Platform").title())
+        held = len(ph.get("held_jobs") or [])
+        tail = f" ({held} held)" if held else ""
+        if ph.get("skipped"):
+            msg = str(ph["skipped"]).rstrip(".")
+            notes.append(f"{name}: {msg}{tail}.")
+        elif ph.get("error"):
+            notes.append(f"{name}: {str(ph['error']).rstrip('.')}{tail}.")
+        else:
+            notes.append(f"{name}: {_plural(len(ph.get('application_outcomes') or []), 'application')} processed{tail}.")
+    if "career_apply" in summary:
+        ca = summary["career_apply"] if isinstance(summary["career_apply"], dict) else {}
+        if ca.get("skipped"):
+            notes.append(f"Career sites: {str(ca['skipped']).rstrip('.')}.")
+        elif ca.get("error"):
+            notes.append(f"Career sites: {str(ca['error']).rstrip('.')}.")
+        else:
+            notes.append(f"Career sites: {int(ca.get('applied', 0))} applied, {int(ca.get('dry_filled', 0))} previewed, "
+                         f"{int(ca.get('failed', 0))} need review.")
+    if "email" in summary:
+        m = summary["email"] if isinstance(summary["email"], dict) else {}
+        if m.get("error"):
+            extra = []
+            if not dry and m.get("emailed"):
+                extra.append(f"{int(m['emailed'])} sent")
+            if m.get("lookups"):
+                extra.append(f"{int(m['lookups'])} lookups")
+            tail = f" ({', '.join(extra)})" if extra else ""
+            notes.append(f"Email: {str(m['error']).rstrip('.')}{tail}.")
+        else:
+            reasons = m.get("reasons") if isinstance(m.get("reasons"), dict) else {}
+            cap = int(reasons.get("deferred:lookup_cap", 0))
+            parts = []
+            if not dry and m.get("emailed"):
+                parts.append(f"{int(m['emailed'])} sent")
+            if m.get("dry_drafts"):
+                parts.append(f"{len(m['dry_drafts'])} drafts")
+            if m.get("lookups"):
+                parts.append(f"{int(m['lookups'])} lookups")
+            if m.get("no_contact"):
+                parts.append(f"{int(m['no_contact'])} no verified contact")
+            if cap:
+                parts.append(f"{cap} deferred by lookup cap")
+            other = int(m.get("deferred", 0)) - cap
+            if other > 0:
+                parts.append(f"{other} deferred")
+            if m.get("skipped_dupe"):
+                parts.append(f"{int(m['skipped_dupe'])} skipped as recent duplicates")
+            notes.append("Email: " + (" · ".join(parts) if parts else "no eligible jobs to email") + ".")
+    return [_s(n) for n in notes][:10]
+
+
+def _career_rows(ca) -> list:
+    """career_apply reports `results` (job = "title @ company"); older shapes used `outcomes`."""
+    rows = ca.get("outcomes") or ca.get("results") if isinstance(ca, dict) else None
+    if isinstance(rows, dict):
+        rows = list(rows.values())
+    return [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []
+
+
+def _split_job(x: dict) -> tuple:
+    title, company = x.get("title"), x.get("company")
+    job = x.get("job")
+    if (not title or not company) and isinstance(job, str):
+        t, sep, c = job.rpartition(" @ ")
+        if not sep:
+            t, c = job, ""
+        title, company = title or t, company or c
+    return title, company
+
+
+def _details(summary: dict, dry: bool, outcomes: list, held: list) -> dict:
+    mail = summary.get("email") if isinstance(summary.get("email"), dict) else {}
+    counts = {}
+    for k, v in (summary.get("discovered") or {}).items():
+        if type(v) is int:
+            counts[str(k)] = v
+    for k in ("career_saved", "careerops_saved"):
+        v = summary.get(k)
+        if v is None:
+            v = (summary.get("career" if k == "career_saved" else "careerops") or {}).get("saved")
+        if type(v) is int and (v > 0 or k in summary):
+            counts[k] = v
+    sc = summary.get("scoring")
+    items = []
+    for ph in summary.get("platform_apply") or []:
+        if not isinstance(ph, dict):
+            continue
+        for x in ph.get("application_outcomes") or []:
+            items.append((ph.get("platform"), x))
+    for x in _career_rows(summary.get("career_apply")):
+        items.append(("career", x))
+    raw_reasons = mail.get("reasons") if isinstance(mail.get("reasons"), dict) else {}
+    reasons = sorted(((k, v) for k, v in raw_reasons.items()
+                      if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)),
+                     key=lambda kv: -kv[1])[:8]
+    return {
+        "discovered_counts": counts,
+        "discovered_jobs": [dict(j) for j in (summary.get("discovered_jobs") or []) if isinstance(j, dict)][:50],
+        **({"scoring": {"scored": int(sc.get("scored", 0)), "skipped": int(sc.get("skipped", 0))}}
+           if isinstance(sc, dict) else {}),
+        "sent_emails": [] if dry else [
+            {k: e.get(k) for k in ("job_id", "company", "title", "to_email", "subject")}
+            for e in (mail.get("sent_emails") or []) if isinstance(e, dict)][:50],
+        "email_lookup": {"lookups": int(mail.get("lookups", 0)), "no_contact": int(mail.get("no_contact", 0)),
+                         "deferred": int(mail.get("deferred", 0)), "skipped_dupe": int(mail.get("skipped_dupe", 0)),
+                         "reasons": {str(k): int(v) for k, v in reasons}},
+        "applications_items": [
+            {"job_id": x.get("job_id"), "title": _s(_split_job(x)[0]), "company": _s(_split_job(x)[1]),
+             "platform": _s(x.get("platform") or plat), "state": _s(x.get("state")), "status": _s(x.get("status")),
+             "reason": _s(x.get("reason") or x.get("message")), "evidence": _s(x.get("evidence"))}
+            for plat, x in items if isinstance(x, dict)][:50],
+        "held_count": len(held),
+        "held_jobs": [{"job_id": h.get("job_id"), "title": _s(h.get("title")), "company": _s(h.get("company")),
+                       "platform": _s(h.get("platform")), "reason": _s(h.get("reason"))}
+                      for h in held if isinstance(h, dict)][:30],
+        "phase_notes": _phase_notes(summary, dry),
+    }
+
+
 def outcome_summary(summary: dict) -> dict:
     """Count recorded external outcomes, never treat a preview or exit code as a submission."""
     dry = summary.get("dry_run") is not False
-    outcomes = [x for phase in summary.get("platform_apply", [])
-                for x in phase.get("application_outcomes", [])]
-    career = summary.get("career_apply") or {}
-    mail = summary.get("email") or {}
+    outcomes = [x for phase in (summary.get("platform_apply") or []) if isinstance(phase, dict)
+                for x in (phase.get("application_outcomes") or []) if isinstance(x, dict)]
+    career = summary.get("career_apply") if isinstance(summary.get("career_apply"), dict) else {}
+    mail = summary.get("email") if isinstance(summary.get("email"), dict) else {}
     out = {
         "emails_sent": 0 if dry else int(mail.get("emailed", 0)),
         "drafts": len(mail.get("dry_drafts") or []),
@@ -1070,6 +1246,7 @@ def outcome_summary(summary: dict) -> dict:
     }
     if summary.get("notice"):
         out["notice"] = summary["notice"]
+    out["details"] = _details(summary, dry, outcomes, out["held_jobs"])
     return out
 
 

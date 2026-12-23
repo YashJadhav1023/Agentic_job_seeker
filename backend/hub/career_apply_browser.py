@@ -2463,9 +2463,10 @@ def make_human(profile: dict, job: dict):
             page.bring_to_front()
         except Exception:  # noqa: BLE001 - best-effort focus before opening remote browser
             pass
+        import remote_view
         return attention.ask_and_wait(kind, site, page.url, reason, cleared, job=f"{job.get('title')} @ {job.get('company')}",
                                       profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)),
-                                      stop=_stop_requested)
+                                      stop=_stop_requested, wait_hook=lambda rid: remote_view.session(rid, page))
     return human
 
 

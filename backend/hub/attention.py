@@ -365,29 +365,46 @@ def _stopped(rid: int, stop) -> bool:
     return on
 
 
-def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> bool:
+def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None, wait_hook=None) -> bool:
     """Block until `cleared()` is True (-> True, request done) or the request expires / is skipped (-> False).
-    stop() -> True (the STOP switch) ends the wait within one poll (-> False)."""
+    stop() -> True (the STOP switch) ends the wait within one poll (-> False).
+    wait_hook(rid) is an optional context manager yielding a `tick() -> bool` callable; when tick() returns True
+    (an interactive viewer is active), polling speeds up to keep the view responsive."""
     try:
         _bind_run(rid)
-        while True:
-            if _stopped(rid, stop):
-                return False
-            r = get(rid)
-            if not r or r["status"] in ("skipped", "expired"):
-                return False
-            try:
-                if cleared():
-                    resolve(rid, "done")
+        with (wait_hook(rid) if wait_hook is not None else contextlib.nullcontext(None)) as tick:
+            while True:
+                if _stopped(rid, stop):
+                    return False
+                r = get(rid)
+                if not r or r["status"] in ("skipped", "expired"):
+                    return False
+                if r["status"] == "done":  # the user tapped "done" in the app; trust it before running more input
                     return True
-            except Exception:  # noqa: BLE001 - the page may be navigating while the user works in it
-                pass
-            if r["status"] == "done":  # the user tapped "done" in the app; trust it (the page check may lag behind)
-                return True
-            if now() >= r["expires"]:
-                resolve(rid, "expired")
-                return False
-            sleep(poll)
+                if now() >= r["expires"]:
+                    resolve(rid, "expired")
+                    return False
+                active = False
+                if tick is not None:
+                    try:
+                        active = bool(tick())
+                    except Exception:  # noqa: BLE001 - a viewer error must never abort the wait
+                        active = False
+                r = get(rid)
+                if not r or r["status"] in ("skipped", "expired"):
+                    return False
+                try:
+                    if cleared():
+                        resolve(rid, "done")
+                        return True
+                except Exception:  # noqa: BLE001 - the page may be navigating while the user works in it
+                    pass
+                if r["status"] == "done":  # the user tapped "done" in the app; trust it (the page check may lag behind)
+                    return True
+                if now() >= r["expires"]:
+                    resolve(rid, "expired")
+                    return False
+                sleep(min(poll, 0.35) if active else poll)
     except BaseException:  # job time limit, cancel, error: nobody waits any more, so the link must stop working
         _abandon(rid)
         raise
@@ -466,7 +483,8 @@ def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profil
 
 
 def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str = "", log=print,
-                 profile: dict | None = None, sleep=time.sleep, stop=None, run_id: str | None = None) -> bool:
+                 profile: dict | None = None, sleep=time.sleep, stop=None, run_id: str | None = None,
+                 wait_hook=None) -> bool:
     """One call for the bots. False at once when human help is not available here."""
     if not available(profile):
         return False
@@ -474,7 +492,7 @@ def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str 
     rid = request(kind, site, url, reason, job, profile, run_id=rid_run)
     try:
         log(f"  🙋 waiting for you ({kind} on {site}); notification sent, request #{rid}")
-        ok = wait(rid, cleared, sleep=sleep, stop=stop)
+        ok = wait(rid, cleared, sleep=sleep, stop=stop, wait_hook=wait_hook)
     except BaseException:
         _abandon(rid)
         raise

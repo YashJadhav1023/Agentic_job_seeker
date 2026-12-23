@@ -12,6 +12,7 @@ import '../widgets/nextrole.dart';
 import 'phone_alerts_screen.dart';
 import 'resume_ats_screen.dart';
 import 'tool_run_screen.dart';
+import 'whatsapp_screen.dart' show whatsappProvider;
 
 export 'profile_screen.dart' show ProfileEditorScreen;
 
@@ -395,6 +396,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final runs = ((status?['runs'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final gmailUser = '${creds['gmail_user'] ?? ''}';
+    final waLinked = connected &&
+        !widget.resumeOnly &&
+        (ref.watch(whatsappProvider).asData?.value['linked'] == true);
     final uploadedAtRaw = res['uploaded_at'] != null ? '${res['uploaded_at']}' : '';
     final uploadedAtShort = (uploadedAtRaw.length >= 16
             ? uploadedAtRaw.substring(0, 16)
@@ -778,211 +782,149 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
           if (!widget.resumeOnly) ...[
             const SectionHeader(
-              title: 'Linked Accounts',
+              title: 'Linked Accounts & Alerts',
               icon: Icons.link_rounded,
             ),
             Container(
               decoration: BoxDecoration(
                 color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: AppTheme.borderOf(context)),
               ),
+              padding: const EdgeInsets.all(10),
               child: Column(
                 children: [
-                  for (final (id, label, icon) in const [
-                    ('linkedin', 'LinkedIn', Icons.business_center_rounded),
-                    ('naukri', 'Naukri', Icons.work_rounded),
-                    ('indeed', 'Indeed', Icons.search_rounded),
-                  ]) ...[
-                    _SettingsTile(
-                      enabled: connected,
-                      leading: Icon(
-                        icon,
-                        color: sessions[id] == true
-                            ? AppTheme.successOf(context)
-                            : AppTheme.textMutedOf(context),
-                      ),
-                      title: id == 'naukri'
-                          ? Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  label,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                NrBadge(
-                                  'Phone apply',
-                                  background: AppTheme.primarySoftOf(context),
-                                  foreground: AppTheme.primaryTextOf(context),
-                                  fontSize: 10,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Text(
-                              label,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                              ),
-                            ),
-                      subtitle: Text(
-                        id == 'naukri'
-                            ? '${sessions[id] == true ? 'Signed in — saved on your server' : 'Not signed in — tap Link to sign in once'}\nPhone apply — finish applications on your phone'
-                            : sessions[id] == true
-                            ? 'Signed in — saved on your server'
-                            : 'Not signed in — tap Link to sign in once',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                      isThreeLine: id == 'naukri',
-                      trailing: sessions[id] == true
-                          ? TextButton(
-                              onPressed: connected ? () => _unlink(id) : null,
-                              child: const Text('Disconnect'),
-                            )
-                          : FilledButton.tonal(
-                              onPressed: connected
-                                  ? () => context.push(
-                                      '/tools/login_platform',
-                                      extra: {'platform': id},
-                                    )
-                                  : null,
-                              child: const Text('Link'),
-                            ),
-                    ),
-                    const Divider(height: 1),
-                  ],
-                  _SettingsTile(
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-linkedin'),
+                    shortLabel: 'In',
+                    brandColor: const Color(0xFF0A66C2),
+                    title: 'LinkedIn',
+                    subtitle: 'Easy Apply & Hiring Posts session',
+                    linked: sessions['linkedin'] == true,
                     enabled: connected,
-                    leading: Icon(
-                      Icons.mail_lock_rounded,
-                      color: creds['gmail_app_password'] == true
-                          ? AppTheme.successOf(context)
-                          : AppTheme.textMutedOf(context),
-                    ),
-                    title: const Text(
-                      'Gmail',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      creds['gmail_app_password'] == true &&
-                              gmailUser.isNotEmpty
-                          ? 'Linked · $gmailUser'
-                          : 'Not linked — emails and applications are sent from here',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: FilledButton.tonal(
-                      onPressed: connected ? () => _setGmail(gmailUser) : null,
-                      child: Text(
-                        creds['gmail_app_password'] == true ? 'Change' : 'Link',
-                      ),
-                    ),
+                    onTap: () => sessions['linkedin'] == true
+                        ? _unlink('linkedin')
+                        : context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': 'linkedin'},
+                          ),
+                    onToggle: (v) => v
+                        ? context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': 'linkedin'},
+                          )
+                        : _unlink('linkedin'),
                   ),
-                  const Divider(height: 1),
-                  _SettingsTile(
+                  const SizedBox(height: 8),
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-naukri'),
+                    shortLabel: 'N',
+                    brandColor: const Color(0xFF2563EB),
+                    title: 'Naukri',
+                    extraBadge: 'Phone apply',
+                    subtitle: 'Phone apply · finish on your phone',
+                    linked: sessions['naukri'] == true,
                     enabled: connected,
-                    leading: Icon(
-                      Icons.notifications_active_rounded,
-                      color: AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'Telegram Alerts & Check Prompts',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      creds['telegram_bot_token'] == true
-                          ? 'Bot active — instant alerts for sign-in checks, recruiter replies & missing answers'
-                          : 'Add a bot token to get alerts when a site needs your input',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
+                    onTap: () => sessions['naukri'] == true
+                        ? _unlink('naukri')
+                        : context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': 'naukri'},
+                          ),
+                    onToggle: (v) => v
+                        ? context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': 'naukri'},
+                          )
+                        : _unlink('naukri'),
+                  ),
+                  const SizedBox(height: 8),
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-indeed'),
+                    shortLabel: 'Id',
+                    brandColor: const Color(0xFF475569),
+                    title: 'Indeed',
+                    subtitle: 'Optional job-board auto-apply',
+                    linked: sessions['indeed'] == true,
+                    enabled: connected,
+                    onTap: () => sessions['indeed'] == true
+                        ? _unlink('indeed')
+                        : context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': 'indeed'},
+                          ),
+                    onToggle: (v) => v
+                        ? context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': 'indeed'},
+                          )
+                        : _unlink('indeed'),
+                  ),
+                  const SizedBox(height: 8),
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-glassdoor'),
+                    shortLabel: 'G',
+                    brandColor: const Color(0xFF0CAA41),
+                    title: 'Glassdoor',
+                    subtitle: 'Search only · No sign-in supported',
+                    linked: false,
+                    enabled: false,
+                    onTap: null,
+                    onToggle: null,
+                  ),
+                  const SizedBox(height: 8),
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-gmail'),
+                    shortLabel: 'M',
+                    brandColor: const Color(0xFFEA4335),
+                    title: 'Gmail',
+                    subtitle: creds['gmail_app_password'] == true &&
+                            gmailUser.isNotEmpty
+                        ? '$gmailUser · Send & scan replies'
+                        : 'Send & scan recruiter replies',
+                    linked: creds['gmail_app_password'] == true,
+                    enabled: connected,
+                    onTap: () => _setGmail(gmailUser),
+                    onToggle: (_) => _setGmail(gmailUser),
+                  ),
+                  const SizedBox(height: 8),
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-whatsapp'),
+                    shortLabel: 'W',
+                    brandColor: const Color(0xFF16A34A),
+                    title: 'WhatsApp',
+                    subtitle: waLinked
+                        ? 'Linked · Instant alerts & outreach'
+                        : 'Optional · Instant alerts & quick reply',
+                    linked: waLinked,
+                    enabled: connected,
+                    onTap: () => context.push('/whatsapp'),
+                    onToggle: (_) => context.push('/whatsapp'),
+                  ),
+                  const SizedBox(height: 8),
+                  _LinkedAccountRow(
+                    key: const ValueKey('settings-telegram'),
+                    shortLabel: 'T',
+                    brandColor: const Color(0xFF0284C7),
+                    title: 'Telegram',
+                    subtitle: 'Optional · Bot run notifications',
+                    linked: creds['telegram_bot_token'] == true,
+                    enabled: connected,
                     onTap: () => _setSecret(
                       'telegram_bot_token',
                       'Telegram bot token',
                       'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
                     ),
-                  ),
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    key: const ValueKey('settings-whatsapp'),
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      color: AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'WhatsApp',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Link the number used for WhatsApp outreach',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    onTap: () => context.push('/whatsapp'),
-                  ),
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    key: const ValueKey('settings-glassdoor'),
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.travel_explore_rounded,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    title: const Text(
-                      'Glassdoor',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Search only. No sign-in is needed or supported.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
+                    onToggle: (_) => _setSecret(
+                      'telegram_bot_token',
+                      'Telegram bot token',
+                      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 18),
-            const SectionHeader(
-              title: 'Alerts & Advanced',
-              icon: Icons.auto_awesome_rounded,
-            ),
+            const SizedBox(height: 14),
             Container(
               decoration: BoxDecoration(
                 color: AppTheme.surfaceOf(context),
@@ -991,43 +933,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               child: Column(
                 children: [
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.notifications_active_rounded,
-                      color: AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'Phone alerts',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Pop-ups on this phone when the bot has a question',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PhoneAlertsScreen(),
-                      ),
-                    ),
-                  ),
-                  const Divider(height: 1),
                   Material(
                     type: MaterialType.transparency,
                     child: ExpansionTile(
                     key: const ValueKey('settings-advanced-ai'),
                     title: const Text(
-                      'Advanced · AI settings',
+                      'AI Settings (Advanced)',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
@@ -1182,6 +1093,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                   ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    enabled: connected,
+                    leading: Icon(
+                      Icons.notifications_active_rounded,
+                      color: AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'Phone alerts',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Pop-ups on this phone when the bot has a question',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PhoneAlertsScreen(),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1205,12 +1147,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         color: AppTheme.primaryOf(context),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Safety & Operational Policy',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textOf(context),
+                      Expanded(
+                        child: Text(
+                          'Safety & Operational Policy',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textOf(context),
+                          ),
                         ),
                       ),
                     ],
@@ -1242,9 +1186,142 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
+class _LinkedAccountRow extends StatelessWidget {
+  const _LinkedAccountRow({
+    super.key,
+    required this.shortLabel,
+    required this.brandColor,
+    required this.title,
+    required this.subtitle,
+    required this.linked,
+    required this.enabled,
+    this.extraBadge,
+    this.onTap,
+    this.onToggle,
+  });
+
+  final String shortLabel;
+  final Color brandColor;
+  final String title;
+  final String subtitle;
+  final bool linked;
+  final bool enabled;
+  final String? extraBadge;
+  final VoidCallback? onTap;
+  final ValueChanged<bool>? onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = BorderRadius.circular(14);
+    final mutedTile = const Color(0xFF94A3B8);
+    return Material(
+      color: AppTheme.softOf(context),
+      borderRadius: shape,
+      child: InkWell(
+        borderRadius: shape,
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: linked ? brandColor : mutedTile,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  shortLabel,
+                  style: const TextStyle(
+                    fontFamily: AppTheme.fontFamily,
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 3,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          title,
+                          style: nrText(
+                            context,
+                            size: 13.5,
+                            weight: FontWeight.w700,
+                            height: 1.25,
+                          ),
+                        ),
+                        NrBadge(
+                          linked ? 'Linked' : 'Optional',
+                          background: linked
+                              ? AppTheme.successSoftOf(context)
+                              : AppTheme.surfaceOf(context),
+                          foreground: linked
+                              ? AppTheme.successOf(context)
+                              : AppTheme.textMutedOf(context),
+                          fontSize: 9.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                        ),
+                        if (extraBadge != null)
+                          NrBadge(
+                            extraBadge!,
+                            background: AppTheme.primarySoftOf(context),
+                            foreground: AppTheme.primaryTextOf(context),
+                            fontSize: 9.5,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(
+                        context,
+                        size: 11,
+                        color: AppTheme.textMutedOf(context),
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Opacity(
+                opacity: enabled && onToggle != null ? 1 : 0.55,
+                child: NrSwitch(
+                  value: linked,
+                  semanticLabel: 'Toggle $title',
+                  onChanged: enabled ? onToggle : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
-    super.key,
     this.enabled = true,
     this.isThreeLine = false,
     this.leading,

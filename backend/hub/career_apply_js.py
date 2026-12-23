@@ -245,11 +245,33 @@ LINKEDIN_RESUME_JS = r"""() => {
   document.querySelectorAll('[data-ajs-li-resume]').forEach(e => e.removeAttribute('data-ajs-li-resume'));
   if (!application(root)) return null;
   const uploads = [...root.querySelectorAll('button,label,[role=button]')].filter(e =>
-    vis(e) && /^upload (?:a |your )?resume$/i.test(e.getAttribute('aria-label') || txt(e)));
+    vis(e) && /^(?:upload (?:a |your |new )?(?:resume|résumé|cv)|(?:télécharger|importer) (?:un |votre )?cv)$/i.test(
+      (e.getAttribute('aria-label') || txt(e)).trim()));
   const radios = [...root.querySelectorAll('input[type=radio],[role=radio]')].filter(e =>
     !e.disabled && !e.closest('[hidden],[aria-hidden=true],[inert]') &&
     (vis(e) || vis(e.parentElement) || [...(e.labels || [])].some(vis)));
-  const filename = e => e.getAttribute('aria-label') || txt(e.closest('label') || e.labels?.[0]) || txt(e);
+  const filename = e => {
+    const named = (e.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => document.getElementById(id)).filter(n => n && root.contains(n)).map(txt);
+    const labels = [e.getAttribute('aria-label'), ...named, txt(e.closest('label') || e.labels?.[0]),
+      e.parentElement?.getAttribute('aria-label'), e.getAttribute('title'), txt(e)];
+    for (const label of labels) {
+      const name = (label || '').trim().replace(/^(?:select|choose) (?:resume |cv )?/i, '')
+        .match(/^(.{1,200}?\.(?:pdf|docx?))(?:$|(?:,|\s+[·|–—-])\s+.*$)/i)?.[1];
+      if (name && !/[\\/]/.test(name)) return name;
+    }
+    return '';
+  };
+  // Many saved cards are called resume.pdf. Show only a date from the same
+  // card to help the owner distinguish them. Never include a download URL.
+  const savedDate = e => {
+    for (let p=e.parentElement; p && p!==root; p=p.parentElement) {
+      if (p.querySelectorAll('input[type=radio],[role=radio]').length !== 1) break;
+      const date = txt(p).match(/\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2})\b/);
+      if (date) return date[0];
+    }
+    return '';
+  };
   const groups = new Set(radios.filter(e => /\.(pdf|docx?)$/i.test(filename(e))).map(e => e.name || e.closest('[role=radiogroup]') || e));
   const files = [...root.querySelectorAll('input[type=file]')].filter(e =>
     !e.disabled && !e.parentElement?.closest('[hidden],[aria-hidden=true],[inert]') &&
@@ -258,8 +280,9 @@ LINKEDIN_RESUME_JS = r"""() => {
   const cards = radios.filter(e => groups.has(e.name || e.closest('[role=radiogroup]') || e));
   const mark = (e, i) => {e.setAttribute('data-ajs-li-resume', i); return i;};
   return {
-    cards: cards.map((e,i) => ({tag:mark(e,'r'+i), name:filename(e), id:e.id || '',
-      value:e.getAttribute('value') || e.getAttribute('data-value') || '',
+    cards: cards.map((e,i) => ({tag:mark(e,'r'+i), name:filename(e), date:savedDate(e), id:e.id || '',
+      value:e.getAttribute('data-document-id') || e.getAttribute('data-value') ||
+        (e.getAttribute('value') === 'on' ? '' : e.getAttribute('value')) || '',
       label:!vis(e) && [...(e.labels || [])].some(vis) ? mark([...e.labels].find(vis),'l'+i) : '',
       selected:!!e.checked || e.getAttribute('aria-checked')==='true'})),
     uploads:uploads.map((e,i)=>mark(e,'b'+i)),

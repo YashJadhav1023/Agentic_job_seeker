@@ -14,6 +14,7 @@ import 'screens/global_search_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/jobs_screen.dart';
 import 'screens/link_account_screen.dart';
+import 'screens/naukri_alerts_screen.dart';
 import 'screens/report_screen.dart';
 import 'screens/recruiter_inbox_screen.dart';
 import 'screens/runs_screen.dart';
@@ -92,6 +93,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
       ],
+    ),
+    GoRoute(
+      path: '/naukri-alerts',
+      builder: (_, _) => const NaukriAlertsScreen(),
     ),
     // Settings sits on the root navigator so pushing /settings from any tab
     // leaves the active bottom-nav tab intact and Back returns to it.

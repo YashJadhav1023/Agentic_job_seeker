@@ -324,6 +324,11 @@ def main(params: dict) -> dict:
             params.get("job_ids"), int(c.get("career_resolve_max_per_run", 15)),
             use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))
         jobs, why = eligible(profile, params.get("job_ids"), params.get("limit"), dry)
+    if "auto_job_ids" in params:
+        eligible_by_id = {job["id"]: job for job in jobs}
+        jobs = [eligible_by_id[jid] for jid in params["auto_job_ids"] if jid in eligible_by_id]
+        if not jobs and not why:
+            why = "No additional employer forms are ready."
     summary = {"dry_run": dry, "selected": len(jobs), "applied": 0, "already_applied": 0,
                "dry_filled": 0, "failed": 0, "retryable": 0, "closed": 0, "cancelled": 0, "results": []}
     if resolution is not None:
@@ -355,7 +360,7 @@ def main(params: dict) -> dict:
         key = {"applied": "applied", "already_applied": "already_applied", "previewed": "dry_filled",
                "retryable": "retryable", "closed": "closed", "cancelled": "cancelled"}.get(state, "failed")
         summary[key] += 1
-        summary["results"].append({"job": f"{j.get('title')} @ {j.get('company')}", "status": r["status"], "state": state,
+        summary["results"].append({"job_id": r["job_id"], "job": f"{j.get('title')} @ {j.get('company')}", "status": r["status"], "state": state,
                                    "reason": r.get("reason", ""), "filled": r.get("filled", 0),
                                    "reason_code": r.get("reason_code"), "network_error": r.get("network_error")})
     return summary

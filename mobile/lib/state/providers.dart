@@ -230,6 +230,7 @@ class JobFilter {
     this.offset = 0,
     this.needsReview = false,
     this.excludeFailed = false,
+    this.activeOnly = false,
     this.runId,
   });
   final String? status;
@@ -239,6 +240,9 @@ class JobFilter {
 
   /// With [needsReview]: leave technical failures to the Failed tab.
   final bool excludeFailed;
+
+  /// Exclude skipped and closed postings from the default active pipeline view.
+  final bool activeOnly;
   final String? runId;
 
   @override
@@ -249,15 +253,20 @@ class JobFilter {
       other.offset == offset &&
       other.needsReview == needsReview &&
       other.excludeFailed == excludeFailed &&
+      other.activeOnly == activeOnly &&
       other.runId == runId;
   @override
   int get hashCode =>
-      Object.hash(status, minScore, offset, needsReview, excludeFailed, runId);
+      Object.hash(status, minScore, offset, needsReview, excludeFailed, activeOnly, runId);
 }
 
 /// Jobs Pipeline "Failed" tab: every failed outcome, retryable or not.
 const jobsFailedGroup = 'failed_group';
 const jobsFailedStatuses = ['error', 'failed', 'retryable'];
+
+/// Jobs Pipeline "Skipped / Closed" tab: archived postings kept for deduplication.
+const jobsArchivedGroup = 'archived_group';
+const jobsArchivedStatuses = ['skip', 'closed'];
 
 final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
   ref,
@@ -268,10 +277,14 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
     'offset': f.offset,
     if (f.needsReview) 'needs_review': true,
     if (f.needsReview && f.excludeFailed) 'exclude_failed': true,
-    if (f.status == jobsFailedGroup)
+    if (f.status == jobsArchivedGroup)
+      'statuses': jobsArchivedStatuses
+    else if (f.status == jobsFailedGroup)
       'statuses': jobsFailedStatuses
     else if (f.status != null)
-      'status': f.status,
+      'status': f.status
+    else if (f.activeOnly)
+      'active_only': true,
     if (f.minScore != null) 'min_score': f.minScore,
     if (f.runId != null && f.runId!.isNotEmpty) 'run_id': f.runId,
   });

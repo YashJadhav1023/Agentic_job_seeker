@@ -196,7 +196,7 @@ def list_jobs(a):
     latest_form = "(SELECT status FROM form_attempts WHERE job_id=jobs.id ORDER BY id DESC LIMIT 1)"
     # Legacy form records lack explicit submission flags. Do not classify an
     # old generic error as proven safe to retry.
-    effective = (f"CASE WHEN status='applied' THEN status "
+    effective = (f"CASE WHEN status IN ('applied','closed') THEN status "
                  f"WHEN {latest_task}='already_applied' THEN {latest_task} "
                  f"WHEN status='form_unconfirmed' THEN status "
                  f"WHEN status IN ('emailed','replied') THEN status "
@@ -220,6 +220,8 @@ def list_jobs(a):
     if statuses:
         where += f" AND {effective} IN ({','.join('?' for _ in statuses)})"
         args.extend(statuses)
+    elif a.get("active_only") and not a.get("status") and not a.get("needs_review"):
+        where += f" AND {effective} NOT IN ('skip','closed')"
     if a.get("min_score") is not None:
         where += " AND score>=?"
         args.append(a["min_score"])

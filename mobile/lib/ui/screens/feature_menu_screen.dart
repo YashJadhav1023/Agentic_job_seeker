@@ -86,6 +86,14 @@ const allToolsFeature = FeatureEntry(
 const featureGroups = <String, List<FeatureEntry>>{
   'Job search & applications': [
     fullAutopilot,
+    FeatureEntry(
+      'Naukri alerts',
+      'Open job links from your alert emails on this device.',
+      Icons.mark_email_read_outlined,
+      '/naukri-alerts',
+      lucide: 'inbox',
+      keywords: 'paste job listings direct link',
+    ),
   ],
   'HR contacts & email': [
     FeatureEntry(

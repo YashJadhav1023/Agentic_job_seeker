@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import career_apply
+from career_apply_browser import _public_external_url
 import conversion
 import core
 import form_qa
@@ -180,11 +181,11 @@ def items() -> list[dict]:
     placeholders = ",".join("?" for _ in selected_apply.REVIEW_STATES)
     with core.db() as db:
         rows = db.execute(
-            "SELECT t.*, j.title, j.company, j.url, j.apply_url, j.reason AS job_reason "
+            "SELECT t.*, j.title, j.company, j.url, j.apply_url, j.apply_type, j.resolve_note, j.reason AS job_reason "
             "FROM application_tasks t "
             "JOIN jobs j ON j.id = t.job_id "
             "WHERE t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
-            f"AND t.state IN ({placeholders})",
+            f"AND t.state IN ({placeholders}) AND (j.status!='closed' OR t.state='form_unconfirmed')",
             selected_apply.REVIEW_STATES,
         ).fetchall()
     if not rows:
@@ -192,34 +193,55 @@ def items() -> list[dict]:
     pending_rows = form_qa.pending()
     all_rows = form_qa.all_questions()
     out = []
-    for row in rows:
-        result = _parse_result(row["result"])
-        detail = str(result.get("reason") or row["job_reason"] or "")
-        need = _need_for(row["state"], result)
-        phone = naukri_routes.phone_url(row["method"], row["state"], row["url"], result)
-        questions = _questions_for(
-            pending_rows,
-            row["company"] or "",
-            detail,
-            need=need,
-            all_rows=all_rows,
-        )
-        out.append({
-            "job_id": row["job_id"],
-            "task_id": row["id"],
-            "title": row["title"] or "",
-            "company": row["company"] or "",
-            "platform": row["method"],
-            "url": row["url"] or "",
-            "apply_url": phone or row["apply_url"] or None,
-            **({"handoff_url": phone} if phone else {}),
-            "need": need,
-            "reason": detail if phone and detail else _plain_reason(row["state"], result, questions, detail),
-            "detail": detail,
-            "questions": questions,
-            "screenshot": result.get("screenshot") or None,
-            "updated_at": row["updated_at"],
-        })
+    with core.db() as db:
+        for row in rows:
+            result = _parse_result(row["result"])
+            detail = str(result.get("reason") or row["job_reason"] or "")
+            need = _need_for(row["state"], result)
+            phone = naukri_routes.phone_url(row["method"], row["state"], row["url"], result)
+            cool = None
+            manual_link = ""
+            if need != "check_sent" and not phone:
+                job = {**dict(row), "id": row["job_id"]}
+                try:
+                    route = selected_apply.route(job)
+                except ValueError:
+                    route = {"application_method": row["method"], "target_url": row["target_url"]}
+                cool = selected_apply.active_retry_cooldown(
+                    db, route["application_method"], route["target_url"], job=job)
+                if (row["method"] == "linkedin" and route["application_method"] == "linkedin"
+                        and result.get("reason_code") in selected_apply.EXTERNAL_ROUTES
+                        and result.get("submission_attempted") is False and result.get("submission_confirmed") is not True
+                        and result.get("external_evidence") == "explicit_apply_link"):
+                    # Owner-only destination. Do not promote an unverified redirect to jobs.apply_url.
+                    link = _public_external_url(result.get("external_url"), row["url"])
+                    if link.startswith("https://"):
+                        manual_link = link
+            questions = _questions_for(
+                pending_rows,
+                row["company"] or "",
+                detail,
+                need=need,
+                all_rows=all_rows,
+            )
+            out.append({
+                "job_id": row["job_id"],
+                "task_id": row["id"],
+                "title": row["title"] or "",
+                "company": row["company"] or "",
+                "platform": row["method"],
+                "url": row["url"] or "",
+                "apply_url": phone or manual_link or row["apply_url"] or None,
+                **({"manual_employer_link": True} if manual_link else {}),
+                **({"handoff_url": phone} if phone else {}),
+                **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
+                "need": need,
+                "reason": detail if phone and detail else _plain_reason(row["state"], result, questions, detail),
+                "detail": detail,
+                "questions": questions,
+                "screenshot": result.get("screenshot") or None,
+                "updated_at": row["updated_at"],
+            })
     out.sort(key=lambda item: (item["updated_at"], item["task_id"]), reverse=True)
     out.sort(key=lambda item: _NEED_RANK[item["need"]])
     return out

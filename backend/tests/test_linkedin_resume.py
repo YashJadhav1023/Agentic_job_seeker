@@ -115,6 +115,98 @@ def test_unverified_upload_stops(page, resume, monkeypatch):
     assert core.kv_get("linkedin_resume_sha256") is None
 
 
+def test_owner_can_reuse_a_manually_saved_resume_before_any_upload(page, resume):
+    page.evaluate("""() => {
+        const r = document.getElementById('r3');
+        r.setAttribute('aria-label','Alex_Example_Resume.pdf');
+        r.setAttribute('data-document-id','saved-document');
+    }""")
+    asks = []
+    result = {}
+    assert cb._linkedin_resume_step(page, resume, False, result, {},
+                                    ask_user=lambda q, opts: asks.append(opts) or "1")
+    assert asks and "Alex_Example_Resume.pdf" in asks[0][0]
+    assert result["resume_action"] == "selected_existing"
+    assert page.locator("#r3").is_checked()
+    assert page.evaluate("uploads") == 0
+    assert core.kv_get("linkedin_resume_card")["value"] == "saved-document"
+    page.locator("#r1").check()
+    assert cb._linkedin_resume_step(page, resume, False, {}, ask_user=lambda *_: pytest.fail("confirmed already"))
+    assert page.locator("#r3").is_checked()
+    assert page.evaluate("uploads") == 0
+
+
+def test_replaced_saved_document_requires_owner_and_reuses_the_new_document(page, resume):
+    digest = hashlib.sha256(Path(resume["resume_path"]).read_bytes()).hexdigest()
+    core.kv_set("linkedin_resume_sha256", digest)
+    core.kv_set("linkedin_resume_card", {"sha256": digest, "name": "Example.pdf", "value": "removed-id"})
+    page.evaluate("""() => {
+        const r = document.getElementById('r3');
+        r.setAttribute('data-document-id','replacement-id');
+        r.parentElement.append(' 12/23/2026');
+    }""")
+    def confirm(question, options):
+        return next(o for o in options if "Example.pdf (12/23/2026)" in o)
+
+    assert not cb._linkedin_resume_step(page, resume, True, {})
+    assert not cb._linkedin_resume_step(page, resume, False, {}, ask_user=lambda *_: None)
+    assert cb._linkedin_resume_step(page, resume, False, {}, ask_user=confirm)
+    assert page.locator("#r3").is_checked()
+    assert core.kv_get("linkedin_resume_card")["value"] == "replacement-id"
+    assert page.evaluate("uploads") == 0
+
+
+def test_pending_upload_never_allows_a_second_upload_while_awaiting_confirmation(page, resume):
+    digest = hashlib.sha256(Path(resume["resume_path"]).read_bytes()).hexdigest()
+    core.kv_set("linkedin_resume_card", {"sha256": digest, "name": "Alex_Example_Resume.pdf",
+                                          "pending": True, "before_upload": []})
+    def decline(question, options):
+        assert "Reply 0" not in question
+        return "0"
+
+    assert not cb._linkedin_resume_step(page, resume, False, {}, ask_user=decline)
+    assert core.kv_get("linkedin_resume_card")["pending"] is True
+    assert page.evaluate("uploads") == 0
+
+
+def test_saved_document_late_render_and_labelledby_prevent_duplicate_upload(page, resume):
+    digest = hashlib.sha256(Path(resume["resume_path"]).read_bytes()).hexdigest()
+    core.kv_set("linkedin_resume_sha256", digest)
+    core.kv_set("linkedin_resume_card", {"sha256": digest, "name": "Saved CV.pdf", "value": "saved-id"})
+    page.evaluate("""() => {
+        cards.innerHTML = '';
+        setTimeout(() => {cards.innerHTML = '<label for="choice" id="fname">Saved CV.pdf</label>' +
+            '<input type="radio" id="choice" name="docs" value="saved-id" aria-labelledby="fname">';}, 350);
+    }""")
+    result = {}
+    assert cb._linkedin_resume_step(page, resume, False, result)
+    assert result["resume_action"] == "selected_existing"
+    assert page.evaluate("uploads") == 0
+    assert page.locator("#choice").is_checked()
+
+
+def test_upload_backoff_applies_even_without_saved_cards_and_expires_at_30_minutes(page, resume):
+    import time
+    page.evaluate("cards.innerHTML = ''")
+    core.kv_set("linkedin_resume_upload_blocked", "Failed to upload resume")
+    for minutes, expected in ((29, False), (31, True)):
+        core.kv_set("linkedin_resume_upload_blocked_meta", {"card_count": 0, "at": time.time() - minutes * 60})
+        result = {}
+        assert cb._linkedin_resume_step(page, resume, False, result) is expected
+        assert page.evaluate("uploads") == int(expected)
+        if not expected:
+            assert "30 minutes" in result["reason"]
+
+
+def test_unanswered_saved_resume_choice_is_not_consent_to_upload(page, resume):
+    page.evaluate("document.getElementById('r3').setAttribute('aria-label','Alex_Example_Resume.pdf')")
+    result = {}
+    assert not cb._linkedin_resume_step(page, resume, False, result, ask_user=lambda *_: None)
+    assert result["reason_code"] == "resume_not_selected"
+    assert page.evaluate("uploads") == 0
+    assert not core.kv_get("linkedin_resume_sha256")
+
+
 def test_dynamic_file_chooser(page, resume):
     page.locator("#file").evaluate("(e) => e.remove()")
     result = {}

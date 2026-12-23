@@ -124,7 +124,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'all',
         'All',
         null,
-        _stageTotal(JobFilter(runId: _runId)),
+        _stageTotal(JobFilter(activeOnly: _runId == null, runId: _runId)),
         AppTheme.primaryDeepOf(context),
       ),
       (
@@ -170,6 +170,13 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         jobsFailedGroup,
         _stageTotal(JobFilter(status: jobsFailedGroup, runId: _runId)),
         const Color(0xFFDC2626),
+      ),
+      (
+        'archived',
+        'Skipped / Closed',
+        jobsArchivedGroup,
+        _stageTotal(JobFilter(status: jobsArchivedGroup, runId: _runId)),
+        AppTheme.textSecondaryOf(context),
       ),
     ];
     bool isOn(String key, String? status) =>
@@ -240,6 +247,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     minScore: _strongMatch ? 45 : null,
     offset: _offset,
     needsReview: widget.reviewOnly,
+    activeOnly: !widget.reviewOnly && !_reviewStage && _status == null && _runId == null,
     runId: _runId,
   );
 
@@ -938,6 +946,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                     value: jobsFailedGroup,
                                     child: Text('Failed or retryable'),
                                   ),
+                                  const DropdownMenuItem(
+                                    value: jobsArchivedGroup,
+                                    child: Text('Skipped / Closed'),
+                                  ),
                                 ],
                                 onChanged: _busy
                                     ? null
@@ -1077,6 +1089,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                         'emailed' => 'No emailed applications yet',
                                         'applied' => 'No applied jobs yet',
                                         jobsFailedGroup || 'failed' || 'error' || 'retryable' => 'No failed applications',
+                                        jobsArchivedGroup => 'No skipped or closed jobs',
                                         'scored' => 'No ready jobs right now',
                                         _ => 'Your next opportunity starts here',
                                       },
@@ -1089,6 +1102,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                         'emailed' => 'Applications sent to recruiters by email will appear here.',
                                         'applied' => 'Confirmed applications you submit will appear here.',
                                         jobsFailedGroup || 'failed' || 'error' || 'retryable' => 'Great news — nothing is stuck in a failed state.',
+                                        jobsArchivedGroup => 'Skipped and closed postings are kept here so future searches do not re-add them.',
                                         'scored' => 'Run Search & Discover to find new matching roles.',
                                         _ => 'Discover jobs that match your profile, then review the ones you want to pursue.',
                                       },

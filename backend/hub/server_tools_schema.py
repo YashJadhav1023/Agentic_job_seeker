@@ -112,6 +112,7 @@ TOOLS = {
                   _s("", status={"type": "string"}, min_score={"type": "number"}, limit={"type": "integer", "minimum": 1, "maximum": 100},
                      offset={"type": "integer", "minimum": 0}, needs_review={"type": "boolean"},
                      exclude_failed={"type": "boolean", "description": "with needs_review, leave error/failed jobs out"},
+                     active_only={"type": "boolean", "description": "exclude skipped and closed jobs unless filtering by status or review"},
                      statuses={"type": "array", "items": {"type": "string"}, "description": "match any of these statuses"},
                      run_id={"type": "string"}, job_ids={"type": "array", "items": {"type": "integer"}})),
     "job_match": ("Explain resume evidence, recognized skill gaps and stated experience for a saved job. Local analysis; no application is sent.",

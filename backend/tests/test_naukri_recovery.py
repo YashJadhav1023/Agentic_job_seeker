@@ -218,6 +218,39 @@ def test_hard_403_stops_board_for_batch_but_saves_every_selected_posting(candida
     assert "error" in selected_apply.enqueue(candidate, [ids[0]], dry)
 
 
+@pytest.mark.parametrize("failure", [
+    {"reason_code": "navigation_failed", "network_error": "ERR_HTTP2_PROTOCOL_ERROR"},
+    {"reason_code": "navigation_failed", "network_error": "ERR_CONNECTION_TIMED_OUT"},
+    {"reason_code": "navigation_stalled", "last_stage": "navigation"},
+])
+@pytest.mark.parametrize("dry", [True, False])
+def test_naukri_transport_failure_stops_batch_and_preserves_phone_handoffs(candidate, monkeypatch, dry, failure):
+    ids = [posting(), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
+    intercept_ats(monkeypatch)
+    calls = []
+
+    def execute(job, method, preview):
+        calls.append((method, job["url"]))
+        if method == "career":
+            return {"status": "dry_filled" if dry else "no_form",
+                    "submission_attempted": False, "submission_confirmed": False}
+        return {"status": "error", **failure, "reason": "Naukri navigation failed",
+                "submission_attempted": False, "submission_confirmed": False}
+
+    queued = selected_apply.enqueue(candidate, ids, dry)
+    out = selected_apply.run(queued["task_id"], profile=candidate, session_ok=lambda *a: True,
+                             execute=execute, emit=lambda *a, **k: None)
+
+    assert calls == [("naukri", POST), ("career", ATS)]
+    assert bool(autopilot.platform_blocked("naukri")) is (not dry)
+    assert out["applied"] == out["cancelled"] == 0
+    items = {r["job_id"]: r for r in review_inbox.items()}
+    for jid in ids[:2]:
+        item = items[jid]
+        assert item["need"] == "company_site" and item["handoff_url"] == item["url"]
+        assert "nothing was sent" in item["reason"].lower()
+
+
 def test_stale_or_unsafe_apply_url_is_not_the_phone_destination(candidate):
     jid = posting()
     with core.db() as db:
@@ -277,6 +310,52 @@ def test_known_or_uncertain_postings_do_not_get_covered_by_a_new_handoff(candida
         assert not db.execute("SELECT * FROM application_tasks").fetchall()
 
 
+@pytest.mark.parametrize("incident", ["timeout", "protocol", "rate_limit", "denied"])
+def test_discovery_stops_at_first_network_failure_without_followup_probes(incident, monkeypatch, capsys):
+    import moli_client
+    import naukri_discover
+    from playwright.sync_api import Error, TimeoutError
+    from unittest.mock import MagicMock
+
+    page = MagicMock()
+    if incident == "timeout":
+        page.goto.side_effect = TimeoutError("Navigation timeout")
+    elif incident == "protocol":
+        page.goto.side_effect = Error("net::ERR_HTTP2_PROTOCOL_ERROR")
+    else:
+        page.goto.return_value = SimpleNamespace(status=429 if incident == "rate_limit" else 403)
+    ctx = MagicMock(pages=[page])
+    monkeypatch.setattr(naukri_discover, "sync_playwright", MagicMock())
+    monkeypatch.setattr(moli_client, "sync_moli_context", lambda *a, **kw: ctx)
+    naukri_discover.main({"queries": [["DevOps", "Pune"], ["Cloud", "Mumbai"]], "skip_urls": ["seen"]})
+    output = capsys.readouterr().out
+    assert page.goto.call_count == 1 and page.goto.call_args.kwargs["timeout"] <= 25000
+    assert ctx.close.call_count == 1 and page.wait_for_timeout.call_count == 0
+    assert output.count("BLOCKED ") == 1
+    assert "JOB " not in output and "REVIEW " not in output
+    if incident in ("timeout", "protocol"):
+        assert "access denied" not in output and "403" not in output
+
+
+def test_discovery_passes_display_and_pauses_only_search_on_timeout(candidate, monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setattr(autopilot, "search_pairs", lambda *a: [("DevOps", "Pune")])
+    calls = []
+
+    def timeout(*a, **kw):
+        calls.append(kw["env"].get("DISPLAY"))
+        raise subprocess.TimeoutExpired("naukri_discover", 1)
+
+    monkeypatch.setattr(autopilot.subprocess, "run", timeout)
+    for _ in range(2):
+        assert not autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2)
+    assert calls == [":99"]
+    assert "timed out" in autopilot.platform_blocked("naukri_search")
+    assert not autopilot.platform_blocked("naukri")
+
+
 def test_discovery_keeps_cards_only_up_to_budget_on_refusal_and_stops(candidate, monkeypatch, capsys):
     import browser_runtime
     import moli_client
@@ -314,6 +393,49 @@ def test_discovery_keeps_cards_only_up_to_budget_on_refusal_and_stops(candidate,
     assert autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2) == 2
     assert {item["handoff_url"] for item in review_inbox.items()} == {POST+"0", POST+"1"}
     assert autopilot.platform_blocked("naukri_search")
+
+
+@pytest.mark.parametrize("failure", [
+    "Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR (INTERNAL_ERROR)",
+    "Timeout 25000ms exceeded while navigating",
+])
+def test_discovery_transport_failure_stops_the_batch_without_retry(candidate, monkeypatch, capsys, failure):
+    import moli_client
+    import naukri_discover
+    from unittest.mock import MagicMock
+
+    page = MagicMock()
+    page.goto.side_effect = RuntimeError(failure)
+    ctx = MagicMock(pages=[page])
+    monkeypatch.setattr(naukri_discover, "chrome_major", lambda: "123")
+    monkeypatch.setattr(naukri_discover, "sync_playwright", MagicMock())
+    monkeypatch.setattr(moli_client, "sync_moli_context", lambda *a, **kw: ctx)
+
+    naukri_discover.main({"queries": [["DevOps", "Pune"], ["DevOps", "Mumbai"]],
+                          "pages": 1, "max_total": 2, "skip_urls": ["seen"]})
+
+    output = capsys.readouterr().out
+    assert page.goto.call_count == 1
+    assert "BLOCKED naukri" in output
+    assert ctx.close.call_count == 1
+
+
+def test_discovery_subprocess_timeout_preserves_partial_handoffs_and_cools_down(candidate, monkeypatch):
+    import subprocess
+    import browser_runtime
+
+    card = {"url": POST, "title": "DevOps Engineer", "company": "Acme", "location": "Pune"}
+    partial = "REVIEW " + json.dumps(card) + "\n"
+    monkeypatch.setattr(autopilot, "search_pairs", lambda *a: [("DevOps", "Pune")])
+    monkeypatch.setattr(browser_runtime, "subprocess_browsers_path", lambda *a: "")
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"], output=partial)
+
+    monkeypatch.setattr(autopilot.subprocess, "run", timeout)
+    assert autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2) == 1
+    assert review_inbox.items()[0]["handoff_url"] == POST
+    assert "timed out" in autopilot.platform_blocked("naukri_search").lower()
 
 
 def test_preverified_link_gets_its_full_employer_timeout_even_after_queue(candidate, monkeypatch):
@@ -456,7 +578,8 @@ def test_employer_gate_never_prompts_a_second_application(candidate, monkeypatch
     elif gate == "career_cap":
         monkeypatch.setattr(selected_apply, "career_cap_available", lambda *a, **k: False)
     elif gate == "retry":
-        selected_apply.remember_route("career", ATS, False, {"status": "no_form", "submission_attempted": False})
+        selected_apply.remember_route("career", ATS, False, {"status": "error", "reason_code": "access_denied",
+                                                             "submission_attempted": False})
     elif gate == "stop":
         monkeypatch.setattr(autopilot, "stopped", lambda: bool(lookups))
     out = selected_apply.run(queued["task_id"], profile=candidate, session_ok=forbidden,
@@ -467,3 +590,27 @@ def test_employer_gate_never_prompts_a_second_application(candidate, monkeypatch
     with core.db() as db:
         assert not db.execute("SELECT 1 FROM applications").fetchone()
         assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0] == "scored"
+
+
+def test_discovery_timeout_preserves_specific_blocked_reason_and_reports_timed_out(candidate, monkeypatch):
+    import subprocess
+    import browser_runtime
+
+    monkeypatch.setattr(autopilot, "search_pairs", lambda *a: [("DevOps", "Pune")])
+    monkeypatch.setattr(browser_runtime, "subprocess_browsers_path", lambda *a: "")
+
+    def timeout_with_denied(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"], output="BLOCKED naukri access denied\n")
+
+    monkeypatch.setattr(autopilot.subprocess, "run", timeout_with_denied)
+    autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2)
+    assert "access denied" in autopilot.platform_blocked("naukri_search").lower()
+
+    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri navigation timeout")
+    monkeypatch.setattr(core, "load_profile", lambda: candidate)
+    monkeypatch.setattr(autopilot, "discover_naukri", lambda *a: 0)
+    monkeypatch.setattr(autopilot, "score_new", lambda *a: {"scored": 0, "skipped": 0})
+    monkeypatch.setattr(autopilot, "sync_existing_job_contacts", lambda: 0)
+    res = autopilot.run({"platforms": ["naukri"], "discover": True, "apply": False, "email": False,
+                         "career": False, "careerops": False, "form": False})
+    assert res["naukri_search_paused"] == "timed out"

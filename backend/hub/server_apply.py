@@ -259,9 +259,17 @@ def list_jobs(a):
         args.extend(filter_ids)
     limit = max(1, min(100, int(a.get("limit", 30))))
     offset = max(0, int(a.get("offset", 0)))
+    sort_mode = str(a.get("sort") or "score").strip().lower()
+    order_sql = (
+        "COALESCE(julianday(NULLIF(found_at,'')), julianday(NULLIF(updated_at,'')), 0) DESC, id DESC"
+        if sort_mode == "newest"
+        else "score DESC, id DESC"
+    )
     with core.db() as c:
         total = c.execute("SELECT COUNT(*) FROM jobs" + where, args).fetchone()[0]
-        rows = [dict(r) for r in c.execute("SELECT id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,resolve_note FROM jobs" + where + " ORDER BY score DESC, id DESC LIMIT ? OFFSET ?", (*args, limit, offset))]
+        rows = [dict(r) for r in c.execute(
+            "SELECT id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,resolve_note,found_at,posted,updated_at FROM jobs"
+            + where + f" ORDER BY {order_sql} LIMIT ? OFFSET ?", (*args, limit, offset))]
         counts = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
         import career_apply
         for r in rows:

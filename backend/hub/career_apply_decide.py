@@ -311,11 +311,14 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if not ans:
             return _decide(d, F, job, ask) if ask is not None else out
     if d["kind"] == "checkbox":
+        from career_apply_fields import CONSENT_RX
         yes = explicit_bool(ans)
         if yes is True:
             return ("check", None, note if note != "saved answer" else "saved consent")
-        if note != "saved answer" and yes is False:
-            return ("uncheck", None, note)
+        if yes is False:
+            is_consent = it == "consent" or bool(CONSENT_RX.search(label))
+            if note != "saved answer" or not is_consent:
+                return ("uncheck", None, note)
         return ("unresolved", None, "saved answer declined this required consent") if d.get("required") else ("skip", None, "consent declined")
     opts = d.get("options") or []
     if opts:

@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import uuid
 
 import core
@@ -34,6 +34,107 @@ OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha"
             "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled",
             "manual": "needs_review"}
 NAUKRI_PREVIEW_REASON = "Naukri did not open this job for the bot. Open it and apply yourself."
+_NO_ENDPOINT_ATS_RX = re.compile(
+    r"^(?:(?P<sub1>.+)\.)?(?P<base>keka\.com|zohorecruit\.(?:com|in)|smartrecruiters\.com|icims\.com|"
+    r"successfactors\.(?:com|eu)|bamboohr\.com|avature\.net)$",
+    re.I,
+)
+_PATH_TENANT_ATS_BASES = frozenset({"smartrecruiters.com"})
+_GENERIC_ATS_SUBS = frozenset({
+    "www", "jobs", "job", "careers", "career", "apply", "recruiting", "talent",
+    "performancemanager", "performancemanager4", "performancemanager5", "performancemanager8",
+    "career2", "careers2", "career4", "career5", "career8", "career10", "career12",
+})
+_TENANT_SUFFIX_WORDS = frozenset({
+    "global", "india", "tech", "technologies", "technology", "careers", "career", "jobs", "job",
+    "group", "corp", "inc", "labs", "systems", "solutions", "digital", "services", "cloud",
+    "software", "hq", "us", "uk", "eu",
+})
+
+
+def _decoded_safe_segments(path: str) -> list[str] | None:
+    """Return non-empty path segments, or None on dot-segments/backslashes/control chars."""
+    if not path:
+        return []
+    raw_parts = [p for p in path.split("/") if p]
+    segs = []
+    for raw in raw_parts:
+        seg = unquote(unquote(raw))
+        if seg in (".", "..") or "\\" in seg or "/" in seg or "\x00" in seg:
+            return None
+        segs.append(seg)
+    return segs
+
+
+def _tenant_label_matches_word(label: str, word: str) -> bool:
+    """Exact match or anchored company-word prefix followed only by known org/geo suffix words."""
+    if label == word:
+        return True
+    if label.startswith(word):
+        rest = label[len(word):]
+        return rest in _TENANT_SUFFIX_WORDS
+    return False
+
+
+def _ats_tenant_owned(url: str, company: str, career_resolve) -> bool:
+    """Verify company ownership against the ATS tenant subdomain/path, never against the ATS provider domain
+    or generic company words."""
+    parsed = urlsplit(url or "")
+    m = _NO_ENDPOINT_ATS_RX.match((parsed.hostname or "").lower().rstrip("."))
+    if not m or not company:
+        return False
+    segs = _decoded_safe_segments(parsed.path)
+    if segs is None:
+        return False
+    words = career_resolve._company_words(company)
+    non_generic = words - career_resolve.WORKDAY_GENERIC_COMPANY_WORDS
+    if not non_generic:
+        return False
+    base = m.group("base").lower()
+    if base in _PATH_TENANT_ATS_BASES:
+        tenant_slug = segs[0].lower() if segs and segs[0].lower() not in _GENERIC_ATS_SUBS else ""
+        if not tenant_slug:
+            return False
+        tokens = [t for t in re.split(r"[^a-z0-9]+", tenant_slug) if t]
+    else:
+        sub = (m.group("sub1") or "").lower()
+        tokens = [t for t in re.split(r"[.\-]+", sub) if t and t not in _GENERIC_ATS_SUBS]
+    if not tokens:
+        return False
+    joined_company = re.sub(r"[^a-z0-9]", "", "".join(sorted(non_generic)))
+    return any(
+        _tenant_label_matches_word(tok, w)
+        for tok in tokens
+        for w in non_generic
+    ) or (bool(joined_company) and joined_company in tokens)
+
+
+def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
+    """Reject traversal segments and path-tenanted board indexes (e.g. jobs.smartrecruiters.com/Acme/)."""
+    parsed = urlsplit(url or "")
+    segs = _decoded_safe_segments(parsed.path)
+    if segs is None:
+        return False
+    m = _NO_ENDPOINT_ATS_RX.match((parsed.hostname or "").lower().rstrip("."))
+    if m and m.group("base").lower() in _PATH_TENANT_ATS_BASES:
+        if len(segs) < 2:
+            return False
+        posting_seg = segs[1].lower()
+        return posting_seg not in career_resolve._GENERIC_PATH_WORDS
+    return career_resolve.names_one_posting(url)
+
+
+_VERIFY_DETAIL_MESSAGES = {
+    "location_mismatch": "The employer posting location did not match this listing.",
+    "title_mismatch": "The employer posting title did not match this listing.",
+    "tenant_mismatch": "The employer portal tenant did not match this company.",
+    "ats_not_owned": "The employer portal did not match this company.",
+    "board_name_mismatch": "The employer board name did not match this company.",
+    "no_endpoint": "This ATS portal has no automatic pre-check endpoint.",
+    "http_403": "The employer portal blocked verification (HTTP 403).",
+    "http_429": "The employer portal rate-limited verification (HTTP 429).",
+    "posting_not_found": "The posting was not found on the employer portal.",
+}
 
 
 class JobTimedOut(BaseException):
@@ -1669,16 +1770,36 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                 if not target and not employer_link:
                                     clean = _web_url(link)
                                     parsed = urlsplit(clean) if clean else None
-                                    # An owned company careers page advertised by the posting goes to the career lane without ATS preflight.
+                                    # An owned company careers page or hosted ATS without a JSON preflight endpoint
+                                    # (e.g. Keka, Zoho Recruit, SmartRecruiters, Avature) advertised explicitly by the
+                                    # posting goes to the Playwright career runner, which still verifies form & guards.
+                                    host = parsed.hostname if parsed else ""
                                     if (parsed and parsed.scheme == "https" and parsed.port in (None, 443)
-                                            and career_apply.is_company_page(clean)
-                                            and not career_resolve.ATS_HOST_RX.search(parsed.hostname or "")
-                                            and career_resolve.owned_registrable_domain(clean, job.get("company", ""))):
-                                        if career_resolve.names_one_posting(clean):
-                                            target = clean
-                                            resolve_note = "company careers page advertised by the posting"
-                                        else:
-                                            result["fallback_reason"] = "The company link is a careers index, not this job's posting."
+                                            and career_apply.is_company_page(clean)):
+                                        is_owned_non_ats = (
+                                            not career_resolve.ATS_HOST_RX.search(host or "")
+                                            and career_resolve.owned_registrable_domain(clean, job.get("company", ""))
+                                        )
+                                        is_owned_no_endpoint_ats = (
+                                            verify_detail.get("why") == "no_endpoint"
+                                            and bool(_NO_ENDPOINT_ATS_RX.match((host or "").lower().rstrip(".")))
+                                            and _ats_tenant_owned(clean, job.get("company", ""), career_resolve)
+                                        )
+                                        if is_owned_non_ats or is_owned_no_endpoint_ats:
+                                            single_ok = (
+                                                _is_single_no_endpoint_posting(clean, career_resolve)
+                                                if is_owned_no_endpoint_ats
+                                                else career_resolve.names_one_posting(clean)
+                                            )
+                                            if single_ok:
+                                                target = clean
+                                                resolve_note = (
+                                                    "hosted ATS posting advertised by the board (no preflight API)"
+                                                    if is_owned_no_endpoint_ats
+                                                    else "company careers page advertised by the posting"
+                                                )
+                                            else:
+                                                result["fallback_reason"] = "The company link is a careers index, not this job's posting."
                                 if not target:
                                     result["verify_detail"] = verify_detail.get("why") or "error"
                             elif employer_link:
@@ -1747,7 +1868,11 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                 result = {"status": "cancelled", "submission_attempted": False, "submission_confirmed": False,
                                           "reason": employer_deferred or "Applications paused before employer transfer."}
                             elif not target:
-                                result.setdefault("fallback_reason", "Employer link was not verified or route is not eligible.")
+                                _vd = str(result.get("verify_detail") or "")
+                                result.setdefault(
+                                    "fallback_reason",
+                                    _VERIFY_DETAIL_MESSAGES.get(_vd, "Employer link was not verified or route is not eligible."),
+                                )
                                 if employer_link and result.get("reason_code") == "external_route":
                                     result = naukri_routes.handoff(job["board_url"], "The employer link could not be verified "
                                                                   "or used. Open the Naukri posting on your phone. Nothing was sent.")

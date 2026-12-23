@@ -20,6 +20,7 @@ import composer  # noqa: E402
 import contacts  # noqa: E402
 import keys  # noqa: E402
 import llm  # noqa: E402
+import notify  # noqa: E402
 import resume  # noqa: E402
 import scheduler  # noqa: E402
 
@@ -142,6 +143,7 @@ def hub_status(_):
             "llm_api_key": keys.present("llm"),
             "groq_api_key": keys.present("groq") or bool(core.read_secret("groq_api_key")),
             "telegram_bot_token": keys.present("telegram"),
+            "telegram_ready": notify.telegram_ready(p),
             "firecrawl_api_key": keys.present("firecrawl"),
             "jina_api_key": keys.present("jina"),
         },

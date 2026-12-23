@@ -165,8 +165,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('jobs-stage:review')));
     await tester.pumpAndSettle();
     expect(find.byType(JobsScreen), findsOneWidget);
-    // The review stage count now comes from the review inbox itself.
-    expect(find.text('Needs Review (1)'), findsOneWidget);
+    // The pill keeps the list_jobs total; the inbox count is a header.
+    expect(find.text('Needs Review (4)'), findsOneWidget);
     expect(find.text('Needs 1-Time Answer'), findsOneWidget);
     expect(
       find.textContaining('Needed: answer "Notice period?" once.'),

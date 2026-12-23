@@ -71,6 +71,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   final _selected = <int, Map<String, dynamic>>{};
   final _requested = <int, String>{};
   List<String> _lastRuns = const [];
+  String? _reviewNeedFilter;
+  final Set<String> _collapsedReviewGroups = {};
+  final Map<String, int> _reviewGroupLimits = {};
 
   /// Needs Review chosen as a stage inside the Jobs tab (the /review route
   /// keeps [_JobsView.reviewOnly]).
@@ -310,6 +313,19 @@ class _JobsViewState extends ConsumerState<_JobsView> {
 
   void _searchChanged([VoidCallback? change]) => setState(() {
     change?.call();
+    if (_reviewOnly && _reviewNeedFilter != null) {
+      final data = ref.read(reviewProvider).value;
+      if (data != null) {
+        final items = (data['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((j) => j.cast<String, dynamic>())
+            .toList();
+        final matched = _visibleReviewJobs(items, applyNeedFilter: false);
+        if (!matched.any((j) => _reviewNeedKey(j) == _reviewNeedFilter)) {
+          _reviewNeedFilter = null;
+        }
+      }
+    }
     _reconcileCurrentSelection();
   });
 
@@ -504,11 +520,31 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .toList();
   }
 
+  String _reviewChipLabel(String need) => switch (need) {
+    'answer' => 'Answers',
+    'check_sent' => 'Check sent',
+    'naukri_phone' => 'Naukri',
+    'indeed_phone' => 'Indeed',
+    'company_site' => 'Company site',
+    'human_check' => 'Human check',
+    'sign_in' => 'Sign in',
+    'error' => 'Errors',
+    _ => need.replaceAll('_', ' '),
+  };
+
+  String _reviewNeedKey(Map<String, dynamic> item) =>
+      naukriPhoneUrl(item) != null
+      ? 'naukri_phone'
+      : indeedPhoneUrl(item) != null
+      ? 'indeed_phone'
+      : jobText(item, 'need', 'error');
+
   List<Map<String, dynamic>> _visibleReviewJobs(
-    List<Map<String, dynamic>> items,
-  ) {
+    List<Map<String, dynamic>> items, {
+    bool applyNeedFilter = true,
+  }) {
     final query = _search.text.trim().toLowerCase();
-    return items
+    final matched = items
         .where(
           (job) =>
               query.isEmpty ||
@@ -521,6 +557,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
               ].any((key) => jobText(job, key).toLowerCase().contains(query)),
         )
         .toList();
+    if (!applyNeedFilter || _reviewNeedFilter == null) return matched;
+    final filtered = matched
+        .where((job) => _reviewNeedKey(job) == _reviewNeedFilter)
+        .toList();
+    return filtered.isEmpty ? matched : filtered;
   }
 
   void _reconcileCurrentSelection() {
@@ -556,6 +597,12 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .whereType<Map>()
         .map((j) => j.cast<String, dynamic>())
         .toList();
+    if (_reviewNeedFilter != null) {
+      final matched = _visibleReviewJobs(items, applyNeedFilter: false);
+      if (!matched.any((j) => _reviewNeedKey(j) == _reviewNeedFilter)) {
+        _reviewNeedFilter = null;
+      }
+    }
     _reconcileSelectionWith(_visibleReviewJobs(items));
   }
 
@@ -574,20 +621,32 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             .toList();
         final counts = (data['counts'] as Map? ?? const {});
         final query = _search.text.trim().toLowerCase();
-        final visible = _visibleReviewJobs(items);
-        final grouped = <String, List<Map<String, dynamic>>>{};
-        for (final item in visible) {
-          final need = naukriPhoneUrl(item) != null
-              ? 'naukri_phone'
-              : indeedPhoneUrl(item) != null
-              ? 'indeed_phone'
-              : jobText(item, 'need', 'error');
-          grouped.putIfAbsent(need, () => []).add(item);
+        final queryMatched = _visibleReviewJobs(items, applyNeedFilter: false);
+        final allGrouped = <String, List<Map<String, dynamic>>>{};
+        for (final item in queryMatched) {
+          allGrouped.putIfAbsent(_reviewNeedKey(item), () => []).add(item);
         }
-        final orderedNeeds = [
-          ...reviewNeedOrder.where(grouped.containsKey),
-          ...grouped.keys.where((k) => !reviewNeedOrder.contains(k)),
+        final orderedAllNeeds = [
+          ...reviewNeedOrder.where(allGrouped.containsKey),
+          ...allGrouped.keys.where((k) => !reviewNeedOrder.contains(k)),
         ];
+        final activeNeedFilter =
+            _reviewNeedFilter != null && allGrouped.containsKey(_reviewNeedFilter)
+            ? _reviewNeedFilter
+            : null;
+        final visible = activeNeedFilter == null
+            ? queryMatched
+            : (allGrouped[activeNeedFilter] ?? const []);
+        final grouped = <String, List<Map<String, dynamic>>>{
+          if (activeNeedFilter == null)
+            ...allGrouped
+          else
+            activeNeedFilter: visible,
+        };
+        final orderedNeeds = activeNeedFilter == null
+            ? orderedAllNeeds
+            : [activeNeedFilter];
+        final defaultCap = activeNeedFilter == null ? 5 : 15;
 
         return RefreshIndicator(
           onRefresh: () async {
@@ -598,6 +657,52 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
             children: [
               const AttentionBanner(),
+              if (orderedAllNeeds.length > 1) ...[
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  key: const ValueKey('review-category-chips'),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          key: const ValueKey('review-chip:all'),
+                          label: Text('All (${queryMatched.length})'),
+                          selected: activeNeedFilter == null,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(() {
+                            _reviewNeedFilter = null;
+                            _reconcileSelectionWith(queryMatched);
+                          }),
+                        ),
+                      ),
+                      for (final need in orderedAllNeeds)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            key: ValueKey('review-chip:$need'),
+                            label: Text(
+                              '${_reviewChipLabel(need)} (${allGrouped[need]!.length})',
+                            ),
+                            selected: activeNeedFilter == need,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => setState(() {
+                              _reviewNeedFilter =
+                                  activeNeedFilter == need ? null : need;
+                              _collapsedReviewGroups.remove(need);
+                              final nextVisible = _reviewNeedFilter == null
+                                  ? queryMatched
+                                  : (allGrouped[_reviewNeedFilter] ?? const []);
+                              _reconcileSelectionWith(nextVisible);
+                            }),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
               if (_lastRuns.isNotEmpty) ...[
                 ApplicationRunsNotice(
                   runIds: _lastRuns,
@@ -632,35 +737,113 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                   builder: (context) {
                     final groupItems = grouped[need]!;
                     final splitCompanyGroup = need == 'company_site' &&
-                        (grouped.containsKey('naukri_phone') ||
-                            grouped.containsKey('indeed_phone'));
+                        (allGrouped.containsKey('naukri_phone') ||
+                            allGrouped.containsKey('indeed_phone'));
                     final count = query.isEmpty && !splitCompanyGroup && counts[need] is num
                         ? (counts[need] as num).toInt()
                         : groupItems.length;
-                    return SectionHeader(
-                      title: '${reviewNeedLabel(need)} ($count)',
-                      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+                    final collapsed = _collapsedReviewGroups.contains(need);
+                    return InkWell(
+                      key: ValueKey('review-group-toggle:$need'),
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() {
+                        if (collapsed) {
+                          _collapsedReviewGroups.remove(need);
+                        } else {
+                          _collapsedReviewGroups.add(need);
+                          for (final hidden in groupItems) {
+                            _selected.remove(jobId(hidden));
+                          }
+                        }
+                      }),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SectionHeader(
+                                title: '${reviewNeedLabel(need)} ($count)',
+                                padding: EdgeInsets.zero,
+                              ),
+                            ),
+                            Icon(
+                              collapsed
+                                  ? Icons.chevron_right_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 20,
+                              color: AppTheme.textSecondaryOf(context),
+                            ),
+                          ],
+                        ),
+                      ),
                     );
                   },
                 ),
-                for (final job in grouped[need]!)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: JobCard(
-                      job: job,
-                      selected: _selected.containsKey(jobId(job)),
-                      busy: _busy,
-                      onSelect: (selected) => setState(() {
-                        final id = jobId(job);
-                        if (id == null) return;
-                        if (selected) {
-                          _selected[id] = job;
-                        } else {
-                          _selected.remove(id);
-                        }
-                      }),
-                    ),
-                  ),
+                if (!_collapsedReviewGroups.contains(need)) ...() {
+                  final groupItems = grouped[need]!;
+                  final limit = _reviewGroupLimits[need] ?? defaultCap;
+                  final shown = limit < groupItems.length ? limit : groupItems.length;
+                  final remaining = groupItems.length - shown;
+                  return [
+                    for (final job in groupItems.take(shown))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: JobCard(
+                          job: job,
+                          selected: _selected.containsKey(jobId(job)),
+                          busy: _busy,
+                          onSelect: (selected) => setState(() {
+                            final id = jobId(job);
+                            if (id == null) return;
+                            if (selected) {
+                              _selected[id] = job;
+                            } else {
+                              _selected.remove(id);
+                            }
+                          }),
+                        ),
+                      ),
+                    if (remaining > 0 || shown > defaultCap)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            if (remaining > 0)
+                              OutlinedButton(
+                                key: ValueKey('review-more:$need'),
+                                onPressed: () => setState(() {
+                                  _reviewGroupLimits[need] = shown + 15;
+                                }),
+                                child: Text(
+                                  'Show ${remaining < 15 ? remaining : 15} more ($remaining left)',
+                                ),
+                              ),
+                            if (remaining > 15)
+                              TextButton(
+                                key: ValueKey('review-all:$need'),
+                                onPressed: () => setState(() {
+                                  _reviewGroupLimits[need] = groupItems.length;
+                                }),
+                                child: Text('Show all (${groupItems.length})'),
+                              ),
+                            if (shown > defaultCap)
+                              TextButton(
+                                key: ValueKey('review-less:$need'),
+                                onPressed: () => setState(() {
+                                  _reviewGroupLimits.remove(need);
+                                  for (final hidden in groupItems.skip(defaultCap)) {
+                                    _selected.remove(jobId(hidden));
+                                  }
+                                }),
+                                child: const Text('Show less'),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ];
+                }(),
               ],
             ],
           ),

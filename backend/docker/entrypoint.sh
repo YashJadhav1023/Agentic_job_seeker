@@ -21,7 +21,7 @@ fluxbox >/tmp/fluxbox.log 2>&1 &
 # Remote browser for logging in to job sites from the phone. Only reachable through Caddy (/browser/*, basic auth).
 if [ -n "${JOBHUB_VNC_PASSWORD:-}" ]; then
     x11vnc -storepasswd "$JOBHUB_VNC_PASSWORD" /tmp/vncpass >/dev/null 2>&1
-    x11vnc -display "$DISPLAY" -rfbauth /tmp/vncpass -forever -shared -localhost -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
+    x11vnc -display "$DISPLAY" -rfbauth /tmp/vncpass -forever -shared -localhost -rfbport 5900 -noxdamage -noxrecord -wait 20 -defer 20 -quiet >/tmp/x11vnc.log 2>&1 &
     websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
     echo "entrypoint: remote browser on :6080 (proxied at /browser/)"
 fi

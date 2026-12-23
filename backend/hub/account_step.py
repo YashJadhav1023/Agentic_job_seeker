@@ -22,7 +22,7 @@ FIELDS_JS = r"""
     if (!lab && el.closest('label')) lab = el.closest('label').innerText;
     lab = lab || el.getAttribute('aria-label') || el.placeholder || '';
     el.setAttribute('data-ajsa', 'a' + (++n));
-    out.push({i: 'a' + n, type: t, name: el.name || '', id: el.id || '', ac: el.autocomplete || '',
+    out.push({i: 'a' + n, tag: el.tagName.toLowerCase(), type: t, name: el.name || '', id: el.id || '', ac: el.autocomplete || '',
               label: lab.replace(/\s+/g, ' ').trim(), checked: !!el.checked});
   }
   return out;
@@ -39,7 +39,7 @@ PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?)|spe
 EXISTS_RX = re.compile(r"already (exists|registered|in use|have an account)|account with (this|that) e-?mail", re.I)
 VERIFY_TEXT_RX = re.compile(r"verify your (e-?mail|account)|check your (e-?mail|inbox)|we(?:'ve| have)? sent|enter the (code|otp)", re.I)
 CODE_RX = re.compile(r"\b(code|otp|passcode|pin)\b|verif|one.?time", re.I)
-NOT_CODE_RX = re.compile(r"country|zip|postal|area|promo|referr|coupon|invite", re.I)
+NOT_CODE_RX = re.compile(r"country|zip|postal|area|promo|referr|coupon|invite|pin[\s_-]*code", re.I)
 
 
 def _blob(f: dict) -> str:
@@ -52,6 +52,8 @@ def _role(f: dict) -> str:
         return "password"
     if t == "checkbox":
         return "checkbox"
+    if t == "radio":
+        return "other"
     if CODE_RX.search(b) and not NOT_CODE_RX.search(b) and t != "email":
         return "code"
     if t == "email" or re.search(r"e-?mail|user ?name", b):
@@ -62,6 +64,18 @@ def _role(f: dict) -> str:
         return "last"
     if t == "tel" or re.search(r"phone|mobile", b):
         return "phone"
+    if f.get("tag") == "textarea":
+        return "other"
+    if re.search(r"linked ?in", b):
+        return "linkedin"
+    if re.search(r"postal|zip.?code|\bzip\b|pin[\s_-]*code", b):
+        return "postal_code"
+    if re.search(r"\bcountry\b|\bnation\b", b) and not re.search(r"country[\s_-]*code", b):
+        return "country"
+    if re.search(r"\bstate\b(?!\s+your\b)|province", b):
+        return "state"
+    if re.search(r"\bcity\b|town|current.?location", b) and not re.search(r"(?:company|preferred)[\s_-]*city", b):
+        return "city"
     if re.search(r"(^|\s)name($|\s)|full.?name", b):
         return "name"
     return "other"
@@ -102,7 +116,19 @@ def _settle(page) -> None:
 
 
 def _fill(scope, f: dict, value: str) -> None:
-    scope.locator(f'[data-ajsa="{f["i"]}"]').first.fill(str(value), timeout=6000)
+    loc = scope.locator(f'[data-ajsa="{f["i"]}"]').first
+    text = str(value)
+    if f.get("tag") == "select":
+        target = text.strip().casefold()
+        options = loc.evaluate("el => [...el.options].map(o => ({v: o.value, l: o.text.trim()}))")
+        match = next(
+            (o["v"] for o in options if o["v"].strip().casefold() == target or o["l"].casefold() == target),
+            None,
+        )
+        if match is not None:
+            loc.select_option(match, timeout=6000)
+        return
+    loc.fill(text, timeout=6000)
 
 
 def _submit(scope, rx) -> bool:
@@ -146,7 +172,18 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         role = _role(f)
         if role == "password":
             _fill(sc, f, pw)
-        elif role in ("email", "first", "last", "phone", "name") and F.get(role):
+        elif role in (
+            "email",
+            "first",
+            "last",
+            "phone",
+            "name",
+            "linkedin",
+            "country",
+            "state",
+            "city",
+            "postal_code",
+        ) and F.get(role):
             _fill(sc, f, F[role])
         elif role == "checkbox" and not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
             sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)

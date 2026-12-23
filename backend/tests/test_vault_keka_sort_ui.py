@@ -361,12 +361,15 @@ def test_channel_http_timeouts_are_8_seconds(monkeypatch, tmp_path):
 # ---------------------------------------------------------------- server.hub_status
 
 def test_hub_status_reports_telegram_ready(monkeypatch, tmp_path):
+    import os
     secrets = tmp_path / "secrets"
-    secrets.mkdir()
+    secrets.mkdir(mode=0o700)
     monkeypatch.setattr(core, "SECRETS", secrets)
     for var in ("TELEGRAM_BOT_TOKEN",):
         monkeypatch.delenv(var, raising=False)
-    (secrets / "telegram_bot_token").write_text("123456:test-token-not-real", encoding="utf-8")
+    token_file = secrets / "telegram_bot_token"
+    token_file.write_text("123456:test-token-not-real", encoding="utf-8")
+    os.chmod(token_file, 0o600)
     base = copy.deepcopy(core.load_profile())
     base.setdefault("notifications", {}).pop("telegram_chat_id", None)
     monkeypatch.setattr(core, "load_profile", lambda: copy.deepcopy(base))

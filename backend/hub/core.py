@@ -535,7 +535,7 @@ def running_conflict(kind: str, exclude: str = "", args=None) -> str:
     for r in rows:
         if r["id"] == exclude or not (_profile_groups(r["kind"], r["args"]) & groups) or _skip_exited_row(r):
             continue
-        if run_status(r["id"], 1, include_details=False).get("running"):
+        if run_status(r["id"], 1).get("running"):
             return r["id"]
     return ""
 
@@ -618,7 +618,7 @@ def running_runs() -> list:
     with db() as c:
         rows = c.execute("SELECT id, log, pid FROM runs ORDER BY started DESC").fetchall()
     return [r["id"] for r in rows if not _skip_exited_row(r)
-            and run_status(r["id"], 1, include_details=False).get("running")]
+            and run_status(r["id"], 1).get("running")]
 
 
 # Env vars that only our own code may see. Runs of kinds in THIRD_PARTY_KINDS execute vendored upstream code.
@@ -977,7 +977,7 @@ def queue_state() -> dict:
     with db() as c:
         waiting = [dict(r) for r in c.execute("SELECT id, kind, queued_at, dry_run FROM run_queue ORDER BY n")]
         rows = c.execute("SELECT id, kind, log, pid FROM runs ORDER BY started DESC").fetchall()
-    running = [{"run_id": r["id"], "kind": r["kind"]} for r in rows if not _skip_exited_row(r) and run_status(r["id"], 1, include_details=False).get("running")]
+    running = [{"run_id": r["id"], "kind": r["kind"]} for r in rows if not _skip_exited_row(r) and run_status(r["id"], 1).get("running")]
     return {"max_parallel": MAX_PARALLEL, "running": running,
             "queued": [{"run_id": w["id"], "kind": w["kind"], "position": n + 1, "queued_at": w["queued_at"],
                         "dry_run": bool(w["dry_run"])} for n, w in enumerate(waiting)]}
@@ -1291,7 +1291,7 @@ def _read_log_tail(log_path: str, tail: int) -> list[str]:
     return p.read_text(errors="replace").splitlines()[-tail:]
 
 
-def run_status(rid: str, tail: int = 40, *, include_details: bool = True) -> dict:
+def run_status(rid: str, tail: int = 40, *, include_details: bool | None = None) -> dict:
     with db() as c:
         r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
         if not r:
@@ -1334,7 +1334,8 @@ def run_status(rid: str, tail: int = 40, *, include_details: bool = True) -> dic
         outcomes = application_outcomes(rid)
     result["application_outcomes"] = outcomes
     if isinstance(summary, dict):
-        if include_details and r["kind"] == "autopilot" and "details" not in summary:
+        load_details = (tail > 3) if include_details is None else include_details
+        if load_details and r["kind"] == "autopilot" and "details" not in summary:
             logged = _details_from_autopilot_log(r["log"])
             if logged is not None:
                 summary = {**summary, "details": logged}

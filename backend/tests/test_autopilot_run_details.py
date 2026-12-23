@@ -340,14 +340,12 @@ def test_runs_listing_skips_log_details(monkeypatch, tmp_path):
     os.environ.setdefault("JOBHUB_API_TOKEN", "t" * 40)
     from fastapi.testclient import TestClient
     import api
-    calls = []
     monkeypatch.setattr(core, "dispatch_queue", lambda: None)
-    monkeypatch.setattr(core, "run_status", lambda rid, tail=40, **kw: calls.append((rid, kw)) or {"run_id": rid})
-    rid = _make_run(tmp_path, "x", summary={"emails_sent": 0})
+    rid = _make_run(tmp_path, _log(_zero_summary(2)), summary={"emails_sent": 0})
     client = TestClient(api.create_app())
     h = {"Authorization": "Bearer " + os.environ["JOBHUB_API_TOKEN"]}
-    client.get("/api/v1/runs", headers=h)
-    assert calls and all(kw == {"include_details": False} for _, kw in calls)
-    calls.clear()
-    client.get(f"/api/v1/runs/{rid}", headers=h)
-    assert calls and all("include_details" not in kw for _, kw in calls)
+    listing = client.get("/api/v1/runs", headers=h).json()["runs"]
+    listed = next(r for r in listing if r["run_id"] == rid)
+    assert "details" not in listed["outcome_summary"]
+    detail = client.get(f"/api/v1/runs/{rid}", headers=h).json()
+    assert detail["outcome_summary"]["details"]["held_count"] == 2

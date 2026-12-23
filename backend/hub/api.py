@@ -241,7 +241,7 @@ def create_app() -> FastAPI:
         with core.db() as c:
             ids = [r["id"] for r in c.execute("SELECT id FROM run_queue ORDER BY n")]  # waiting runs first
             ids += [r["id"] for r in c.execute("SELECT id FROM runs ORDER BY started DESC LIMIT ?", (limit,))]
-        return {"runs": [{k: v for k, v in core.run_status(i, 3, include_details=False).items()} for i in ids]}
+        return {"runs": [{k: v for k, v in core.run_status(i, 3).items()} for i in ids]}
     @app.post("/api/v1/whatsapp/numbers", dependencies=auth)
     async def whatsapp_numbers(file: UploadFile = File(...), company: str = "", default_country_code: str = ""):
         """Upload a PDF / Word / Excel / CSV / text file; every phone number in it is added to the WhatsApp list."""

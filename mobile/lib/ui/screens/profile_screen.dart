@@ -1439,7 +1439,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                             child: _buildTextField(
                               controller: _cityCtrl,
                               label: 'City',
-                              hint: 'Pune',
+                              hint: 'Your city',
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -1447,7 +1447,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                             child: _buildTextField(
                               controller: _stateCtrl,
                               label: 'State',
-                              hint: 'Maharashtra',
+                              hint: 'State or region',
                             ),
                           ),
                         ],
@@ -1459,7 +1459,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                             child: _buildTextField(
                               controller: _countryCtrl,
                               label: 'Country',
-                              hint: 'India',
+                              hint: 'Your country',
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -1467,7 +1467,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                             child: _buildTextField(
                               controller: _postalCodeCtrl,
                               label: 'Postal Code',
-                              hint: '411001',
+                              hint: 'Postal / ZIP code',
                             ),
                           ),
                         ],
@@ -1495,7 +1495,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                       _buildTextField(
                         controller: _prefLocationsCtrl,
                         label: 'Preferred Target Locations (comma separated)',
-                        hint: 'Pune, Bangalore, Hyderabad, Remote',
+                        hint: 'Any city, state, country, or Remote',
                       ),
                     ],
                   ),

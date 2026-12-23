@@ -7,8 +7,8 @@ applicant:
   name: Your Name
   email: you@example.com
   phone: "+91XXXXXXXXXX"
-  current_location: Pune
-  location: {city: Pune, state: Maharashtra, country: India, postal_code: "411001"}   # used to fill application forms
+  current_location: ""
+  location: {city: "", state: "", country: "", postal_code: ""}   # any city/state/country/postal code for application forms
   linkedin: https://linkedin.com/in/your-handle
   github: https://github.com/your-handle
   portfolio: https://your-portfolio.com
@@ -68,7 +68,7 @@ search:
   # Hard title filter applied before ANY application is submitted (regex)
   title_include: "devops|cloud|sre|site reliability|kubernetes|platform engineer|infrastructure"
   title_exclude: "senior|\\bsr\\b|\\blead\\b|manager|architect|principal|\\bhead\\b|\\bstaff\\b|director|\\bvp\\b|\\bintern\\b"
-  locations: [Pune, Bangalore, Hyderabad, Remote]   # any city names; "Remote" also works
+  locations: []   # any cities, states, countries, or "Remote" (set in Candidate Profile or Search)
   experience_years_filter: "0-3"
   skills: []                      # filled from your resume; used to score jobs for any profession
 
@@ -83,9 +83,7 @@ browser:
 
 hr_outreach:
   industries: ["IT services", "software product company"]
-  cities:
-    - {country: India, state: Maharashtra, city: Pune}
-    - {country: India, state: Karnataka, city: Bengaluru}
+  cities: []   # add any {country, state, city} entries or enter them in Search > HR Emails
   company_sizes: ["51-200", "201-500", "501-1000", "1001-5000"]
   min_confidence: medium          # high | medium | low  (low = unverified guesses, never sent by default)
   max_emails_per_day: 20

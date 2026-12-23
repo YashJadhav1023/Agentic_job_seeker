@@ -237,8 +237,17 @@ def _task_call(task: str, al: dict, p: dict) -> tuple:
     """-> (tool name, args, via_toolrun). Safety stays with the tools: dry-run default, caps, live-action switch."""
     dry = {} if al.get("dry_run") is None else {"dry_run": al["dry_run"]}
     if task == "find_emails":
-        locs = [l for l in p["search"].get("locations") or [] if str(l).lower() not in ("all", "remote")] or ["Pune"]
-        return "find_hr_emails", {"city": core.rotate("alarm_find_city", locs, 1)[0]}, False
+        loc_dict = (p.get("applicant") or {}).get("location") or {}
+        locs = [l for l in (p.get("search") or {}).get("locations") or [] if str(l).strip().lower() not in ("", "all", "remote")]
+        if locs:
+            return "find_hr_emails", {"city": core.rotate("alarm_find_city", locs, 1)[0]}, False
+        city = str(loc_dict.get("city") or "").strip()
+        if city:
+            return "find_hr_emails", {"city": city}, False
+        country = str(loc_dict.get("country") or "").strip()
+        if country:
+            return "find_hr_emails", {"country": country}, False
+        return "find_hr_emails", {}, False
     if task == "send_emails":
         return "autopilot_run", {"discover": False, "apply": False, "email": True, **dry}, False
     if task == "bulk_email":

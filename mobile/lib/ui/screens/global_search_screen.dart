@@ -904,7 +904,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               textInputAction: TextInputAction.done,
               decoration: nrInputDecoration(
                 context,
-                hintText: 'Locations (e.g. Pune, Remote)',
+                hintText: 'Locations (any city, region, or Remote)',
                 prefixIcon: _fieldIcon('map-pin'),
               ).copyWith(prefixIconConstraints: _iconBox),
             ),

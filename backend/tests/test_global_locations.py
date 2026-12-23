@@ -32,3 +32,40 @@ def test_server_passes_locations_and_auto_apply(monkeypatch):
     server.global_search({"locations": ["Pune", "Indore"], "auto_apply": True})
     assert seen["opts"]["locations"] == ["Pune", "Indore"] and seen["opts"]["auto_apply"] is True
     assert "locations" in server.TOOLS["global_search"][1]["properties"]
+
+
+def test_no_hardcoded_pune_or_india_fallbacks(monkeypatch):
+    import jobspy_tool
+    import scheduler
+
+    empty_prof = {
+        "applicant": {"location": {}},
+        "search": {"keywords": ["DevOps Engineer"], "locations": []},
+    }
+    assert scheduler._task_call("find_emails", {}, empty_prof) == ("find_hr_emails", {}, False)
+    berlin_prof = {
+        "applicant": {"location": {"city": "Berlin", "country": "Germany"}},
+        "search": {"keywords": ["DevOps Engineer"], "locations": []},
+    }
+    assert scheduler._task_call("find_emails", {}, berlin_prof) == ("find_hr_emails", {"city": "Berlin"}, False)
+    country_only_prof = {
+        "applicant": {"location": {"country": "Germany"}},
+        "search": {"keywords": ["DevOps Engineer"], "locations": []},
+    }
+    assert scheduler._task_call("find_emails", {}, country_only_prof) == ("find_hr_emails", {"country": "Germany"}, False)
+
+    assert globalsearch.pairs(empty_prof, {}) == [("DevOps Engineer", "Remote")]
+    assert globalsearch.pairs(berlin_prof, {}) == [("DevOps Engineer", "Germany")]
+
+    seen = {}
+    def fake_scrape(**kw):
+        seen.update(kw)
+        return []
+    monkeypatch.setattr(core, "load_profile", lambda: empty_prof)
+    jobspy_tool.multi_board_search({"sites": ["indeed"]}, scrape=fake_scrape)
+    assert seen["location"] == "Remote" and "country_indeed" not in seen
+
+    seen.clear()
+    monkeypatch.setattr(core, "load_profile", lambda: berlin_prof)
+    jobspy_tool.multi_board_search({"sites": ["indeed"]}, scrape=fake_scrape)
+    assert seen["location"] == "Berlin" and seen["country_indeed"] == "Germany"

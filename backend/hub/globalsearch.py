@@ -41,7 +41,9 @@ def pairs(p: dict, opts: dict) -> list:
     than max_pairs the keywords rotate across runs (one keyword per city per run at minimum)."""
     s = p["search"]
     kws = [k for k in (opts.get("queries") or ([opts["query"]] if opts.get("query") else None) or s.get("keywords") or []) if k]
-    locs = _locations(p, opts) or ["India"]
+    app_loc = (p.get("applicant") or {}).get("location") or {}
+    fallback = str(app_loc.get("country") or app_loc.get("city") or "").strip()
+    locs = _locations(p, opts) or ([fallback] if fallback else ["Remote"])
     limit = int(opts.get("max_pairs", MAX_PAIRS))
     if len(kws) * len(locs) <= limit or not kws:
         return [(k, l) for k in kws for l in locs]

@@ -217,7 +217,7 @@ class SchemaFormState extends State<SchemaForm> {
                 : help,
             helperMaxLines: 3,
             hintText: isArray
-                ? 'e.g. devops, remote, bangalore'
+                ? 'e.g. devops, remote, any city'
                 : [
                     if (p['minimum'] != null) 'min ${p['minimum']}',
                     if (p['maximum'] != null) 'max ${p['maximum']}',

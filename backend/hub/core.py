@@ -1,5 +1,5 @@
 """job-hub core: profile, tracker DB, background runner, Gmail mailer. Stdlib + PyYAML only."""
-import json, os, random, re, smtplib, sqlite3, ssl, subprocess, sys, threading, time, uuid
+import json, math, os, random, re, smtplib, sqlite3, ssl, subprocess, sys, threading, time, uuid
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -617,7 +617,8 @@ def _dispatcher_guard(timeout: float | None = None, *, email: bool = False):
 def running_runs() -> list:
     with db() as c:
         rows = c.execute("SELECT id, log, pid FROM runs ORDER BY started DESC").fetchall()
-    return [r["id"] for r in rows if not _skip_exited_row(r) and run_status(r["id"], 1).get("running")]
+    return [r["id"] for r in rows if not _skip_exited_row(r)
+            and run_status(r["id"], 1).get("running")]
 
 
 # Env vars that only our own code may see. Runs of kinds in THIRD_PARTY_KINDS execute vendored upstream code.
@@ -1135,6 +1136,109 @@ def run_origin(row) -> str:
     return origin if origin in ("manual", "interval", "alarm") else "unknown"
 
 
+_DETAILS_MAX_BYTES = 32768
+_DETAIL_TEXT_MAX = 220
+
+
+def _dtext(v):
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        return None
+    return redact(v)[:_DETAIL_TEXT_MAX]
+
+
+def _dint(v, nullable=False):
+    if v is None and nullable:
+        return None
+    return v if type(v) is int else (None if nullable else 0)
+
+
+def _dcount(v):
+    return v if type(v) is int and v >= 0 else 0
+
+
+def _dnum(v):
+    if type(v) is int:
+        return v
+    return v if type(v) is float and math.isfinite(v) else None
+
+
+def _dlist(v, cap):
+    return [x for x in v if isinstance(x, dict)][:cap] if isinstance(v, list) else []
+
+
+def _sanitize_run_details(raw) -> dict | None:
+    """Allowlisted, capped, redacted copy of an autopilot run's details; None if `raw` is unusable."""
+    if not isinstance(raw, dict):
+        return None
+    str_keys = lambda d, keys: {k: (_dtext(d.get(k)) or "") for k in keys}  # noqa: E731
+    counts = raw.get("discovered_counts")
+    out = {"discovered_counts": {_dtext(k): v for k, v in list(counts.items())[:20]
+                                 if isinstance(k, str) and type(v) is int and v >= 0}
+                              if isinstance(counts, dict) else {}}
+    out["discovered_jobs"] = [
+        {"job_id": _dint(j.get("job_id"), True), "score": _dnum(j.get("score")),
+         **str_keys(j, ("title", "company", "location", "source", "status", "reason"))}
+        for j in _dlist(raw.get("discovered_jobs"), 50)]
+    sc = raw.get("scoring")
+    if isinstance(sc, dict):
+        out["scoring"] = {"scored": _dcount(sc.get("scored")), "skipped": _dcount(sc.get("skipped"))}
+    out["sent_emails"] = [
+        {"job_id": _dint(e.get("job_id"), True), **str_keys(e, ("company", "title", "to_email", "subject"))}
+        for e in _dlist(raw.get("sent_emails"), 50)]
+    el = raw.get("email_lookup")
+    if isinstance(el, dict):
+        rs = el.get("reasons")
+        out["email_lookup"] = {
+            **{k: _dcount(el.get(k)) for k in ("lookups", "no_contact", "deferred", "skipped_dupe")},
+            "reasons": {_dtext(k): v for k, v in list(rs.items())[:8]
+                        if isinstance(k, str) and type(v) is int and v >= 0}
+            if isinstance(rs, dict) else {}}
+    out["applications_items"] = [
+        {"job_id": _dint(x.get("job_id"), True),
+         **str_keys(x, ("title", "company", "platform", "state", "status", "reason", "evidence"))}
+        for x in _dlist(raw.get("applications_items"), 50)]
+    out["held_count"] = _dcount(raw.get("held_count"))
+    out["held_jobs"] = [
+        {"job_id": _dint(h.get("job_id"), True), **str_keys(h, ("title", "company", "platform", "reason"))}
+        for h in _dlist(raw.get("held_jobs"), 30)]
+    notes = raw.get("phase_notes")
+    out["phase_notes"] = [_dtext(n) for n in [n for n in notes if isinstance(n, str)][:10]] if isinstance(notes, list) else []
+    for key in ("held_jobs", "discovered_jobs", "applications_items", "sent_emails"):
+        while len(json.dumps(out).encode("utf-8")) > _DETAILS_MAX_BYTES and out[key]:
+            del out[key][len(out[key]) // 2:]
+    if len(json.dumps(out).encode("utf-8")) > _DETAILS_MAX_BYTES:  # keep only the small summary fields
+        out = {k: out[k] for k in ("phase_notes", "held_count", "scoring", "email_lookup", "discovered_counts")
+               if k in out}
+    return out if len(json.dumps(out).encode("utf-8")) <= _DETAILS_MAX_BYTES else None
+
+
+_SUMMARY_LOG_BYTES = 262144
+
+
+def _details_from_autopilot_log(log_path: str) -> dict | None:
+    """Details of a finished autopilot run, rebuilt read-only from the SUMMARY block its worker printed."""
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - _SUMMARY_LOG_BYTES))
+            text = f.read().decode("utf-8", errors="replace")
+        i = text.rfind("\nSUMMARY {")
+        if i >= 0:
+            i += 1
+        elif text.startswith("SUMMARY {"):
+            i = 0
+        else:
+            return None
+        obj, _ = json.JSONDecoder().raw_decode(text[i + len("SUMMARY "):])
+        import autopilot  # lazy: autopilot imports this module
+        return _sanitize_run_details(autopilot.outcome_summary(obj).get("details"))
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        return None
+
+
 def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
     """Persist numeric outcome counts and an optional short owner notice for the current worker."""
     rid = os.environ.get("JOBHUB_RUN_ID")
@@ -1144,6 +1248,7 @@ def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
                          "applications_submitted", "applications_needing_review", "previewed",
                          "applications_retryable", "applications_closed", "applications_cancelled")
                 and type(v) is int and v >= 0}
+        clean_details = _sanitize_run_details(summary.get("details"))
         notice = summary.get("notice")
         notice_text = redact(notice.strip())[:300] if isinstance(notice, str) and notice.strip() else ""
         try:
@@ -1155,6 +1260,8 @@ def save_run_summary(summary: dict, *, kind: str | None = None) -> None:
                         return  # a subprocess can inherit its parent's run ID
                 if notice_text and _claim_daily_kv(c, "daily_cap_notice_date", start_of_today_iso()[:10]):
                     safe["notice"] = notice_text
+                if clean_details is not None:
+                    safe["details"] = clean_details
                 c.execute(
                     "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     ("run_summary:" + rid, json.dumps(safe)),
@@ -1184,7 +1291,7 @@ def _read_log_tail(log_path: str, tail: int) -> list[str]:
     return p.read_text(errors="replace").splitlines()[-tail:]
 
 
-def run_status(rid: str, tail: int = 40) -> dict:
+def run_status(rid: str, tail: int = 40, *, include_details: bool | None = None) -> dict:
     with db() as c:
         r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
         if not r:
@@ -1227,6 +1334,11 @@ def run_status(rid: str, tail: int = 40) -> dict:
         outcomes = application_outcomes(rid)
     result["application_outcomes"] = outcomes
     if isinstance(summary, dict):
+        load_details = (tail > 3) if include_details is None else include_details
+        if load_details and r["kind"] == "autopilot" and "details" not in summary:
+            logged = _details_from_autopilot_log(r["log"])
+            if logged is not None:
+                summary = {**summary, "details": logged}
         result["outcome_summary"] = summary
     elif r["kind"] == "applications-selected":
         result["outcome_summary"] = {

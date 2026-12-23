@@ -1350,10 +1350,22 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
             final summary = run['outcome_summary'] is Map
                 ? (run['outcome_summary'] as Map).cast<String, dynamic>()
                 : const <String, dynamic>{};
-            final discovered = (summary['discovered_jobs'] as List? ?? const [])
-                .whereType<Map>()
-                .map((j) => j.cast<String, dynamic>())
-                .toList();
+            final details = summary['details'] is Map
+                ? (summary['details'] as Map).cast<String, dynamic>()
+                : const <String, dynamic>{};
+            final summaryDiscovered = _detailMaps(summary['discovered_jobs']);
+            final discovered = summaryDiscovered.isNotEmpty
+                ? summaryDiscovered
+                : _detailMaps(details['discovered_jobs']);
+            final applicationItems = _detailMaps(details['applications_items']);
+            final heldItems = _detailMaps(details['held_jobs']);
+            final heldCount = details['held_count'] is int
+                ? details['held_count'] as int
+                : heldItems.length;
+            final sentEmails = _detailMaps(details['sent_emails']);
+            final emailsSent = summary['emails_sent'] is num
+                ? (summary['emails_sent'] as num).toInt()
+                : 0;
             final hasRunJobs =
                 discovered.isNotEmpty ||
                 (summary['job_ids'] as List? ?? const []).isNotEmpty ||
@@ -1441,6 +1453,27 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                   if (_showLinkedAccountsForRun('${run['kind'] ?? ''}'))
                     _RunLinkedAccountsCard(),
                   if (active || runNeedsReview(run)) const AttentionBanner(),
+                  if (_detailStrings(details['phase_notes']).isNotEmpty) ...[
+                    _RunBreakdownCard(
+                      notes: _detailStrings(details['phase_notes']),
+                      lookup: details['email_lookup'] is Map
+                          ? (details['email_lookup'] as Map).cast<String, dynamic>()
+                          : null,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  if (sentEmails.isNotEmpty) ...[
+                    _SentEmailsCard(emails: sentEmails),
+                    const SizedBox(height: 16),
+                  ] else if (run['dry_run'] != true && emailsSent > 0) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Text(
+                        'Recipient details are not available for this run.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
                   if (outcomes.isNotEmpty) ...[
                     Text(
                       'Application outcomes',
@@ -1550,6 +1583,15 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         },
                       ),
                     const SizedBox(height: 8),
+                  ] else if (applicationItems.isNotEmpty) ...[
+                    Text(
+                      'Applications (${applicationItems.length})',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 12),
+                    for (final item in applicationItems)
+                      _RunApplicationItem(item: item),
+                    const SizedBox(height: 8),
                   ],
                   if (discovered.isNotEmpty) ...[
                     Text(
@@ -1568,16 +1610,37 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         child: Card(
                           child: ListTile(
                             title: Text('${job['title'] ?? 'Untitled role'}'),
-                            subtitle: Text(
-                              [
-                                if ('${job['company'] ?? ''}'.isNotEmpty)
-                                  '${job['company']}',
-                                if ('${job['location'] ?? ''}'.isNotEmpty)
-                                  '${job['location']}',
-                                if ('${job['source'] ?? ''}'.trim().isNotEmpty ||
-                                    '${job['platform'] ?? ''}'.trim().isNotEmpty)
-                                  jobSource(job),
-                              ].join(' · '),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  [
+                                    if ('${job['company'] ?? ''}'.isNotEmpty)
+                                      '${job['company']}',
+                                    if ('${job['location'] ?? ''}'.isNotEmpty)
+                                      '${job['location']}',
+                                    if ('${job['source'] ?? ''}'.trim().isNotEmpty ||
+                                        '${job['platform'] ?? ''}'.trim().isNotEmpty)
+                                      jobSource(job),
+                                  ].join(' · '),
+                                ),
+                                if (job['status'] == 'skip') ...[
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      const StatusChip('skip'),
+                                      if ('${job['reason'] ?? ''}'.isNotEmpty)
+                                        Text(
+                                          '${job['reason']}',
+                                          style: Theme.of(context).textTheme.bodySmall,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ],
                             ),
                             trailing: job['score'] is num
                                 ? Chip(
@@ -1591,6 +1654,10 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         ),
                       ),
                     const SizedBox(height: 8),
+                  ],
+                  if (heldCount > 0 || heldItems.isNotEmpty) ...[
+                    _HeldJobsTile(count: heldCount, jobs: heldItems),
+                    const SizedBox(height: 16),
                   ],
                   Wrap(
                     spacing: 8,
@@ -1648,6 +1715,254 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+List<Map<String, dynamic>> _detailMaps(Object? value) => value is List
+    ? value.whereType<Map>().map((m) => m.cast<String, dynamic>()).toList()
+    : const [];
+
+List<String> _detailStrings(Object? value) => value is List
+    ? value.whereType<String>().where((s) => s.trim().isNotEmpty).toList()
+    : const [];
+
+/// Why a run found, sent or applied to what it did, including why counts were 0.
+class _RunBreakdownCard extends StatelessWidget {
+  const _RunBreakdownCard({required this.notes, this.lookup});
+
+  final List<String> notes;
+  final Map<String, dynamic>? lookup;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final showLookup =
+        lookup != null && !notes.any((n) => n.startsWith('Email:'));
+    final lookupText = [
+      for (final e in const {
+        'lookups': 'lookups',
+        'no_contact': 'no verified contact',
+        'deferred': 'deferred',
+      }.entries)
+        if (lookup?[e.key] is int && (lookup![e.key] as int) > 0)
+          '${lookup![e.key]} ${e.value}',
+    ].join(' · ');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Run breakdown', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 10),
+            for (final note in notes)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('•  '),
+                    Expanded(child: Text(note)),
+                  ],
+                ),
+              ),
+            if (showLookup && lookupText.isNotEmpty)
+              Text('Email: $lookupText', style: theme.textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SentEmailsCard extends StatelessWidget {
+  const _SentEmailsCard({required this.emails});
+
+  final List<Map<String, dynamic>> emails;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Emails sent (${emails.length})',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 10),
+            for (final e in emails)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      '${e['to_email'] ?? ''}',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    Text(
+                      [
+                        if ('${e['title'] ?? ''}'.isNotEmpty) '${e['title']}',
+                        if ('${e['company'] ?? ''}'.isNotEmpty) '${e['company']}',
+                      ].join(' · '),
+                    ),
+                    if ('${e['subject'] ?? ''}'.isNotEmpty)
+                      Text(
+                        '${e['subject']}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+const _reviewableStates = {
+  'needs_review',
+  'unresolved',
+  'requires_input',
+  'login_required',
+  'form_unconfirmed',
+  'failed',
+  'blocked',
+};
+
+bool _isReviewable(Map<String, dynamic> item) =>
+    _reviewableStates.contains('${item['state'] ?? ''}') ||
+    _reviewableStates.contains('${item['status'] ?? ''}');
+
+class _RunApplicationItem extends StatelessWidget {
+  const _RunApplicationItem({required this.item});
+
+  final Map<String, dynamic> item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final raw = '${item['status'] ?? ''}'.isNotEmpty
+        ? '${item['status']}'
+        : '${item['state'] ?? ''}';
+    final chip = raw == 'unresolved' ? 'needs_review' : raw;
+    final jobId = item['job_id'];
+    final reason = '${item['reason'] ?? ''}';
+    final evidence = '${item['evidence'] ?? ''}';
+    final platform = '${item['platform'] ?? ''}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${item['title'] ?? ''}'.isEmpty
+                    ? 'Application ${jobId ?? ''}'
+                    : '${item['title']}',
+                style: theme.textTheme.titleMedium,
+              ),
+              if ('${item['company'] ?? ''}'.isNotEmpty ||
+                  platform.isNotEmpty)
+                Text(
+                  [
+                    if ('${item['company'] ?? ''}'.isNotEmpty)
+                      '${item['company']}',
+                    if (platform.isNotEmpty) platform,
+                  ].join(' · '),
+                ),
+              if (chip.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [StatusChip(chip)]),
+              ],
+              if (reason.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(reason),
+              ],
+              if (evidence.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('Confirmation: $evidence', style: theme.textTheme.bodySmall),
+              ],
+              if (jobId is int && _isReviewable(item)) ...[
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  onPressed: () =>
+                      context.go('/jobs?stage=review&job_id=$jobId'),
+                  icon: const Icon(Icons.fact_check_outlined, size: 18),
+                  label: const Text('Review application'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeldJobsTile extends StatelessWidget {
+  const _HeldJobsTile({required this.count, required this.jobs});
+
+  final int count;
+  final List<Map<String, dynamic>> jobs;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: ExpansionTile(
+        title: Text('Held jobs ($count)'),
+        subtitle: const Text('Paused until the reason is fixed'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final j in jobs)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${j['title'] ?? ''}'.isEmpty
+                        ? 'Job ${j['job_id'] ?? ''}'
+                        : '${j['title']}',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  Text(
+                    [
+                      if ('${j['company'] ?? ''}'.isNotEmpty) '${j['company']}',
+                      if ('${j['platform'] ?? ''}'.isNotEmpty) '${j['platform']}',
+                    ].join(' · '),
+                  ),
+                  if ('${j['reason'] ?? ''}'.isNotEmpty)
+                    Text('${j['reason']}', style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+          if (jobs.isEmpty && count > 0)
+            Text(
+              'Details omitted due to size limit.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else if (count > jobs.length)
+            Text(
+              'Showing ${jobs.length} of $count',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -1,7 +1,7 @@
 """Read-only Naukri discovery: search result cards -> each job page -> JSON line per job (with full JD text).
 
-Uses the saved Naukri browser profile (.profiles/naukri) in a hidden Chromium with the same UA settings the apply bot
-uses (Naukri serves 'Access Denied' to a mismatching UA). It never clicks Apply.
+Uses the normal configured browser and stops at the first access or transport failure.
+It never clicks Apply.
 Usage: naukri_discover.py '<json params>'   params: queries [[keyword, location],...], per_query, max_total, skip_urls, age,
        experience (candidate years), pages (result pages per query, default 2)
 Output: one line per job:  JOB {json}
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browser_runtime  # noqa: E402
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(ROOT))
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright  # noqa: E402
 
 
 def chrome_major() -> str:
@@ -36,15 +36,32 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
-def _denied(response, page):
-    return (response is not None and response.status == 403) or "access denied" in page.title().casefold()
+def _visit(page, url, settle_ms):
+    """One navigation only. A timeout is not evidence of a 403 or an expired login."""
+    try:
+        response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        if response is not None:
+            if response.status == 403:
+                return "access denied"
+            if response.status == 429:
+                return "rate limited"
+            if response.status >= 500:
+                return "service unavailable"
+        page.wait_for_timeout(settle_ms)
+        return "access denied" if "access denied" in page.title().casefold() else ""
+    except (BrowserTimeout, TimeoutError):
+        return "navigation timed out"
+    except BrowserError:
+        # Do not emit browser exception text, request URLs, or signed query parameters.
+        return "navigation failed"
 
 
-def _blocked(cards, remaining):
+def _blocked(cards, remaining, reason):
     """Hand off only listings already visible in the results. Never request another page."""
-    for card in cards[:max(0, remaining)]:
-        print("REVIEW " + json.dumps(card), flush=True)
-    print("BLOCKED naukri access denied", flush=True)
+    if reason == "access denied":
+        for card in cards[:max(0, remaining)]:
+            print("REVIEW " + json.dumps(card), flush=True)
+    print("BLOCKED naukri " + reason, flush=True)
 
 
 def with_employer_link(page, card, description):
@@ -77,15 +94,14 @@ def main(params):
     found = 0
     inc = re.compile(params["include"], re.I) if params.get("include") else None
     exc = re.compile(params["exclude"], re.I) if params.get("exclude") else None
-    ua = f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major()}.0.0.0 Safari/537.36"
     sys.path.insert(0, str(ROOT / "hub"))
     import browser_runtime
     import moli_client
     with sync_playwright() as p:
-        ctx = moli_client.sync_moli_context(p, platform="naukri", user_agent=ua)
+        ctx = moli_client.sync_moli_context(p, platform="naukri")
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
-                str(ROOT / ".profiles" / "naukri"), headless=not bool(os.environ.get("DISPLAY")), channel="chromium", user_agent=ua,
+                str(ROOT / ".profiles" / "naukri"), headless=not bool(os.environ.get("DISPLAY")), channel="chromium",
                 viewport={"width": 1280, "height": 800},
                 args=browser_runtime.launch_args("naukri", base=()))
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -101,10 +117,8 @@ def main(params):
                 suffix = "" if pg == 1 else f"-{pg}"
                 url = f"https://www.naukri.com/{slug}-jobs-in-{lslug}{suffix}?jobAge={age}&experience={experience}"
                 try:
-                    response = page.goto(url, wait_until="domcontentloaded")
-                    page.wait_for_timeout(3500)
-                    if _denied(response, page):
-                        blocked = True
+                    blocked = _visit(page, url, 3500)
+                    if blocked:
                         break
                     for c in page.query_selector_all("div.srp-jobtuple-wrapper, article.jobTuple")[:25]:
                         a = c.query_selector("a.title")
@@ -124,8 +138,8 @@ def main(params):
                     log(f"search failed {kw}/{loc} p{pg}: {type(e).__name__}")
                     break
             if blocked:
-                log("blocked: Naukri returned Access Denied")
-                _blocked(cards, max_total - found)
+                log(f"Naukri search stopped: {blocked}")
+                _blocked(cards, max_total - found, blocked)
                 break
             log(f"{kw} / {loc}: {len(cards)} new cards")
             for index, card in enumerate(cards):
@@ -135,10 +149,9 @@ def main(params):
                     continue
                 try:
                     page.wait_for_timeout(int(random.uniform(2500, 5000)))
-                    response = page.goto(card["url"], wait_until="domcontentloaded")
-                    page.wait_for_timeout(2500)
-                    if _denied(response, page):
-                        _blocked(cards[index:], max_total - found)
+                    blocked = _visit(page, card["url"], 2500)
+                    if blocked:
+                        _blocked(cards[index:], max_total - found, blocked)
                         ctx.close()
                         return
                     jd_el = page.query_selector("[class*='dang-inner-html']") or page.query_selector("[class*='job-desc']")
@@ -157,7 +170,7 @@ def main(params):
                     print("JOB " + json.dumps(card), flush=True)
                     found += 1
                 except Exception as e:  # noqa: BLE001
-                    log(f"detail failed {card['url'][:70]}: {type(e).__name__}")
+                    log(f"detail failed: {type(e).__name__}")
         ctx.close()
     log(f"done: {found} jobs")
 

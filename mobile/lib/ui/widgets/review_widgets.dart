@@ -37,9 +37,21 @@ String reviewNeedLabel(String need) => switch (need) {
   _ => need.replaceAll('_', ' '),
 };
 
+String retryBlockedReason(Map<String, dynamic> job) {
+  final after = DateTime.tryParse(jobText(job, 'retry_after'));
+  if (after != null && !after.isAfter(DateTime.now())) return '';
+  return jobText(job, 'retry_blocked_reason');
+}
+
 bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
     jobs.isNotEmpty &&
-    jobs.every((j) => j['need'] != 'check_sent' && naukriPhoneUrl(j) == null);
+    jobs.every(
+      (j) =>
+          j['need'] != 'check_sent' &&
+          j['manual_employer_link'] != true &&
+          naukriPhoneUrl(j) == null &&
+          retryBlockedReason(j).isEmpty,
+    );
 
 bool canMarkNotSentSelection(Iterable<Map<String, dynamic>> jobs) =>
     jobs.isNotEmpty && jobs.every((j) => j['need'] == 'check_sent');
@@ -117,6 +129,7 @@ class _ReviewWhatsNeededSectionState
   final Map<int, String> _chipAnswers = {};
   bool _busy = false;
   bool _confirmingNaukri = false;
+  Timer? _retryTimer;
 
   List<Map<String, dynamic>> get _questions =>
       (widget.job['questions'] as List? ?? const [])
@@ -127,6 +140,14 @@ class _ReviewWhatsNeededSectionState
   @override
   void initState() {
     super.initState();
+    final after = DateTime.tryParse(jobText(widget.job, 'retry_after'));
+    if (after != null && after.isAfter(DateTime.now())) {
+      _retryTimer = Timer(after.difference(DateTime.now()), () {
+        if (!mounted) return;
+        setState(() {});
+        ref.invalidate(reviewProvider);
+      });
+    }
     for (final q in _questions) {
       final id = int.tryParse('${q['id'] ?? ''}');
       if (id == null) continue;
@@ -145,6 +166,7 @@ class _ReviewWhatsNeededSectionState
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -397,6 +419,9 @@ class _ReviewWhatsNeededSectionState
     final need = jobText(widget.job, 'need');
     final reason = jobText(widget.job, 'reason');
     final detail = jobText(widget.job, 'detail');
+    final retryBlocked = retryBlockedReason(widget.job);
+    final manualEmployer = widget.job['manual_employer_link'] == true;
+    final canRetry = !manualEmployer && retryBlocked.isEmpty;
     final screenshot = widget.job['screenshot']?.toString() ?? '';
     final applyUrl = jobText(
       widget.job,
@@ -413,6 +438,17 @@ class _ReviewWhatsNeededSectionState
         const SizedBox(height: 8),
         if (reason.isNotEmpty) ...[
           InfoNotice(message: reason, attention: true),
+          const SizedBox(height: 16),
+        ],
+        if (manualEmployer) ...[
+          Text(
+            'Check the employer and role on ${Uri.tryParse(applyUrl)?.host ?? 'the company site'} before applying.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (retryBlocked.isNotEmpty) ...[
+          InfoNotice(message: retryBlocked),
           const SizedBox(height: 16),
         ],
         if (need == 'answer' && questions.isEmpty && detail.isNotEmpty) ...[
@@ -501,13 +537,14 @@ class _ReviewWhatsNeededSectionState
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _runAction('retry', saveAnswers: true),
-            icon: const Icon(Icons.save_outlined),
-            label: const Text('Save and retry'),
-          ),
+          if (canRetry)
+            FilledButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _runAction('retry', saveAnswers: true),
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Save and retry'),
+            ),
           const SizedBox(height: 12),
         ],
         Wrap(
@@ -525,18 +562,27 @@ class _ReviewWhatsNeededSectionState
                 label: const Text('Check email'),
               ),
             ]
-            else if (need != 'answer' || questions.isEmpty)
+            else if (canRetry && (need != 'answer' || questions.isEmpty))
               FilledButton.tonal(
                 onPressed: _busy ? null : () => _runAction('retry'),
                 child: const Text('Retry'),
               ),
-            OutlinedButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => openJobPosting(context, applyUrl),
-              icon: const Icon(Icons.open_in_new_rounded, size: 18),
-              label: const Text('Apply myself'),
-            ),
+            if (!canRetry)
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => openJobPosting(context, applyUrl),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Apply myself'),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => openJobPosting(context, applyUrl),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Apply myself'),
+              ),
             OutlinedButton(
               onPressed: _busy ? null : () => _runAction('mark_applied'),
               child: const Text('Mark applied'),

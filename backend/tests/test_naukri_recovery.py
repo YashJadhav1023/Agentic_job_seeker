@@ -277,6 +277,52 @@ def test_known_or_uncertain_postings_do_not_get_covered_by_a_new_handoff(candida
         assert not db.execute("SELECT * FROM application_tasks").fetchall()
 
 
+@pytest.mark.parametrize("incident", ["timeout", "protocol", "rate_limit", "denied"])
+def test_discovery_stops_at_first_network_failure_without_followup_probes(incident, monkeypatch, capsys):
+    import moli_client
+    import naukri_discover
+    from playwright.sync_api import Error, TimeoutError
+    from unittest.mock import MagicMock
+
+    page = MagicMock()
+    if incident == "timeout":
+        page.goto.side_effect = TimeoutError("Navigation timeout")
+    elif incident == "protocol":
+        page.goto.side_effect = Error("net::ERR_HTTP2_PROTOCOL_ERROR")
+    else:
+        page.goto.return_value = SimpleNamespace(status=429 if incident == "rate_limit" else 403)
+    ctx = MagicMock(pages=[page])
+    monkeypatch.setattr(naukri_discover, "sync_playwright", MagicMock())
+    monkeypatch.setattr(moli_client, "sync_moli_context", lambda *a, **kw: ctx)
+    naukri_discover.main({"queries": [["DevOps", "Pune"], ["Cloud", "Mumbai"]], "skip_urls": ["seen"]})
+    output = capsys.readouterr().out
+    assert page.goto.call_count == 1 and page.goto.call_args.kwargs["timeout"] <= 25000
+    assert ctx.close.call_count == 1 and page.wait_for_timeout.call_count == 0
+    assert output.count("BLOCKED ") == 1
+    assert "JOB " not in output and "REVIEW " not in output
+    if incident in ("timeout", "protocol"):
+        assert "access denied" not in output and "403" not in output
+
+
+def test_discovery_passes_display_and_pauses_only_search_on_timeout(candidate, monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setattr(autopilot, "search_pairs", lambda *a: [("DevOps", "Pune")])
+    calls = []
+
+    def timeout(*a, **kw):
+        calls.append(kw["env"].get("DISPLAY"))
+        raise subprocess.TimeoutExpired("naukri_discover", 1)
+
+    monkeypatch.setattr(autopilot.subprocess, "run", timeout)
+    for _ in range(2):
+        assert not autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2)
+    assert calls == [":99"]
+    assert "timed out" in autopilot.platform_blocked("naukri_search")
+    assert not autopilot.platform_blocked("naukri")
+
+
 def test_discovery_keeps_cards_only_up_to_budget_on_refusal_and_stops(candidate, monkeypatch, capsys):
     import browser_runtime
     import moli_client
@@ -456,7 +502,8 @@ def test_employer_gate_never_prompts_a_second_application(candidate, monkeypatch
     elif gate == "career_cap":
         monkeypatch.setattr(selected_apply, "career_cap_available", lambda *a, **k: False)
     elif gate == "retry":
-        selected_apply.remember_route("career", ATS, False, {"status": "no_form", "submission_attempted": False})
+        selected_apply.remember_route("career", ATS, False, {"status": "error", "reason_code": "access_denied",
+                                                             "submission_attempted": False})
     elif gate == "stop":
         monkeypatch.setattr(autopilot, "stopped", lambda: bool(lookups))
     out = selected_apply.run(queued["task_id"], profile=candidate, session_ok=forbidden,

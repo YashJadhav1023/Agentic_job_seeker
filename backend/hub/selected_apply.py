@@ -160,6 +160,9 @@ def job_deadline(seconds: float):
 
 
 HOLD_DAYS = 7
+RESUME_HOLD_MINUTES = 30
+EXTERNAL_ROUTES = ("external_route", "company_site_manual", "route_unverified", "external_route_unresolved",
+                   "unverified_redirect")
 _HOLD_PREFIX = "apply_hold:"
 _PROFILE_HOLD_SECTIONS = ("applicant", "compensation", "experience", "screening", "search", "safety")
 
@@ -209,7 +212,13 @@ def _qa_fingerprint(company: str = "", db=None) -> str:
     return hashlib.sha256(json.dumps(ans, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | None = None, job: dict | None = None) -> dict | None:
+def _utc_time(value) -> datetime:
+    stamp = datetime.fromisoformat(value)
+    return stamp.astimezone(timezone.utc) if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+
+
+def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | None = None, job: dict | None = None,
+                 resume_only: bool = False) -> dict | None:
     row = db.execute("SELECT value FROM kv WHERE key=?", (_hold_key(method, target, dry),)).fetchone()
     if not row:
         return None
@@ -218,6 +227,15 @@ def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | Non
     except (ValueError, TypeError):
         return None
     if not isinstance(hold, dict):
+        return None
+    if method == "linkedin" and hold.get("reason_code") == "resume_not_selected":
+        # Legacy Q&A holds could last a week or forever after a repeat failure.
+        try:
+            until = _utc_time(hold["held_at"]) + timedelta(minutes=RESUME_HOLD_MINUTES)
+        except (KeyError, TypeError, ValueError):
+            return None
+        return {**hold, "until": until.isoformat()} if until > datetime.now(timezone.utc) else None
+    if resume_only:
         return None
     if profile is None:
         try:
@@ -230,7 +248,7 @@ def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | Non
     if hold.get("qa_fp") and _qa_fingerprint(company, db=db) != hold["qa_fp"]:
         return None
     try:
-        until = datetime.fromisoformat(hold["until"])
+        until = _utc_time(hold["until"])
     except (ValueError, TypeError, KeyError):
         until = None
     if until is not None and datetime.now(timezone.utc) >= until and not hold.get("max_hold_retried"):
@@ -266,55 +284,89 @@ def hold_reason(db, method: str, target: str, dry: bool, *, profile: dict | None
     hold = _active_hold(db, method, target, dry, profile=profile, job=job)
     if not hold:
         return ""
+    if method == "linkedin" and hold.get("reason_code") == "resume_not_selected":
+        return _cooldown_info("resume_not_selected", _utc_time(hold["until"]))["reason"]
     detail = hold.get("reason") or hold.get("status") or "unanswered required questions"
     return f"Held for missing information ({detail}); update profile or answer the question to retry."
 
 
-def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: dict | None = None,
-                 fresh_preview: bool = False):
-    # R-41: the owner's fresh_preview skips only the preview cooldown of a dry run. Closed postings, holds,
-    # uncertain submissions and platform cooldowns are checked elsewhere or below and still apply.
-    fresh = bool(fresh_preview) and bool(dry)
+def _cooldown_info(status: str, until: datetime) -> dict:
+    when = until.strftime("%Y-%m-%d %H:%M UTC")
+    if status == "resume_not_selected":
+        reason = (f"LinkedIn could not confirm your resume. Easy Apply pauses for {RESUME_HOLD_MINUTES} minutes. "
+                  f"Retry after {when}.")
+    elif status == "no_form":
+        reason = ("Paused on 24-hour cooldown because no verified application form was found on the last attempt. "
+                  f"Retry after {when}.")
+    else:
+        reason = f"Application route on cooldown ({status}); retry after {until.isoformat()}."
+    return {"status": status, "until": until.isoformat(), "reason": reason}
+
+
+def _employer_retry(method, result, job=None):
+    """An absent form or pre-submit technical failure is not an employer access restriction."""
+    if result.get("status") not in ("no_form", "error") or result.get("submission_attempted") is True:
+        return False
+    code = result.get("reason_code")
+    if code in ("access_denied", "rate_limited", "human_verification", "restricted", "login", "login_required", "captcha"):
+        return False
+    return method == "career" or (method == "linkedin" and (
+        (job or {}).get("apply_type") == "external" or code in EXTERNAL_ROUTES))
+
+
+def active_retry_cooldown(db, method: str, target: str, dry: bool = False, *, job=None) -> dict | None:
+    """Share the current route, canonical URL and legacy fallback across Review, enqueue and execution."""
+    now = datetime.now(timezone.utc)
+    last = db.execute("SELECT result, updated_at FROM application_tasks WHERE target_url=? AND method=? AND dry_run=? "
+                      "AND state IN ('previewed','requires_input','login_required','needs_review','failed','closed','retryable') "
+                      "ORDER BY id DESC LIMIT 1", (canonical_posting_url(target), method, int(dry))).fetchone()
+    result = _parse_task_result(last["result"]) if last else {}
     row = db.execute("SELECT value FROM kv WHERE key=?", (_retry_key(method, target, dry),)).fetchone()
     if row:
         try:
             data = json.loads(row[0])
-            until_dt = datetime.fromisoformat(data["until"])
-            if fresh and data.get("status") in PREVIEW_COOLDOWN_STATUSES:
-                pass
-            elif until_dt > datetime.now(timezone.utc):
-                if data.get("status") == "no_form":
-                    when = until_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-                    return (
-                        "Paused on 24-hour cooldown because no verified application form was found on the last attempt. "
-                        f"Retry after {when}."
-                    )
-                return f"Application route on cooldown ({data['status']}); retry after {data['until']}."
+            until = _utc_time(data["until"])
+            # Earlier cooldowns only stored a status. The recorded result distinguishes a redirect
+            # from a missing native form, even if the discovery card did not mark it external.
+            if not data.get("reason_code") and result.get("status") == data["status"]:
+                data = {**data, "reason_code": result.get("reason_code")}
+            if until > now and not _employer_retry(method, data, job):
+                return _cooldown_info(data["status"], until)
         except (ValueError, TypeError, KeyError):
             pass
-    held = hold_reason(db, method, target, dry, profile=profile, job=job)
-    if held:
-        return held
+    if method == "linkedin" and not dry:
+        hold = _active_hold(db, method, target, dry, job=job, resume_only=True)
+        if hold:
+            return _cooldown_info("resume_not_selected", _utc_time(hold["until"]))
     # Older selected attempts predate route cooldown records.
-    rows = db.execute("SELECT state, result, updated_at FROM application_tasks WHERE target_url=? AND method=? AND dry_run=? "
-                      "AND state IN ('previewed','requires_input','login_required','needs_review','failed','closed','retryable') "
-                      "ORDER BY id DESC LIMIT 1", (canonical_posting_url(target), method, int(dry))).fetchone()
-    if rows:
-        try:
-            result = json.loads(rows["result"] or "{}")
-            hours = 0 if fresh and result.get("status") in PREVIEW_COOLDOWN_STATUSES else cooldown_hours(result, dry)
-            if hours and datetime.fromisoformat(rows["updated_at"]).astimezone(timezone.utc) + timedelta(hours=hours) > datetime.now(timezone.utc):
-                return "Application route on cooldown after its recent outcome."
-        except (ValueError, TypeError, KeyError):
-            pass
-    return ""
+    if last:
+        hours = cooldown_hours(result, dry, method=method, job=job)
+        if hours:
+            try:
+                until = _utc_time(last["updated_at"]) + timedelta(hours=hours)
+                if until > now:
+                    return _cooldown_info(result["status"], until)
+            except (ValueError, TypeError, KeyError):
+                pass
+    return None
+
+
+def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: dict | None = None,
+                 fresh_preview: bool = False):
+    # Only explicit previews skip the normal preview delay. Closed postings and holds still apply.
+    cool = active_retry_cooldown(db, method, target, dry, job=job)
+    if cool and not (fresh_preview and dry and cool["status"] in PREVIEW_COOLDOWN_STATUSES):
+        return cool["reason"]
+    return hold_reason(db, method, target, dry, profile=profile, job=job)
 
 
 PREVIEW_COOLDOWN_STATUSES = ("captcha", "login", "restricted", "no_form", "unresolved", "requires_input",
                              "dry_filled", "preview_ready", "error")
 
 
-def cooldown_hours(result, dry):
+def cooldown_hours(result, dry, *, method="", job=None):
+    if _employer_retry(method, result, job):
+        return 0
     status = result.get("status")
     if status == "closed":
         return 24 * 7
@@ -330,10 +382,11 @@ def cooldown_hours(result, dry):
 
 
 def remember_route(method, target, dry, result, *, profile: dict | None = None, company: str = "", job_id: int | None = None):
-    hours = cooldown_hours(result, dry)
+    hours = cooldown_hours(result, dry, method=method)
     if hours:
         core.kv_set(_retry_key(method, target, dry),
-                    {"status": result["status"], "until": (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()})
+                    {"status": result["status"], "reason_code": result.get("reason_code"),
+                     "until": (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()})
     status = result.get("status")
     hkey = _hold_key(method, target, dry)
     if status in ("applied", "already_applied", "closed"):
@@ -360,7 +413,9 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
         now = datetime.now(timezone.utc)
         prev = core.kv_get(hkey)
         max_hold_retried = False
-        if isinstance(prev, dict) and prev.get("profile_fp") == profile_fp and prev.get("qa_fp") == qa_fp:
+        resume = method == "linkedin" and result.get("reason_code") == "resume_not_selected"
+        if (not resume and isinstance(prev, dict) and prev.get("reason_code") != "resume_not_selected"
+                and prev.get("profile_fp") == profile_fp and prev.get("qa_fp") == qa_fp):
             if prev.get("max_hold_retried"):
                 max_hold_retried = True
             else:
@@ -371,6 +426,7 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
                         max_hold_retried = True
                 except (ValueError, TypeError, KeyError):
                     pass
+        hold_delta = timedelta(minutes=RESUME_HOLD_MINUTES) if resume else timedelta(days=HOLD_DAYS)
         core.kv_set(hkey, {
             "status": status,
             "reason": str(result.get("reason") or "Stopped on unanswered required questions.")[:300],
@@ -382,11 +438,28 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
             "title": title,
             "company": company,
             "held_at": now.isoformat(),
-            "until": (now + timedelta(days=HOLD_DAYS)).isoformat(),
+            "until": (now + hold_delta).isoformat(),
             "profile_fp": profile_fp,
             "qa_fp": qa_fp,
             "max_hold_retried": max_hold_retried,
         })
+
+
+def sync_closed_jobs() -> int:
+    """Archive jobs whose latest application attempt is closed (never touches applied/emailed/unconfirmed)."""
+    now = core.now_iso()
+    with core.db() as db:
+        cur = db.execute(
+            "UPDATE jobs SET status='closed', updated_at=? "
+            "WHERE status IN ('new','scored','no_contact','error') "
+            "AND id IN ("
+            "  SELECT t.job_id FROM application_tasks t "
+            "  WHERE t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
+            "  AND t.state='closed' AND t.dry_run=0"
+            ")",
+            (now,),
+        )
+        return cur.rowcount or 0
 
 
 def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[dict]:
@@ -636,6 +709,9 @@ def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int =
 
 def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
     """Recheck durable evidence before reservation and immediately before execution."""
+    if job.get("status") == "closed":
+        return {"status": "closed", "reason": "This posting has closed.", "submission_attempted": False,
+                "submission_confirmed": False, "filled": 0}
     history = _matching_history(db, job, target)
     urls = _posting_urls(job, target)
     observed = [dict(row) for row in db.execute(
@@ -1077,7 +1153,9 @@ def decorate(jobs: list[dict]) -> list[dict]:
     latest = {r["job_id"]: r for r in rows}
     for job in jobs:
         task = latest.get(job["id"])
-        if task:
+        if job.get("status") == "closed":
+            job["application_state"] = "closed"
+        elif task:
             job.update(application_task_id=task["id"], application_method=task["method"], application_state=task["state"],
                        active_run_id=task["run_id"] if task["state"] in ACTIVE else None,
                        application_outcome=json.loads(task["result"] or "{}"), application_dry_run=bool(task["dry_run"]))

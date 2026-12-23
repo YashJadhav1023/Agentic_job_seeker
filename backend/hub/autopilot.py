@@ -16,7 +16,7 @@ dry-run unless profile safety allows live actions.
 """
 import imaplib, json, math, os, random, re, subprocess, sys, time
 import email as emaillib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import composer
@@ -215,11 +215,14 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
               "experience": int(nums[0]) if nums else 0}
     import browser_runtime
     try:
+        env = {"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "HOME": str(Path.home()),
+               "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}
+        if os.environ.get("DISPLAY"):
+            env["DISPLAY"] = os.environ["DISPLAY"]
         r = subprocess.run([core.PY, str(core.ROOT / "hub" / "naukri_discover.py"), "-"], input=json.dumps(params),
-                           capture_output=True, text=True, timeout=1500, env={"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "HOME": str(Path.home()),
-                                                                         "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)})
+                           capture_output=True, text=True, timeout=1500, env=env)
     except subprocess.TimeoutExpired:
-        log("naukri discovery timed out")
+        block_platform("naukri_search", 6, "Naukri discovery timed out")
         return 0
     new = 0
     for line in r.stdout.splitlines():
@@ -247,6 +250,10 @@ def discover_jobspy(profile: dict, c: dict, budget: int) -> int:
     """No-login boards via JobSpy (LinkedIn guest API, Naukri, Indeed). Optional: autopilot.use_jobspy: true."""
     import jobspy_tool
     sites = c.get("jobspy_sites") or ["linkedin", "naukri", "indeed"]
+    if platform_blocked("naukri_search"):
+        sites = [site for site in sites if site != "naukri"]
+        if not sites:
+            return 0
     new = 0
     for kw, loc in search_pairs(profile, c, "jobspy_pairs"):
         if new >= budget or stopped():
@@ -393,7 +400,7 @@ def high_match_alert(profile: dict, j: dict, sc: float, matched: list) -> bool:
 
 
 # ---------------------------------------------------------------- ranked platform apply + restriction detection
-def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
+def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=None) -> dict:
     blocked = platform_blocked(platform)
     if blocked and platform != "naukri":
         return {"platform": platform, "skipped": f"cooldown: {blocked}"}
@@ -409,6 +416,8 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
     import selected_apply
     with core.db() as db:
         candidates = [dict(row) for row in db.execute("SELECT * FROM jobs WHERE status='scored' ORDER BY score DESC,id DESC")]
+    if queue is not None and platform == "linkedin":
+        candidates = _queue_order(candidates, queue)
     ids = []
     held = []
     limit = max(0, min(100, int(c["apply_limits"].get(platform, 5))))
@@ -455,6 +464,9 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
         if r.get("notice"):
             out["notice"] = r["notice"]
         return out
+    if queue is not None:
+        # Only count accepted routes. Rejected jobs cannot be reported as retried.
+        _record_queue_attempts(queue, [route["job_id"] for route in r.get("routes", [])])
     deadline = time.time() + 40 * 60
     st = {}
     while time.time() < deadline:
@@ -496,7 +508,7 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool) -> dict:
 
 
 # ---------------------------------------------------------------- company career-page application forms
-def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -> dict:
+def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None, *, queue=None) -> dict:
     """Fill (and, when live actions are allowed, submit) the application form of good jobs on company career pages.
     Runs as its own process so a browser crash cannot take the autopilot down. Jobs whose form cannot be completed
     safely stay `scored` and are handled by the email phase."""
@@ -504,6 +516,11 @@ def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -
         return {"skipped": "autopilot.career_apply is false"}
     import career_apply
     jobs, why = career_apply.eligible(profile, job_ids or None, None, dry)
+    limit = len(jobs)
+    if queue is not None and jobs:
+        jobs = _queue_order(jobs, queue)
+        if not jobs:
+            why = "No additional employer forms are ready."
     if not jobs:
         out = {"skipped": why}
         if not dry and why == "daily application cap reached":
@@ -512,9 +529,12 @@ def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -
                 out["notice"] = notice
         return out
     rid = os.environ.get("JOBHUB_RUN_ID", "")
+    params = {"dry": dry, "limit": limit, "job_ids": [j["id"] for j in jobs] if job_ids else None}
+    if queue is not None and not job_ids:
+        # Recheck the normal score/company/attempt limits in the worker. These are not owner-selected IDs.
+        params["auto_job_ids"] = [j["id"] for j in jobs]
     try:
-        r = subprocess.run([core.PY, str(core.ROOT / "hub" / "career_apply.py"),
-                            json.dumps({"dry": dry, "limit": len(jobs), "job_ids": [j["id"] for j in jobs] if job_ids else None})],
+        r = subprocess.run([core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)],
                            capture_output=True, text=True, timeout=FORM_TIMEOUT_SEC, cwd=str(core.ROOT))
     except subprocess.TimeoutExpired:
         r = None
@@ -527,7 +547,10 @@ def form_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -
     out = r.stdout
     i = out.rfind("SUMMARY ")
     try:
-        return json.loads(out[i + 8:]) if i >= 0 else {"error": f"no summary (exit {r.returncode}): {(r.stderr or out)[-200:]}"}
+        summary = json.loads(out[i + 8:]) if i >= 0 else {"error": f"no summary (exit {r.returncode}): {(r.stderr or out)[-200:]}"}
+        if queue is not None:
+            _record_queue_attempts(queue, [item["job_id"] for item in summary.get("results", []) if item.get("job_id")])
+        return summary
     except json.JSONDecodeError:
         return {"error": f"unreadable summary (exit {r.returncode})"}
 
@@ -960,6 +983,135 @@ def sync_existing_job_contacts(limit: int = 40) -> int:
     return added
 
 
+def _queue_order(jobs, queue):
+    """Use existing workers and budgets, never a separate batch of live applications."""
+    blocked = set(queue["deferred_ids"]) | set(queue["started_ids"])
+    preferred = queue["retry_ids"]
+    return sorted((j for j in jobs if j["id"] not in blocked),
+                  key=lambda j: preferred.index(j["id"]) if j["id"] in preferred else len(preferred))
+
+
+def _record_queue_attempts(queue, ids):
+    for jid in ids:
+        if jid not in queue["started_ids"]:
+            queue["started_ids"].append(jid)
+            if jid in queue["retry_ids"]:
+                queue["retried_ids"].append(jid)
+
+
+def _check_closed_posting(row, now):
+    """Return None for a skipped check, False for an inconclusive check, True for an archive."""
+    import ats_preflight
+    import selected_apply
+    from urllib.parse import urlsplit
+
+    result = selected_apply._parse_task_result(row["result"])
+    url = str(result.get("external_url") or "").strip()
+    endpoint = ats_preflight.endpoint(url)
+    # An Ashby board endpoint is for an entire company. Its disappearance does not establish job status.
+    if not endpoint or urlsplit(endpoint).hostname == ats_preflight.ASHBY_API_HOST:
+        return None
+    key = f"deadcheck:{row['id']}"
+    try:
+        last = core.kv_get(key)
+        if last and now - selected_apply._utc_time(last) < timedelta(days=1):
+            return None
+    except (ValueError, TypeError):
+        pass
+    reason = ""
+    try:
+        response = ats_preflight.requests.get(endpoint, timeout=(2, 3), allow_redirects=False,
+                                               headers={"Accept": "application/json"})
+        if response.status_code in (404, 410):
+            reason = f"Posting archived (public ATS returned HTTP {response.status_code})."
+        elif response.status_code == 200 and ats_preflight.is_workday_host(urlsplit(endpoint).hostname or ""):
+            if ats_preflight.workday_posting(url, response.json()).get("canApply") is False:
+                reason = "Posting archived (employer ATS reports applications closed)."
+    except (ats_preflight.requests.RequestException, ValueError):
+        pass
+    core.kv_set(key, now.isoformat())
+    if not reason or stopped():
+        return False
+    with core.db() as db:
+        # A user action or another worker may have changed the posting during the HTTP request.
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(
+            "SELECT j.* FROM jobs j JOIN application_tasks t ON j.id=t.job_id "
+            "WHERE j.id=? AND j.status='scored' AND t.id=? AND t.state='needs_review' AND t.result=? "
+            "AND t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=j.id)",
+            (row["id"], row["task_id"], row["result"])).fetchone()
+        if (not current or current["apply_url"] != row["apply_url"] or current["url"] != row["url"]
+                or selected_apply._submission_guard(db, dict(current), url)):
+            return False
+        db.execute("UPDATE jobs SET status='closed', reason=?, updated_at=? WHERE id=?",
+                   (reason, core.now_iso(), row["id"]))
+    return True
+
+
+def cleanup_and_retry_phase(profile: dict, c: dict, dry: bool, *, max_check: int = 5, max_retry: int = 3,
+                            platforms=None, form=True) -> dict:
+    """Plan a bounded retry inside normal phases. Previews never archive or consume a live check."""
+    import selected_apply
+
+    queue = {"closed_synced": 0, "checked": 0, "dead_archived": 0, "dead_job_ids": [],
+             "retry_ids": [], "deferred_ids": [], "started_ids": [], "retried_ids": []}
+    if dry or stopped():
+        return queue
+    queue["closed_synced"] = selected_apply.sync_closed_jobs()
+    now = datetime.now(timezone.utc)
+    with core.db() as db:
+        rows = db.execute(
+            "SELECT j.*, t.id AS task_id, t.method, t.state, t.result, t.dry_run FROM jobs j "
+            "JOIN application_tasks t ON t.job_id=j.id "
+            "WHERE j.status='scored' AND t.method IN ('linkedin','career') AND j.source!='naukri' "
+            "AND t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
+            "AND t.state IN ('retryable','requires_input','needs_review','form_unconfirmed','closed') "
+            "ORDER BY t.updated_at, j.id").fetchall()
+        for row in rows:
+            if stopped():
+                break
+            result = selected_apply._parse_task_result(row["result"])
+            code = result.get("reason_code")
+            safe = result.get("submission_attempted") is False and result.get("submission_confirmed") is not True
+            if (row["state"] == "needs_review" and code == "route_unverified" and not row["dry_run"]
+                    and safe and queue["checked"] < max_check):
+                dead = _check_closed_posting(row, now)
+                if dead is not None:
+                    queue["checked"] += 1
+                if dead:
+                    queue["dead_job_ids"].append(row["id"])
+                    queue["dead_archived"] += 1
+            if row["dry_run"] and row["state"] == "retryable":
+                # A failed preview is not a prior live submission or an automatic retry.
+                continue
+            resume = row["state"] == "requires_input" and row["method"] == "linkedin" and code == "resume_not_selected"
+            if row["state"] == "requires_input" and not resume and code not in (
+                    "ats_unanswered", "answer_pending", "step_stuck", "unsupported_control"):
+                # Other information holds already know if the owner has since answered a question.
+                continue
+            queue["deferred_ids"].append(row["id"])
+            if (not safe or row["dry_run"] or len(queue["retry_ids"]) >= max_retry
+                    or not (row["state"] == "retryable" or resume)
+                    or code in ("access_denied", "rate_limited", "human_verification", "restricted", "step_stuck",
+                                "ats_unanswered", "answer_pending") or code in selected_apply.EXTERNAL_ROUTES):
+                continue
+            job = dict(row)
+            try:
+                chosen = selected_apply.route(job)
+            except ValueError:
+                continue
+            method = chosen["application_method"]
+            if (method != row["method"] or
+                    (method == "linkedin" and (job.get("apply_type") == "external"
+                     or (platforms is not None and "linkedin" not in platforms))) or
+                    (method == "career" and (not form or not c.get("career_apply", True)))):
+                continue
+            if not selected_apply.job_ineligible_reason(db, job, chosen, c, dry, profile=profile)[0]:
+                queue["retry_ids"].append(row["id"])
+                queue["deferred_ids"].pop()
+    return queue
+
+
 # ---------------------------------------------------------------- entry point
 def run(opts: dict) -> dict:
     import selected_apply
@@ -983,6 +1135,11 @@ def run(opts: dict) -> dict:
             found["linkedin"] = discover_linkedin(p, c, budget)
         if "naukri" in platforms and not stopped():
             found["naukri"] = discover_naukri(p, c, budget)
+            pause = platform_blocked("naukri_search")
+            if pause:
+                summary["naukri_search_paused"] = ("access denied" if "access denied" in pause.lower() else
+                                                   "rate limited" if "rate limited" in pause.lower() else
+                                                   "timed out" if "timed out" in pause.lower() else "unavailable")
         if c.get("use_jobspy") and not stopped():
             found["jobspy"] = discover_jobspy(p, c, budget)
         summary["discovered"] = found
@@ -1009,8 +1166,12 @@ def run(opts: dict) -> dict:
         summary["discovered_jobs"], summary["discovered_jobs_total"] = _discovered_jobs(max_job_id)
     log("phase: sync contacts")
     summary["synced_contacts"] = sync_existing_job_contacts()
+    queue = None
     if opts.get("apply", True) and not stopped():
-        summary["platform_apply"] = [apply_platform(p, c, pl, dry) for pl in platforms]
+        log("phase: queue cleanup & retry")
+        queue = cleanup_and_retry_phase(p, c, dry, platforms=platforms, form=opts.get("form", True))
+        summary["platform_apply"] = [apply_platform(p, c, pl, dry, queue=queue) for pl in dict.fromkeys(platforms)
+                                     if not stopped()]
     job_ids = [int(x) for x in opts.get("job_ids") or []]
     if job_ids:  # the user picked these jobs: give them another chance even if an earlier run skipped them
         with core.db() as db:
@@ -1024,14 +1185,17 @@ def run(opts: dict) -> dict:
             job_ids or None, int(c.get("career_resolve_max_per_run", 15)), use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))
     if opts.get("form", True) and not stopped():
         log("phase: career forms")
-        summary["career_apply"] = form_phase(p, c, dry, job_ids or None)
+        summary["career_apply"] = form_phase(p, c, dry, job_ids or None, queue=queue)
+    if queue is not None:
+        summary["cleanup_retry"] = {k: queue[k] for k in ("closed_synced", "checked", "dead_archived",
+                                                        "dead_job_ids", "retried_ids")}
     if opts.get("email", True) and not stopped():
         log("phase: email")
         summary["email"] = email_phase(p, c, dry, job_ids or None)
     held = []
     seen_held = set()
     for item in [h for phase in summary.get("platform_apply", []) for h in phase.get("held_jobs", [])] + selected_apply.held_jobs(profile=p, dry=dry):
-        key = (item.get("job_id"), item.get("platform"), item.get("target_url", ""))
+        key = (item.get("job_id") or item.get("target_url", ""), item.get("platform"))
         if key not in seen_held:
             seen_held.add(key)
             held.append(item)
@@ -1094,6 +1258,9 @@ def _phase_notes(summary: dict, dry: bool) -> list:
         else:  # scoring also covers older unscored jobs, so the two counts are not the same population
             notes.append(f"Discovery: {_plural(n, 'new job')} added.")
             notes.append(f"Scoring: {scored} scored, {skipped} skipped.")
+    if summary.get("naukri_search_paused"):
+        notes.append(f"Naukri search paused ({summary['naukri_search_paused']}). "
+                     "Open Naukri alerts in Menu to review direct links.")
     for ph in summary.get("platform_apply") or []:
         if not isinstance(ph, dict):
             continue
@@ -1107,6 +1274,18 @@ def _phase_notes(summary: dict, dry: bool) -> list:
             notes.append(f"{name}: {str(ph['error']).rstrip('.')}{tail}.")
         else:
             notes.append(f"{name}: {_plural(len(ph.get('application_outcomes') or []), 'application')} processed{tail}.")
+    cr = summary.get("cleanup_retry")
+    if isinstance(cr, dict):
+        cparts = []
+        if int(cr.get("closed_synced") or 0):
+            cparts.append(f"{int(cr['closed_synced'])} closed synced")
+        if int(cr.get("dead_archived") or 0):
+            cparts.append(f"{_plural(int(cr['dead_archived']), 'dead posting')} archived")
+        retried_n = len(cr.get("retried_ids") or [])
+        if retried_n:
+            cparts.append(f"{retried_n} retried")
+        if cparts:
+            notes.append("Queue cleanup: " + " · ".join(cparts) + ".")
     if "career_apply" in summary:
         ca = summary["career_apply"] if isinstance(summary["career_apply"], dict) else {}
         if ca.get("skipped"):

@@ -1419,6 +1419,15 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     return page, scope, descs
 
 
+def _resume_option(index: int, card: dict) -> str:
+    option = f"{index}. {card['name']}"
+    if card.get("date"):
+        option += f" ({card['date']})"
+    if card.get("selected"):
+        option += " (selected)"
+    return option
+
+
 def _choose_saved_resume(cards: list[dict], raw_reply) -> dict | None:
     """Resolve an owner reply (1-based index, document ID, or option text) to a unique saved resume card."""
     reply = str(raw_reply if raw_reply is not None else "").strip()
@@ -1431,7 +1440,8 @@ def _choose_saved_resume(cards: list[dict], raw_reply) -> dict | None:
     if len(by_id) == 1:
         return by_id[0]
     by_opt = [c for i, c in enumerate(cards, 1)
-              if reply.lower() in (f"{i}. {c['name']} ({c['value'][:12]})".lower(), f"{i}. {c['name']}".lower())]
+              if reply.lower() in (_resume_option(i, c).lower(), f"{i}. {c['name']} ({c['value'][:12]})".lower(),
+                                   f"{i}. {c['name']}".lower())]
     return by_opt[0] if len(by_opt) == 1 else None
 
 
@@ -1441,6 +1451,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
     import tempfile
     import core
     from career_apply_js import LINKEDIN_RESUME_JS
+    from selected_apply import RESUME_HOLD_MINUTES
 
     def fail(reason="Could not verify the current Job Seeker resume on LinkedIn"):
         res.update(status="unresolved", reason_code="resume_not_selected", reason=reason)
@@ -1504,7 +1515,6 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
 
         attempted_upload = False
         remember = True
-        candidates = match(info, name)
         if state:
             # A replan or pre-navigation check must never upload again.
             verified = match(info, state["name"], state["identity"])
@@ -1514,20 +1524,32 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return True
         stored = core.kv_get("linkedin_resume_sha256")
         meta = core.kv_get("linkedin_resume_card", {})
+        if not isinstance(meta, dict):
+            meta = {}
+        # The upload button can appear before the saved list or the selected document.
+        # Reading the cards again is safe in preview and never opens a file chooser.
+        expected_id = meta.get("value") if meta.get("sha256") == digest else ""
+        for _ in range(10):
+            if info["cards"] and (not expected_id or any(c["value"] == expected_id for c in info["cards"])):
+                break
+            scope.wait_for_timeout(150)
+            info = read()
+            if info is None:
+                return fail()
+        candidates = match(info, name)
         blocked = core.kv_get("linkedin_resume_upload_blocked")
         blocked_meta = core.kv_get("linkedin_resume_upload_blocked_meta", {})
         if not isinstance(blocked_meta, dict):
             blocked_meta = {}
-        # Auto-recover from an earlier refusal when the owner deleted some resumes or a 6-hour backoff
-        # passed (so a transient LinkedIn error never deadlocks future runs forever). A changed PDF alone
-        # does not bypass an account-side refusal (see test_upload_refusal_blocks_next_job_upload).
+        # A changed PDF alone cannot clear an account-level upload refusal.
+        has_at = False
         if blocked:
             b_cards = blocked_meta.get("card_count")
             b_at = blocked_meta.get("at")
             has_cards = isinstance(b_cards, int) and not isinstance(b_cards, bool)
             has_at = isinstance(b_at, (int, float)) and not isinstance(b_at, bool)
-            cards_reduced = has_cards and len(info["cards"]) < b_cards
-            backoff_elapsed = has_at and (time.time() - b_at >= 6 * 3600)
+            cards_reduced = has_cards and 0 < len(info["cards"]) < b_cards
+            backoff_elapsed = has_at and (time.time() - b_at >= RESUME_HOLD_MINUTES * 60)
             if cards_reduced or backoff_elapsed:
                 blocked = ""
             elif not dry and info["cards"] and (not has_cards or not has_at):
@@ -1544,7 +1566,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             previous = meta.get("before_upload")
             candidates = [c for c in candidates
                           if previous is not None and c["value"].strip() and c["value"] not in previous]
-            if not candidates:
+            if not candidates and (dry or ask_user is None or not info["cards"]):
                 return fail("Could not confirm the pending resume upload with a new LinkedIn document ID. "
                             "Check the saved resumes in LinkedIn's job application settings.")
             known = candidates if len(candidates) == 1 else []
@@ -1558,9 +1580,12 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                 known = candidates if len(candidates) == 1 else []
         else:
             known = []
-        if (stored == digest or pending) and (candidates or (stored == digest and meta.get("value", "").strip())):
-            if len(known) != 1:
-                return fail()
+        # If a saved document disappeared, let the owner rebind it explicitly. Never
+        # replace a known document by filename alone or re-upload a pending file.
+        needs_confirmation = (pending or stored == digest and (expected_id or candidates)) and len(known) != 1
+        if needs_confirmation and (dry or ask_user is None):
+            return fail("Confirm the replacement resume on LinkedIn before continuing.")
+        if len(known) == 1:
             if dry:
                 res["resume_action"] = "would_select"
                 return True
@@ -1572,22 +1597,38 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             res["resume_action"] = "would_upload"
             return True
         else:
-            # The current PDF is uploaded while LinkedIn accepts uploads. Only after a refusal is the owner
-            # asked to pick a saved copy, from at most the first ten LinkedIn lists.
-            selectable = [c for c in info["cards"] if c["value"].strip()][:10]
-            if blocked and ask_user is not None and selectable:
-                opts = [f"{i}. {c['name']} ({c['value'][:12]})" for i, c in enumerate(selectable, 1)]
+            # A saved document uploaded outside this app has no local content hash.
+            # Ask before uploading another copy. A name or the default check alone cannot bind it.
+            selectable = [c for c in info["cards"] if c["name"] and identity(c)]
+            current_names, _ = owner_resume_names()
+            current_names.add(norm(name))
+            selectable.sort(key=lambda c: (norm(c["name"]) not in current_names, not c["selected"]))
+            selectable = selectable[:10]
+            chosen = None
+            if needs_confirmation and not selectable:
+                return fail("No saved resume could be verified on LinkedIn. Check your saved documents.")
+            if ask_user is not None and selectable and (needs_confirmation or blocked or not stored
+                                                         or not info["uploads"] and not info["files"]):
+                opts = [_resume_option(i, c) for i, c in enumerate(selectable, 1)]
                 q = f"Which saved LinkedIn resume matches {name}? Reply with its number (1-{len(selectable)})."
-                chosen = _choose_saved_resume(selectable, ask_user(q, opts))
-                if not chosen or len([c for c in info["cards"] if c["value"].strip() == chosen["value"].strip()]) != 1:
-                    return fail("Select or verify the current resume on LinkedIn before continuing")
+                can_upload = not pending and not blocked and bool(info["uploads"] or info["files"])
+                if can_upload:
+                    q += " Reply 0 to upload the current PDF instead."
+                reply = ask_user(q, opts)
+                if not (can_upload and str(reply).strip() == "0"):
+                    chosen = _choose_saved_resume(selectable, reply)
+                    if not chosen or sum(identity(c) == identity(chosen) for c in info["cards"]) != 1:
+                        return fail("Confirm which saved LinkedIn resume to use before continuing.")
+                    # A regenerated DOM id is useful only on this page, never for another application.
+                    remember = bool(chosen["value"].strip())
+            if chosen:
                 select(chosen)
                 action = "selected_existing"
                 target_key = identity(chosen)
                 expected_name = chosen["name"]
-            elif blocked and info["cards"]:
-                return fail(f"LinkedIn refused a resume upload earlier ({blocked}). Delete old resumes in LinkedIn's "
-                            "job application settings, or pick the current one when the app asks")
+            elif blocked and (info["cards"] or has_at):
+                return fail(f"LinkedIn refused a resume upload earlier. Uploads pause for {RESUME_HOLD_MINUTES} minutes. "
+                            "You can still choose a verified saved resume.")
             else:
                 before = {identity(c) for c in candidates}
                 if len(info["uploads"]) > 1 or (not info["uploads"] and len(info["files"]) != 1):
@@ -1595,7 +1636,7 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                 alerts = set(_linkedin_alerts(scope))
                 # Recorded just before the file is sent, so a copy LinkedIn lists late is reused, never uploaded twice.
                 pending_meta = {"sha256": digest, "name": name, "value": "", "pending": True,
-                                "before_upload": sorted({c["value"] for c in candidates if c["value"].strip()})}
+                                "before_upload": sorted({c["value"] for c in info["cards"] if c["value"].strip()})}
                 with tempfile.TemporaryDirectory(prefix="ajs-li-resume-") as directory:
                     path = Path(directory) / name
                     path.write_bytes(data)

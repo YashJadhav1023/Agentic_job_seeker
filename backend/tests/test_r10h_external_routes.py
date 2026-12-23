@@ -228,9 +228,10 @@ def test_apply_link_hop_keeps_duplicate_and_active_guards(browser, F, tmp_path):
     assert "form_submit" not in events2 and "submitted" not in events2
 
 
-def test_live_move_respects_destination_cooldown(browser, F, tmp_path):
+@pytest.mark.parametrize("prior", ["closed", "no_form"])
+def test_live_move_respects_closed_but_not_missing_form_delay(browser, F, tmp_path, prior):
     until = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
-    core.kv_set(selected_apply._retry_key("career", GH, False), {"status": "no_form", "until": until})
+    core.kv_set(selected_apply._retry_key("career", GH, False), {"status": prior, "until": until})
 
     res_hop, events_hop = _run(
         browser, F, tmp_path, COMPANY,
@@ -240,8 +241,9 @@ def test_live_move_respects_destination_cooldown(browser, F, tmp_path):
         },
         dry=False,
     )
-    assert res_hop["status"] == "cancelled", res_hop
-    assert "form_submit" not in events_hop and res_hop["submission_attempted"] is False
+    assert res_hop["status"] == ("cancelled" if prior == "closed" else "applied"), res_hop
+    assert ("form_submit" in events_hop) is (prior == "no_form")
+    assert res_hop["submission_attempted"] is (prior == "no_form")
 
     res_redir, events_redir = _run(
         browser, F, tmp_path, COMPANY,
@@ -251,8 +253,9 @@ def test_live_move_respects_destination_cooldown(browser, F, tmp_path):
         },
         dry=False,
     )
-    assert res_redir["status"] == "cancelled", res_redir
-    assert "form_submit" not in events_redir and res_redir["submission_attempted"] is False
+    assert res_redir["status"] == ("cancelled" if prior == "closed" else "applied"), res_redir
+    assert ("form_submit" in events_redir) is (prior == "no_form")
+    assert res_redir["submission_attempted"] is (prior == "no_form")
 
     res_dry, events_dry = _run(
         browser, F, tmp_path, COMPANY,

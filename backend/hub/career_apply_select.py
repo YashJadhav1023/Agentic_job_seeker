@@ -78,7 +78,7 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
     out, seen_companies = [], set()
     blocklist = {str(x).lower() for x in c.get("company_blocklist") or []}
     for j in rows:
-        if j.get("status") in ("applied", "already_applied", "emailed", "form_submitted", "form_unconfirmed"):
+        if j.get("status") in ("applied", "already_applied", "emailed", "form_submitted", "form_unconfirmed", "closed"):
             continue  # even explicit selection must not submit the same application again
         comp = str(j.get("company") or "").lower()
         target = j.get("apply_url") if is_company_page(j.get("apply_url") or "") else j.get("url", "")

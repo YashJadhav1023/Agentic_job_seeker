@@ -20,6 +20,26 @@ included, but older confirmations and launches are not inferred retroactively.
 The authenticated endpoints are `GET /api/v1/conversion` and
 `POST /api/v1/conversion/opened` with an integer `task_id`.
 
+## Use job alerts during a search pause
+
+Naukri offers [free job alerts by email](https://resume.naukri.com/frequently-asked-questions-faq/how-to-create-free-job-alerts/).
+Set an alert for the roles and locations you want. Copy direct job links from
+an alert into **Menu → Naukri alerts**. For tracking links, open the job in
+your usual browser and copy the final listing address. Only paste job links.
+
+NextRole extracts direct HTTPS listing addresses on the device, removes query
+parameters and fragments, and groups duplicate job IDs. Tap **Open job** to
+review the listing yourself. Pasting does not contact the server, read a
+mailbox, save a job, update conversion counts or start an application. Existing
+Phone apply handoffs remain available in Review.
+
+The server already uses [Playwright](https://github.com/microsoft/playwright-python).
+Discovery uses the configured display when present. On an access denial,
+rate limit, server error or navigation failure it stops the search and pauses
+the source for six hours. The optional JobSpy search respects that pause.
+An HTTP/2 stream failure or timeout alone cannot establish why access failed.
+Changing HTML parsers cannot recover a page the server never returned.
+
 ## Read-only verification
 
 Use one currently active listing and the normal signed-in landing page. Compare

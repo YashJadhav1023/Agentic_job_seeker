@@ -50,24 +50,23 @@ def test_apply_jobs_naukri_respects_explicit_headless_arg(monkeypatch):
     assert result["headless"] is True
 
 
-def test_no_form_cooldown_message_explains_24h_pause_and_retry_time(tmp_path, monkeypatch):
+def test_no_form_cooldown_is_for_native_board_only(tmp_path, monkeypatch):
     import core
     import selected_apply
 
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "hub.db")
     url = "https://agivant.zohorecruit.in/jobs/Careers/12345"
-    until_dt = (datetime.now(timezone.utc) + timedelta(hours=24)).replace(microsecond=0)
-    core.kv_set(selected_apply._retry_key("career", url, False), {"status": "no_form", "until": until_dt.isoformat()})
-
+    board = "https://www.linkedin.com/jobs/view/123456789"
+    until = (datetime.now(timezone.utc) + timedelta(hours=24)).replace(microsecond=0)
+    for method, link in (("career", url), ("linkedin", board)):
+        core.kv_set(selected_apply._retry_key(method, link, False), {"status": "no_form", "until": until.isoformat()})
     with core.db() as db:
-        reason = selected_apply.retry_reason(db, "career", url, False)
-        preview_free = selected_apply.retry_reason(db, "career", url, False, fresh_preview=True)
-
-    expected_when = until_dt.strftime("%Y-%m-%d %H:%M UTC")
+        assert not selected_apply.retry_reason(db, "career", url, False)
+        reason = selected_apply.retry_reason(db, "linkedin", board, False)
+        assert selected_apply.retry_reason(db, "linkedin", board, False, fresh_preview=True) == reason
     assert "24-hour cooldown" in reason
     assert "no verified application form" in reason
-    assert f"Retry after {expected_when}." in reason
-    assert preview_free == reason  # fresh_preview must not bypass a live cooldown
+    assert f"Retry after {until.strftime('%Y-%m-%d %H:%M UTC')}." in reason
 
 
 def test_non_no_form_cooldown_keeps_existing_format(tmp_path, monkeypatch):

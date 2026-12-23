@@ -35,6 +35,17 @@ classification. If both hosted paths fail, keep phone review available while
 the provider investigates. Do not collect cookies or authorization headers.
 Verify access again after an ordinary session reload before closing the issue.
 
+Automated discovery now treats an HTTP/2 transport error or navigation timeout
+as a stop signal: it ends the current batch, saves only listings already visible
+for owner review, and places Naukri discovery on a six-hour cooldown. A scheduler
+timeout follows the same cooldown and retains any complete handoff lines emitted
+before the process stopped. The apply flow likewise stops the remaining Naukri
+jobs after a known pre-submit transport failure, creates phone handoffs, and
+places live runs on the configured platform cooldown. This avoids repeating
+requests into a tarpit; it does not attempt to disguise automation, rotate
+identities, or route around a refusal. Use the ordinary interactive browser,
+the phone handoff, or the support path below to proceed.
+
 ## Draft for owner review
 
 Send only after the owner chooses to contact Naukri jobseeker support

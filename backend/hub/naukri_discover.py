@@ -40,11 +40,26 @@ def _denied(response, page):
     return (response is not None and response.status == 403) or "access denied" in page.title().casefold()
 
 
-def _blocked(cards, remaining):
+def _network_failure(exc):
+    """Return a safe, low-detail reason for a failed Naukri navigation that should stop this batch."""
+    message = f"{type(exc).__name__}: {exc}".casefold()
+    if any(token in message for token in ("timeout", "timed out", "err_timed_out")):
+        return "navigation timeout"
+    if any(token in message for token in ("err_http2", "http/2", "http2", "internal_error")):
+        return "HTTP/2 transport failure"
+    if any(token in message for token in ("err_connection", "connection reset", "connection refused", "err_ssl")):
+        return "connection failure"
+    return ""
+
+
+def _blocked(cards, remaining, reason="access denied"):
     """Hand off only listings already visible in the results. Never request another page."""
     for card in cards[:max(0, remaining)]:
         print("REVIEW " + json.dumps(card), flush=True)
-    print("BLOCKED naukri access denied", flush=True)
+    print(f"BLOCKED naukri {reason}", flush=True)
+
+
+NAVIGATION_TIMEOUT_MS = 25_000
 
 
 def with_employer_link(page, card, description):
@@ -94,14 +109,14 @@ def main(params):
                 break
             slug = re.sub(r"[^a-z0-9]+", "-", kw.lower()).strip("-")
             lslug = re.sub(r"[^a-z0-9]+", "-", loc.lower()).strip("-")
-            cards, blocked = [], False
+            cards, blocked, blocked_reason = [], False, "access denied"
             for pg in range(1, int(params.get("pages", 2)) + 1):  # page 2 only when page 1 had too few new jobs
                 if len(cards) >= per_query:
                     break
                 suffix = "" if pg == 1 else f"-{pg}"
                 url = f"https://www.naukri.com/{slug}-jobs-in-{lslug}{suffix}?jobAge={age}&experience={experience}"
                 try:
-                    response = page.goto(url, wait_until="domcontentloaded")
+                    response = page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
                     page.wait_for_timeout(3500)
                     if _denied(response, page):
                         blocked = True
@@ -121,11 +136,15 @@ def main(params):
                         cards.append({"url": href, "title": t, "company": comp.inner_text().strip() if comp else "",
                                       "location": lo.inner_text().strip() if lo else loc})
                 except Exception as e:  # noqa: BLE001
+                    failure = _network_failure(e)
+                    if failure:
+                        blocked, blocked_reason = True, failure
+                        break
                     log(f"search failed {kw}/{loc} p{pg}: {type(e).__name__}")
                     break
             if blocked:
-                log("blocked: Naukri returned Access Denied")
-                _blocked(cards, max_total - found)
+                log(f"blocked: Naukri {blocked_reason}")
+                _blocked(cards, max_total - found, blocked_reason)
                 break
             log(f"{kw} / {loc}: {len(cards)} new cards")
             for index, card in enumerate(cards):
@@ -135,7 +154,7 @@ def main(params):
                     continue
                 try:
                     page.wait_for_timeout(int(random.uniform(2500, 5000)))
-                    response = page.goto(card["url"], wait_until="domcontentloaded")
+                    response = page.goto(card["url"], wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
                     page.wait_for_timeout(2500)
                     if _denied(response, page):
                         _blocked(cards[index:], max_total - found)
@@ -157,6 +176,12 @@ def main(params):
                     print("JOB " + json.dumps(card), flush=True)
                     found += 1
                 except Exception as e:  # noqa: BLE001
+                    failure = _network_failure(e)
+                    if failure:
+                        log(f"blocked: Naukri {failure}")
+                        _blocked(cards[index:], max_total - found, failure)
+                        ctx.close()
+                        return
                     log(f"detail failed {card['url'][:70]}: {type(e).__name__}")
         ctx.close()
     log(f"done: {found} jobs")

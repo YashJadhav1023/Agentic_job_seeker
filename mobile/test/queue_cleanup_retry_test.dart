@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/common.dart' show statusLabel;
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -246,5 +247,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.any((b) => b['run_id'] == 'search-global-1'), isTrue);
     expect(calls.any((b) => b['active_only'] == true), isFalse);
+  });
+
+  test('statusLabel formats archived_group as Skipped / Closed', () {
+    expect(statusLabel('archived_group'), 'Skipped / Closed');
+  });
+
+  testWidgets('Review sheet offers Save answers without retry during cooldown', (
+    tester,
+  ) async {
+    final paths = <String>[];
+    final client = testClient(
+      handler: (request) async {
+        paths.add(request.url.path);
+        if (request.url.path == '/api/v1/review') {
+          return http.Response(
+            jsonEncode({
+              'counts': {'answer': 1},
+              'items': [
+                {
+                  'job_id': 900,
+                  'task_id': 2001,
+                  'title': 'Cloud SRE',
+                  'company': 'Acme',
+                  'platform': 'linkedin',
+                  'url': 'https://www.linkedin.com/jobs/view/4509999999',
+                  'apply_url': 'https://www.linkedin.com/jobs/view/4509999999',
+                  'need': 'answer',
+                  'reason': 'The bot needs 1 answer to finish this form.',
+                  'retry_blocked_reason': 'Paused on cooldown.',
+                  'questions': [
+                    {'id': 77, 'question': 'Notice period?', 'options': <String>[]},
+                  ],
+                  'updated_at': '2026-12-23T10:00:00+05:30',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'ok': true, 'result': {}}), 200);
+      },
+    );
+
+    await tester.pumpWidget(
+      testApp(const JobsScreen(reviewOnly: true), client: client),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Cloud SRE'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Save and retry'), findsNothing);
+    expect(find.text('Save answers'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('review-question-answer-77')),
+      '15 days',
+    );
+    await tester.ensureVisible(find.text('Save answers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save answers'));
+    await tester.pumpAndSettle();
+
+    expect(paths.any((p) => p.contains('form_questions') || p.contains('answer')), isTrue);
+    expect(paths.any((p) => p.contains('review/action')), isFalse);
   });
 }

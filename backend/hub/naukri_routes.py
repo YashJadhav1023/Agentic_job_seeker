@@ -13,11 +13,28 @@ from posting_identity import PostingIndex
 
 DENIED = "Naukri refused the server's browser (HTTP 403). Open the posting on your phone. Nothing was sent."
 PAUSED = "Naukri blocked this batch. Open the posting on your phone. Nothing was sent."
+NETWORK_FAILURE = "Naukri's server-side browser could not open this posting. Open it on your phone. Nothing was sent."
+_TRANSIENT_NAVIGATION_ERRORS = {
+    "NAVIGATION_TIMEOUT", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_ABORTED",
+    "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_NETWORK_CHANGED", "ERR_INTERNET_DISCONNECTED",
+    "ERR_EMPTY_RESPONSE", "ERR_TEMPORARILY_THROTTLED", "ERR_HTTP2_PROTOCOL_ERROR", "ERR_QUIC_PROTOCOL_ERROR",
+    "ERR_CONNECTION_REFUSED",
+}
 
 
 def denial_pause(reason: str) -> bool:
-    """Only a known pre-submit denial permits the phone flow during a pause."""
-    return reason in (DENIED, "Naukri HTTP 403 Access Denied", "HTTP 403 Access Denied")
+    """Only a known pre-submit board refusal permits the phone flow during a pause."""
+    return reason in (DENIED, NETWORK_FAILURE, "Naukri HTTP 403 Access Denied", "HTTP 403 Access Denied")
+
+
+def navigation_failure(result: dict) -> bool:
+    """Only a known pre-submit navigation failure can be converted to a phone handoff."""
+    if result.get("submission_attempted") is not False or result.get("submission_confirmed") is not False:
+        return False
+    if result.get("reason_code") == "navigation_stalled":
+        return result.get("last_stage") in ("browser_start", "session_check", "navigation")
+    return (result.get("reason_code") == "navigation_failed"
+            and result.get("network_error") in _TRANSIENT_NAVIGATION_ERRORS)
 
 
 def handoff(url: str, reason: str = DENIED) -> dict:

@@ -1609,6 +1609,16 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             autopilot.block_platform("naukri", min(48, max(1, float(config["platform_cooldown_hours"]))),
                                                      naukri_routes.DENIED)
                         result = {**naukri_routes.handoff(task["target_url"]), "http_status": 403}
+                    elif task["method"] == "naukri" and naukri_routes.navigation_failure(result):
+                        # A server-side transport stall is not a reason to keep opening more board pages.
+                        # The attempt is known to be pre-submit, so hand the current and remaining jobs to the owner.
+                        naukri_denied = True
+                        if not dry:
+                            autopilot.block_platform("naukri", min(48, max(1, float(config["platform_cooldown_hours"]))),
+                                                     naukri_routes.NETWORK_FAILURE)
+                        result = {**naukri_routes.handoff(task["target_url"], naukri_routes.NETWORK_FAILURE),
+                                  **({"network_error": result["network_error"]} if result.get("network_error") else {}),
+                                  **({"last_stage": result["last_stage"]} if result.get("last_stage") else {})}
                     elif task["method"] == "naukri" and dry and _refused:
                         # A preview never pauses real runs or erases a possible submission.
                         if result.get("submission_attempted") is not True and result.get("submission_confirmed") is not True:

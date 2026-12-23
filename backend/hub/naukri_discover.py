@@ -36,10 +36,25 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+NAVIGATION_TIMEOUT_MS = 25_000
+
+
+def _network_failure(exc):
+    """Return a safe, low-detail reason for a failed Naukri navigation that should stop this batch."""
+    message = f"{type(exc).__name__}: {exc}".casefold()
+    if any(token in message for token in ("timeout", "timed out", "err_timed_out")):
+        return "navigation timeout"
+    if any(token in message for token in ("err_http2", "http/2", "http2", "internal_error")):
+        return "HTTP/2 transport failure"
+    if any(token in message for token in ("err_connection", "connection reset", "connection refused", "err_ssl")):
+        return "connection failure"
+    return ""
+
+
 def _visit(page, url, settle_ms):
-    """One navigation only. A timeout is not evidence of a 403 or an expired login."""
+    """One navigation only. A timeout or transport failure is not evidence of a 403 or an expired login."""
     try:
-        response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
         if response is not None:
             if response.status == 403:
                 return "access denied"
@@ -50,18 +65,22 @@ def _visit(page, url, settle_ms):
         page.wait_for_timeout(settle_ms)
         return "access denied" if "access denied" in page.title().casefold() else ""
     except (BrowserTimeout, TimeoutError):
-        return "navigation timed out"
-    except BrowserError:
+        return "navigation timeout"
+    except BrowserError as exc:
         # Do not emit browser exception text, request URLs, or signed query parameters.
-        return "navigation failed"
+        return _network_failure(exc) or "navigation failed"
+    except Exception as exc:  # noqa: BLE001
+        failure = _network_failure(exc)
+        if failure:
+            return failure
+        raise
 
 
-def _blocked(cards, remaining, reason):
+def _blocked(cards, remaining, reason="access denied"):
     """Hand off only listings already visible in the results. Never request another page."""
-    if reason == "access denied":
-        for card in cards[:max(0, remaining)]:
-            print("REVIEW " + json.dumps(card), flush=True)
-    print("BLOCKED naukri " + reason, flush=True)
+    for card in cards[:max(0, remaining)]:
+        print("REVIEW " + json.dumps(card), flush=True)
+    print(f"BLOCKED naukri {reason}", flush=True)
 
 
 def with_employer_link(page, card, description):
@@ -110,7 +129,7 @@ def main(params):
                 break
             slug = re.sub(r"[^a-z0-9]+", "-", kw.lower()).strip("-")
             lslug = re.sub(r"[^a-z0-9]+", "-", loc.lower()).strip("-")
-            cards, blocked = [], False
+            cards, blocked, blocked_reason = [], False, "access denied"
             for pg in range(1, int(params.get("pages", 2)) + 1):  # page 2 only when page 1 had too few new jobs
                 if len(cards) >= per_query:
                     break
@@ -119,6 +138,7 @@ def main(params):
                 try:
                     blocked = _visit(page, url, 3500)
                     if blocked:
+                        blocked_reason = blocked
                         break
                     for c in page.query_selector_all("div.srp-jobtuple-wrapper, article.jobTuple")[:25]:
                         a = c.query_selector("a.title")
@@ -135,11 +155,15 @@ def main(params):
                         cards.append({"url": href, "title": t, "company": comp.inner_text().strip() if comp else "",
                                       "location": lo.inner_text().strip() if lo else loc})
                 except Exception as e:  # noqa: BLE001
+                    failure = _network_failure(e)
+                    if failure:
+                        blocked, blocked_reason = True, failure
+                        break
                     log(f"search failed {kw}/{loc} p{pg}: {type(e).__name__}")
                     break
             if blocked:
-                log(f"Naukri search stopped: {blocked}")
-                _blocked(cards, max_total - found, blocked)
+                log(f"Naukri search stopped: {blocked_reason}")
+                _blocked(cards, max_total - found, blocked_reason)
                 break
             log(f"{kw} / {loc}: {len(cards)} new cards")
             for index, card in enumerate(cards):
@@ -151,6 +175,7 @@ def main(params):
                     page.wait_for_timeout(int(random.uniform(2500, 5000)))
                     blocked = _visit(page, card["url"], 2500)
                     if blocked:
+                        log(f"Naukri search stopped: {blocked}")
                         _blocked(cards[index:], max_total - found, blocked)
                         ctx.close()
                         return
@@ -170,6 +195,12 @@ def main(params):
                     print("JOB " + json.dumps(card), flush=True)
                     found += 1
                 except Exception as e:  # noqa: BLE001
+                    failure = _network_failure(e)
+                    if failure:
+                        log(f"Naukri search stopped: {failure}")
+                        _blocked(cards[index:], max_total - found, failure)
+                        ctx.close()
+                        return
                     log(f"detail failed: {type(e).__name__}")
         ctx.close()
     log(f"done: {found} jobs")

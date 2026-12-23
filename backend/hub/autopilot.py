@@ -203,6 +203,30 @@ def discover_linkedin(profile: dict, c: dict, budget: int) -> int:
     return new
 
 
+def _record_naukri_output(stdout: str, profile: dict, budget: int) -> tuple[int, str]:
+    """Store discovery results; a BLOCKED marker pauses further Naukri search requests."""
+    new, blocked = 0, ""
+    for line in str(stdout or "").splitlines():
+        if line.startswith("BLOCKED"):
+            blocked = line[:200]
+            block_platform("naukri_search", 6, blocked)
+        elif line.startswith("REVIEW ") and new < budget:
+            import naukri_routes
+            try:
+                card = json.loads(line[7:])
+                if isinstance(card, dict) and naukri_routes.save_for_review(card, profile):
+                    new += 1
+            except (json.JSONDecodeError, KeyError):
+                continue
+        elif line.startswith("JOB "):
+            try:
+                if save_job(json.loads(line[4:])):
+                    new += 1
+            except (json.JSONDecodeError, KeyError):
+                continue
+    return new, blocked
+
+
 def discover_naukri(profile: dict, c: dict, budget: int) -> int:
     if platform_blocked("naukri_search"):
         log("naukri discovery on cooldown, skipped")
@@ -221,27 +245,17 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
             env["DISPLAY"] = os.environ["DISPLAY"]
         r = subprocess.run([core.PY, str(core.ROOT / "hub" / "naukri_discover.py"), "-"], input=json.dumps(params),
                            capture_output=True, text=True, timeout=1500, env=env)
-    except subprocess.TimeoutExpired:
-        block_platform("naukri_search", 6, "Naukri discovery timed out")
-        return 0
-    new = 0
-    for line in r.stdout.splitlines():
-        if line.startswith("BLOCKED"):
-            block_platform("naukri_search", 6, line)
-        elif line.startswith("REVIEW ") and new < budget:
-            import naukri_routes
-            try:
-                card = json.loads(line[7:])
-                if isinstance(card, dict) and naukri_routes.save_for_review(card, profile):
-                    new += 1
-            except (json.JSONDecodeError, KeyError):
-                continue
-        elif line.startswith("JOB "):
-            try:
-                if save_job(json.loads(line[4:])):
-                    new += 1
-            except (json.JSONDecodeError, KeyError):
-                continue
+    except subprocess.TimeoutExpired as exc:
+        partial = exc.stdout if exc.stdout is not None else exc.output
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", errors="replace")
+        new, blocked = _record_naukri_output(partial or "", profile, budget)
+        reason = blocked or "Naukri discovery timed out; stopped without retrying"
+        if not blocked:
+            block_platform("naukri_search", 6, reason)
+        log(reason)
+        return new
+    new, _ = _record_naukri_output(r.stdout, profile, budget)
     log(f"naukri: {new} new jobs" + (f" ({r.stderr.strip().splitlines()[-1][:100]})" if r.stderr.strip() else ""))
     return new
 
@@ -1067,20 +1081,31 @@ def cleanup_and_retry_phase(profile: dict, c: dict, dry: bool, *, max_check: int
             "AND t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
             "AND t.state IN ('retryable','requires_input','needs_review','form_unconfirmed','closed') "
             "ORDER BY t.updated_at, j.id").fetchall()
+    # Close the read snapshot before making any external ATS HTTP requests.
+    dead_ids = set()
+    for row in rows:
+        if stopped() or queue["checked"] >= max_check:
+            break
+        result = selected_apply._parse_task_result(row["result"])
+        code = result.get("reason_code")
+        safe = result.get("submission_attempted") is False and result.get("submission_confirmed") is not True
+        if row["state"] == "needs_review" and code == "route_unverified" and not row["dry_run"] and safe:
+            dead = _check_closed_posting(row, now)
+            if dead is not None:
+                queue["checked"] += 1
+            if dead:
+                dead_ids.add(row["id"])
+                queue["dead_job_ids"].append(row["id"])
+                queue["dead_archived"] += 1
+    with core.db() as db:
         for row in rows:
             if stopped():
                 break
+            if row["id"] in dead_ids:
+                continue
             result = selected_apply._parse_task_result(row["result"])
             code = result.get("reason_code")
             safe = result.get("submission_attempted") is False and result.get("submission_confirmed") is not True
-            if (row["state"] == "needs_review" and code == "route_unverified" and not row["dry_run"]
-                    and safe and queue["checked"] < max_check):
-                dead = _check_closed_posting(row, now)
-                if dead is not None:
-                    queue["checked"] += 1
-                if dead:
-                    queue["dead_job_ids"].append(row["id"])
-                    queue["dead_archived"] += 1
             if row["dry_run"] and row["state"] == "retryable":
                 # A failed preview is not a prior live submission or an automatic retry.
                 continue
@@ -1139,7 +1164,8 @@ def run(opts: dict) -> dict:
             if pause:
                 summary["naukri_search_paused"] = ("access denied" if "access denied" in pause.lower() else
                                                    "rate limited" if "rate limited" in pause.lower() else
-                                                   "timed out" if "timed out" in pause.lower() else "unavailable")
+                                                   "timed out" if ("timed out" in pause.lower() or "timeout" in pause.lower())
+                                                   else "unavailable")
         if c.get("use_jobspy") and not stopped():
             found["jobspy"] = discover_jobspy(p, c, budget)
         summary["discovered"] = found

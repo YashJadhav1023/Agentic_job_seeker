@@ -140,14 +140,7 @@ class _ReviewWhatsNeededSectionState
   @override
   void initState() {
     super.initState();
-    final after = DateTime.tryParse(jobText(widget.job, 'retry_after'));
-    if (after != null && after.isAfter(DateTime.now())) {
-      _retryTimer = Timer(after.difference(DateTime.now()), () {
-        if (!mounted) return;
-        setState(() {});
-        ref.invalidate(reviewProvider);
-      });
-    }
+    _scheduleRetryTimer();
     for (final q in _questions) {
       final id = int.tryParse('${q['id'] ?? ''}');
       if (id == null) continue;
@@ -164,6 +157,28 @@ class _ReviewWhatsNeededSectionState
     }
   }
 
+  void _scheduleRetryTimer() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final after = DateTime.tryParse(jobText(widget.job, 'retry_after'));
+    if (after != null && after.isAfter(DateTime.now())) {
+      _retryTimer = Timer(after.difference(DateTime.now()), () {
+        if (!mounted) return;
+        setState(() {});
+        ref.invalidate(reviewProvider);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ReviewWhatsNeededSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (jobText(oldWidget.job, 'retry_after') !=
+        jobText(widget.job, 'retry_after')) {
+      _scheduleRetryTimer();
+    }
+  }
+
   @override
   void dispose() {
     _retryTimer?.cancel();
@@ -171,6 +186,53 @@ class _ReviewWhatsNeededSectionState
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _saveAnswersOnly() async {
+    if (_busy) return;
+    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    var saved = 0;
+    try {
+      final client = ref.read(clientProvider);
+      if (client == null) {
+        throw Exception('Server not configured - open Settings');
+      }
+      for (final q in _questions) {
+        final qId = int.tryParse('${q['id'] ?? ''}');
+        if (qId == null) continue;
+        final answer =
+            (_chipAnswers[qId] ?? _controllers[qId]?.text ?? '').trim();
+        if (answer.isNotEmpty) {
+          await client.answerFormQuestion(qId, answer);
+          saved++;
+        }
+      }
+      if (!mounted) return;
+      ref.invalidate(reviewProvider);
+      ref.invalidate(jobsProvider);
+      if (messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              saved == 0
+                  ? 'Type or choose an answer to save.'
+                  : 'Saved $saved answer${saved == 1 ? '' : 's'} for future forms.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showLaunchError(
+          context,
+          error,
+          messenger: messenger.mounted ? messenger : null,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _runAction(String action, {bool saveAnswers = false}) async {
@@ -442,7 +504,10 @@ class _ReviewWhatsNeededSectionState
         ],
         if (manualEmployer) ...[
           Text(
-            'Check the employer and role on ${Uri.tryParse(applyUrl)?.host ?? 'the company site'} before applying.',
+            'Check the employer and role on ${() {
+              final host = Uri.tryParse(applyUrl)?.host ?? '';
+              return host.isEmpty ? 'the company site' : host;
+            }()} before applying.',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 16),
@@ -544,6 +609,12 @@ class _ReviewWhatsNeededSectionState
                   : () => _runAction('retry', saveAnswers: true),
               icon: const Icon(Icons.save_outlined),
               label: const Text('Save and retry'),
+            )
+          else
+            FilledButton.tonalIcon(
+              onPressed: _busy ? null : _saveAnswersOnly,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Save answers'),
             ),
           const SizedBox(height: 12),
         ],

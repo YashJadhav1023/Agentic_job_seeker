@@ -429,6 +429,7 @@ String questionLabel(Map<dynamic, dynamic> q) {
 
 String statusLabel(String status) => switch (status.toLowerCase()) {
   'failed_group' => 'Failed or retryable',
+  'archived_group' => 'Skipped / Closed',
   'new' => 'Discovered',
   'scored' => 'Ready to review',
   'applied' => 'Submitted',

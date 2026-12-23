@@ -1,0 +1,14 @@
+﻿<!doctype html><meta charset=utf-8><title>Workable iti phone</title>
+<div class="iti iti--input-container iti--has-country-selector iti--show-flags iti--inline-country-selector">
+  <div class="iti__country-container"><button type="button" class="iti__selected-country" id=sel><span class="iti__selected-dial-code" id=dial>+91</span></button></div>
+  <input name="phone" type="tel" id="input_phone" class="iti__tel-input" aria-label="Phone">
+</div>
+<script>
+const dial = new URLSearchParams(location.search).get('dial') || '+91';
+document.getElementById('dial').textContent = dial;
+document.getElementById('sel').title = 'Country: ' + dial;
+const inp = document.getElementById('input_phone');
+inp.addEventListener('input', () => {
+  if (inp.value.trim().startsWith('+')) inp.value = inp.value.replace(/\D/g, '').slice(-10);
+});
+</script>

@@ -1,0 +1,45 @@
+﻿<!doctype html>
+<html><head><meta charset="utf-8"><title>DevOps Engineer - Acme Careers</title>
+<style>.opts{display:none;border:1px solid #888}.opts.open{display:block}[role=option]{padding:4px;cursor:pointer}[role=option][aria-selected=true]{font-weight:bold}[role=button]{display:inline-block;padding:6px 12px;border:1px solid #444;cursor:pointer}</style></head>
+<body>
+<h1>DevOps Engineer</h1>
+<form id="gform" onsubmit="return false">
+<div id="s1">
+  <label for="fn">Full name *</label><input id="fn" type="text" required>
+  <label for="em1">Email address *</label><input id="em1" type="text" required>
+  <div id="q1">Notice period (days) *</div>
+  <div role="listbox" id="lb" aria-labelledby="q1" aria-required="true" tabindex="0">
+    <div class="shown" id="shown">Choose</div>
+    <div class="opts" id="opts">
+      <div role="option" data-value="" aria-selected="true">Choose</div>
+      <div role="option" data-value="0" aria-selected="false">Immediate</div>
+      <div role="option" data-value="15" aria-selected="false">15 days</div>
+      <div role="option" data-value="30" aria-selected="false">30 days</div>
+      <div role="option" data-value="60" aria-selected="false">60 days</div>
+    </div>
+  </div>
+  <div role="button" tabindex="0" id="next">Next</div>
+</div>
+<div id="s2" hidden>
+  <label for="co">Current company *</label><input id="co" type="text" required>
+  <div role="button" tabindex="0" id="submit">Submit</div>
+</div>
+</form>
+<script>
+const lb = document.getElementById('lb'), opts = document.getElementById('opts');
+lb.addEventListener('click', e => {
+  const o = e.target.closest('[role=option]');
+  if (o) {
+    lb.querySelectorAll('[role=option]').forEach(x => x.setAttribute('aria-selected', x === o ? 'true' : 'false'));
+    document.getElementById('shown').textContent = o.textContent;
+    localStorage.lb = o.textContent;
+    opts.classList.remove('open');
+  } else { opts.classList.toggle('open'); }
+});
+document.getElementById('next').onclick = () => { s1.hidden = true; s2.hidden = false; };
+document.getElementById('submit').onclick = () => {
+  localStorage.submitted = 'yes';
+  document.body.innerHTML = '<p>Your response has been recorded.</p>';
+};
+</script>
+</body></html>

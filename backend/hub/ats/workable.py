@@ -33,6 +33,14 @@ def phone_diagnostics(scope) -> list:
         return []
 
 
+def entry_url(kind: str, url: str) -> str:
+    """A redirected posting <account>/j/<code> opens its form at /apply/. A bare short-link never guesses the account."""
+    base = re.sub(r"[?#].*$", "", url or "").rstrip("/")
+    if re.fullmatch(r"https://apply\.workable\.com/[A-Za-z0-9_-]+/j/[A-Za-z0-9]+", base):
+        return base + "/apply/"
+    return url
+
+
 def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
     profile_count = len(re.findall(r"[0-9]", str(F.get("phone") or "")))
     for widget in phone_diagnostics(scope):

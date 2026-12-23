@@ -57,8 +57,8 @@ def test_ashby_and_myworkdaysite_endpoints(url, expected):
 @pytest.mark.parametrize(("status", "body", "state"), [
     (200, {"apiVersion": "1", "jobs": [{"id": UUID_1, "title": "DevOps Engineer"}]}, "published"),
     (200, {"apiVersion": "1", "jobs": [{"title": "DevOps Engineer", "jobUrl": ASHBY_URL}]}, "published"),
-    (200, {"apiVersion": "1", "jobs": [{"id": UUID_2, "title": "DevOps Engineer"}]}, "unknown"),
-    (200, {"apiVersion": "1", "jobs": []}, "unknown"),
+    (200, {"apiVersion": "1", "jobs": [{"id": UUID_2, "title": "DevOps Engineer"}]}, "unavailable"),
+    (200, {"apiVersion": "1", "jobs": []}, "unavailable"),
     (200, ValueError("bad json"), "unknown"),
     (404, {}, "unavailable"),
     (410, {}, "unavailable"),

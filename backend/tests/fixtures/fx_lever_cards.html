@@ -1,0 +1,11 @@
+<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=application-form onsubmit="event.preventDefault(); document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+<ul>
+<li class="application-question"><div class="application-label">Full name<span class="required">&#x2731;</span></div><div class="application-field"><input name=name required></div></li>
+<li class="application-question"><div class="application-label">Email<span class="required">&#x2731;</span></div><div class="application-field"><input type=email name=email required></div></li>
+<li class="application-question"><div class="application-label">Phone<span class="required">&#x2731;</span></div><div class="application-field"><input type=tel name=phone required></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width"><div class="text">Have you previously worked for Bounteous?<span class="required">&#x2731;</span></div></div><div class="application-field"><ul><li><label><input type=radio name="cards[11111111-aaaa-bbbb-cccc-000000000001][field0]" value="Yes"> Yes</label></li><li><label><input type=radio name="cards[11111111-aaaa-bbbb-cccc-000000000001][field0]" value="No"> No</label></li></ul></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label full-width textarea"><div class="text">Where did you learn about Bounteous/this opportunity?<span class="required">&#x2731;</span></div></div><div class="application-field full-width required-field"><textarea class="card-field-input" name="cards[1a8df330-e8a5-42f1-8420-354c3ce1d283][field0]" required="required"></textarea></div></div></li>
+<li class="application-question"><div class="row"><div class="cell"><label for=co>Company</label><input id=co name=org></div><div class="cell"><input name=mystery></div></div></li>
+</ul>
+<button type=submit>Submit application</button></form></body>

@@ -7,6 +7,7 @@ choice goes through career_apply_decide.decide, so profile facts, saved answers 
 """
 from __future__ import annotations
 
+import datetime
 import re
 import time
 
@@ -21,29 +22,40 @@ _VIS = r"""
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
 """
 
-WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + r"""
+IS_REQ_JS = r"""
+  const isReq = el => {
+    if (!el) return false;
+    if (el.getAttribute('aria-required') === 'true') return true;
+    const c = typeof el.className === 'string' ? el.className : '';
+    if (/(?:^|[\s_-])required(?:$|[\s_-])/i.test(c) && !/optional|not[-_\s]*required|unrequired/i.test(c)) return !/optional/i.test(txt(el));
+    return ['::after', '::before'].some(p => { const v = getComputedStyle(el, p).content;
+      return !!v && v !== 'none' && v !== 'normal' && /[*\u2731]/.test(v); }) && !/optional/i.test(txt(el));
+  };
+"""
+
+WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + IS_REQ_JS + r"""
   const lab = e => {
-    if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l && txt(l)) return txt(l); }
-    const fs = e.closest('fieldset'); if (fs && fs.querySelector('legend') && txt(fs.querySelector('legend'))) return txt(fs.querySelector('legend'));
+    if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l && txt(l)) return [txt(l), l]; }
+    const fs = e.closest('fieldset'); if (fs && fs.querySelector('legend') && txt(fs.querySelector('legend'))) return [txt(fs.querySelector('legend')), fs.querySelector('legend')];
     const ab = e.getAttribute('aria-labelledby');
-    if (ab) { const t = ab.split(/\s+/).map(id => txt(document.getElementById(id))).join(' ').trim(); if (t) return t; }
+    if (ab) { const t = ab.split(/\s+/).map(id => txt(document.getElementById(id))).join(' ').trim(); if (t) return [t, null]; }
     let n = e;
     for (let k = 0; k < 6 && n; k++) {
       n = n.parentElement;
       const x = n && n.querySelector('label,legend');
-      if (x && !x.contains(e) && txt(x)) return txt(x);
+      if (x && !x.contains(e) && txt(x)) return [txt(x), x];
     }
-    return e.getAttribute('aria-label') || e.getAttribute('placeholder') || '';
+    return [e.getAttribute('aria-label') || e.getAttribute('placeholder') || '', null];
   };
   const out = [];
   for (const e of document.querySelectorAll(sel)) {
     if (e.closest('[data-ajs-skip]') || e.closest('.iti') || (!hiddenOk && !vis(e))) continue;
     const k = 'w' + Math.random().toString(36).slice(2, 10);
     e.setAttribute('data-ajs-w', k);
-    const label = lab(e).slice(0, 300);
+    const [labText, labEl] = lab(e), label = labText.slice(0, 300);
     out.push({k, id: e.id || '', name: e.name || '', tag: e.tagName.toLowerCase(), label,
       value: e.tagName === 'BUTTON' ? txt(e) : (e.value || ''),
-      required: /[*\u2731]/.test(label) || e.required || e.getAttribute('aria-required') === 'true'
+      required: /[*\u2731]/.test(label) || isReq(labEl) || e.required || e.getAttribute('aria-required') === 'true'
         || /\brequired\b/i.test(e.getAttribute('aria-label') || '')});
   }
   return out;
@@ -214,6 +226,18 @@ def city_patterns(F: dict) -> list:
     city, region = re.escape(F.get("city") or ""), re.escape(F.get("state") or "")
     pats = ([f"^{city}, {region}"] if region else []) + [f"^{city},", f"^{city}\\b"]
     return pats if city else []
+
+
+def iso_date_parts(val) -> tuple[str, str, str] | None:
+    """(year, month, day) of a strict YYYY-MM-DD profile date; anything vague or invalid is None (never guessed)."""
+    s = val.strip() if isinstance(val, str) else ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return None
+    try:
+        d = datetime.date.fromisoformat(s)
+    except ValueError:
+        return None
+    return str(d.year).zfill(4), f"{d.month:02d}", f"{d.day:02d}"
 
 
 def type_into(scope, loc, value: str) -> bool:

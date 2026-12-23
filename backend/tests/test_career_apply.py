@@ -766,7 +766,7 @@ def test_native_validation_failure_stops_before_submit(browser, site, F, tmp_pat
 
 def test_required_control_failure_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
     original = cb._apply_action
-    monkeypatch.setattr(cb, "_apply_action", lambda sc, d, act, val: False if d.get("name") == "email" else original(sc, d, act, val))
+    monkeypatch.setattr(cb, "_apply_action", lambda sc, d, act, val, F=None: False if d.get("name") == "email" else original(sc, d, act, val, F))
     r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
     assert r["status"] == "unresolved" and r["field_failures"] and not r["submission_attempted"], r
 

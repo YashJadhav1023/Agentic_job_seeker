@@ -140,7 +140,7 @@ def _nav_kind(b, platform="career", kind=None):
     return None
 
 
-def _apply_candidates(page, platform="career"):
+def _apply_candidates(page, platform="career", allowed_publication=None):
     buttons = _buttons(page)
     cands = [b for b in buttons if not b["disabled"] and _button_match(b, APPLY_RX)
              and not (b.get("form") and b.get("type") == "submit")]
@@ -157,7 +157,9 @@ def _apply_candidates(page, platform="career"):
         url = getattr(page, "url", "") or ""
         portal = portals.detect(urlparse(url))
         if portal:
-            return portals.entry_buttons(portal, url, buttons, cands)
+            if portal == "smartrecruiters" and allowed_publication is None:
+                allowed_publication = portals.capture_publication("smartrecruiters", page)
+            return portals.entry_buttons(portal, url, buttons, cands, allowed_publication=allowed_publication)
     return cands
 
 
@@ -377,6 +379,11 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
             return False
         slug = parts[0]
         from ats import portals
+        if kind == "zohorecruit":
+            tenant = re.sub(r"[^a-z0-9]", "", host.split(".", 1)[0])
+            company_slug = re.sub(r"[^a-z0-9]", "", legal_rx.sub(" ", company.lower()))
+            full_slug = re.sub(r"[^a-z0-9]", "", company.lower())
+            return bool(portals.identity(kind, url)) and bool(tenant) and tenant in {x for x in (company_slug, full_slug) if x}
         if kind in portals.HOSTS and (kind != "smartrecruiters" or not portals.identity(kind, url)
                                       or not portals.identity(kind, url)[1].isdigit()):
             # New helpers do not authorize a hop to a different tenant's or publication's form.
@@ -406,6 +413,37 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
             doc_title = ""
         return any(" ".join(seg.casefold().split()) == want
                    for seg in re.split(r"\s+(?:-|–|—|\||@|::)\s+", doc_title))
+
+    if (not after_click and not res.get("submission_attempted") and scope is None
+            and res.get("application_method", "career") == "career"):
+        # forms.gle/<short_id> is Google's URL shortener (its slug differs from the expanded /forms/d/e/<form_id> ID).
+        def _gform(u: str, rx: str):
+            try:
+                p = urlparse(u or "")
+                if p.scheme != "https" or p.username is not None or p.password is not None or p.port not in (None, 443):
+                    return None
+                return re.fullmatch(rx, p.path), (p.hostname or "").lower(), p
+            except (TypeError, ValueError):
+                return None
+        src_g = _gform(origin, r"/([A-Za-z0-9_-]{4,64})/?")
+        dst_g = _gform(page.url, r"/forms/d/e/([A-Za-z0-9_-]{10,160})/(viewform|closedform)/?")
+        if src_g and src_g[0] and src_g[1] == "forms.gle" and dst_g and dst_g[0] and dst_g[1] == "docs.google.com":
+            blockers = _blockers(page)
+            if not blockers["challenge"] and not blockers.get("denied") and not _login_required(page, blockers):
+                if dst_g[0][2] == "closedform":
+                    res.update(status="closed", reason="the job is closed / no longer accepting applications")
+                    return True
+                import selected_apply
+                from posting_identity import canonical_posting_url
+                dest = canonical_posting_url(page.url) or page.url
+                blocked = selected_apply.reserve_redirect(job, dest, dry=bool(res.get("dry_run")))
+                if blocked:
+                    res["verified_url"] = dest
+                    res.update(blocked)
+                    return True
+                job["_verified_origin"] = page.url
+                res["verified_url"] = dest
+                return False
 
     if res.get("application_method", "career") == "career" and not res.get("submission_attempted") and not after_click:
         title = (job.get("title") or "").strip()
@@ -1073,7 +1111,68 @@ def _open_apply(ctx, page, cands=None):
     return page
 
 
-def _apply_action(scope, d, act, val) -> bool:
+_DROPZONE_SHOWS_JS = """(e, name) => {
+  let w = e.parentElement;
+  for (let i = 0; i < 4 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+    if (w.querySelectorAll('input[type=file]').length !== 1) return false;
+    if (((w.innerText || w.textContent || '')).toLowerCase().includes(name)) return true;
+  }
+  return false;
+}"""
+
+
+def _iti_phone_ok(loc, actual, val) -> bool:
+    """intl-tel-input moves the dial code into its country selector and keeps the national digits in the input.
+    Accept that only for an explicit +CC number whose code is the one the selector shows (a country is never guessed)."""
+    from locale_options import calling_code
+    if not str(val).strip().startswith("+") or not actual.strip():
+        return False
+    if not loc.evaluate("e => !!e.closest('.iti') || e.classList.contains('iti__tel-input')"):
+        return False
+    cc, full = calling_code(val, ""), digits(val)
+    if not cc or not full.startswith(cc):
+        return False
+    national = full[len(cc):]
+    shown = loc.evaluate("""e => {
+        const r = e.closest('.iti'); if (!r) return '';
+        const c = r.querySelector('.iti__selected-country, .iti__selected-flag');
+        const t = [r.querySelector('.iti__selected-dial-code')?.textContent, c?.getAttribute('title'), c?.getAttribute('aria-label')]
+            .join(' ').match(/\\+\\s*\\d+/);
+        return t ? t[0] : '';
+    }""")
+    if digits(shown) != cc:
+        return False
+    return len(national) >= 6 and digits(actual) in (national, "0" + national)
+
+
+_LISTBOX_SELECTED_JS = r"""e => {
+  const sel = e.querySelector('[role=option][aria-selected=true]');
+  if (sel) return (sel.textContent || '').replace(/\s+/g, ' ').trim();
+  const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+  const seen = [];
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    const p = t.parentElement;
+    if (!p || p.closest('[role=option]') || !(p.offsetWidth || p.offsetHeight || p.getClientRects().length)) continue;
+    const s = t.textContent.replace(/\s+/g, ' ').trim(); if (s) seen.push(s);
+  }
+  return seen.join(' ');
+}"""
+
+
+def _pick_listbox(loc, want: str) -> bool:
+    """Open a div[role=listbox], click the one visible option that exactly matches, and verify what the listbox shows."""
+    loc.click(timeout=6000)
+    options = loc.locator("[role=option]:visible")
+    options.first.wait_for(timeout=1000)
+    matches = [o for o in options.all() if norm(o.inner_text()) == norm(want)]
+    if len(matches) != 1:
+        loc.page.keyboard.press("Escape")
+        return False  # missing or ambiguous: never guess
+    matches[0].click(timeout=3000)
+    return norm(loc.evaluate(_LISTBOX_SELECTED_JS)) == norm(want)
+
+
+def _apply_action(scope, d, act, val, F=None) -> bool:
     loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
     try:
         if act == "fill":
@@ -1106,14 +1205,35 @@ def _apply_action(scope, d, act, val) -> bool:
                 loc.page.wait_for_timeout(600)
                 options = scope.locator('[role=option]')
                 matches = [o for o in options.all() if o.is_visible() and norm(o.inner_text()) == norm(val)]
+                if not matches and (intent(d) == "city" or re.search(r"\b(?:city|location)\b", d.get("label") or "", re.I)):
+                    # "Pune" typed, "Pune, Maharashtra, India" listed: take the first city pattern with exactly one hit.
+                    from ats import kit
+                    pats = kit.city_patterns(F) if F and F.get("city") else [f"^{re.escape(str(val))}\\b"] if str(val).strip() else []
+                    visible = [o for o in options.all() if o.is_visible()]
+                    texts = [o.inner_text().strip() for o in visible]
+                    for p in pats:
+                        hits = [i for i, t in enumerate(texts) if re.search(p, t, re.I)]
+                        if hits:
+                            if len(hits) != 1:
+                                return False  # ambiguous: never guess
+                            visible[hits[0]].click(timeout=3000)
+                            chosen = texts[hits[0]]
+                            actual = loc.input_value()
+                            return bool(actual.strip()) and (norm(actual) in (norm(val), norm(chosen))
+                                                             or any(re.search(p2, actual, re.I) for p2 in pats))
+                    return False
                 if len(matches) != 1:
                     return False
                 matches[0].click(timeout=3000)
             actual = loc.input_value()
+            if intent(d) == "phone" and actual.strip() and digits(actual) != digits(val):
+                return _iti_phone_ok(loc, actual, val)
             matches_value = digits(actual) == digits(val) if intent(d) == "phone" else norm(actual) == norm(val)
             if not actual.strip() or not matches_value:
                 return False
         elif act == "select":
+            if d.get("role") == "listbox" and loc.evaluate("e => e.tagName") != "SELECT":
+                return _pick_listbox(loc, d["options"][val]["text"])
             loc.select_option(index=val, timeout=6000)
             if loc.input_value() != str(d["options"][val].get("value", "")):
                 return False
@@ -1134,7 +1254,18 @@ def _apply_action(scope, d, act, val) -> bool:
             return loc.is_checked() == checked
         elif act == "upload":
             loc.set_input_files(val, timeout=8000)
-            return loc.evaluate("e => e.files.length > 0")
+            if loc.evaluate("e => e.files.length > 0"):
+                return True
+            # Dropzone widgets read the file on change and clear the input; the file name shown in this input's own
+            # widget (never one holding another file input) is the proof.
+            fname = Path(str(val)).name.strip().lower()
+            if not fname:
+                return False
+            for _ in range(10):
+                if loc.evaluate(_DROPZONE_SHOWS_JS, fname):
+                    return True
+                loc.page.wait_for_timeout(150)
+            return False
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -1174,6 +1305,17 @@ def _report_stage(job: dict | None, stage: str) -> None:
         job["_last_stage"] = stage
 
 
+def _published_by_preflight(page, res: dict) -> bool:
+    """The exact Ashby/Workday posting id in the URL is published, so a title the body does not repeat is not a mismatch."""
+    if res.get("ats") not in ("ashby", "workday"):
+        return False
+    import ats_preflight
+    try:
+        return ats_preflight.check(page.url).get("state") == "published"
+    except Exception:  # noqa: BLE001 - preflight is advisory; fall back to the title stop
+        return False
+
+
 def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None, on_stage=None):
     """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why.
     drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
@@ -1185,7 +1327,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     if _blocked(page, res):
         return page, None, []
     scope, descs = _find_form(page)
-    if check_title and scope is not None and not is_form_host(page.url) and not title_matches(job.get("title", ""), _body_text(page)):
+    if check_title and scope is not None and not is_form_host(page.url) and not title_matches(job.get("title", ""), _body_text(page)) \
+            and not _published_by_preflight(page, res):
         res.update(status="no_form", reason="the form does not mention the selected job title")
         return page, None, []
     if check_title and scope is not None and platform == "linkedin":
@@ -1197,7 +1340,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
         return page, None, []
     if scope is None and check_title:
-        _wait_render(page, job.get("title", ""))
+        _wait_render(page, job.get("title", ""), ms=16000 if res.get("ats") == "workday" else 10000)
         if _blocked(page, res):
             return page, None, []
         scope, descs = _find_form(page)
@@ -1212,7 +1355,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if CLOSED_RX.search(body):
             res.update(status="closed", reason="the job is closed / no longer accepting applications")
             return page, None, []
-        if not (is_form_host(page.url) or is_form_host(job.get("url", ""))) and not title_matches(job.get("title", ""), body):
+        if not (is_form_host(page.url) or is_form_host(job.get("url", ""))) and not title_matches(job.get("title", ""), body) \
+                and not _published_by_preflight(page, res):
             res.update(status="no_form", reason="the page does not mention the job title (wrong or removed page)")
             return page, None, []
         why = _posting_mismatch(page, job, body) if platform == "linkedin" else ""
@@ -1224,7 +1368,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             mark("form_scan")
         if _blocked(page, res):
             return page, None, []
-        cands = _apply_candidates(page, platform)
+        cands = _apply_candidates(page, platform, allowed_publication=job.get("_smartrecruiters_publication"))
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
         if not cands:
@@ -1390,17 +1534,34 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
             res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
             return page, None, []
-        if scope is None and nxt is not None and page.url == entry_url:
-            # A click may open a delayed modal. Wait for it, but never repeat
-            # the initial Apply action on the unchanged page.
+        if scope is None and not one_click and nxt is not None:
+            # A click may open a delayed modal, or (single-page apps) change the URL and render the form or a
+            # sign-in wall seconds later. Wait for it read-only, but never repeat the initial Apply action.
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
+            seen_url = page.url
             while time.monotonic() < deadline:
                 if _blocked(page, res):
+                    return page, None, []
+                if page.url != seen_url:
+                    seen_url = page.url
+                    if _route_changed(job, res, page, after_click=entry_click):
+                        return page, None, []
+                if res["submission_attempted"] or ats_clicked:
+                    evidence = submission_evidence(before_apply, _body_text(page))
+                    if evidence:
+                        res.update(status="applied", reason="new application confirmation after Apply", submission_confirmed=True,
+                                   submission_attempted=True, evidence=evidence, confirmation_url=page.url)
+                        return page, None, []
+                if not res["submission_attempted"] and ALREADY_APPLIED_RX.search(_body_text(page)):
+                    res.update(status="already_applied", reason="the selected job shows a preexisting application",
+                               historical_confirmation=True)
                     return page, None, []
                 page.wait_for_timeout(250)
                 scope, descs = _find_form(page, in_progress=True)
                 if scope is not None:
                     break
+            if scope is None and page.url != seen_url and _route_changed(job, res, page, after_click=entry_click):
+                return page, None, []
             if scope is None and page.url == entry_url:
                 break
         if scope is not None and not one_click and res["submission_attempted"]:
@@ -1958,7 +2119,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                            " (answer in the app under form_questions; employer-specific answers stay with this company)")
                 return res
             for d, act, val in plan:
-                if _apply_action(scope, d, act, val):
+                if _apply_action(scope, d, act, val, F):
                     res["filled"] += 1
                 else:
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])

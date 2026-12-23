@@ -149,7 +149,7 @@ def capture_publication(kind: str, page) -> str | None:
         if not origin or not origin[1].isdigit():
             return None
         hrefs = page.evaluate(
-            """() => Array.from(document.querySelectorAll('#st-refer[href*="/publication/"], a[data-sr-track="referFriend"][href*="/publication/"], a[data-sr-track="apply"][href*="/publication/"], #st-apply[href*="/publication/"]'))
+            """() => Array.from(document.querySelectorAll('#st-refer[href*="/publication/"], a[data-sr-track="referFriend"][href*="/publication/"], a[data-sr-track="apply"][href*="/publication/"], a.js-oneclick[href*="/publication/"], #st-apply[href*="/publication/"]'))
                 .map(a => a.getAttribute('href') || '').filter(Boolean)"""
         )
     except Exception:  # noqa: BLE001 - fall back to strict numeric-id matching
@@ -172,7 +172,14 @@ def capture_publication(kind: str, page) -> str | None:
     return next(iter(uuids)) if len(uuids) == 1 else None
 
 
-def entry_buttons(kind, url, buttons, generic):
+def _same_or_publication(kind, posting, target_id, allowed_publication):
+    if target_id == posting:
+        return True
+    return bool(kind == "smartrecruiters" and allowed_publication and posting[1].isdigit() and target_id is not None
+                and target_id[0] == posting[0] and target_id[1] == allowed_publication.lower())
+
+
+def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None = None):
     posting = identity(kind, url)
     if not posting:
         return []
@@ -190,7 +197,8 @@ def entry_buttons(kind, url, buttons, generic):
             continue
         targets = [x for x in [b.get("href"), *b.get("data_urls", [])] if x]
         try:
-            if any(identity(kind, urljoin(url, target)) != posting for target in targets):
+            if any(not _same_or_publication(kind, posting, identity(kind, urljoin(url, target)), allowed_publication)
+                   for target in targets):
                 continue
         except ValueError:
             continue
@@ -200,7 +208,8 @@ def entry_buttons(kind, url, buttons, generic):
     # routing metadata, and identical text.
     if (kind == "smartrecruiters" and len(choices) == 2
             and all(b.get("smart_entry") and not b.get("form") and b.get("tag") in ("button", "a")
-                    and not b.get("href") and not b.get("data_urls") for b in choices)
+                    and not b.get("data_urls") for b in choices)
+            and (choices[0].get("href") or "").strip() == (choices[1].get("href") or "").strip()
             and choices[0]["tag"] == choices[1]["tag"]
             and (choices[0].get("aria") or "").strip().casefold() == (choices[1].get("aria") or "").strip().casefold()
             and choices[0]["text"].strip().casefold() == choices[1]["text"].strip().casefold()):

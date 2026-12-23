@@ -1,0 +1,19 @@
+﻿<!doctype html><meta charset=utf-8><title>City combobox</title>
+<label for=city>City</label>
+<input id=city role=combobox aria-expanded=false autocomplete=off>
+<ul id=lb role=listbox></ul>
+<script>
+const ambig = new URLSearchParams(location.search).get('ambig') === '1';
+const ALL = ambig ? ['Pune, Maharashtra, India', 'Pune, Test, India'] : ['Pune, Maharashtra, India', 'Mumbai, Maharashtra, India'];
+const inp = document.getElementById('city'), lb = document.getElementById('lb');
+inp.addEventListener('input', () => {
+  lb.innerHTML = '';
+  const q = inp.value.trim().toLowerCase();
+  if (!q) return;
+  ALL.filter(t => t.toLowerCase().includes(q)).forEach(t => {
+    const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = t;
+    li.onclick = () => { inp.value = t; lb.innerHTML = ''; };
+    lb.appendChild(li);
+  });
+});
+</script>

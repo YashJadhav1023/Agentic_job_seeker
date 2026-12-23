@@ -245,7 +245,7 @@ def test_redirect_to_captcha_wall_aborts(browser, F, tmp_path):
 
 @pytest.mark.parametrize("dry", [True, False])
 def test_duplicate_header_apply_outside_form_prefers_inner_submit(browser, F, tmp_path, dry):
-    url = "https://apply.workable.com/acme/j/123"
+    url = "https://apply.workable.com/acme/j/123/apply/"
     header = '<div class="sticky-header"><button type="button" onclick="fetch(\'/__event/header_apply\')">Apply</button></div>'
     res, events = _run(
         browser, F, tmp_path, url,
@@ -262,7 +262,7 @@ def test_duplicate_header_apply_outside_form_prefers_inner_submit(browser, F, tm
 
 
 def test_two_submit_controls_inside_form_still_stops(browser, F, tmp_path):
-    url = "https://apply.workable.com/acme/j/123"
+    url = "https://apply.workable.com/acme/j/123/apply/"
     extra = '<button type="submit" onclick="fetch(\'/__event/second_submit\')">Apply now</button>'
     res, events = _run(
         browser, F, tmp_path, url,

@@ -239,9 +239,28 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('Phone apply'), findsOneWidget);
-        expect(find.textContaining('Signed in — saved on your server'), findsOneWidget); // LinkedIn
-        expect(find.textContaining('Not signed in — tap Link to sign in once'), findsNWidgets(2)); // Naukri + Indeed
-        expect(find.textContaining('Phone apply — finish applications on your phone'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('settings-linkedin')),
+            matching: find.text('Linked'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('settings-naukri')),
+            matching: find.text('Optional'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('settings-indeed')),
+            matching: find.text('Optional'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Phone apply · finish on your phone'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -292,7 +311,7 @@ void main() {
       },
     );
 
-    testWidgets('disconnected Linked Accounts buttons are disabled', (tester) async {
+    testWidgets('disconnected Linked Accounts toggles are disabled', (tester) async {
       _size(tester, const Size(390, 900));
       await tester.pumpWidget(
         ProviderScope(
@@ -304,12 +323,68 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final buttons = tester.widgetList<FilledButton>(
-        find.widgetWithText(FilledButton, 'Link'),
+      await tester.scrollUntilVisible(
+        find.text('Linked Accounts & Alerts'),
+        200,
+        scrollable: find.byType(Scrollable).first,
       );
-      expect(buttons, isNotEmpty);
-      for (final b in buttons) {
-        expect(b.onPressed, isNull);
+      expect(find.text('Linked Accounts & Alerts'), findsOneWidget);
+      for (final short in ['In', 'N', 'Id', 'G', 'M', 'W', 'T']) {
+        await tester.scrollUntilVisible(
+          find.text(short),
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text(short), findsOneWidget);
+      }
+      final toggles = tester.widgetList<Semantics>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              (w.properties.label?.startsWith('Toggle ') ?? false),
+        ),
+      );
+      expect(toggles.length, 7);
+      for (final t in toggles) {
+        expect(t.properties.enabled, isFalse);
+      }
+      await tester.scrollUntilVisible(
+        find.text('AI Settings (Advanced)'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('AI Settings (Advanced)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Linked Accounts & Alerts matches toggle-card layout on 320px light and dark', (tester) async {
+      _size(tester, const Size(320, 900));
+      final store = _MemoryStore(
+        ServerSettings(baseUrl: 'https://old.example.com', token: 't' * 40),
+      );
+      for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              settingsStoreProvider.overrideWithValue(store),
+              clientProvider.overrideWithValue(_mockClient()),
+              statusProvider.overrideWith((ref) async => _connectedStatus),
+            ],
+            child: MaterialApp(theme: theme, home: const SettingsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Linked Accounts & Alerts'), findsOneWidget);
+        expect(find.text('LinkedIn'), findsOneWidget);
+        expect(find.text('Naukri'), findsOneWidget);
+        expect(find.text('Phone apply'), findsOneWidget);
+        expect(find.text('Indeed'), findsOneWidget);
+        expect(find.text('Glassdoor'), findsOneWidget);
+        expect(find.text('Gmail'), findsOneWidget);
+        expect(find.text('WhatsApp'), findsOneWidget);
+        expect(find.text('Telegram'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       }
     });
   });

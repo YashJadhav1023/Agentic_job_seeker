@@ -296,16 +296,10 @@ void main() {
       const Offset(0, -300),
     );
     await tester.pumpAndSettle();
-    final gmailLink = find.descendant(
-      of: find.ancestor(
-        of: find.text('Gmail'),
-        matching: find.byType(ListTile),
-      ),
-      matching: find.text('Link'),
-    );
-    await tester.ensureVisible(gmailLink);
+    final gmailRow = find.byKey(const ValueKey('settings-gmail'));
+    await tester.ensureVisible(gmailRow);
     await tester.pumpAndSettle();
-    await tester.tap(gmailLink);
+    await tester.tap(gmailRow);
     await tester.pumpAndSettle();
 
     // Tap Test & Save with empty email -> stays open with inline error

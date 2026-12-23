@@ -1,0 +1,23 @@
+﻿<!doctype html><meta charset=utf-8><title>Ashby css asterisk</title>
+<style>
+label._required_f7cvd_91::after { content: "*"; color: red; }
+button.pressed { outline: 2px solid blue; }
+</style>
+<div id=app>
+ <div class="_fieldEntry_x">
+  <label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1jxsh_42 ashby-application-form-question-title">Are you legally authorized to work full-time in the country where this job is based?</label>
+  <div class="_yesno_x"><button type="button" onclick="this.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed','false'));this.setAttribute('aria-pressed','true')">Yes</button><button type="button" onclick="this.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed','false'));this.setAttribute('aria-pressed','true')">No</button></div>
+ </div>
+ <div class="_fieldEntry_x">
+  <label for=why class="_heading_f7cvd_52 _required_f7cvd_91 _label_1jxsh_42">Why this company</label>
+  <input id=why>
+ </div>
+ <div class="_fieldEntry_x">
+  <label for=nick class="_heading_f7cvd_52 _label_1jxsh_42">Nickname</label>
+  <input id=nick>
+ </div>
+ <div class="_fieldEntry_x">
+  <label for=start class="_heading_f7cvd_52 _required_f7cvd_91 _label_1jxsh_42">Earliest start date</label>
+  <input id=start placeholder="Pick date...">
+ </div>
+</div>

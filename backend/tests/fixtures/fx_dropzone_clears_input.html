@@ -1,0 +1,12 @@
+<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=f onsubmit="event.preventDefault()">
+<label for=fn>First name *</label><input id=fn name=first_name required><label for=em>Email *</label><input id=em type=email name=email required>
+<div id=slots>
+<div class=dz id=dz1><input type=file id=f1 name=resume aria-label="Resume"><span class=uploaded-name></span></div>
+<div class=dz id=dz2><input type=file id=f2 name=other aria-label="Cover letter"><span class=uploaded-name>other.pdf</span></div>
+</div>
+<button type=submit>Submit application</button></form>
+<script>
+window.showName = true;
+f1.addEventListener('change', () => { const n = f1.files.length ? f1.files[0].name : ''; if (window.showName) dz1.querySelector('.uploaded-name').textContent = n; f1.value = ''; });
+</script></body>

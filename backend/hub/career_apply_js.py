@@ -44,9 +44,14 @@ COLLECT_JS = r"""() => {
     if (ab) ab.split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) p.push(txt(x)); });
     p.push(el.getAttribute('aria-label') || '', el.placeholder || '', el.getAttribute('title') || '');
     if (!p.join('').trim()) {
-      const wrap = el.closest('div,li,p,fieldset');
-      const l = wrap && wrap.querySelector('label,legend,[class*=label],[class*=question]');
-      if (l) p.push(txt(l));
+      // Lever puts the label box beside the field box, one or two wrappers up. Go on only while the box holds
+      // this control alone, so a field never borrows another field's label.
+      let w = el.closest('div,li,p,fieldset');
+      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+        if ([...w.querySelectorAll('input,select,textarea')].filter(x => x.type !== 'hidden').length !== 1) break;
+        const q = w.querySelector('label,legend,[class*=label],[class*=question]');
+        if (q && !q.contains(el) && txt(q)) { p.push(txt(q)); break; }
+      }
     }
     if (el.type === 'file' && !/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(p.join(' '))) {
       // Custom upload widgets often put "Curriculum" in a sibling heading or
@@ -59,6 +64,23 @@ COLLECT_JS = r"""() => {
       }
     }
     return [...new Set(p.filter(Boolean))].join(' | ').slice(0, 300);
+  };
+  // Ashby marks a required question with a CSS ::after asterisk or a "required" class on its label, not in the text.
+  const isReqEl = l => {
+    if (!l || !l.matches('label,legend,[class*=label],[class*=question-title]')) return false;
+    const c = typeof l.className === 'string' ? l.className : '';
+    if (/(?:^|[\s_-])required(?:$|[\s_-])/i.test(c) && !/optional|not[-_\s]*required|unrequired/i.test(c)) return !/optional/i.test(txt(l));
+    return ['::after', '::before'].some(p => { const v = getComputedStyle(l, p).content;
+      return !!v && v !== 'none' && v !== 'normal' && /[*\u2731]/.test(v); }) && !/optional/i.test(txt(l));
+  };
+  const reqLabel = el => {
+    const ls = [];
+    if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) ls.push(l); }
+    (el.getAttribute('aria-labelledby') || '').split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) ls.push(x); });
+    const g = el.closest('fieldset,[role=radiogroup],[role=group]'); if (g && g.querySelector('legend')) ls.push(g.querySelector('legend'));
+    const fe = el.closest('[class*=fieldEntry],[class*=field-entry]');
+    if (fe) ls.push(...fe.querySelectorAll(':scope > label,:scope > legend,:scope > [class*=question-title]'));
+    return ls.some(isReqEl);
   };
   const groupQuestion = el => {
     const g = el.closest('fieldset,[role=radiogroup],[role=group]');
@@ -118,7 +140,7 @@ COLLECT_JS = r"""() => {
       d.label = groupQuestion(el);
       const group = el.closest('fieldset,[role=radiogroup],[role=group]');
       d.required = radios.some(r => r.required || r.getAttribute('aria-required') === 'true')
-          || group?.getAttribute('aria-required') === 'true' || /\*|required/i.test(d.label);
+          || group?.getAttribute('aria-required') === 'true' || /[*\u2731]|required/i.test(d.label) || reqLabel(el);
       d.checked = radios.some(r => r.checked);
       d.linkedin_resume = radios.some(r => r.hasAttribute('data-ajs-li-resume'));
       d.i = d.options.length ? d.options[0].i : null;
@@ -135,7 +157,7 @@ COLLECT_JS = r"""() => {
           if (gq && gq !== d.label) d.group = gq;
         }
       }
-      d.required = el.required || el.getAttribute('aria-required') === 'true' || (/\*/.test(d.label) && !/optional/i.test(d.label));
+      d.required = el.required || el.getAttribute('aria-required') === 'true' || ((/[*\u2731]/.test(d.label) || reqLabel(el)) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
       if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume'); }
@@ -152,7 +174,7 @@ COLLECT_JS = r"""() => {
       text: txt(r) || r.getAttribute('aria-label') || '', value: r.getAttribute('data-value') || txt(r),
       checked: r.getAttribute('aria-checked') === 'true'}; });
     out.push({kind:'radio', type:'radio', label, options, i:options[0].i, checked:options.some(o => o.checked),
-      required:group.getAttribute('aria-required') === 'true' || /\*|required/i.test(label), value:'', name:group.id || '',
+      required:group.getAttribute('aria-required') === 'true' || /[*\u2731]|required/i.test(label), value:'', name:group.id || '',
       linkedin_resume:radios.some(r => r.hasAttribute('data-ajs-li-resume'))});
   }
   for (const el of root.querySelectorAll('[role=checkbox]')) {
@@ -161,8 +183,24 @@ COLLECT_JS = r"""() => {
     el.setAttribute('data-ajs', 'e' + (++n));
     const label = labelOf(el) || txt(el);
     out.push({kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
-      checked:el.getAttribute('aria-checked') === 'true', required:el.getAttribute('aria-required') === 'true' || /\*/.test(label),
+      checked:el.getAttribute('aria-checked') === 'true', required:el.getAttribute('aria-required') === 'true' || /[*\u2731]/.test(label),
       options:[], value:''});
+  }
+  // Google Forms dropdowns: a div[role=listbox] that is not an ATS combobox menu (those are referenced by aria-controls).
+  const cleanTxt = e => (e.textContent || '').replace(/\s+/g, ' ').trim();
+  for (const el of root.querySelectorAll('[role=listbox]')) {
+    if (!vis(el) || el.tagName === 'SELECT' || el.querySelector('input,select,textarea') || el.closest('[data-ajs-skip]') || el.getAttribute('aria-disabled') === 'true') continue;
+    if (el.id && document.querySelector('[aria-controls~="' + CSS.escape(el.id) + '"],[aria-owns~="' + CSS.escape(el.id) + '"]')) continue;
+    const opts = [...el.querySelectorAll('[role=option]')];
+    if (!opts.length) continue;
+    el.setAttribute('data-ajs', 'e' + (++n));
+    const label = labelOf(el);
+    const chosen = opts.find(o => o.getAttribute('aria-selected') === 'true');
+    out.push({kind:'select', type:'select', tag:'div', role:'listbox', i:el.getAttribute('data-ajs'), label, name:el.id || '', id:el.id || '',
+      required: el.getAttribute('aria-required') === 'true' || (/[*\u2731]/.test(label) && !/optional/i.test(label)) || reqLabel(el),
+      value: chosen ? (chosen.getAttribute('data-value') ?? cleanTxt(chosen)) : '', checked:false, maxlength:0, autocomplete:'',
+      options: opts.map(o => { const text = cleanTxt(o), value = o.getAttribute('data-value') ?? text;
+        return {text, value, placeholder: value === '' || /^(select|choose|please|--|—)/i.test(text)}; })});
   }
   return out;
 }

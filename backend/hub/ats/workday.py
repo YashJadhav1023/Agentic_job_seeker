@@ -106,6 +106,10 @@ def _date_value(w: dict, F: dict) -> str:
     """Value for one date-section input (Month / Day / Year), or "" when the profile does not know it."""
     b = w["id"] + " " + w["label"]
     part = "Month" if re.search(r"Month", w["id"]) else "Day" if re.search(r"Day", w["id"]) else "Year" if re.search(r"Year", w["id"]) else ""
+    if re.search(r"(?:start|joining|available).{0,20}date|date.{0,20}(?:start|join|available)|earliestStart|availableFrom", b, re.I) \
+            and not re.search(r"birth|end|attended|workExperience|education|school|employ|previous|prior", b, re.I):
+        parts = kit.iso_date_parts(F.get("earliest_start_date"))
+        return dict(zip(("Year", "Month", "Day"), parts)).get(part, "") if parts else ""
     today = date.today()
     if re.search(r"dateSignedOn|signature date|today.?s date|^date\b", b, re.I) and not re.search(r"birth|start|end|attended", b, re.I):
         return {"Month": f"{today.month:02d}", "Day": f"{today.day:02d}", "Year": str(today.year)}.get(part, "")

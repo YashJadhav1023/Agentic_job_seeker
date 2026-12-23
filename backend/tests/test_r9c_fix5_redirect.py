@@ -346,7 +346,7 @@ def test_p17_duplicate_submit_with_real_submit_outside_form_and_promo_form_stops
 
 
 def test_p17_duplicate_submit_prefers_form_owning_collected_fields(browser, F, tmp_path):
-    url = "https://apply.workable.com/acme/j/123"
+    url = "https://apply.workable.com/acme/j/123/apply/"
     promo = '<form id="promo-form" onsubmit="event.preventDefault();fetch(\'/__event/promo_apply\')"><button type="submit">Apply</button></form>'
     res, events = _run(
         browser, F, tmp_path, url,

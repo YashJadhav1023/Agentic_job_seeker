@@ -168,6 +168,8 @@ def check(url: str, get=None) -> dict:
             if target_host == ASHBY_API_HOST:
                 if ashby_posting(url, body):
                     return {"state": "published"}
+                if isinstance(body, dict) and isinstance(body.get("jobs"), list):
+                    return {"state": "unavailable"}
                 return {"state": "unknown"}
             expected = target.split("?")[0].rsplit("/", 1)[-1]
             if isinstance(body, dict) and str(body.get("id")) == expected:

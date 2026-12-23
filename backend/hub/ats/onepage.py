@@ -20,6 +20,7 @@ LEVER_OPTIONS_JS = r"""() => [...document.querySelectorAll('.dropdown-results .d
   .filter(x => x.offsetWidth || x.offsetHeight).map(x => x.innerText.trim())"""
 
 ASHBY_YESNO_JS = r"""() => {
+  """ + kit.IS_REQ_JS.strip("\n") + r"""
   const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
   const out = [];
@@ -34,11 +35,14 @@ ASHBY_YESNO_JS = r"""() => {
     entry.setAttribute('data-ajs-yn', k);
     btns.forEach((b, i) => b.setAttribute('data-ajs-yn-o', k + '_' + i));
     const label = txt(lab);
-    out.push({k, label, required: /[*\u2731]/.test(label),
+    out.push({k, label, required: /[*\u2731]/.test(label) || isReq(lab) || entry?.getAttribute('aria-required') === 'true',
       answered: btns.some(b => b.getAttribute('aria-pressed') === 'true' || /active|selected/i.test(b.className))});
   }
   return out;
 }"""
+
+
+START_DATE_RX = r"(?:start|joining|available).{0,20}date|date.{0,20}(?:start|join|available)|earliestStart|availableFrom"
 
 
 def entry_url(kind: str, url: str) -> str:
@@ -146,10 +150,20 @@ def _ashby_comboboxes(scope, F: dict, job: dict, ask) -> list:
 
 
 def _ashby_dates(F: dict, scope) -> list:
-    """No date fact in the profile: optional pickers stay empty, a required one goes to the user."""
+    """Only a strict YYYY-MM-DD earliest_start_date fact fills a start date; otherwise optional pickers stay empty and a
+    required one goes to the user."""
     missing = []
+    parts = kit.iso_date_parts(F.get("earliest_start_date"))
     for w in kit.widgets(scope, 'input[placeholder="Pick date..."]'):
-        kit.mark(kit.at(scope, w))
+        loc = kit.at(scope, w)
+        kit.mark(loc)
+        if not w["value"] and parts and re.search(START_DATE_RX, w["label"], re.I) and not re.search(r"birth|end|attended", w["label"], re.I):
+            kit.type_into(scope, loc, "-".join(parts))
+            try:
+                if loc.input_value().strip():
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
         if not w["value"] and w["required"]:
             missing.append(w["label"] or "date")
     return missing

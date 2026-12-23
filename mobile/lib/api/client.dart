@@ -1,6 +1,28 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+
+/// Single frame response from the in-app remote browser bridge.
+class RemoteViewFrame {
+  const RemoteViewFrame({
+    required this.statusCode,
+    this.bytes,
+    this.width = 1280,
+    this.height = 780,
+    this.url = '',
+    this.title = '',
+    this.etag,
+  });
+
+  final int statusCode;
+  final Uint8List? bytes;
+  final int width;
+  final int height;
+  final String url;
+  final String title;
+  final String? etag;
+}
 
 /// Error returned by the Agentic Job Seeker API (HTTP error or transport failure).
 class ApiException implements Exception {
@@ -468,4 +490,105 @@ class ApiClient {
       headers: _headers,
     ),
   )) as Map<String, dynamic>;
+
+  static String _decodeHeaderValue(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    try {
+      return Uri.decodeFull(raw);
+    } on ArgumentError {
+      return raw;
+    }
+  }
+
+  static const _remoteViewTimeout = Duration(seconds: 12);
+
+  /// Fetch the latest JPEG frame (or 204/304) for an open browser attention request.
+  Future<RemoteViewFrame> attentionViewFrame(int id, {String? etag}) async {
+    final headers = <String, String>{
+      'Authorization': 'Bearer $token',
+      'Accept': 'image/jpeg',
+      if (etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+    };
+    final http.Response r;
+    try {
+      r = await _http
+          .get(_u('/api/v1/attention/$id/view/frame'), headers: headers)
+          .timeout(_remoteViewTimeout);
+    } on Exception catch (e) {
+      throw ApiException('Cannot reach server: $e');
+    }
+    if (r.statusCode == 204) {
+      return const RemoteViewFrame(statusCode: 204);
+    }
+    if (r.statusCode >= 400) {
+      dynamic body;
+      try {
+        body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+      } on FormatException {
+        body = r.body;
+      }
+      final detail = body is Map && body['detail'] != null
+          ? body['detail'].toString()
+          : r.reasonPhrase ?? 'error';
+      throw ApiException(detail, status: r.statusCode);
+    }
+    final width = int.tryParse(r.headers['x-page-width'] ?? '') ?? 1280;
+    final height = int.tryParse(r.headers['x-page-height'] ?? '') ?? 780;
+    final url = _decodeHeaderValue(r.headers['x-page-url']);
+    final title = _decodeHeaderValue(r.headers['x-page-title']);
+    final nextEtag = r.statusCode == 304
+        ? (r.headers['etag'] ?? etag)
+        : r.headers['etag'];
+    if (r.statusCode == 304) {
+      return RemoteViewFrame(
+        statusCode: 304,
+        width: width > 0 ? width : 1280,
+        height: height > 0 ? height : 780,
+        url: url,
+        title: title,
+        etag: nextEtag,
+      );
+    }
+    return RemoteViewFrame(
+      statusCode: 200,
+      bytes: r.bodyBytes,
+      width: width > 0 ? width : 1280,
+      height: height > 0 ? height : 780,
+      url: url,
+      title: title,
+      etag: nextEtag,
+    );
+  }
+
+  /// Queue one allowlisted touch/keyboard/navigation command for the live browser session.
+  Future<Map<String, dynamic>> attentionViewInput(
+    int id,
+    Map<String, dynamic> cmd,
+  ) async {
+    final http.Response r;
+    try {
+      r = await _http
+          .post(
+            _u('/api/v1/attention/$id/view/input'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(cmd),
+          )
+          .timeout(_remoteViewTimeout);
+    } on Exception catch (e) {
+      throw ApiException('Cannot reach server: $e');
+    }
+    dynamic body;
+    try {
+      body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+    } on FormatException {
+      body = r.body;
+    }
+    if (r.statusCode >= 400) {
+      final detail = body is Map && body['detail'] != null
+          ? body['detail'].toString()
+          : r.reasonPhrase ?? 'error';
+      throw ApiException(detail, status: r.statusCode);
+    }
+    return (body as Map?)?.cast<String, dynamic>() ?? const {};
+  }
 }

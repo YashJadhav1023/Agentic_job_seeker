@@ -362,6 +362,44 @@ def create_app() -> FastAPI:
         return Response(phone_alerts.result_page(res), media_type="text/html; charset=utf-8",
                         headers=phone_alerts.HEADERS)
 
+    def _open_browser_attention(rid: int) -> dict:
+        import attention
+        row = attention.get(rid) if rid > 0 else None
+        if (not row or row.get("kind") not in attention.BROWSER_KINDS
+                or row.get("status") != "open" or float(row.get("expires") or 0) < time.time()):
+            raise HTTPException(404, "this browser help request is no longer active")
+        return row
+
+    @app.get("/api/v1/attention/{rid}/view/frame", dependencies=auth)
+    async def attention_view_frame(rid: int, req: Request):
+        import remote_view
+        await run_in_threadpool(_open_browser_attention, rid)
+        if_none_match = req.headers.get("if-none-match", "")
+        try:
+            frame = await run_in_threadpool(remote_view.read_frame, rid, if_none_match=if_none_match)
+        except TimeoutError as exc:
+            raise HTTPException(429, "browser view is busy; try again shortly") from exc
+        if frame is None:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        headers = remote_view.frame_headers(frame["meta"])
+        if frame["unchanged"]:
+            return Response(status_code=304, headers=headers)
+        return Response(content=frame["jpeg"], media_type="image/jpeg", headers=headers)
+
+    @app.post("/api/v1/attention/{rid}/view/input", dependencies=auth)
+    async def attention_view_input(rid: int, body: dict = Body(...)):
+        import remote_view
+        await run_in_threadpool(_open_browser_attention, rid)
+        try:
+            cmd = await run_in_threadpool(remote_view.enqueue_command, rid, body)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (RuntimeError, TimeoutError) as exc:
+            raise HTTPException(429, str(exc)) from exc
+        return {"queued": True, "type": cmd["type"]}
+
     @app.post("/api/v1/notifications/ntfy/setup", dependencies=auth)
     def ntfy_setup(body: dict | None = Body(default=None)):
         """Create (or with {"rotate": true} replace) the ntfy topic and save it through the profile save path.

@@ -17,6 +17,7 @@ import 'screens/link_account_screen.dart';
 import 'screens/naukri_alerts_screen.dart';
 import 'screens/report_screen.dart';
 import 'screens/recruiter_inbox_screen.dart';
+import 'screens/remote_view_screen.dart';
 import 'screens/runs_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/tool_run_screen.dart';
@@ -172,6 +173,19 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
         name: s.pathParameters['name']!,
         initial: (s.extra as Map?)?.cast<String, dynamic>() ?? const {},
       ),
+    ),
+    GoRoute(
+      path: '/attention/:id/view',
+      builder: (_, s) {
+        final extra = (s.extra as Map?)?.cast<String, dynamic>() ?? const {};
+        return RemoteViewScreen(
+          attentionId: int.tryParse(s.pathParameters['id'] ?? '') ?? 0,
+          site: extra['site'] as String?,
+          job: extra['job'] as String?,
+          fallbackUrl: extra['open_url'] as String?,
+          kind: extra['kind'] as String?,
+        );
+      },
     ),
     GoRoute(
       path: '/runs/:id',

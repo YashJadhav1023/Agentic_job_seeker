@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
+import '../screens/remote_view_screen.dart';
 import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
 import 'polling_helper.dart';
@@ -132,6 +134,31 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     }
   }
 
+  void _openInApp(Map<String, dynamic> r) {
+    final id = r['id'] as int;
+    final extra = <String, dynamic>{
+      'site': '${r['site'] ?? ''}',
+      'job': '${r['job'] ?? ''}',
+      'open_url': '${r['open_url'] ?? ''}',
+      'kind': '${r['kind'] ?? ''}',
+    };
+    if (GoRouter.maybeOf(context) != null) {
+      context.push('/attention/$id/view', extra: extra);
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RemoteViewScreen(
+            attentionId: id,
+            site: extra['site'] as String?,
+            job: extra['job'] as String?,
+            fallbackUrl: extra['open_url'] as String?,
+            kind: extra['kind'] as String?,
+          ),
+        ),
+      );
+    }
+  }
+
   void _showGuidanceModal(Map<String, dynamic> r) {
     final site = '${r['site'] ?? 'Company Portal'}';
     final job = '${r['job'] ?? ''}';
@@ -249,7 +276,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                 const SizedBox(height: 8),
                 _buildStep(
                   '1',
-                  'Tap "Open Browser" below to open the live sign-in page for this site.',
+                  'Tap "Open in app" (recommended on phone) or "Open Browser" (noVNC fallback).',
                 ),
                 _buildStep(
                   '2',
@@ -259,7 +286,23 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                   '3',
                   'Return here and tap "I\'ve Logged In — Continue Application" so your application can resume.',
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.touch_app_rounded, size: 18),
+                    label: const Text(
+                      'Open in app',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _openInApp(r);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final stack =
@@ -276,7 +319,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                         overflow: TextOverflow.ellipsis,
                       ),
                     );
-                    final openButton = FilledButton.icon(
+                    final openButton = OutlinedButton.icon(
                       icon: const Icon(Icons.open_in_browser_rounded, size: 18),
                       label: const Text(
                         'Open Browser',
@@ -512,8 +555,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                           label: const Text('Help & Steps'),
                           onPressed: () => _showGuidanceModal(r),
                         ),
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
+                        OutlinedButton.icon(
                           icon: const Icon(
                             Icons.open_in_browser_rounded,
                             size: 16,
@@ -525,6 +567,15 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                                   Uri.parse('${r['open_url']}'),
                                   mode: LaunchMode.externalApplication,
                                 ),
+                        ),
+                        FilledButton.icon(
+                          key: ValueKey('open-in-app-${r['id']}'),
+                          icon: const Icon(
+                            Icons.touch_app_rounded,
+                            size: 16,
+                          ),
+                          label: const Text('Open in app'),
+                          onPressed: () => _openInApp(r),
                         ),
                       ],
                     ),

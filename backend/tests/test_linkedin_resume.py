@@ -158,3 +158,33 @@ def test_apply_one_resume_step(browser, site, tmp_path, resume, monkeypatch, dry
         assert probe.evaluate("localStorage.getItem('advanced')") == ("resume.pdf" if dry else "Alex_Example_Resume.pdf")
     finally:
         ctx.close()
+
+
+@pytest.mark.parametrize("drop", [False, True])
+def test_staged_pdf_survives_upload_polling_then_is_removed(page, resume, monkeypatch, drop):
+    """The browser reads the file asynchronously, so it must exist while the upload is polled."""
+    import tempfile
+    dirs, seen = [], []
+    real_dir, real_alerts = tempfile.TemporaryDirectory, cb._linkedin_alerts
+
+    class Spy(real_dir):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            dirs.append(Path(self.name))
+
+    def alerts(scope):
+        for d in dirs:
+            seen.append([p.read_bytes() for p in d.iterdir()] if d.exists() else "deleted")
+        return real_alerts(scope)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", Spy)
+    monkeypatch.setattr(cb, "_linkedin_alerts", alerts)
+    monkeypatch.setattr(cb, "RESUME_UPLOAD_WAIT_MS", 2500)
+    if drop:
+        page.evaluate("() => { window.dropUpload = true; }")
+    else:  # LinkedIn saves the card only after the async upload, so the poll loop must run first
+        page.evaluate("() => { const s = saveResume; window.saveResume = (f) => setTimeout(() => s(f), 800); }")
+    assert cb._linkedin_resume_step(page, resume, False, {}) is (not drop)
+    assert dirs and seen, "poll loop never ran with a staged file"
+    assert all(s == [b"%PDF-1.4 fixture"] for s in seen)
+    assert not dirs[0].exists()

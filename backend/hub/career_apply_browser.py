@@ -1608,53 +1608,53 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                     else:
                         core.kv_set("linkedin_resume_card", pending_meta)
                         loc(info["files"][0]).set_input_files(str(path), timeout=5000)
-                attempted_upload = True
-                deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
-                refused_at = None
-                action = "uploaded"
-                expected_name = name
-                while True:
-                    current = read()
-                    fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
-                    if len(fresh) == 1:
-                        select(fresh[0])
-                        target_key = identity(fresh[0])
-                        break
-                    # A new error toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please
-                    # try again."). A success toast can show before its card, so only an error-like toast counts, after a
-                    # short grace; any other toast just waits for the card until the upload deadline.
-                    refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
-                    refused_at = (refused_at or time.monotonic()) if refused else None
-                    if refused and time.monotonic() - refused_at >= 3:
-                        cards = (current or {}).get("cards") or []
-                        current_names, older = owner_resume_names()
-                        named = [(c, norm(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
-                        hits = [c for c, n in named if n in current_names]
-                        # A card named like an older upload may be the current one too, so it makes the pick unclear.
-                        if len(hits) == 1 and not any(n in older for _, n in named):
-                            hit = hits[0]
-                            hit_key = identity(hit)
-                            previous_doc = meta.get("value", "").strip() if meta.get("sha256") != digest else ""
-                            if (hit_key and sum(identity(c) == hit_key for c in cards) == 1
-                                    and not (previous_doc and hit["value"].strip() == previous_doc)):
-                                select(hit)  # the matched card itself: a numeric document value is not a position
-                                action = "selected_existing"
-                                target_key = hit_key
-                                expected_name = hit["name"]
-                                # A filename cannot establish the saved document's content even when local metadata agrees.
-                                remember = False
-                                break
-                        core.kv_set("linkedin_resume_card", meta)
-                        core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
-                        core.kv_set("linkedin_resume_upload_blocked_meta", {
-                            "sha256": digest,
-                            "card_count": len(info["cards"]),
-                            "at": time.time(),
-                        })
-                        return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
-                    if time.monotonic() >= deadline:
-                        return fail()
-                    scope.wait_for_timeout(250)
+                    attempted_upload = True
+                    deadline = time.monotonic() + RESUME_UPLOAD_WAIT_MS / 1000
+                    refused_at = None
+                    action = "uploaded"
+                    expected_name = name
+                    while True:
+                        current = read()
+                        fresh = [c for c in match(current, name) if identity(c) not in before] if current else []
+                        if len(fresh) == 1:
+                            select(fresh[0])
+                            target_key = identity(fresh[0])
+                            break
+                        # A new error toast without a new card: LinkedIn refused the file ("Failed to upload resume. Please
+                        # try again."). A success toast can show before its card, so only an error-like toast counts, after a
+                        # short grace; any other toast just waits for the card until the upload deadline.
+                        refused = [a for a in _linkedin_alerts(scope) if a not in alerts and UPLOAD_FAILED_RX.search(a)]
+                        refused_at = (refused_at or time.monotonic()) if refused else None
+                        if refused and time.monotonic() - refused_at >= 3:
+                            cards = (current or {}).get("cards") or []
+                            current_names, older = owner_resume_names()
+                            named = [(c, norm(c["name"])) for c in cards if c.get("name") and c["name"].strip()]
+                            hits = [c for c, n in named if n in current_names]
+                            # A card named like an older upload may be the current one too, so it makes the pick unclear.
+                            if len(hits) == 1 and not any(n in older for _, n in named):
+                                hit = hits[0]
+                                hit_key = identity(hit)
+                                previous_doc = meta.get("value", "").strip() if meta.get("sha256") != digest else ""
+                                if (hit_key and sum(identity(c) == hit_key for c in cards) == 1
+                                        and not (previous_doc and hit["value"].strip() == previous_doc)):
+                                    select(hit)  # the matched card itself: a numeric document value is not a position
+                                    action = "selected_existing"
+                                    target_key = hit_key
+                                    expected_name = hit["name"]
+                                    # A filename cannot establish the saved document's content even when local metadata agrees.
+                                    remember = False
+                                    break
+                            core.kv_set("linkedin_resume_card", meta)
+                            core.kv_set("linkedin_resume_upload_blocked", refused[0][:150])
+                            core.kv_set("linkedin_resume_upload_blocked_meta", {
+                                "sha256": digest,
+                                "card_count": len(info["cards"]),
+                                "at": time.time(),
+                            })
+                            return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
+                        if time.monotonic() >= deadline:
+                            return fail()
+                        scope.wait_for_timeout(250)
         current = read()
         verified = match(current, expected_name, target_key) if current else []
         if len(verified) != 1 or not verified[0]["selected"]:

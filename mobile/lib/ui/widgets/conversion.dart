@@ -51,17 +51,20 @@ class _ConversionPanelState extends ConsumerState<ConversionPanel> {
   }
 }
 
-String _source(String value) => switch (value) {
-  'linkedin' => 'LinkedIn',
-  'naukri' => 'Naukri',
-  'careerops' || 'career' => 'Career sites',
-  'indeed' => 'Indeed',
-  'google_jobs' => 'Google Jobs',
-  _ =>
-    value.isEmpty
-        ? 'Other'
-        : value[0].toUpperCase() + value.substring(1).replaceAll('_', ' '),
-};
+String _source(String value) {
+  final key = value.startsWith('jobspy-') ? value.substring(7) : value;
+  return switch (key) {
+    'linkedin' => 'LinkedIn',
+    'naukri' => 'Naukri',
+    'careerops' || 'career' => 'Career sites',
+    'indeed' => 'Indeed',
+    'google_jobs' => 'Google Jobs',
+    _ =>
+      key.isEmpty
+          ? 'Other'
+          : key[0].toUpperCase() + key.substring(1).replaceAll('_', ' '),
+  };
+}
 
 class ConversionResults extends StatelessWidget {
   const ConversionResults(this.data, {super.key});
@@ -87,7 +90,7 @@ class ConversionResults extends StatelessWidget {
         ],
         const Divider(height: 28),
         const Text(
-          'Naukri · Phone apply',
+          'Phone apply (Naukri & Indeed)',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         if (phone['completion_pct'] == null)

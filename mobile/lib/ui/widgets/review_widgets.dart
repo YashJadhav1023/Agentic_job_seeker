@@ -20,6 +20,7 @@ const reviewNeedOrder = <String>[
   'answer',
   'check_sent',
   'naukri_phone',
+  'indeed_phone',
   'company_site',
   'human_check',
   'sign_in',
@@ -30,6 +31,7 @@ String reviewNeedLabel(String need) => switch (need) {
   'answer' => 'Answer questions',
   'check_sent' => 'Check if it was sent',
   'naukri_phone' => 'Apply on Naukri',
+  'indeed_phone' => 'Apply on Indeed',
   'company_site' => 'Apply on company site',
   'human_check' => 'Human check',
   'sign_in' => 'Sign in',
@@ -49,7 +51,7 @@ bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
       (j) =>
           j['need'] != 'check_sent' &&
           j['manual_employer_link'] != true &&
-          naukriPhoneUrl(j) == null &&
+          phoneHandoffUrl(j) == null &&
           retryBlockedReason(j).isEmpty,
     );
 
@@ -311,12 +313,12 @@ class _ReviewWhatsNeededSectionState
     });
   }
 
-  Future<void> _copyLink(String url) async {
+  Future<void> _copyLink(String url, String platform) async {
     final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
     try {
       await Clipboard.setData(ClipboardData(text: url));
       if (messenger.mounted) {
-        messenger.showSnackBar(const SnackBar(content: Text('Naukri link copied.')));
+        messenger.showSnackBar(SnackBar(content: Text('$platform link copied.')));
       }
     } on PlatformException {
       if (messenger.mounted) {
@@ -325,7 +327,7 @@ class _ReviewWhatsNeededSectionState
     }
   }
 
-  Widget _naukriActions(BuildContext context, String url) {
+  Widget _phoneActions(BuildContext context, String url, String platform) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -335,8 +337,8 @@ class _ReviewWhatsNeededSectionState
         ),
         const SizedBox(height: 8),
         Text(_confirmingNaukri
-            ? 'Only mark it applied if Naukri or the employer confirmed it.'
-            : 'Nothing was sent. Open this posting in the Naukri app or your browser, then come back to record the result.'),
+            ? 'Only mark it applied if $platform or the employer confirmed it.'
+            : 'Nothing was sent. Open this posting in the $platform app or your browser, then come back to record the result.'),
         const SizedBox(height: 14),
         Wrap(
           spacing: 8,
@@ -355,10 +357,10 @@ class _ReviewWhatsNeededSectionState
               FilledButton.icon(
                 onPressed: _busy ? null : () => _openNaukri(url),
                 icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: const Text('Open in Naukri'),
+                label: Text('Open in $platform'),
               ),
               OutlinedButton.icon(
-                onPressed: _busy ? null : () => _copyLink(url),
+                onPressed: _busy ? null : () => _copyLink(url, platform),
                 icon: const Icon(Icons.copy_rounded, size: 18),
                 label: const Text('Copy link'),
               ),
@@ -476,8 +478,10 @@ class _ReviewWhatsNeededSectionState
 
   @override
   Widget build(BuildContext context) {
-    final phoneUrl = naukriPhoneUrl(widget.job);
-    if (phoneUrl != null) return _naukriActions(context, phoneUrl);
+    final phoneUrl = phoneHandoffUrl(widget.job);
+    if (phoneUrl != null) {
+      return _phoneActions(context, phoneUrl, phoneHandoffPlatform(widget.job));
+    }
     final need = jobText(widget.job, 'need');
     final reason = jobText(widget.job, 'reason');
     final detail = jobText(widget.job, 'detail');

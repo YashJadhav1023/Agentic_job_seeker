@@ -1,9 +1,10 @@
-"""Distinct saved-job conversions and owner-confirmed Naukri handoffs."""
+"""Distinct saved-job conversions and owner-confirmed phone handoffs."""
 from __future__ import annotations
 
 import json
 
 import core
+import indeed_routes
 import naukri_routes
 
 
@@ -13,7 +14,9 @@ def _handoff(row) -> bool:
     except (ValueError, TypeError):
         return False
     return isinstance(data, dict) and bool(
-        naukri_routes.phone_url(row["method"], row["state"], row["url"], data))
+        naukri_routes.phone_url(row["method"], row["state"], row["url"], data)
+        or indeed_routes.phone_url(row["method"], row["state"], row["url"], data)
+    )
 
 
 def record(db, task_id: int, event: str, *, review_states: tuple) -> bool:
@@ -48,7 +51,7 @@ def report() -> dict:
         # A phone card can be created by a preview. It counts as an offer, never an application.
         offers = {r["job_id"] for r in db.execute(
             "SELECT t.job_id, t.method, t.result, t.state, j.url FROM application_tasks t "
-            "JOIN jobs j ON j.id=t.job_id WHERE t.method='naukri' AND t.result LIKE '%apply_yourself%'")
+            "JOIN jobs j ON j.id=t.job_id WHERE t.method IN ('naukri','indeed') AND t.result LIKE '%apply_yourself%'")
             if _handoff(r)}
         events = list(db.execute("SELECT job_id, event FROM phone_handoffs"))
     opened = sum(r["event"] == "opened" and r["job_id"] in offers for r in events)

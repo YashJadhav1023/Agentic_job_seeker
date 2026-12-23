@@ -131,7 +131,7 @@ def record(job: dict, r: dict, dry: bool, platform: str = "career", keep_attempt
     keep_attempt_time: a later confirmation (e.g. the employer's email) keeps the application's original time.
     db: optional open connection already inside a transaction."""
     import core
-    if platform not in {"career", "linkedin", "naukri"}:
+    if platform not in {"career", "linkedin", "naukri", "indeed"}:
         raise ValueError("unsupported application platform")
     st = r["status"]
     if st == "applied" and not dry and r.get("submission_confirmed") is not True:

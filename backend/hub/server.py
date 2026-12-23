@@ -156,7 +156,7 @@ def hub_status(_):
         "chromium_installed": chrome,
         "chromium_error": chrome_error,
         "autopilot": {"stopped": autopilot.stopped(), "cooldowns": {k: autopilot.platform_blocked(k) for k in
-                      ("linkedin", "naukri", "linkedin_search", "naukri_search") if autopilot.platform_blocked(k)},
+                      ("linkedin", "naukri", "linkedin_search", "naukri_search", "indeed_search") if autopilot.platform_blocked(k)},
                       "reacher_configured": bool(contacts._reacher_url())},
         "today": {"applications": core.applied_today(), "emails_sent": core.sent_today(),
                   "caps": {"applications": p["limits"]["max_applies_per_day_total"],
@@ -231,6 +231,26 @@ def apply_jobs(a):
         ids = naukri_routes.employer_jobs(p, autopilot.cfg(p), dry, limit)
         if ids:
             return selected_apply.enqueue(p, ids, dry)
+    if platform == "indeed":
+        indeed_blocked = autopilot.platform_blocked("indeed_search")
+        if indeed_blocked and not a.get("ignore_cooldown"):
+            return {"error": f"indeed is on cooldown: {indeed_blocked}",
+                    "hint": "pass ignore_cooldown=true to override"}
+        if autopilot.stopped():
+            return {"error": "Applications are paused. Resume them before starting another run."}
+        limit = max(1, min(int(a.get("limit", p["limits"]["max_applies_per_run_per_platform"])),
+                           p["limits"]["max_applies_per_run_per_platform"], 100))
+        env = {"JOBHUB_HUB_DIR": str(core.ROOT / "hub"), "PYTHONUNBUFFERED": "1",
+               "JOBHUB_DRY_RUN": "1" if dry else "0", "JOBHUB_LIMIT": str(limit),
+               "JOBHUB_STOP_FILE": str(autopilot.STOP_FILE)}
+        r = core.spawn("indeed-search", [core.PY, str(core.ROOT / "hub" / "indeed_runner.py")],
+                       core.ROOT, env, dry, {"platform": "indeed", "limit": limit, "dry_run": dry})
+        if r.get("not_started"):
+            r["note"] = r.get("reason") or "This run did not start; nothing was sent."
+            return r
+        r["note"] = ("Searches Indeed via JobSpy (no login required). Direct employer links go to the Jobs pipeline; "
+                     "Indeed-only postings become 1-tap phone handoffs. Nothing is submitted on Indeed.")
+        return r
     if blocked and not a.get("ignore_cooldown"):
         return {"error": f"{platform} is on cooldown: {blocked}",
                 "hint": "pass ignore_cooldown=true to override"}

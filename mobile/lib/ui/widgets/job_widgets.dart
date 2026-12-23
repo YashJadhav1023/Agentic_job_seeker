@@ -64,6 +64,63 @@ String? naukriPhoneUrl(Map<String, dynamic> job) {
   return original;
 }
 
+/// Only hand off canonical Indeed `/viewjob?jk=<id>` listings when nothing was sent.
+String? indeedPhoneUrl(Map<String, dynamic> job) {
+  if (jobText(job, 'platform', jobText(job, 'application_method')) != 'indeed' ||
+      jobText(job, 'active_run_id').isNotEmpty ||
+      !const {'needs_review', 'retryable', 'failed'}.contains(jobState(job))) {
+    return null;
+  }
+  final outcome = job['application_outcome'];
+  final need = jobText(job, 'need');
+  if (outcome is Map &&
+      (outcome['submission_attempted'] == true ||
+          outcome['submission_confirmed'] == true)) {
+    return null;
+  }
+  if (need != 'company_site') {
+    if (need.isNotEmpty ||
+        outcome is! Map ||
+        outcome['submission_attempted'] != false ||
+        !const {'access_denied', 'navigation_stalled', 'apply_yourself'}
+            .contains(outcome['reason_code'])) {
+      return null;
+    }
+  }
+  final raw = jobText(job, 'url');
+  final uri = Uri.tryParse(raw);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      raw.contains(r'\') ||
+      RegExp(r'^https://[^/?#]*@', caseSensitive: false).hasMatch(raw) ||
+      uri.userInfo.isNotEmpty ||
+      uri.port != 443 ||
+      !RegExp(r'^(?:indeed\.com|(?:www|[a-z]{2})\.indeed\.com)$').hasMatch(uri.host) ||
+      uri.path.replaceFirst(RegExp(r'/+$'), '') != '/viewjob') {
+    return null;
+  }
+  final fieldCount = uri.queryParametersAll.values.fold<int>(0, (s, v) => s + v.length);
+  if (fieldCount > 40) return null;
+  final jks = uri.queryParametersAll['jk'] ?? const [];
+  if (jks.length != 1 || !RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(jks.single)) {
+    return null;
+  }
+  final original = Uri.https(uri.host, '/viewjob', {'jk': jks.single}).toString();
+  final supplied = jobText(job, 'handoff_url');
+  if (supplied.isNotEmpty && supplied != original) return null;
+  if (need == 'company_site' && supplied != original) return null;
+  return original;
+}
+
+String? phoneHandoffUrl(Map<String, dynamic> job) =>
+    naukriPhoneUrl(job) ?? indeedPhoneUrl(job);
+
+String phoneHandoffPlatform(Map<String, dynamic> job) {
+  if (naukriPhoneUrl(job) != null) return 'Naukri';
+  if (indeedPhoneUrl(job) != null) return 'Indeed';
+  return '';
+}
+
 String jobState(Map<String, dynamic> job) {
   final status = jobText(job, 'status');
   final state = jobText(job, 'application_state');
@@ -113,6 +170,7 @@ bool canApplyToJob(Map<String, dynamic> job) =>
     jobId(job) != null &&
     jobText(job, 'active_run_id').isEmpty &&
     naukriPhoneUrl(job) == null &&
+    indeedPhoneUrl(job) == null &&
     !jobHasUncertainOutcome(job) &&
     !const {
       'applied',
@@ -310,8 +368,9 @@ String jobUsefulReason(Map<String, dynamic> job, {bool detailFirst = false}) {
 }
 
 String jobNeedMessage(Map<String, dynamic> job) {
-  if (naukriPhoneUrl(job) != null) {
-    return 'Finish on Naukri from your phone. Nothing was sent. Return here to record the result.';
+  final phonePlatform = phoneHandoffPlatform(job);
+  if (phonePlatform.isNotEmpty) {
+    return 'Finish on $phonePlatform from your phone. Nothing was sent. Return here to record the result.';
   }
   final state = jobState(job);
   final need = jobText(job, 'need');
@@ -374,7 +433,7 @@ String readableReason(String reason) {
   final state = jobState(job);
   final need = jobText(job, 'need');
   final warn = (AppTheme.warnAccentOf(context), AppTheme.warnSoftOf(context));
-  if (naukriPhoneUrl(job) != null) {
+  if (phoneHandoffUrl(job) != null) {
     return ('Apply on phone', warn.$1, warn.$2);
   }
   if (need == 'answer' || state == 'requires_input') {
@@ -432,7 +491,7 @@ String readableReason(String reason) {
 
 String _jobCardMessage(Map<String, dynamic> job) {
   final state = jobState(job);
-  if (jobText(job, 'need').isNotEmpty || jobNeedsReview(job) || naukriPhoneUrl(job) != null) {
+  if (jobText(job, 'need').isNotEmpty || jobNeedsReview(job) || phoneHandoffUrl(job) != null) {
     return jobNeedMessage(job);
   }
   final reason = jobText(job, 'reason');
@@ -559,7 +618,7 @@ class JobCard extends StatelessWidget {
       'already_applied',
       'emailed',
     }.contains(state);
-    final (String ctaLabel, VoidCallback? ctaAction, bool ctaSoft) = naukriPhoneUrl(job) != null
+    final (String ctaLabel, VoidCallback? ctaAction, bool ctaSoft) = phoneHandoffUrl(job) != null
         ? ('Continue on phone', busy ? null : details, false)
         : review
         ? (
@@ -777,7 +836,7 @@ Future<void> showJobDetails(
       minChildSize: 0.4,
       maxChildSize: 0.95,
       builder: (_, controller) {
-        final isReviewJob = jobText(job, 'need').isNotEmpty || naukriPhoneUrl(job) != null;
+        final isReviewJob = jobText(job, 'need').isNotEmpty || phoneHandoffUrl(job) != null;
         return ListView(
           controller: controller,
           padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),

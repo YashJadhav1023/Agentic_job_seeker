@@ -577,9 +577,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         final visible = _visibleReviewJobs(items);
         final grouped = <String, List<Map<String, dynamic>>>{};
         for (final item in visible) {
-          final need = naukriPhoneUrl(item) == null
-              ? jobText(item, 'need', 'error')
-              : 'naukri_phone';
+          final need = naukriPhoneUrl(item) != null
+              ? 'naukri_phone'
+              : indeedPhoneUrl(item) != null
+              ? 'indeed_phone'
+              : jobText(item, 'need', 'error');
           grouped.putIfAbsent(need, () => []).add(item);
         }
         final orderedNeeds = [
@@ -629,7 +631,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 Builder(
                   builder: (context) {
                     final groupItems = grouped[need]!;
-                    final splitCompanyGroup = need == 'company_site' && grouped.containsKey('naukri_phone');
+                    final splitCompanyGroup = need == 'company_site' &&
+                        (grouped.containsKey('naukri_phone') ||
+                            grouped.containsKey('indeed_phone'));
                     final count = query.isEmpty && !splitCompanyGroup && counts[need] is num
                         ? (counts[need] as num).toInt()
                         : groupItems.length;

@@ -15,7 +15,8 @@ TOOLS = {
     "login_platform": ("Open a visible Chrome so YOU log in to naukri|indeed|linkedin (Google/OTP fine). Saves only the browser "
                        "session in .profiles/ - the hub never sees your password. Close the window when done.",
                        _s("", platform={"type": "string", "enum": ["naukri", "indeed", "linkedin"]})),
-    "apply_jobs": ("Search + auto-apply on naukri|indeed|linkedin (Easy Apply) using profile.yaml and your saved login session. "
+    "apply_jobs": ("Search + auto-apply on naukri|linkedin (Easy Apply) using profile.yaml and your saved login session, "
+                   "or discover Indeed via JobSpy (no login required) with direct-ATS routing and 1-tap phone handoffs. "
                    "DRY-RUN by default (logs what it would apply to). Runs in background; poll run_status.",
                    _s("", platform={"type": "string", "enum": ["naukri", "indeed", "linkedin"]},
                       limit={"type": "integer", "minimum": 1, "maximum": 100},

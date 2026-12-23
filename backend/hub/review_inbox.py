@@ -8,6 +8,7 @@ from career_apply_browser import _public_external_url
 import conversion
 import core
 import form_qa
+import indeed_routes
 import naukri_routes
 import selected_apply
 
@@ -198,7 +199,10 @@ def items() -> list[dict]:
             result = _parse_result(row["result"])
             detail = str(result.get("reason") or row["job_reason"] or "")
             need = _need_for(row["state"], result)
-            phone = naukri_routes.phone_url(row["method"], row["state"], row["url"], result)
+            phone = (
+                naukri_routes.phone_url(row["method"], row["state"], row["url"], result)
+                or indeed_routes.phone_url(row["method"], row["state"], row["url"], result)
+            )
             cool = None
             manual_link = ""
             if need != "check_sent" and not phone:
@@ -236,7 +240,9 @@ def items() -> list[dict]:
                 **({"handoff_url": phone} if phone else {}),
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
-                "reason": detail if phone and detail else _plain_reason(row["state"], result, questions, detail),
+                "reason": (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))
+                if phone
+                else _plain_reason(row["state"], result, questions, detail),
                 "detail": detail,
                 "questions": questions,
                 "screenshot": result.get("screenshot") or None,
@@ -267,7 +273,7 @@ def _close_review_tasks(db, job_id: int, new_state: str, now: str) -> None:
 
 
 def _platform_for(job: dict, task: dict | None) -> str:
-    if task and task.get("method") in ("career", "linkedin", "naukri"):
+    if task and task.get("method") in ("career", "linkedin", "naukri", "indeed"):
         return task["method"]
     try:
         return selected_apply.route(job)["application_method"]

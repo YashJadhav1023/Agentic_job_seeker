@@ -272,7 +272,7 @@ def discover_jobspy(profile: dict, c: dict, budget: int) -> int:
     for kw, loc in search_pairs(profile, c, "jobspy_pairs"):
         if new >= budget or stopped():
             break
-        r = jobspy_tool.multi_board_search({"query": kw, "location": loc or "India", "sites": sites, "save": True,
+        r = jobspy_tool.multi_board_search({"query": kw, **({"location": loc} if loc else {}), "sites": sites, "save": True,
                                             "limit": c["per_query"], "hours_old": 24 * int(c["job_age_days"]),
                                             "fetch_description": True})
         if r.get("error"):

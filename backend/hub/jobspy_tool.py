@@ -49,10 +49,16 @@ def multi_board_search(a: dict, scrape=None) -> dict:
     if not sites:
         return {"error": f"sites must be a subset of {list(SITES)}"}
     term = a.get("query") or p["search"]["keywords"][0]
-    location = a.get("location") or p["search"]["locations"][0]
+    search_locs = [str(x).strip() for x in ((p.get("search") or {}).get("locations") or []) if str(x).strip()]
+    app_loc = (p.get("applicant") or {}).get("location") or {}
+    fallback_loc = str(app_loc.get("city") or app_loc.get("country") or "Remote").strip() or "Remote"
+    location = str(a.get("location") or "").strip() or (search_locs[0] if search_locs else fallback_loc)
+    country = str(a.get("country") or app_loc.get("country") or "").strip()
     limit = max(1, min(int(a.get("limit", 20)), 50))
     kw = dict(search_term=term, location=location, results_wanted=limit,
-              hours_old=int(a.get("hours_old", 72)), country_indeed="India")
+              hours_old=int(a.get("hours_old", 72)))
+    if country:
+        kw["country_indeed"] = country
     if "google" in sites:
         kw["google_search_term"] = f"{term} jobs near {location} since yesterday"
     describe = bool(a.get("fetch_description", False))

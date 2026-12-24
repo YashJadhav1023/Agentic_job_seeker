@@ -190,6 +190,40 @@ def write_frame(rid: int, jpeg: bytes, *, width: int, height: int, url: str = ""
     return etag
 
 
+def session_state(rid: int) -> dict[str, str]:
+    """Return lightweight status metadata for 204 responses ('waiting', 'starting', 'active')."""
+    d = session_dir(rid)
+    if not d.exists() or d.is_symlink() or not _active_marker(d).exists():
+        return {"state": "waiting", "capture_error": ""}
+    err = ""
+    err_path = d / "capture.err"
+    try:
+        if err_path.exists() and not err_path.is_symlink():
+            err = err_path.read_text(encoding="utf-8").strip()[:40]
+    except OSError:
+        err = ""
+    has_meta = (d / "meta.json").exists()
+    return {"state": "active" if has_meta else "starting", "capture_error": err}
+
+
+def _set_capture_error(rid: int, code: str) -> None:
+    try:
+        err_path = session_dir(rid) / "capture.err"
+        if not code and not err_path.exists():
+            return
+        with _ipc_lock():
+            d = session_dir(rid)
+            if not d.exists() or d.is_symlink() or not _active_marker(d).exists():
+                return
+            err_path = d / "capture.err"
+            if code:
+                _atomic_write(err_path, code[:40].encode("ascii", errors="ignore"))
+            else:
+                err_path.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 - diagnostic state must never abort the wait
+        pass
+
+
 def read_frame(rid: int, *, if_none_match: str = "") -> dict | None:
     """Touch viewer heartbeat and return latest frame metadata + bytes (or unchanged marker).
 
@@ -441,12 +475,15 @@ def session(rid: int, page):
             return False
         jpeg = _capture_jpeg(page, cdp)
         if jpeg:
+            _set_capture_error(rid, "")
             try:
                 url = str(getattr(page, "url", "") or "")
                 title = str(page.title() or "") if hasattr(page, "title") else ""
             except Exception:  # noqa: BLE001
                 url, title = "", ""
             write_frame(rid, jpeg, width=width, height=height, url=url, title=title)
+        else:
+            _set_capture_error(rid, "capture_failed")
         return True
 
     try:
@@ -455,6 +492,7 @@ def session(rid: int, page):
         if not touch:
             jpeg = _capture_jpeg(page, cdp)
             if jpeg:
+                _set_capture_error(rid, "")
                 w, h = _viewport(page)
                 try:
                     url = str(getattr(page, "url", "") or "")
@@ -462,6 +500,8 @@ def session(rid: int, page):
                 except Exception:  # noqa: BLE001
                     url, title = "", ""
                 write_frame(rid, jpeg, width=w, height=h, url=url, title=title)
+            else:
+                _set_capture_error(rid, "capture_failed")
         yield tick
     finally:
         if cdp is not None:

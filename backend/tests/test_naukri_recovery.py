@@ -312,7 +312,7 @@ def test_known_or_uncertain_postings_do_not_get_covered_by_a_new_handoff(candida
 
 @pytest.mark.parametrize("incident", ["timeout", "protocol", "rate_limit", "denied"])
 def test_discovery_stops_at_first_network_failure_without_followup_probes(incident, monkeypatch, capsys):
-    import moli_client
+    import obscura_client
     import naukri_discover
     from playwright.sync_api import Error, TimeoutError
     from unittest.mock import MagicMock
@@ -326,7 +326,7 @@ def test_discovery_stops_at_first_network_failure_without_followup_probes(incide
         page.goto.return_value = SimpleNamespace(status=429 if incident == "rate_limit" else 403)
     ctx = MagicMock(pages=[page])
     monkeypatch.setattr(naukri_discover, "sync_playwright", MagicMock())
-    monkeypatch.setattr(moli_client, "sync_moli_context", lambda *a, **kw: ctx)
+    monkeypatch.setattr(obscura_client, "sync_obscura_context", lambda *a, **kw: ctx)
     naukri_discover.main({"queries": [["DevOps", "Pune"], ["Cloud", "Mumbai"]], "skip_urls": ["seen"]})
     output = capsys.readouterr().out
     assert page.goto.call_count == 1 and page.goto.call_args.kwargs["timeout"] <= 25000
@@ -358,7 +358,7 @@ def test_discovery_passes_display_and_pauses_only_search_on_timeout(candidate, m
 
 def test_discovery_keeps_cards_only_up_to_budget_on_refusal_and_stops(candidate, monkeypatch, capsys):
     import browser_runtime
-    import moli_client
+    import obscura_client
     import naukri_discover
     from unittest.mock import MagicMock
 
@@ -381,7 +381,7 @@ def test_discovery_keeps_cards_only_up_to_budget_on_refusal_and_stops(candidate,
     ctx = MagicMock(pages=[page])
     monkeypatch.setattr(naukri_discover, "chrome_major", lambda: "123")
     monkeypatch.setattr(naukri_discover, "sync_playwright", MagicMock())
-    monkeypatch.setattr(moli_client, "sync_moli_context", lambda *a, **kw: ctx)
+    monkeypatch.setattr(obscura_client, "sync_obscura_context", lambda *a, **kw: ctx)
     naukri_discover.main({"queries": [["DevOps", "Pune"]], "pages": 1, "max_total": 2, "skip_urls": ["seen"]})
     output = capsys.readouterr().out
     assert page.goto.call_count == 2
@@ -400,7 +400,7 @@ def test_discovery_keeps_cards_only_up_to_budget_on_refusal_and_stops(candidate,
     "Timeout 25000ms exceeded while navigating",
 ])
 def test_discovery_transport_failure_stops_the_batch_without_retry(candidate, monkeypatch, capsys, failure):
-    import moli_client
+    import obscura_client
     import naukri_discover
     from unittest.mock import MagicMock
 
@@ -409,7 +409,7 @@ def test_discovery_transport_failure_stops_the_batch_without_retry(candidate, mo
     ctx = MagicMock(pages=[page])
     monkeypatch.setattr(naukri_discover, "chrome_major", lambda: "123")
     monkeypatch.setattr(naukri_discover, "sync_playwright", MagicMock())
-    monkeypatch.setattr(moli_client, "sync_moli_context", lambda *a, **kw: ctx)
+    monkeypatch.setattr(obscura_client, "sync_obscura_context", lambda *a, **kw: ctx)
 
     naukri_discover.main({"queries": [["DevOps", "Pune"], ["DevOps", "Mumbai"]],
                           "pages": 1, "max_total": 2, "skip_urls": ["seen"]})

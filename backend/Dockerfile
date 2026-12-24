@@ -30,19 +30,22 @@ RUN pip install -r requirements.txt \
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Moli: lightweight headless browser with CDP (~40MB RAM vs Chromium ~400MB)
-ARG MOLI_VERSION=v1.1.20
+# Obscura (Apache-2.0): lightweight headless browser with CDP. Standard non-stealth build only.
+ARG OBSCURA_VERSION=v0.2.9
 RUN ARCH=$(uname -m) && \
     case "$ARCH" in \
-      x86_64) MOLI_ARCH="x86_64-unknown-linux-gnu" ;; \
-      aarch64|arm64) MOLI_ARCH="aarch64-unknown-linux-gnu" ;; \
-      *) echo "Unsupported arch for moli: $ARCH" && exit 1 ;; \
+      x86_64) OBSCURA_ARCH="x86_64"; OBSCURA_SHA256="c96b3997f6a9993b113d3f680d4c0799583dace51bc6329803b34d9ec9c71b25" ;; \
+      aarch64|arm64) OBSCURA_ARCH="aarch64"; OBSCURA_SHA256="ef709abd0ebe8f1c777c8bf6b143420a9469a4982e3426f3eb626adcf029a527" ;; \
+      *) echo "Unsupported arch for obscura: $ARCH" && exit 1 ;; \
     esac && \
-    curl -fsSL "https://github.com/lexmount/moli/releases/download/${MOLI_VERSION}/moli-${MOLI_ARCH}.tar.gz" -o /tmp/moli.tar.gz && \
-    tar -xzf /tmp/moli.tar.gz --strip-components=1 -C /usr/local/bin --wildcards "*/moli" && \
-    chmod +x /usr/local/bin/moli && \
-    rm -f /tmp/moli.tar.gz && \
-    /usr/local/bin/moli --version
+    mkdir -p /tmp/obscura && \
+    curl -fsSL "https://github.com/h4ckf0r0day/obscura/releases/download/${OBSCURA_VERSION}/obscura-${OBSCURA_ARCH}-linux.tar.gz" -o /tmp/obscura.tar.gz && \
+    echo "${OBSCURA_SHA256}  /tmp/obscura.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/obscura.tar.gz -C /tmp/obscura && \
+    BIN=$(find /tmp/obscura -type f -name obscura | head -n1) && \
+    test -n "$BIN" && install -m 0755 "$BIN" /usr/local/bin/obscura && \
+    rm -rf /tmp/obscura /tmp/obscura.tar.gz && \
+    /usr/local/bin/obscura --version
 
 COPY . .
 RUN ./scripts/fetch_vendored.sh

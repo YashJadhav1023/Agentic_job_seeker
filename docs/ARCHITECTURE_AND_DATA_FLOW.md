@@ -43,7 +43,7 @@ Agentic Job Seeker is an autonomous, privacy-focused agent designed to assist jo
               v                           v                           v
 +---------------------------+ +-----------------------+ +---------------------------+
 |    BROWSER AUTOMATION     | |       AI ENGINES      | |     EXTERNAL CHANNELS     |
-| - Moli Headless CDP       | | - Self-hosted Ollama  | | - Telegram Bot API        |
+| - Obscura Headless CDP    | | - Self-hosted Ollama  | | - Telegram Bot API        |
 | - Playwright Chromium     | | - Groq / OpenAI Cloud | | - Gmail IMAP & SMTP       |
 | - Virtual Display (Xvfb)  | |   (Fallback/Analysis) | | - WhatsApp (Evolution-Go) |
 +---------------------------+ +-----------------------+ +---------------------------+

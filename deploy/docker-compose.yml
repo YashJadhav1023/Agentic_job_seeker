@@ -19,7 +19,7 @@ services:
     env_file: .env
     environment:
       JOBHUB_TRUST_PROXY: "1"
-      JOBHUB_MAX_PARALLEL: "${JOBHUB_MAX_PARALLEL:-6}"   # 6 parallel runs with Moli (~40MB RAM/run)
+      JOBHUB_MAX_PARALLEL: "${JOBHUB_MAX_PARALLEL:-6}"   # 6 parallel runs with Obscura (~40MB RAM/run)
       JOBHUB_OLLAMA_URL: "http://ollama:11434"
       GROQ_API_KEY: "${GROQ_API_KEY:-}"
       JOBHUB_LLM_API_KEY: "${JOBHUB_LLM_API_KEY:-}"

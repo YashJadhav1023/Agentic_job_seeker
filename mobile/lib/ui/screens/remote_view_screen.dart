@@ -24,6 +24,7 @@ class RemoteViewScreen extends ConsumerStatefulWidget {
     this.fallbackUrl,
     this.kind,
     this.pollInterval = const Duration(milliseconds: 500),
+    this.slowConnectAfter = const Duration(seconds: 8),
   });
 
   final int attentionId;
@@ -32,6 +33,7 @@ class RemoteViewScreen extends ConsumerStatefulWidget {
   final String? fallbackUrl;
   final String? kind;
   final Duration pollInterval;
+  final Duration slowConnectAfter;
 
   @override
   ConsumerState<RemoteViewScreen> createState() => _RemoteViewScreenState();
@@ -44,6 +46,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
 
   Timer? _timer;
   Timer? _tapClearTimer;
+  Timer? _slowTimer;
   bool _foreground = true;
   bool _pollInFlight = false;
   bool _sending = false;
@@ -59,11 +62,31 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   String _pageTitle = '';
   String? _errorText;
   Offset? _lastTapNormalized;
+  late final DateTime _connectingSince = DateTime.now();
+
+  bool get _connectSlow =>
+      _frameBytes == null &&
+      !_ended &&
+      DateTime.now().difference(_connectingSince) >= widget.slowConnectAfter;
+
+  String _endedMessageFrom(ApiException e) {
+    if (e.status == 401) {
+      return 'Authentication expired. Check your API token in Settings.';
+    }
+    final msg = e.message.trim();
+    if (msg.contains('skipped') || msg.contains('Completed')) {
+      return msg;
+    }
+    return 'This browser session has ended or expired.';
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _slowTimer = Timer(widget.slowConnectAfter, () {
+      if (mounted && _frameBytes == null && !_ended) setState(() {});
+    });
     _schedulePoll(Duration.zero);
   }
 
@@ -99,6 +122,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   void dispose() {
     _timer?.cancel();
     _tapClearTimer?.cancel();
+    _slowTimer?.cancel();
     _textController.clear();
     _textController.dispose();
     _transformController.dispose();
@@ -134,6 +158,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       setState(() {
         _errorText = null;
         if (frame.statusCode == 200 && frame.bytes != null) {
+          _slowTimer?.cancel();
           _frameBytes = frame.bytes;
           _etag = frame.etag;
           _pageWidth = frame.width;
@@ -150,11 +175,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.status == 404 || e.status == 401) {
-        _endSession(
-          e.status == 401
-              ? 'Authentication expired. Check your API token in Settings.'
-              : 'This browser session has ended or expired.',
-        );
+        _endSession(_endedMessageFrom(e));
         return;
       }
       setState(() => _errorText = e.message);
@@ -172,7 +193,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   }
 
   Future<void> _sendInput(Map<String, dynamic> cmd, {bool clearText = false}) async {
-    if (_ended || _sending) return;
+    if (_ended || _sending || _frameBytes == null) return;
     final client = ref.read(clientProvider);
     if (client == null) return;
     setState(() => _sending = true);
@@ -189,11 +210,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.status == 404 || e.status == 401) {
-        _endSession(
-          e.status == 401
-              ? 'Authentication expired. Check your API token in Settings.'
-              : 'This browser session has ended or expired.',
-        );
+        _endSession(_endedMessageFrom(e));
       } else {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.message)));
@@ -427,19 +444,33 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                         },
                       )
                     : _frameBytes == null
-                    ? const Center(
+                    ? Center(
                         child: Padding(
-                          padding: EdgeInsets.all(24),
+                          padding: const EdgeInsets.all(24),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              CircularProgressIndicator(),
-                              SizedBox(height: 12),
+                              const CircularProgressIndicator(),
+                              const SizedBox(height: 12),
                               Text(
-                                'Connecting to live page...',
-                                style: TextStyle(color: Colors.white70),
+                                _connectSlow
+                                    ? 'Page is still loading or blocked by the site.'
+                                    : 'Connecting to live page...',
+                                style: const TextStyle(color: Colors.white70),
                                 textAlign: TextAlign.center,
                               ),
+                              if (_connectSlow && fallbackUrl.isNotEmpty) ...[
+                                const SizedBox(height: 16),
+                                OutlinedButton.icon(
+                                  onPressed: _openFallback,
+                                  icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                                  label: const Text('Open in browser (noVNC)'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(color: Colors.white38),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -529,41 +560,57 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                           _KeyChip(
                             label: 'Scroll Up',
                             icon: Icons.keyboard_arrow_up_rounded,
-                            onTap: () => _sendInput({
-                              'type': 'wheel',
-                              'dx': 0,
-                              'dy': -360,
-                            }),
+                            onTap: _frameBytes == null
+                                ? null
+                                : () => _sendInput({
+                                    'type': 'wheel',
+                                    'dx': 0,
+                                    'dy': -360,
+                                  }),
                           ),
                           _KeyChip(
                             label: 'Scroll Down',
                             icon: Icons.keyboard_arrow_down_rounded,
-                            onTap: () => _sendInput({
-                              'type': 'wheel',
-                              'dx': 0,
-                              'dy': 360,
-                            }),
+                            onTap: _frameBytes == null
+                                ? null
+                                : () => _sendInput({
+                                    'type': 'wheel',
+                                    'dx': 0,
+                                    'dy': 360,
+                                  }),
                           ),
                           _KeyChip(
                             label: 'Tab',
-                            onTap: () =>
-                                _sendInput({'type': 'key', 'key': 'Tab'}),
+                            onTap: _frameBytes == null
+                                ? null
+                                : () =>
+                                    _sendInput({'type': 'key', 'key': 'Tab'}),
                           ),
                           _KeyChip(
                             label: 'Enter',
-                            onTap: () =>
-                                _sendInput({'type': 'key', 'key': 'Enter'}),
+                            onTap: _frameBytes == null
+                                ? null
+                                : () =>
+                                    _sendInput({'type': 'key', 'key': 'Enter'}),
                           ),
                           _KeyChip(
                             label: 'Backspace',
                             icon: Icons.backspace_outlined,
-                            onTap: () =>
-                                _sendInput({'type': 'key', 'key': 'Backspace'}),
+                            onTap: _frameBytes == null
+                                ? null
+                                : () => _sendInput({
+                                    'type': 'key',
+                                    'key': 'Backspace',
+                                  }),
                           ),
                           _KeyChip(
                             label: 'Esc',
-                            onTap: () =>
-                                _sendInput({'type': 'key', 'key': 'Escape'}),
+                            onTap: _frameBytes == null
+                                ? null
+                                : () => _sendInput({
+                                    'type': 'key',
+                                    'key': 'Escape',
+                                  }),
                           ),
                           if (fallbackUrl.isNotEmpty)
                             _KeyChip(
@@ -581,6 +628,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                           child: TextField(
                             key: const ValueKey('remote-view-text-input'),
                             controller: _textController,
+                            enabled: _frameBytes != null,
                             obscureText: _obscureText,
                             autocorrect: false,
                             enableSuggestions: false,
@@ -615,7 +663,9 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                         const SizedBox(width: 8),
                         FilledButton(
                           key: const ValueKey('remote-view-send'),
-                          onPressed: _sending ? null : _sendText,
+                          onPressed: (_sending || _frameBytes == null)
+                              ? null
+                              : _sendText,
                           child: const Text('Send'),
                         ),
                       ],
@@ -682,7 +732,7 @@ class _KeyChip extends StatelessWidget {
   const _KeyChip({required this.label, required this.onTap, this.icon});
 
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final IconData? icon;
 
   @override

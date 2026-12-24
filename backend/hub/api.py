@@ -369,9 +369,15 @@ def create_app() -> FastAPI:
     def _open_browser_attention(rid: int) -> dict:
         import attention
         row = attention.get(rid) if rid > 0 else None
-        if (not row or row.get("kind") not in attention.BROWSER_KINDS
-                or row.get("status") != "open" or float(row.get("expires") or 0) < time.time()):
+        if not row or row.get("kind") not in attention.BROWSER_KINDS:
             raise HTTPException(404, "this browser help request is no longer active")
+        status = row.get("status")
+        if status == "skipped":
+            raise HTTPException(404, "This browser request was skipped.")
+        if status == "done":
+            raise HTTPException(404, "Completed — the bot is continuing.")
+        if status != "open" or float(row.get("expires") or 0) < time.time():
+            raise HTTPException(404, "This browser session has ended or expired.")
         return row
 
     @app.get("/api/v1/attention/{rid}/view/frame", dependencies=auth)
@@ -384,7 +390,11 @@ def create_app() -> FastAPI:
         except TimeoutError as exc:
             raise HTTPException(429, "browser view is busy; try again shortly") from exc
         if frame is None:
-            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+            st = await run_in_threadpool(remote_view.session_state, rid)
+            headers = {"Cache-Control": "no-store", "X-Session-State": st["state"]}
+            if st["capture_error"]:
+                headers["X-Capture-Error"] = st["capture_error"]
+            return Response(status_code=204, headers=headers)
         headers = remote_view.frame_headers(frame["meta"])
         if frame["unchanged"]:
             return Response(status_code=304, headers=headers)

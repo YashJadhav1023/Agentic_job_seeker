@@ -332,11 +332,112 @@ def _career_links(target: str, links) -> list[str]:
                   key=lambda u: (len(u), u))
 
 
-def find_career_url(domain: str) -> str:
-    """Find the shortest career/index URL for *domain*."""
-    prov = scanner_provider()
-    target = domain if domain.startswith(("https://", "http://")) else f"https://{domain}"
+def _is_cooling(service: str) -> str:
+    return keys.failed(service)
 
+
+def provider_chain(primary: str | None = None) -> list[str]:
+    """Ordered providers to try when scanning: Jina/Firecrawl -> Scrapy -> Obscura -> direct."""
+    import career_scrapy
+    import obscura_client
+
+    def _tail() -> list[str]:
+        tail = []
+        if career_scrapy.is_available():
+            tail.append("scrapy")
+        if obscura_client.is_cli_available():
+            tail.append("obscura")
+        return tail
+
+    order: list[str] = []
+    if primary is None:
+        if _is_post_mocked():
+            order.append("firecrawl")
+        if keys.get("jina") and not _is_cooling("jina"):
+            order.append("jina")
+        if keys.get("firecrawl") and not _is_cooling("firecrawl"):
+            order.append("firecrawl")
+        order += _tail()
+        order.append("direct")
+    else:
+        if primary in ("jina", "firecrawl") and _is_cooling(primary) and not (primary == "firecrawl" and _is_post_mocked()):
+            pass
+        else:
+            order.append(primary)
+        if primary in ("jina", "firecrawl"):
+            other = "firecrawl" if primary == "jina" else "jina"
+            if keys.get(other) and not _is_cooling(other):
+                order.append(other)
+        order += _tail()
+        if primary != "direct":
+            order.append("direct")
+    # Preserve order while removing duplicates.
+    return list(dict.fromkeys(order))
+
+
+_CURRENT_FALLBACKS: list[dict] | None = None
+
+
+def _record_fallback(events: list[dict] | None, provider: str, reason: object) -> None:
+    msg = keys.redact(str(reason))[:160]
+    target = events if events is not None else _CURRENT_FALLBACKS
+    if target is not None:
+        target.append({"from": provider, "reason": msg})
+    print(f"[career] {provider} unavailable ({msg}); falling back", flush=True)
+
+
+def _extract_from_markdown(markdown: str) -> list:
+    if not markdown or len(markdown) < 50:
+        jobs: list = []
+        seen = set()
+        for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown or ""):
+            title, link = m.group(1).strip(), m.group(2).strip()
+            t_lower = title.lower()
+            if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
+                if link not in seen:
+                    seen.add(link)
+                    jobs.append({"title": title, "url": link, "location": "", "description": ""})
+        return jobs
+    prompt = (
+        "Extract every open job position listed on this careers page into a JSON object.\n"
+        'Return this exact JSON shape: {"jobs": [{"title": "...", "location": "...", "url": "...", "description": "..."}]}\n'
+        "Include all job titles and their links. If location or description is missing, use empty string.\n\n"
+        f"DATA:\n{markdown[:12000]}"
+    )
+    try:
+        res = llm.chat_json(prompt)
+        if isinstance(res, dict) and "jobs" in res and isinstance(res["jobs"], list):
+            return res["jobs"]
+    except Exception:
+        pass
+    jobs = []
+    seen = set()
+    for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown):
+        title, link = m.group(1).strip(), m.group(2).strip()
+        t_lower = title.lower()
+        if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
+            if link not in seen:
+                seen.add(link)
+                jobs.append({"title": title, "url": link, "location": "", "description": ""})
+    return jobs
+
+
+def _parse_rendered(html: str, url: str) -> tuple[str, list[str], list[dict]]:
+    """Turn rendered HTML into (markdown, links, JSON-LD jobs)."""
+    import career_scrapy
+
+    parser = _CareerHTMLParser(url)
+    parser.feed(html)
+    parser.close()
+    return ("".join(parser.parts).strip(), list(dict.fromkeys(parser.links)),
+            career_scrapy._extract_jsonld_jobs(html, url))
+
+
+# Providers whose empty or failed result falls through to the next one instead of ending the scan.
+_SOFT_PROVIDERS = ("scrapy", "obscura")
+
+
+def _find_with_provider(prov: str, target: str) -> str:
     if prov == "firecrawl":
         data = _post("/map", {"url": target, "search": "careers jobs openings", "limit": 15})
         urls = [(item.get("url") if isinstance(item, dict) else item) for item in (data.get("links") or [])]
@@ -344,12 +445,7 @@ def find_career_url(domain: str) -> str:
         return urls[0] if urls else ""
 
     if prov == "jina":
-        try:
-            data = _get(target, json_format=True)
-        except ScannerUnavailable:
-            raise
-        except Exception:
-            return ""
+        data = _get(target, json_format=True)
         content = data.get("data", {}).get("content", "") if isinstance(data, dict) else str(data)
         found_urls = re.findall(r'https?://[^\s)"]+', content)
         for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', content):
@@ -363,6 +459,22 @@ def find_career_url(domain: str) -> str:
         urls = _career_links(target, found_urls)
         return urls[0] if urls else ""
 
+    if prov == "scrapy":
+        import career_scrapy
+
+        markdown, links = career_scrapy.crawl_find(target)
+        links += [urljoin(target, rel) for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', markdown)]
+        urls = _career_links(target, links)
+        return urls[0] if urls else ""
+
+    if prov == "obscura":
+        import obscura_client
+
+        markdown, links, _jobs = _parse_rendered(obscura_client.fetch_rendered_html(target), target)
+        links += [urljoin(target, rel) for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', markdown)]
+        urls = _career_links(target, links)
+        return urls[0] if urls else ""
+
     # direct
     markdown, links = _fetch_direct(target)
     links += [urljoin(target, rel) for rel in re.findall(r'\[[^\]]*\]\((/[^\s)]+)\)', markdown)]
@@ -370,10 +482,30 @@ def find_career_url(domain: str) -> str:
     return urls[0] if urls else ""
 
 
-def extract_jobs(url: str) -> list:
-    """Extract job listings from a career page."""
-    prov = scanner_provider()
+def find_career_url(domain: str, fallback_events: list[dict] | None = None) -> str:
+    """Find the shortest career/index URL for *domain*, falling back on unavailable providers."""
+    target = domain if domain.startswith(("https://", "http://")) else f"https://{domain}"
+    chain = provider_chain(scanner_provider())
+    for idx, prov in enumerate(chain):
+        try:
+            url = _find_with_provider(prov, target)
+            if url or prov == "direct" or idx == len(chain) - 1:
+                return url
+            # Scrapy/Obscura found nothing: try the next provider.
+            if prov not in _SOFT_PROVIDERS:
+                return ""
+        except ScannerUnavailable as exc:
+            _record_fallback(fallback_events, prov, exc)
+            continue
+        except Exception as exc:
+            if prov in _SOFT_PROVIDERS:
+                _record_fallback(fallback_events, prov, exc)
+                continue
+            return ""
+    return ""
 
+
+def _extract_with_provider(prov: str, url: str) -> list:
     if prov == "firecrawl":
         data = _post("/scrape", {"url": url, "onlyMainContent": True, "timeout": 60000, "formats": [
             {"type": "json", "schema": SCHEMA,
@@ -381,103 +513,79 @@ def extract_jobs(url: str) -> list:
         return (((data.get("data") or {}).get("json")) or {}).get("jobs") or []
 
     if prov == "jina":
-        try:
-            markdown = _get(url, json_format=False)
-        except ScannerUnavailable:
-            raise
-        except Exception:
-            return []
-        if not markdown or len(markdown) < 50:
-            return []
-        prompt = (
-            "Extract every open job position listed on this careers page into a JSON object.\n"
-            'Return this exact JSON shape: {"jobs": [{"title": "...", "location": "...", "url": "...", "description": "..."}]}\n'
-            "Include all job titles and their links. If location or description is missing, use empty string.\n\n"
-            f"DATA:\n{markdown[:12000]}"
-        )
-        try:
-            res = llm.chat_json(prompt)
-            if isinstance(res, dict) and "jobs" in res and isinstance(res["jobs"], list):
-                return res["jobs"]
-        except Exception:
-            pass
-        jobs = []
-        seen = set()
-        for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown):
-            title, link = m.group(1).strip(), m.group(2).strip()
-            t_lower = title.lower()
-            if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
-                if link not in seen:
-                    seen.add(link)
-                    jobs.append({"title": title, "url": link, "location": "", "description": ""})
-        return jobs
+        markdown = _get(url, json_format=False)
+        return _extract_from_markdown(markdown)
+
+    if prov == "scrapy":
+        import career_scrapy
+
+        markdown, _links, jsonld_jobs = career_scrapy.crawl_extract(url)
+        if jsonld_jobs:
+            return jsonld_jobs
+        return _extract_from_markdown(markdown)
+
+    if prov == "obscura":
+        import obscura_client
+
+        markdown, _links, jsonld_jobs = _parse_rendered(obscura_client.fetch_rendered_html(url), url)
+        return jsonld_jobs or _extract_from_markdown(markdown)
 
     # direct
-    try:
-        markdown, links = _fetch_direct(url)
-    except Exception:
-        return []
-
-    if not markdown or len(markdown) < 50:
-        jobs: list = []
-        seen = set()
-        for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown or ""):
-            title, link = m.group(1).strip(), m.group(2).strip()
-            t_lower = title.lower()
-            if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
-                if link not in seen:
-                    seen.add(link)
-                    jobs.append({"title": title, "url": link, "location": "", "description": ""})
-        return jobs
-
-    prompt = (
-        "Extract every open job position listed on this careers page into a JSON object.\n"
-        'Return this exact JSON shape: {"jobs": [{"title": "...", "location": "...", "url": "...", "description": "..."}]}\n'
-        "Include all job titles and their links. If location or description is missing, use empty string.\n\n"
-        f"DATA:\n{markdown[:12000]}"
-    )
-    try:
-        res = llm.chat_json(prompt)
-        if isinstance(res, dict) and "jobs" in res and isinstance(res["jobs"], list):
-            return res["jobs"]
-    except Exception:
-        pass
-
-    jobs = []
-    seen = set()
-    for m in re.finditer(r'\[([^\]\n]{4,80})\]\((https?://[^\s)]+)\)', markdown):
-        title, link = m.group(1).strip(), m.group(2).strip()
-        t_lower = title.lower()
-        if any(w in t_lower for w in ("engineer", "developer", "manager", "lead", "designer", "architect", "analyst", "intern", "specialist")):
-            if link not in seen:
-                seen.add(link)
-                jobs.append({"title": title, "url": link, "location": "", "description": ""})
-    return jobs
+    markdown, _links = _fetch_direct(url)
+    return _extract_from_markdown(markdown)
 
 
-def scan_company(profile: dict, company: str, per_company: int = 10) -> int:
+def extract_jobs(url: str, fallback_events: list[dict] | None = None) -> list:
+    """Extract job listings from a career page, falling back automatically on credits/quota errors."""
+    chain = provider_chain(scanner_provider())
+    for idx, prov in enumerate(chain):
+        try:
+            jobs = _extract_with_provider(prov, url)
+            if jobs or prov == "direct" or idx == len(chain) - 1:
+                return jobs
+            if prov not in _SOFT_PROVIDERS:
+                return []
+        except ScannerUnavailable as exc:
+            _record_fallback(fallback_events, prov, exc)
+            continue
+        except Exception as exc:
+            if prov in _SOFT_PROVIDERS:
+                _record_fallback(fallback_events, prov, exc)
+                continue
+            return []
+    return []
+
+
+def scan_company(profile: dict, company: str, per_company: int = 10, fallback_events: list[dict] | None = None) -> int:
     """Save relevant open roles of one company (name or domain). Returns how many new jobs were saved."""
+    global _CURRENT_FALLBACKS
     domain = company if "." in company else contacts.resolve_domain(company)
     if not domain:
         return 0
-    page = find_career_url(domain)
-    if not page:
-        return 0
-    saved = 0
-    for j in extract_jobs(page):
-        title = (j.get("title") or "").strip()
-        if not title or not autopilot.title_ok(profile, title) \
-                or autopilot.location_mismatch(profile, {"location": j.get("location") or ""}):
-            continue
-        url = urljoin(page, (j.get("url") or "").strip())
-        if autopilot.save_job({"source": "career", "url": url, "title": title,
-                               "company": company if "." not in company else domain.split(".")[0].title(),
-                               "location": j.get("location") or "", "description": j.get("description") or "",
-                               "company_site": domain, "apply_type": "external"}):
-            saved += 1
-        if saved >= per_company:
-            break
-    return saved
+    prev = _CURRENT_FALLBACKS
+    if fallback_events is not None:
+        _CURRENT_FALLBACKS = fallback_events
+    try:
+        page = find_career_url(domain)
+        if not page:
+            return 0
+        saved = 0
+        for j in extract_jobs(page):
+            title = (j.get("title") or "").strip()
+            if not title or not autopilot.title_ok(profile, title) \
+                    or autopilot.location_mismatch(profile, {"location": j.get("location") or ""}):
+                continue
+            url = urljoin(page, (j.get("url") or "").strip())
+            if autopilot.save_job({"source": "career", "url": url, "title": title,
+                                   "company": company if "." not in company else domain.split(".")[0].title(),
+                                   "location": j.get("location") or "", "description": j.get("description") or "",
+                                   "company_site": domain, "apply_type": "external"}):
+                saved += 1
+            if saved >= per_company:
+                break
+        return saved
+    finally:
+        _CURRENT_FALLBACKS = prev
 
 
 def default_companies(limit: int) -> list:
@@ -491,36 +599,33 @@ def default_companies(limit: int) -> list:
 
 
 def run(opts: dict) -> dict:
-    prov = scanner_provider()
-    if prov == "firecrawl":
-        if not keys.get("firecrawl") and not _is_post_mocked():
-            return {"error": "JOBHUB_FIRECRAWL_API_KEY is not set"}
-        if keys.failed("firecrawl"):
-            return {"error": keys.failed("firecrawl")}
-    elif prov == "jina":
-        if not api_key():
-            return {"error": "JOBHUB_JINA_API_KEY is not set"}
-        if keys.failed("jina"):
-            return {"error": keys.failed("jina")}
+    provider_warnings: list[str] = []
+    for svc in ("jina", "firecrawl"):
+        if keys.get(svc) or (svc == "firecrawl" and _is_post_mocked()):
+            cooling = _is_cooling(svc)
+            if cooling:
+                provider_warnings.append(keys.redact(cooling)[:160])
     p = core.load_profile()
     limit = int(opts.get("limit", 10))
     companies = opts.get("companies") or default_companies(limit)
     out = {"scanned": 0, "saved": 0, "failed": 0}
+    fallback_events: list[dict] = []
     for name in companies[:limit]:
         if autopilot.stopped():
             break
         try:
-            n = scan_company(p, name)
+            n = scan_company(p, name, fallback_events=fallback_events)
             out["scanned"] += 1
             out["saved"] += n
             print(f"[career] {name}: {n} new jobs", flush=True)
-        except (ScannerUnavailable, FirecrawlUnavailable) as e:
-            print(f"[career] stopped: {keys.redact(e)}", flush=True)
-            out["stopped"] = keys.redact(e)
-            break
         except Exception as e:
             out["failed"] += 1
             print(f"[career] {name}: failed ({keys.redact(e)[:100]})", flush=True)
+    if provider_warnings:
+        out["provider_warnings"] = provider_warnings
+    if fallback_events:
+        out["fallback_used"] = True
+        out["fallbacks"] = fallback_events
     return out
 
 

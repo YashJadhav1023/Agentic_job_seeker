@@ -52,7 +52,7 @@ def main():
             if (name.startswith("JOBHUB_") or
                 name in ("KIRO_API_KEY", "LLM_API_KEY", "FIRECRAWL_API_KEY",
                          "TELEGRAM_BOT_TOKEN", "REACHER_URL", "OPENAI_API_KEY",
-                         "MOLI_URL", "GMAIL_APP_PASSWORD", "ANTHROPIC_API_KEY")):
+                         "OBSCURA_URL", "GMAIL_APP_PASSWORD", "ANTHROPIC_API_KEY")):
                 os.environ.pop(name, None)
         os.environ.update(
             JOBHUB_SCHEDULER="0", JOBHUB_CAREEROPS="0",

@@ -6,7 +6,8 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/nextrole.dart';
-import '../widgets/review_widgets.dart' show reviewProvider;
+import '../widgets/review_widgets.dart'
+    show questionScopeLabel, reviewProvider;
 import 'tool_run_screen.dart' show requireClientFrom;
 
 /// Every screening question still waiting for a one-time answer: the exact
@@ -95,7 +96,7 @@ class PendingQuestionsScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Answer once and the app reuses it on every matching form.',
+                        'Answer once — saved only for the matching company, country, or general field.',
                         style: nrText(
                           context,
                           size: 12,
@@ -118,14 +119,6 @@ class PendingQuestionsScreen extends ConsumerWidget {
       ),
     );
   }
-}
-
-String _scopeLabel(Map<String, dynamic> q) {
-  final scope = '${q['scope'] ?? ''}'.trim();
-  final company = '${q['company'] ?? ''}'.trim();
-  if (scope == '__unknown_company__') return 'Company unknown';
-  if (company.isNotEmpty) return company;
-  return scope.isEmpty ? 'All companies' : scope;
 }
 
 class _QuestionCard extends ConsumerStatefulWidget {
@@ -169,7 +162,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
       ref.invalidate(statusProvider);
       messenger.showSnackBar(
         const SnackBar(
-          content: Text('Answer saved — future matching forms will reuse it.'),
+          content: Text('Answer saved — reused only for matching forms.'),
         ),
       );
     } catch (error) {
@@ -187,6 +180,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     final id = q['id'];
     final text = '${q['question'] ?? ''}'.trim();
     final group = '${q['context'] ?? ''}'.trim();
+    final location = '${q['location'] ?? ''}'.trim();
     final seen = q['seen'] is num ? (q['seen'] as num).toInt() : 0;
     final options = [
       for (final o in (q['options'] as List? ?? const []))
@@ -202,7 +196,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
             children: [
               Expanded(
                 child: Text(
-                  _scopeLabel(q),
+                  questionScopeLabel(q),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: nrText(
@@ -226,6 +220,23 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               ],
             ],
           ),
+          if (location.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(Icons.location_on_outlined, size: 13, color: muted),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    location,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(context, size: 11.5, color: muted),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 6),
           if (group.isNotEmpty) ...[
             Text(group, style: nrText(context, size: 11.5, color: muted)),

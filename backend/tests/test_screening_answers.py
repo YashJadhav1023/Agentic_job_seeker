@@ -136,6 +136,6 @@ def test_relocate_and_shifts_in_one_question_is_never_answered_from_one_fact():
     # PROFILE: shift_ok True, willing_to_relocate False. Neither fact alone answers both asks.
     q = "Are you willing to relocate to Pune and work in rotational shifts?"
     assert decide(field(q, ("Yes", "No")), facts(PROFILE), {"company": "Acme"}, ask=lambda *a: "Yes")[0] == "unresolved"
-    form_qa.remember(q, "No", "Acme")
-    f = dict(facts(PROFILE), qa=form_qa.answers("Acme"))
-    assert decide(field(q, ("Yes", "No")), f, {"company": "Acme"})[:2] == ("choose", 1)  # the user's own answer
+    form_qa.remember(q, "No", "Acme", location="Pune, India")
+    f = dict(facts(PROFILE), qa=form_qa.answers("Acme", location="Pune, India"))
+    assert decide(field(q, ("Yes", "No")), f, {"company": "Acme", "location": "Pune, India"})[:2] == ("choose", 1)  # the user's own answer

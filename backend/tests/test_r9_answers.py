@@ -289,9 +289,10 @@ def test_delete_language_removes_promoted_entry(prof):
 
 def test_delete_relocate_removes_promoted_flag(prof):
     q = "Are you willing to relocate?"
-    form_qa.remember(q, "Yes", "Acme Corp")
-    assert load()["screening"]["willing_to_relocate"] is True
-    form_qa.delete_question(qid(q))
+    form_qa.remember(q, "Yes", "Acme Corp", location="San Jose, Costa Rica")
+    # Location-scoped relocation answers must never promote globally into profile.yaml.
+    assert "willing_to_relocate" not in load()["screening"]
+    assert form_qa.delete_question(qid(q)) is True
     assert "willing_to_relocate" not in load()["screening"]
 
 

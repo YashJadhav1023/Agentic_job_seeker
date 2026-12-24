@@ -119,10 +119,34 @@ def _detail_parts(detail: str) -> list[str]:
     return parts
 
 
-def _scope_matches(q: dict, company_key: str) -> bool:
+def _location_scope_matches(scope: str, company_key: str, location: str) -> bool:
+    """A `company@country` scope applies only to that company's jobs in that country."""
+    scope_comp, _, scope_loc = scope.partition("@")
+    if not company_key or scope_comp != company_key:
+        return False
+    return scope_loc in ("", "__unknown_location__") or form_qa.location_country_key(location) == scope_loc
+
+
+def _question_dict(q: dict) -> dict:
+    return {
+        "id": q["id"],
+        "question": q["question"],
+        "context": q.get("context") or "",
+        "options": q.get("options") or [],
+        "answer": q.get("answer") or None,
+        "scope": q.get("scope") or "",
+        "location": q.get("location") or "",
+    }
+
+
+def _scope_matches(q: dict, company_key: str, location: str = "") -> bool:
     scope = q.get("scope") or ""
     if not scope:
         return True
+    if "@" in scope:
+        return _location_scope_matches(scope, company_key, location)
+    if q.get("answer") and form_qa.is_location_dependent(q.get("question") or ""):
+        return False  # legacy answer given for one country; never show it as this job's answer
     return bool(company_key) and (scope == company_key or form_qa.key(q.get("company") or "") == company_key)
 
 
@@ -133,26 +157,26 @@ def _questions_for(
     *,
     need: str = "answer",
     all_rows: list[dict] | None = None,
+    location: str = "",
 ) -> list[dict]:
     company_key = form_qa.key(company)
     detail_key = form_qa.key(detail)
     matched = []
     for q in pending_rows:
         scope = q.get("scope") or ""
-        if scope:
+        if "@" in scope:
+            if not _location_scope_matches(scope, company_key, location):
+                continue
+        elif scope:
+            if form_qa.is_location_dependent(q.get("question") or ""):
+                continue  # legacy bare-company location-dependent row; never leak across countries
             if not company_key or (scope != company_key and form_qa.key(q.get("company") or "") != company_key):
                 continue
         else:
             q_key = form_qa.key(q.get("question") or "")
             if len(q_key) < 3 or (q_key not in detail_key and not any(len(p) >= 12 and (p in q_key or q_key.startswith(p)) for p in _detail_parts(detail))):
                 continue
-        matched.append({
-            "id": q["id"],
-            "question": q["question"],
-            "context": q.get("context") or "",
-            "options": q.get("options") or [],
-            "answer": q.get("answer") or None,
-        })
+        matched.append(_question_dict(q))
     if matched or need != "answer" or not all_rows:
         return matched
     parts = _detail_parts(detail)
@@ -160,20 +184,14 @@ def _questions_for(
     for q in all_rows:
         if not str(q.get("answer") or "").strip():
             continue
-        if q["id"] in seen_ids or not _scope_matches(q, company_key):
+        if q["id"] in seen_ids or not _scope_matches(q, company_key, location):
             continue
         q_key = form_qa.key(q.get("question") or "")
         if len(q_key) < 3:
             continue
         if q_key in detail_key or any(len(p) >= 12 and p in q_key for p in parts):
             seen_ids.add(q["id"])
-            matched.append({
-                "id": q["id"],
-                "question": q["question"],
-                "context": q.get("context") or "",
-                "options": q.get("options") or [],
-                "answer": q.get("answer") or None,
-            })
+            matched.append(_question_dict(q))
     return matched
 
 
@@ -182,7 +200,7 @@ def items() -> list[dict]:
     placeholders = ",".join("?" for _ in selected_apply.REVIEW_STATES)
     with core.db() as db:
         rows = db.execute(
-            "SELECT t.*, j.title, j.company, j.url, j.apply_url, j.apply_type, j.resolve_note, j.reason AS job_reason "
+            "SELECT t.*, j.title, j.company, j.location, j.url, j.apply_url, j.apply_type, j.resolve_note, j.reason AS job_reason "
             "FROM application_tasks t "
             "JOIN jobs j ON j.id = t.job_id "
             "WHERE t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
@@ -227,12 +245,14 @@ def items() -> list[dict]:
                 detail,
                 need=need,
                 all_rows=all_rows,
+                location=row["location"] or "",
             )
             out.append({
                 "job_id": row["job_id"],
                 "task_id": row["id"],
                 "title": row["title"] or "",
                 "company": row["company"] or "",
+                "location": row["location"] or "",
                 "platform": row["method"],
                 "url": row["url"] or "",
                 "apply_url": phone or manual_link or row["apply_url"] or None,

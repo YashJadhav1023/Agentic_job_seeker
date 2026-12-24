@@ -26,9 +26,9 @@ def test_candidate_fact_is_reused_but_company_answers_are_separate():
     "Are you willing to relocate?", "Do you have a conflict of interest?", "Unusual screening question?",
 ])
 def test_sensitive_and_unknown_answers_do_not_cross_employers(question):
-    form_qa.remember(question, "Yes", "Acme")
-    assert form_qa.answers("Acme")[form_qa.key(question)] == "Yes"
-    assert form_qa.key(question) not in form_qa.answers("Beta")
+    form_qa.remember(question, "Yes", "Acme", "Pune, India")
+    assert form_qa.answers("Acme", location="Pune, India")[form_qa.key(question)] == "Yes"
+    assert form_qa.key(question) not in form_qa.answers("Beta", location="Pune, India")
     assert form_qa.key(question) not in form_qa.answers()
 
 
@@ -138,7 +138,7 @@ def test_form_qa_answers_with_greenhouse_aliases_bidirectional_and_isolated(monk
 
     form_qa.remember("Why do you want to join us?", "Madison slug reason", "madisonlogicinc")
     form_qa.remember("Are you authorized to work in the US?", "Yes", "madisonlogicinc")
-    form_qa.remember("Would you relocate?", "No", "Madison Logic")
+    form_qa.remember("Would you relocate?", "No", "Madison Logic", "Pune, India")
     form_qa.remember("Why do you want to join us?", "Unrelated Beta reason", "Beta")
     form_qa.remember("Why do you want to join us?", "Alpha Labs reason", "Alpha Labs")
 
@@ -149,7 +149,7 @@ def test_form_qa_answers_with_greenhouse_aliases_bidirectional_and_isolated(monk
     }
     aliases_display = form_qa.greenhouse_company_aliases(gh_job_display)
     assert aliases_display == ("madisonlogicinc", "Madison Logic")
-    ans_display = form_qa.answers("Madison Logic", aliases=aliases_display)
+    ans_display = form_qa.answers("Madison Logic", aliases=aliases_display, location="Pune, India")
     assert ans_display[form_qa.key("Why do you want to join us?")] == "Madison slug reason"
     assert ans_display[form_qa.key("Are you authorized to work in the US?")] == "Yes"
     assert ans_display[form_qa.key("Would you relocate?")] == "No"
@@ -161,7 +161,7 @@ def test_form_qa_answers_with_greenhouse_aliases_bidirectional_and_isolated(monk
     }
     aliases_slug = form_qa.greenhouse_company_aliases(gh_job_slug)
     assert aliases_slug == ("madisonlogicinc", "Madison Logic")
-    ans_slug = form_qa.answers("madisonlogicinc", aliases=aliases_slug)
+    ans_slug = form_qa.answers("madisonlogicinc", aliases=aliases_slug, location="Pune, India")
     assert ans_slug[form_qa.key("Would you relocate?")] == "No"
     assert ans_slug[form_qa.key("Why do you want to join us?")] == "Madison slug reason"
 

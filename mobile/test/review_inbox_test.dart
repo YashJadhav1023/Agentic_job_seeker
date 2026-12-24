@@ -398,7 +398,9 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, 'Yes'), findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, 'No'), findsOneWidget);
       expect(
-        find.text('Saved for every later form that asks the same thing.'),
+        find.text(
+          'Each answer is saved only for its matching company, country, or general field.',
+        ),
         findsOneWidget,
       );
       expect(find.text('Save and retry'), findsOneWidget);

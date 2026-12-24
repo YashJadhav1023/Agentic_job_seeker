@@ -27,6 +27,65 @@ const reviewNeedOrder = <String>[
   'error',
 ];
 
+String _titleCase(String s) => s
+    .split(RegExp(r'\s+'))
+    .where((w) => w.isNotEmpty)
+    .map((w) => w[0].toUpperCase() + w.substring(1))
+    .join(' ');
+
+/// Where an answer to [q] will be reused: `company · country`, `company`
+/// or every company.
+String questionScopeLabel(Map<String, dynamic> q) {
+  final scope = '${q['scope'] ?? ''}'.trim();
+  final company = '${q['company'] ?? ''}'.trim();
+  if (scope == '__unknown_company__') return 'Company unknown';
+  if (scope.contains('@')) {
+    final at = scope.indexOf('@');
+    final compPart = scope.substring(0, at).trim();
+    final locPart = scope.substring(at + 1).trim();
+    final displayCompany = company.isNotEmpty ? company : _titleCase(compPart);
+    if (locPart.isEmpty || locPart == '__unknown_location__') {
+      return '$displayCompany · Location unknown';
+    }
+    return '$displayCompany · ${_titleCase(locPart)}';
+  }
+  if (company.isNotEmpty) return company;
+  if (scope.isEmpty) return 'All companies';
+  return scope;
+}
+
+/// One sentence telling the user exactly where the answers below are saved.
+String answerScopeSummary(
+  List<Map<String, dynamic>> questions,
+  Map<String, dynamic> job,
+) {
+  const mixed =
+      'Each answer is saved only for its matching company, country, or general field.';
+  if (questions.isEmpty || !questions.every((q) => q.containsKey('scope'))) {
+    return mixed;
+  }
+  final scopes = [for (final q in questions) '${q['scope'] ?? ''}'.trim()];
+  final company = jobText(job, 'company', 'this company');
+  if (scopes.every((s) => s.isEmpty)) {
+    return 'Saved for every later form that asks the same thing.';
+  }
+  if (scopes.any((s) => s.isEmpty) || scopes.toSet().length != 1) return mixed;
+  if (scopes.first.endsWith('@__unknown_location__')) {
+    return 'Saved for $company only — location unknown, so this answer will not be reused on other countries.';
+  }
+  final scope = scopes.first;
+  if (scope.contains('@')) {
+    final qCompany = '${questions.first['company'] ?? ''}'.trim();
+    final label = questionScopeLabel({
+      'scope': scope,
+      'company': qCompany.isNotEmpty ? qCompany : jobText(job, 'company'),
+    });
+    return 'Saved only for $label.';
+  }
+  if (scope == '__unknown_company__') return mixed;
+  return 'Saved only for $company (not shared with other companies).';
+}
+
 String reviewNeedLabel(String need) => switch (need) {
   'answer' => 'Answer questions',
   'check_sent' => 'Check if it was sent',
@@ -219,7 +278,7 @@ class _ReviewWhatsNeededSectionState
             content: Text(
               saved == 0
                   ? 'Type or choose an answer to save.'
-                  : 'Saved $saved answer${saved == 1 ? '' : 's'} for future forms.',
+                  : 'Saved $saved answer${saved == 1 ? '' : 's'}.',
             ),
           ),
         );
@@ -495,6 +554,13 @@ class _ReviewWhatsNeededSectionState
       jobText(widget.job, 'url'),
     );
     final questions = _questions;
+    final location = jobText(widget.job, 'location');
+    final parsedApplyUri = Uri.tryParse(applyUrl);
+    final hasApplyUrl =
+        !applyUrl.contains(RegExp(r'\s')) &&
+        parsedApplyUri != null &&
+        const {'http', 'https'}.contains(parsedApplyUri.scheme) &&
+        parsedApplyUri.host.isNotEmpty;
     final screenshotWidget = _buildScreenshot(screenshot);
 
     return Column(
@@ -502,6 +568,52 @@ class _ReviewWhatsNeededSectionState
       children: [
         Text("What's needed", style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
+        if (need == 'answer') ...[
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.location_on_outlined,
+                    size: 16,
+                    color: location.isEmpty
+                        ? Theme.of(context).colorScheme.error
+                        : null,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      child: Text(
+                        location.isNotEmpty
+                            ? location
+                            : (hasApplyUrl
+                                  ? 'Location not listed — open posting to confirm'
+                                  : 'Location not listed — verify before answering'),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: location.isEmpty
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (hasApplyUrl)
+                TextButton.icon(
+                  onPressed: () => openJobPosting(context, applyUrl),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('Open posting'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
         if (reason.isNotEmpty) ...[
           InfoNotice(message: reason, attention: true),
           const SizedBox(height: 16),
@@ -602,7 +714,7 @@ class _ReviewWhatsNeededSectionState
             ),
           ],
           Text(
-            'Saved for every later form that asks the same thing.',
+            answerScopeSummary(questions, widget.job),
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),

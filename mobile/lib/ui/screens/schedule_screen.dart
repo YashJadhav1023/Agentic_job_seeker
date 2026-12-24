@@ -348,8 +348,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 context,
                 ref,
                 null,
-                (alarms.value?['tasks'] as Map?)?.cast<String, dynamic>() ??
-                    const {},
+                alarms.value?['tasks'] is Map
+                    ? (alarms.value!['tasks'] as Map).cast<String, dynamic>()
+                    : const {},
               ),
               icon: const Icon(Icons.alarm_add_rounded),
               label: const Text('New alarm'),
@@ -367,8 +368,10 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                       .cast<Map<String, dynamic>>())
                 if (!_confirmedAlarms.containsKey(al['id'])) al,
             ];
-            final tasks = ((d['tasks'] as Map?) ?? const {})
-                .cast<String, dynamic>();
+            final rawTasks = d['tasks'];
+            final tasks = rawTasks is Map
+                ? rawTasks.cast<String, dynamic>()
+                : const <String, dynamic>{};
             return RefreshIndicator(
               onRefresh: () {
                 ref.invalidate(statusProvider);
@@ -469,8 +472,10 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     AsyncValue<Map<String, dynamic>> alarms,
   ) {
     final ready = alarms.hasValue && !alarms.hasError;
-    final tasks = ((alarms.value?['tasks'] as Map?) ?? const {})
-        .cast<String, dynamic>();
+    final rawTasks = alarms.value?['tasks'];
+    final tasks = rawTasks is Map
+        ? rawTasks.cast<String, dynamic>()
+        : const <String, dynamic>{};
     final muted = AppTheme.textMutedOf(context);
     final d = alarms.value;
     final list = d == null

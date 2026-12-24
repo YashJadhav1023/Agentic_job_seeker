@@ -916,6 +916,7 @@ Future<void> showJobDetails(
   final router = GoRouter.maybeOf(context);
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
@@ -1164,6 +1165,7 @@ Future<bool?> reviewApplications(
   bool preview = true,
 }) => showModalBottomSheet<bool>(
   context: context,
+  useRootNavigator: true,
   isScrollControlled: true,
   showDragHandle: true,
   useSafeArea: true,

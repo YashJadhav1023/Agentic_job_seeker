@@ -680,10 +680,14 @@ def review_reason(result, method, url):
         # A Workday candidate account belongs to the owner; it is never created or signed in to here.
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": "The employer's Workday site needs a candidate account or sign-in. Apply there yourself: " + url}
-    if result_state(result) in REVIEW_STATES:
+    state = result_state(result)
+    if state in REVIEW_STATES:
         code = "account_required" if method == "career" and result["status"] == "login" else REVIEW_CODES.get(result["status"], "manual_review")
         result = {**result, "reason_code": result.get("reason_code") or code,
                   "reason": result.get("reason") or "The application needs manual review: " + url}
+    elif state == "retryable":
+        result = {**result, "reason_code": result.get("reason_code") or "retryable_error",
+                  "reason": result.get("reason") or "A temporary error stopped this attempt before submission; it can be retried: " + url}
     return result
 
 
@@ -731,7 +735,9 @@ def route(job: dict) -> dict:
     # Old resolver suggestions inferred from a company name or fuzzy title
     # are not evidence of an employer's exact advertised application URL.
     note = str(job.get("resolve_note") or "")
-    if note and note not in ("verified explicit employer application link", "company careers page advertised by the posting", "direct apply link from the job board", "already on the company site"):
+    if note and note not in ("verified explicit employer application link", "company careers page advertised by the posting",
+                             "hosted ATS posting advertised by the board (no preflight API)",
+                             "direct apply link from the job board", "already on the company site"):
         external = ""
     target = external if external and (career_apply.is_company_page(external) or career_apply.is_form_host(external)) else original
     if not target:
@@ -1459,7 +1465,8 @@ class BrowserExecutor:
                         self.context = _launch_persistent()
             except Exception as exc:
                 _log_browser_launch_failure(exc)
-                return {"status": "error", "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
+                return {"status": "error", "reason_code": "browser_start_failed",
+                        "reason": f"The browser could not start ({type(exc).__name__}). Check Chromium installation and close any other window using this account.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
             self.context.set_default_timeout(15000)
             self.context.set_default_navigation_timeout(45000)

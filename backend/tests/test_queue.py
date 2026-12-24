@@ -41,6 +41,20 @@ def test_default_limit_is_six():
     assert core.MAX_PARALLEL == 6
 
 
+def test_queue_snapshot_counts_a_running_id_once_and_renumbers_waiters(monkeypatch):
+    monkeypatch.setattr(core, "dispatch_queue", lambda: None)
+    monkeypatch.setattr(core, "_skip_exited_row", lambda row: False)
+    monkeypatch.setattr(core, "run_status", lambda *a: {"running": True})
+    with core.db() as db:
+        db.execute("INSERT INTO runs(id,kind,pid,log,started) VALUES('one','career',1,'test','now')")
+        for rid in ("one", "two"):
+            db.execute("INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) "
+                       "VALUES(?,'career','[]','.','{}',1,'{}','','now')", (rid,))
+    snapshot = core.queue_state()
+    assert [r["run_id"] for r in snapshot["running"]] == ["one"]
+    assert [(q["run_id"], q["position"]) for q in snapshot["queued"]] == [("two", 1)]
+
+
 def test_seventh_and_eighth_run_wait_in_fifo_order(monkeypatch):
     running = set()
     _fake_running(monkeypatch, running)

@@ -8,6 +8,7 @@ import autopilot
 import core
 import form_qa
 import selected_apply
+import server_apply
 
 
 @pytest.fixture
@@ -55,6 +56,57 @@ def add_job(url, *, source="linkedin", title="Software Engineer", company="Examp
             (source, url, title, company, status, score, apply_url),
         )
         return row.lastrowid
+
+
+def describe(job_id, location, description):
+    with core.db() as db:
+        db.execute("UPDATE jobs SET location=?,description=? WHERE id=?", (location, description, job_id))
+
+
+def listed(**args):
+    out = server_apply.list_jobs({"status": "scored", **args})
+    return out, [job["id"] for job in out["jobs"]]
+
+
+def test_ready_only_excludes_unlinked_board_rows_and_keeps_employer_links(candidate, monkeypatch):
+    linked = set()
+    monkeypatch.setattr("login_helper.has_cookie", lambda path, names: path.name in linked)
+    board = add_job("https://www.linkedin.com/jobs/view/6001", score=90.0, company="BoardCo")
+    direct = add_job("https://www.linkedin.com/jobs/view/6002", score=80.0, company="DirectCo",
+                     apply_url="https://boards.greenhouse.io/directco/jobs/6002")
+    naukri = add_job("https://www.naukri.com/job-listings-engineer-6003", source="naukri", score=70.0, company="NaukriCo")
+
+    ready, ids = listed(ready_only=True)
+    assert ids == [direct]
+    assert ready["total"] == ready["counts"]["scored"] == 1
+
+    linked.add("linkedin")
+    assert listed(ready_only=True)[1] == [board, direct]
+
+    raw, ids = listed()
+    assert ids == [board, direct, naukri]
+    assert raw["total"] == raw["counts"]["scored"] == 3
+
+
+def test_ready_only_collapses_duplicate_vacancies_before_paging(candidate, monkeypatch):
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: True)
+    text = "Build and run the Python deployment platform for the payments team in Pune."
+    board = add_job("https://www.linkedin.com/jobs/view/7001", score=95.0)
+    employer = add_job("https://boards.greenhouse.io/exampleco/jobs/7002", source="career", score=85.0)
+    describe(board, "Pune", text)
+    describe(employer, "Pune", text)
+    other_role = add_job("https://www.linkedin.com/jobs/view/7003", score=75.0)
+    describe(other_role, "Mumbai", "Maintain the Android application used by warehouse staff in Mumbai.")
+
+    first, first_ids = listed(ready_only=True, limit=1)
+    assert first_ids == [employer]
+    assert first["total"] == 2 and first["next_offset"] == 1
+    second, second_ids = listed(ready_only=True, limit=1, offset=1)
+    assert second_ids == [other_role]
+    assert second["has_more"] is False
+
+    history = server_apply.list_jobs({})
+    assert [job["id"] for job in history["jobs"]] == [board, employer, other_role]
 
 
 def test_blocked_top_scored_jobs_fill_slots_with_lower_scored_ready_jobs(candidate, monkeypatch):
@@ -251,3 +303,43 @@ def test_caps_cooldowns_duplicates_uncertain_never_retry_and_preview_safety(cand
     cap_id = add_job("https://www.linkedin.com/jobs/view/5003", score=88.0, company="CapCo")
     capped = selected_apply.enqueue(candidate, [cap_id], False)
     assert "error" in capped and capped["jobs"] == 0
+
+
+def test_ready_only_keeps_emailable_jd_email_jobs_and_excludes_emailed_or_suppressed(candidate, monkeypatch):
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: False)
+    candidate["hr_outreach"] = {"one_email_per_company_days": 60}
+
+    indeed_emailable = add_job("https://in.indeed.com/viewjob?jk=em1", source="indeed", score=92.0, company="EmailCo")
+    indeed_no_email = add_job("https://in.indeed.com/viewjob?jk=em2", source="indeed", score=91.0, company="NoEmailCo")
+    linkedin_unlinked_email = add_job("https://www.linkedin.com/jobs/view/8001", source="linkedin", score=90.0, company="LiEmailCo")
+    already_domain = add_job("https://in.indeed.com/viewjob?jk=em3", source="indeed", score=89.0, company="SentCo")
+    suppressed_email = add_job("https://in.indeed.com/viewjob?jk=em4", source="indeed", score=88.0, company="SupCo")
+
+    with core.db() as db:
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@emailco.example"]), indeed_emailable))
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["jobs@liemailco.example"]), linkedin_unlinked_email))
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@sentco.example"]), already_domain))
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@supco.example"]), suppressed_email))
+        db.execute(
+            "INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
+            ("recruiter@sentco.example", "sentco.example", "Hi", core.now_iso(), "sent"),
+        )
+        db.execute("INSERT INTO suppression(key,reason,at) VALUES(?,?,?)", ("supco.example", "unsub", core.now_iso()))
+
+    out, ids = listed(ready_only=True)
+    assert ids == [indeed_emailable, linkedin_unlinked_email]
+    assert out["total"] == out["counts"]["scored"] == 2
+    assert indeed_no_email not in ids
+    assert already_domain not in ids
+    assert suppressed_email not in ids
+
+
+@pytest.mark.parametrize("address", ["noreply@acme.example", "privacy@acme.example", "hr@"])
+def test_ready_only_does_not_count_an_address_autopilot_would_reject(candidate, monkeypatch, address):
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: False)
+    junk = add_job("https://in.indeed.com/viewjob?jk=junk1", source="indeed", score=92.0, company="JunkCo")
+    with core.db() as db:
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps([address]), junk))
+
+    out, ids = listed(ready_only=True)
+    assert junk not in ids

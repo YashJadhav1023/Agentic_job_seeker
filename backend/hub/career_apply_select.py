@@ -110,8 +110,9 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
 
 def _write_record(db, job: dict, r: dict, dry: bool, platform: str, st: str, at: str, note: str,
                   keep_attempt_time: bool) -> None:
-    db.execute("INSERT INTO form_attempts(job_id,at,status,reason,screenshot,dry) VALUES(?,?,?,?,?,?)",
-               (job["id"], at, st, (r.get("reason") or "")[:300], r.get("screenshot", ""), 1 if dry else 0))
+    if not (r.get("not_attempted") is True and st == "error" and r.get("submission_attempted") is False):
+        db.execute("INSERT INTO form_attempts(job_id,at,status,reason,screenshot,dry) VALUES(?,?,?,?,?,?)",
+                   (job["id"], at, st, (r.get("reason") or "")[:300], r.get("screenshot", ""), 1 if dry else 0))
     if dry:
         return
     if st in ("applied", "already_applied", "unconfirmed"):

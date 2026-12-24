@@ -476,6 +476,20 @@ def is_raw_field_key(label: str) -> bool:
     return bool(_RAW_FIELD_KEY_RX.fullmatch(cleaned))
 
 
+def _clean_provenance(job_id: int | None, job_title: str, job_url: str, *, is_skill: bool) -> tuple[int | None, str, str]:
+    if is_skill:
+        return None, "", ""
+    src_id = job_id if type(job_id) is int and job_id > 0 else None
+    raw_url = str(job_url or "").strip()
+    try:
+        parsed = urlparse(raw_url)
+        valid_url = (len(raw_url) <= 500 and parsed.scheme in ("http", "https")
+                     and bool(parsed.hostname) and not any(ch.isspace() for ch in raw_url))
+    except ValueError:
+        valid_url = False
+    return src_id, str(job_title or "").strip()[:200], raw_url if valid_url else ""
+
+
 def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "",
                       job_url: str = "", job_id: int | None = None, job_title: str = "") -> None:
     """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
@@ -487,18 +501,7 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
     if skill:
         question, options, company, group, location = f"Skill experience years: {skill}", [], "", "", ""
     location = str(location or "").strip()[:120]
-    src_id = job_id if type(job_id) is int and job_id > 0 else None
-    raw_url = str(job_url or "").strip()
-    try:
-        parsed = urlparse(raw_url)
-        valid_url = (len(raw_url) <= 500 and parsed.scheme in ("http", "https")
-                     and bool(parsed.hostname) and not any(ch.isspace() for ch in raw_url))
-    except ValueError:
-        valid_url = False
-    src_url = raw_url if valid_url else ""
-    src_title = str(job_title or "").strip()[:200]
-    if skill:
-        src_id, src_url, src_title = None, "", ""
+    src_id, src_title, src_url = _clean_provenance(job_id, job_title, job_url, is_skill=bool(skill))
     k, scope = _storage_key(question, company, location)
     if len(key(question)) < 3:
         return
@@ -653,7 +656,7 @@ def _demote_answer(question: str, answer: str, qkey: str) -> None:
 
 
 def remember(question: str, answer: str, company: str = "", location: str = "", group: str = "",
-             job_url: str = "") -> None:
+             job_url: str = "", job_id: int | None = None, job_title: str = "") -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
     company = canonical_company(company, job_url)
     skill = skill_question(question)
@@ -665,6 +668,7 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
     if group and key(group) == key(question):
         group = ""
     location = str(location or "").strip()[:120]
+    src_id, src_title, src_url = _clean_provenance(job_id, job_title, job_url, is_skill=bool(skill))
     k, scope = _storage_key(question, company, location)
     answer = str(answer or "").strip()[:1000]
     if len(key(question)) < 3 or not answer:
@@ -676,11 +680,17 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
                 c.execute("UPDATE form_qa SET location=? WHERE qkey=? AND location=''", (location, k))
             if group:
                 c.execute("UPDATE form_qa SET context=? WHERE qkey=? AND context=''", (group, k))
+            if src_id:
+                c.execute("UPDATE form_qa SET source_job_id=? WHERE qkey=? AND source_job_id IS NULL", (src_id, k))
+            if src_title:
+                c.execute("UPDATE form_qa SET source_job_title=? WHERE qkey=? AND source_job_title=''", (src_title, k))
+            if src_url:
+                c.execute("UPDATE form_qa SET source_job_url=? WHERE qkey=? AND source_job_url=''", (src_url, k))
         else:
-            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope,context,location) "
-                      "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope,context,location,"
+                      "source_job_id,source_job_title,source_job_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope,
-                       group, location))
+                       group, location, src_id, src_title, src_url))
     if "@" not in scope:
         _replace_promoted(question, old["answer"] if old else None, answer, k)
     _index_answer(k, question, answer, scope)

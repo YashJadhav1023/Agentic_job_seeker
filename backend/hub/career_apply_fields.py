@@ -292,7 +292,9 @@ RULES = [
     ("min_ctc", re.compile(r"\b" + _MIN_SALARY + r"\s+(?:\w+\s+){0,2}(?:ctc|salary|compensation|pay)\b")),
     ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
     ("current_ctc", re.compile(r"current (\w+ ){0,2}(ctc|salary|compensation|pay)|present (ctc|salary)|last drawn|current annual")),
-    ("notice", re.compile(r"notice|how soon|earliest (start|join)|availability to (start|join)|when can you (start|join)")),
+    # "available to start" counts only as a when-question: "are you available to start at 2 PM?" is not a notice period.
+    ("notice", re.compile(r"notice|how soon|earliest (start|join)|availability to (start|join)|when can you (start|join)|"
+                          r"when (are|will|would) you (be )?available to (start|join)")),
     ("years", re.compile(r"(total|overall|relevant|years of|how many years).*(experience|exp)|experience.*(years|yrs)|\byears of exp")),
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),

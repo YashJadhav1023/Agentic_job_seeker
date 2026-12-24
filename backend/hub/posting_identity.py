@@ -98,12 +98,15 @@ def vacancy_key(job: dict) -> str | None:
 _STATE_ABBR = {"mh": "maharashtra", "ka": "karnataka", "tn": "tamil nadu", "ts": "telangana", "tg": "telangana",
                "dl": "delhi", "hr": "haryana", "gj": "gujarat", "wb": "west bengal", "kl": "kerala", "rj": "rajasthan",
                "ap": "andhra pradesh", "mp": "madhya pradesh", "pb": "punjab", "ga": "goa"}
+_CITY_ALIASES = {"bangalore": "bengaluru", "gurgaon": "gurugram", "bombay": "mumbai",
+                  "madras": "chennai", "calcutta": "kolkata"}
 _PLACE_NOISE = {"india", "division", "district", "area", "region", "metropolitan", "greater", "urban", "city", "state"}
 
 
 def _place_tokens(location: str) -> set[str]:
     out: set[str] = set()
     for word in re.findall(r"[a-z]+", str(location or "").casefold()):
+        word = _CITY_ALIASES.get(word, word)
         out.update(_STATE_ABBR.get(word, word).split())
     return {w for w in out if len(w) > 1 and w not in _PLACE_NOISE}
 

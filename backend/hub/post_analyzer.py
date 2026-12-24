@@ -160,7 +160,12 @@ def analyze(profile: dict, texts: list, log=print) -> list:
             try:
                 verdicts = _llm_batch(profile, [texts[i] for i in idx], c)
             except llm.LLMError as e:
-                log(f"  llm ({c['provider']}) failed, using rules for {len(idx)} posts: {str(e)[:120]}")
+                # never log the message: it can carry the provider's response body
+                if e.status == 429:
+                    # fallback is already exhausted: stop for this scan; the rules pass below covers the rest
+                    log(f"  llm ({c['provider']}) rate limited (429), using rules for {len(todo) - k} posts")
+                    break
+                log(f"  llm ({c['provider']}) failed (status {e.status}), using rules for {len(idx)} posts")
                 verdicts = [None] * len(idx)
             for i, v in zip(idx, verdicts):
                 if not v:

@@ -352,6 +352,17 @@ def test_api_endpoints_auth_204_200_304_422_429_404(monkeypatch):
     assert r200.headers["content-type"] == "image/jpeg"
     assert r200.content == jpeg
     assert r200.headers["etag"] == f'"{etag}"'
+    remote_view._set_capture_error(rid, "capture_failed")
+    failed = client.get(
+        f"/api/v1/attention/{rid}/view/frame",
+        headers={**_auth(), "If-None-Match": f'"{etag}"'},
+    )
+    assert failed.status_code == 204
+    assert failed.headers["x-session-state"] == "active"
+    assert failed.headers["x-capture-error"] == "capture_failed"
+    remote_view.write_frame(rid, jpeg, width=1280, height=780,
+                            url="https://example.com/form", title="Security — Check")
+    assert remote_view.session_state(rid)["capture_error"] == ""
     assert r200.headers["x-page-url"] == "https://example.com/form"
 
     r304 = client.get(

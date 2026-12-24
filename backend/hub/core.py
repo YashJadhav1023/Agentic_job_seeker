@@ -1003,9 +1003,13 @@ def queue_position(rid: str) -> int:
 def queue_state() -> dict:
     dispatch_queue()
     with db() as c:
+        # A dispatcher can move a row between the two reads. Use one snapshot.
+        c.execute("BEGIN")
         waiting = [dict(r) for r in c.execute("SELECT id, kind, queued_at, dry_run FROM run_queue ORDER BY n")]
         rows = c.execute("SELECT id, kind, log, pid FROM runs ORDER BY started DESC").fetchall()
     running = [{"run_id": r["id"], "kind": r["kind"]} for r in rows if not _skip_exited_row(r) and run_status(r["id"], 1).get("running")]
+    running_ids = {r["run_id"] for r in running}
+    waiting = [w for w in waiting if w["id"] not in running_ids]
     return {"max_parallel": MAX_PARALLEL, "running": running,
             "queued": [{"run_id": w["id"], "kind": w["kind"], "position": n + 1, "queued_at": w["queued_at"],
                         "dry_run": bool(w["dry_run"])} for n, w in enumerate(waiting)]}

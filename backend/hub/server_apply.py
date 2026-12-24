@@ -187,6 +187,76 @@ def autopilot_run(a):
     return r
 
 
+def _can_email_from_jd(row: dict, days: int, suppressed: set[str], domain_cache: dict[str, bool]) -> bool:
+    """True when autopilot can still email this row from an HR address in jd_emails (saved state only)."""
+    if row.get("status") not in ("scored", "queued"):
+        return False
+    try:
+        emails = json.loads(row.get("jd_emails") or "[]")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(emails, list):
+        return False
+    import contacts
+    for raw in emails:
+        if not isinstance(raw, str):
+            continue
+        addr = raw.strip().lower()
+        if contacts.is_junk_email(addr):  # also rejects a missing name or domain
+            continue
+        dom = contacts.domain_of(addr)
+        if addr in suppressed or dom in suppressed:
+            continue
+        if dom not in domain_cache:
+            domain_cache[dom] = not autopilot.domain_recently_emailed(dom, days)
+        if domain_cache[dom]:
+            return True
+    return False
+
+
+def _ready_rows(rows: list[dict]) -> list[dict]:
+    """Rows the owner can apply to now, one per vacancy, in the given order. Reads saved state only."""
+    import login_helper
+    import naukri_routes
+    import selected_apply
+    from posting_identity import same_vacancy, vacancy_parts
+    profile = core.load_profile()
+    career_apply_on = autopilot.cfg(profile).get("career_apply", True)
+    email_days = int((profile.get("hr_outreach") or {}).get("one_email_per_company_days", 60))
+    linked = {m: login_helper.has_cookie(core.ROOT / ".profiles" / m, login_helper.SIGNED_IN[m])
+              for m in ("linkedin", "naukri")}
+    suppressed: set[str] = set()
+    if any(r.get("jd_emails") not in (None, "", "[]") for r in rows):
+        with core.db() as db:
+            suppressed = {str(r[0]).strip().lower() for r in db.execute("SELECT key FROM suppression")}
+    domain_cache: dict[str, bool] = {}
+    usable = []
+    for row in rows:
+        try:
+            method = selected_apply.route(row)["application_method"]
+        except ValueError:
+            if _can_email_from_jd(row, email_days, suppressed, domain_cache):
+                usable.append((True, row))
+            continue
+        # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
+        # The email check reads the database, so it runs only when the form route is not usable.
+        if (linked.get(method, True)
+                or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
+                or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
+            usable.append((method != "career", row))
+    groups = {}
+    ids = set()
+    for _, row in sorted(usable, key=lambda item: item[0]):  # stable; the employer's own link wins over a board copy
+        # Same evidence rule as the application duplicate guard: company and title alone do not prove a copy.
+        company, title, _, _ = vacancy_parts(row)
+        group = groups.setdefault((company, title), [])
+        if company and title and any(same_vacancy(row, other) for other in group):
+            continue
+        group.append(row)
+        ids.add(row["id"])
+    return [row for row in rows if row["id"] in ids]
+
+
 def list_jobs(a):
     import selected_apply
     selected_apply.reconcile()
@@ -265,12 +335,22 @@ def list_jobs(a):
         if sort_mode == "newest"
         else "score DESC, id DESC"
     )
+    columns = ("id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,"
+               "resolve_note,found_at,posted,updated_at")
+    ready_only = a.get("ready_only") is True and a.get("status") == "scored"
     with core.db() as c:
-        total = c.execute("SELECT COUNT(*) FROM jobs" + where, args).fetchone()[0]
-        rows = [dict(r) for r in c.execute(
-            "SELECT id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,resolve_note,found_at,posted,updated_at FROM jobs"
-            + where + f" ORDER BY {order_sql} LIMIT ? OFFSET ?", (*args, limit, offset))]
+        if ready_only:
+            # Filter before paging so the total and the pages agree.
+            ready = _ready_rows([dict(r) for r in c.execute(f"SELECT * FROM jobs{where} ORDER BY {order_sql}", args)])
+            total = len(ready)
+            rows = [{k: r[k] for k in columns.split(",")} for r in ready[offset:offset + limit]]
+        else:
+            total = c.execute("SELECT COUNT(*) FROM jobs" + where, args).fetchone()[0]
+            rows = [dict(r) for r in c.execute(
+                f"SELECT {columns} FROM jobs{where} ORDER BY {order_sql} LIMIT ? OFFSET ?", (*args, limit, offset))]
         counts = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
+        if ready_only:
+            counts["scored"] = total
         import career_apply
         for r in rows:
             r["matched"] = json.loads(r["matched"] or "[]")

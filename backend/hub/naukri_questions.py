@@ -238,7 +238,7 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
         return None  # a years-with-a-skill question needs a number from 0 to 50
     try:
         form_qa.remember(store, reply, job.get("company", ""), location=job.get("location", ""),
-                         job_url=job.get("url", ""))
+                         job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
     except ValueError:  # form_qa refuses an answer it cannot store; the question stays unanswered
         return None
     F.setdefault("qa", {})[form_qa.answer_key(store)] = reply

@@ -155,7 +155,9 @@ def launch(p, headless: bool = True, *, use_obscura: bool = True):
         try:
             import obscura_client
             if obscura_client.is_obscura_available():
-                return p.chromium.connect_over_cdp(obscura_client.OBSCURA_URL)
+                browser = p.chromium.connect_over_cdp(obscura_client.OBSCURA_URL)
+                browser.via_obscura = True  # run_batch: only a real Obscura pass earns a Chromium retry
+                return browser
         except Exception:
             pass  # Fall back to local Chromium launch
     import browser_runtime
@@ -198,6 +200,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
     results = []
     can_help = make_human(profile, {}) is not None and not dry
     retry = []  # indexes into results
+    deferred = {}  # job id -> (job, Obscura result): reserved and not final until Chromium supersedes it
     batch_id = uuid.uuid4().hex
     task_ids = {}
 
@@ -280,49 +283,110 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                                "WHERE id=? AND status='queued'", (tid, core.now_iso(), j["id"]))
         emit("RESULT " + json.dumps(r))
 
-    def _run_headless_group(p, group_jobs: list, *, use_obscura: bool, allow_chromium_retry: bool) -> list:
-        retry_on_chromium = []
-        browser = _call_launch(launch_fn, p, headless=True, use_obscura=use_obscura)
+    def settle_result(j, r):
+        results.append(r)
+        if can_help and r.get("status") in NEEDS_WINDOW and r.get("submission_attempted") is False:
+            retry.append((len(results) - 1, j))
+        else:
+            complete(j, r)
+
+    def settle_unattempted(j, r):
+        deferred[j["id"]] = (j, r)  # the final sweep records it if this fails part-way
+        settle_result(j, r)
+        deferred.pop(j["id"], None)
+
+    def _not_attempted_result(j, reason_code: str, reason: str) -> dict:
+        return {
+            "job_id": j["id"],
+            "status": "error",
+            "reason_code": reason_code,
+            "reason": reason,
+            "submission_attempted": False,
+            "submission_confirmed": False,
+            "not_attempted": True,
+        }
+
+    def _run_headless_group(p, group_jobs: list, *, use_obscura: bool, allow_chromium_retry: bool) -> None:
         try:
+            browser = _call_launch(launch_fn, p, headless=True, use_obscura=use_obscura)
+        except Exception as exc:
+            if not results and not deferred:
+                raise
+            emit(f"headless browser launch failed: {type(exc).__name__}")
+            reason = f"Headless browser could not start ({type(exc).__name__})"
             for j in group_jobs:
+                if j["id"] in deferred or not can_start(j):
+                    continue
+                selected_apply.clear_job_marks(j)
+                settle_unattempted(j, _not_attempted_result(j, "browser_start_failed", reason))
+            return
+        # launch() falls back to local Chromium silently; such a pass must not be repeated in Chromium.
+        allow_chromium_retry = allow_chromium_retry and getattr(browser, "via_obscura", False) is True
+        try:
+            for idx, j in enumerate(group_jobs):
                 if stopped():
                     break
                 if not can_start(j):
                     continue
-                ctx = browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=False, locale="en-IN")
                 try:
-                    if stopped():
-                        r = {"job_id": j["id"], "status": "cancelled", "reason": "Applications paused.",
-                             "submission_attempted": False}
+                    ctx = browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=False,
+                                              locale="en-IN")
+                except Exception as exc:  # no page was opened, so nothing was submitted; stop trying this browser
+                    reason = f"Browser page could not be opened ({type(exc).__name__})"
+                    r = deferred.pop(j["id"], (j, _not_attempted_result(j, "browser_start_failed", reason)))[1]
+                    selected_apply.clear_job_marks(j)
+                    if allow_chromium_retry and _should_retry_in_chromium(r):
+                        deferred[j["id"]] = (j, r)
                     else:
-                        limit = selected_apply.job_time_limit_sec(profile)
-                        with selected_apply.job_deadline(limit):
-                            r = one(ctx, j, None)
-                except selected_apply.JobTimedOut:
-                    r = {"job_id": j["id"], "submission_confirmed": False, **selected_apply.timeout_outcome(j, limit, dry)}
-                except Exception as exc:
-                    r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
-                         "reason": f"Application interrupted ({type(exc).__name__})",
-                         "submission_confirmed": False}
-                finally:
+                        settle_unattempted(j, r)
+                    for rem in group_jobs[idx + 1:]:
+                        if rem["id"] in deferred or not can_start(rem):
+                            continue
+                        rem_r = _not_attempted_result(rem, "browser_start_failed", reason)
+                        selected_apply.clear_job_marks(rem)
+                        if allow_chromium_retry:
+                            deferred[rem["id"]] = (rem, rem_r)
+                        else:
+                            settle_unattempted(rem, rem_r)
+                    break
+                else:
                     try:
-                        ctx.close()
-                    except Exception:  # noqa: BLE001
-                        pass
+                        if stopped():
+                            r = deferred.pop(j["id"], (j, {
+                                "job_id": j["id"], "status": "cancelled", "reason": "Applications paused.",
+                                "submission_attempted": False}))[1]
+                        else:
+                            deferred.pop(j["id"], None)  # this attempt supersedes the Obscura result
+                            limit = selected_apply.job_time_limit_sec(profile)
+                            with selected_apply.job_deadline(limit):
+                                r = one(ctx, j, None)
+                    except selected_apply.JobTimedOut:
+                        r = {"job_id": j["id"], "submission_confirmed": False,
+                             **selected_apply.timeout_outcome(j, limit, dry)}
+                    except BaseException as exc:  # noqa: BLE001
+                        r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
+                             "reason": f"Application interrupted ({type(exc).__name__})",
+                             "submission_confirmed": False}
+                        if not isinstance(exc, Exception):
+                            deferred[j["id"]] = (j, r)  # the final sweep records it before the interrupt ends the batch
+                            raise
+                    finally:
+                        try:
+                            ctx.close()
+                        except Exception:  # noqa: BLE001
+                            pass
                 selected_apply.clear_job_marks(j)
                 if allow_chromium_retry and _should_retry_in_chromium(r):
+                    deferred[j["id"]] = (j, r)
                     emit(f"retrying job {j.get('id')} in headless Chromium after Obscura {r.get('status')}")
-                    retry_on_chromium.append(j)
                     continue
-                results.append(r)
-                if can_help and r.get("status") in NEEDS_WINDOW and r.get("submission_attempted") is False:
-                    retry.append((len(results) - 1, j))
-                else:
-                    complete(j, r)
+                settle_result(j, r)
                 time.sleep(random.uniform(*pause))
         finally:
-            browser.close()
-        return retry_on_chromium
+            try:
+                browser.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     with sync_playwright() as p:
         use_smart_routing = False
@@ -332,43 +396,64 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 use_smart_routing = obscura_client.is_obscura_available()
             except Exception:
                 use_smart_routing = False
-        if use_smart_routing:
-            light_jobs = [j for j in jobs if not requires_chromium(j.get("url") or "")]
-            chromium_jobs = [j for j in jobs if requires_chromium(j.get("url") or "")]
-            if light_jobs:
-                chromium_jobs = _run_headless_group(
-                    p, light_jobs, use_obscura=True, allow_chromium_retry=True
-                ) + chromium_jobs
-            if chromium_jobs and not stopped():
-                _run_headless_group(p, chromium_jobs, use_obscura=False, allow_chromium_retry=False)
-        else:
-            _run_headless_group(p, jobs, use_obscura=True, allow_chromium_retry=False)
-
         shared = None
         try:
-            for i, j in retry:
+            if use_smart_routing:
+                light_jobs = [j for j in jobs if not requires_chromium(j.get("url") or "")]
+                chromium_jobs = [j for j in jobs if requires_chromium(j.get("url") or "")]
+                if light_jobs:
+                    _run_headless_group(p, light_jobs, use_obscura=True, allow_chromium_retry=True)
+                    chromium_jobs = [j for j, _ in deferred.values()] + chromium_jobs
+                if chromium_jobs and not stopped():
+                    _run_headless_group(p, chromium_jobs, use_obscura=False, allow_chromium_retry=False)
+            else:
+                _run_headless_group(p, jobs, use_obscura=True, allow_chromium_retry=False)
+            # Deferred jobs Chromium never attempted (STOP, can_start, launch) keep their Obscura result.
+            while deferred:
+                settle_result(*deferred.pop(next(iter(deferred))))
+
+            while retry:
+                i, j = retry[0]
                 if can_start(j):
-                    try:
-                        if shared is None or not shared.pages:
-                            shared = visible_fn(p)
-                        results[i] = one(shared, j, make_human(profile, j))
-                    except Exception as e:  # noqa: BLE001 - the first-pass result stands
-                        emit(f"visible retry failed for {j.get('id')}: {type(e).__name__}")
-                        # The owner was being helped in the visible window: never keep the headless owner_help False.
-                        results[i] = {**results[i], "status": "unconfirmed",
-                                      "submission_attempted": True, "submission_confirmed": False, "owner_help": True,
-                                      "reason": ASSISTED_INTERRUPTED}
-                    finally:
-                        # N17: bounded close of each extra tab, over a snapshot: a plain close can wait forever on a
-                        # tab switching documents, and a tab whose close was lost is never picked again.
-                        from career_apply_browser import _close_page
+                    window = True
+                    if shared is None or not shared.pages:
                         try:
-                            for extra in list(shared.pages)[1:] if shared is not None else []:
-                                _close_page(extra)
-                        except Exception:  # noqa: BLE001
-                            pass
+                            shared = visible_fn(p)
+                        except Exception as e:  # noqa: BLE001 - no window opened: the first-pass result stands
+                            emit(f"visible retry failed for {j.get('id')}: {type(e).__name__}")
+                            window = False
+                    if window:
+                        try:
+                            results[i] = one(shared, j, make_human(profile, j))
+                        except BaseException as e:  # noqa: BLE001
+                            # The owner was being helped in the visible window: never keep the headless owner_help False.
+                            results[i] = {**results[i], "status": "unconfirmed",
+                                          "submission_attempted": True, "submission_confirmed": False, "owner_help": True,
+                                          "reason": ASSISTED_INTERRUPTED}
+                            if not isinstance(e, Exception):
+                                raise
+                            emit(f"visible retry failed for {j.get('id')}: {type(e).__name__}")
+                        finally:
+                            # N17: bounded close of each extra tab, over a snapshot: a plain close can wait forever on a
+                            # tab switching documents, and a tab whose close was lost is never picked again.
+                            from career_apply_browser import _close_page
+                            try:
+                                for extra in list(shared.pages)[1:]:
+                                    _close_page(extra)
+                            except Exception:  # noqa: BLE001
+                                pass
+                retry.pop(0)  # before complete: a failed write is never repeated
                 complete(j, results[i])
         finally:
+            # Non-empty only when an error ends the batch early: each reserved job still gets its one result.
+            leftovers = list(deferred.values()) + [(j, results[i]) for i, j in retry]
+            deferred.clear()
+            retry.clear()
+            for j, r in leftovers:
+                try:
+                    complete(j, r)
+                except Exception as e:  # noqa: BLE001 - keep recording the others
+                    emit(f"could not record job {j.get('id')}: {type(e).__name__}")
             if shared is not None:
                 shared.close()
     return results

@@ -184,6 +184,10 @@ def write_frame(rid: int, jpeg: bytes, *, width: int, height: int, url: str = ""
         frame_name = f"frame-{etag}.jpg"
         _atomic_write(d / frame_name, jpeg)
         _atomic_write(d / "meta.json", json.dumps(meta).encode("utf-8"))
+        # Clear the error only after a complete replacement frame is visible.
+        error = d / "capture.err"
+        if error.exists():
+            error.unlink(missing_ok=True)
         for old in d.glob("frame-*.jpg"):
             if old.name != frame_name:
                 old.unlink(missing_ok=True)
@@ -234,6 +238,8 @@ def read_frame(rid: int, *, if_none_match: str = "") -> dict | None:
         if not d.exists() or d.is_symlink() or not _active_marker(d).exists():
             return None
         _touch_viewer_locked(d)
+        if (d / "capture.err").exists():
+            return None  # Even an unchanged ETag must not hide a failed capture.
         meta_path = d / "meta.json"
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -475,7 +481,6 @@ def session(rid: int, page):
             return False
         jpeg = _capture_jpeg(page, cdp)
         if jpeg:
-            _set_capture_error(rid, "")
             try:
                 url = str(getattr(page, "url", "") or "")
                 title = str(page.title() or "") if hasattr(page, "title") else ""
@@ -492,7 +497,6 @@ def session(rid: int, page):
         if not touch:
             jpeg = _capture_jpeg(page, cdp)
             if jpeg:
-                _set_capture_error(rid, "")
                 w, h = _viewport(page)
                 try:
                     url = str(getattr(page, "url", "") or "")

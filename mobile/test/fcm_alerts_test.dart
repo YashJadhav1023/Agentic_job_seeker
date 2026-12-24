@@ -71,6 +71,10 @@ class _FakeFcmClient implements FcmClient {
   Stream<Map<String, dynamic>> get onMessageOpenedAppData =>
       _openedController.stream;
 
+  @override
+  Stream<Map<String, dynamic>> get onForegroundMessageData =>
+      const Stream.empty();
+
   Future<void> dispose() async {
     await _refreshController.close();
     await _openedController.close();
@@ -373,7 +377,7 @@ void main() {
 
     expect(router.routerDelegate.currentConfiguration.uri.path, '/');
 
-    fcm.emitOpened({'kind': 'question'});
+    fcm.emitOpened({'kind': 'review'});
     await tester.pumpAndSettle();
 
     expect(router.routerDelegate.currentConfiguration.uri.path, '/jobs');

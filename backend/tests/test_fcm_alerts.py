@@ -150,7 +150,11 @@ def test_fcm_sender_payload_shape_and_google_auth_scope(tmp_path, monkeypatch):
         "message": {
             "token": "fcm-tok-1",
             "notification": {"title": "Job bot needs you", "body": "Years of Go?"},
-            "android": {"priority": "HIGH"},
+            "android": {
+                "priority": "HIGH", "ttl": "600s", "collapse_key": "job-42-question",
+                "notification": {"channel_id": "nextrole_urgent", "notification_priority": "PRIORITY_MAX",
+                                 "default_sound": True, "visibility": "PRIVATE", "tag": "job-42-question"},
+            },
             "data": {"kind": "question", "job_id": "42"},
         }
     }
@@ -295,7 +299,7 @@ def test_attention_question_and_autopilot_match_wire_fcm_data(tmp_path, monkeypa
     assert attention.get(rid)["notify_state"] == "delivered"
     q_msg = json.loads(reqs[-1].data.decode("utf-8"))["message"]
     assert "Years of Go?" in q_msg["notification"]["body"]
-    assert q_msg["data"] == {"kind": "question", "job_id": ""}
+    assert q_msg["data"] == {"kind": "question", "job_id": "", "attention_id": str(rid)}
 
     job = {"id": 99, "title": "SRE", "company": "Acme", "location": "Remote", "url": "https://acme.test/99"}
     assert autopilot.high_match_alert(prof, job, 95, ["Go"]) is True

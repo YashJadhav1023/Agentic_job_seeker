@@ -123,14 +123,45 @@ def _clip_utf8(value, max_bytes: int) -> str:
     return raw[:max_bytes].decode("utf-8", "ignore")
 
 
-def _fcm_payload_bytes(token: str, title, text, data: dict[str, str]) -> bytes:
+_URGENT_KINDS = frozenset({"question", "form_question", "otp", "login", "human_check", "captcha", "reply", "email_reply", "whatsapp_reply"})
+_COLLAPSE_BAD = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _collapse_key(kind, job_id, attention_id) -> str:
+    if attention_id not in (None, ""):
+        raw = f"att-{attention_id}"
+    elif job_id not in (None, ""):
+        k = _COLLAPSE_BAD.sub("", str(kind or "alert"))
+        raw = f"job-{job_id}-{k}" if k else f"job-{job_id}"
+    else:
+        return ""
+    return _COLLAPSE_BAD.sub("", raw)[:64]
+
+
+def _fcm_payload_bytes(token: str, title, text, data: dict[str, str], collapse_key: str = "") -> bytes:
     safe_title = _clip_utf8(title, 200)
+    kind = data.get("kind") or "alert"
+    key = _COLLAPSE_BAD.sub("", collapse_key or "")[:64] or _collapse_key(kind, data.get("job_id"), data.get("attention_id"))
     current = _clip_utf8(text, 3000)
+    android_notification = {
+        "channel_id": "nextrole_urgent",
+        "notification_priority": "PRIORITY_MAX",
+        "default_sound": True,
+        "visibility": "PRIVATE",
+    }
+    android = {
+        "priority": "HIGH",
+        "ttl": "600s" if kind in _URGENT_KINDS else "3600s",
+        "notification": android_notification,
+    }
+    if key:
+        android["collapse_key"] = key
+        android_notification["tag"] = key
     msg = {
         "message": {
             "token": token,
             "notification": {"title": safe_title, "body": current},
-            "android": {"priority": "HIGH"},
+            "android": android,
             "data": data,
         }
     }
@@ -150,7 +181,8 @@ def fcm_ready(_profile: dict | None = None) -> bool:
         return False
 
 
-def fcm(title: str, text: str, kind: str = "alert", job_id: str | int = "") -> bool:
+def fcm(title: str, text: str, kind: str = "alert", job_id: str | int = "",
+        attention_id: str | int = "", collapse_key: str = "") -> bool:
     """Send an alert to every registered FCM token using the Firebase HTTP v1 API. Never raises."""
     try:
         key_path = _fcm_key_path()
@@ -164,13 +196,15 @@ def fcm(title: str, text: str, kind: str = "alert", job_id: str | int = "") -> b
         return False
     url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
     data = {"kind": _clip_utf8(kind or "alert", 100), "job_id": "" if job_id in (None, "") else _clip_utf8(job_id, 100)}
+    if attention_id not in (None, ""):
+        data["attention_id"] = _clip_utf8(attention_id, 100)
     sent_any = False
     bad_tokens: set[str] = set()
     for tok in tokens:
         try:
             req = urllib.request.Request(
                 url,
-                data=_fcm_payload_bytes(tok, title, text, data),
+                data=_fcm_payload_bytes(tok, title, text, data, collapse_key),
                 headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
                 method="POST",
             )
@@ -252,7 +286,8 @@ def _own_answer_link(url: str) -> bool:
     return vals["id"].isdigit() and bool(_SIG_RX.fullmatch(vals["k"]))
 
 
-def ntfy(profile: dict, title: str, text: str, click: str = "", answer_action: bool | None = None) -> bool:
+def ntfy(profile: dict, title: str, text: str, click: str = "", answer_action: bool | None = None,
+         urgent: bool | None = None) -> bool:
     """Phone push through ntfy (open source, https://ntfy.sh or a self-hosted server). Subscribe to the same topic in the
     ntfy app. The topic name is the only secret, so it must be long and random."""
     if not ntfy_ready(profile):
@@ -261,7 +296,7 @@ def ntfy(profile: dict, title: str, text: str, click: str = "", answer_action: b
     topic = str(n.get("ntfy_topic") or "").strip()
     server = str(n.get("ntfy_server") or "https://ntfy.sh").rstrip("/")
     try:
-        headers = {"Title": title.encode("ascii", "ignore").decode()[:200], "Priority": "high", "Tags": "raising_hand"}
+        headers = {"Title": title.encode("ascii", "ignore").decode()[:200], "Priority": "urgent" if urgent else "high", "Tags": "raising_hand"}
         if click:
             u = _safe_urlsplit(click)
             if u is not None and u.scheme in ("http", "https") and u.netloc:
@@ -276,30 +311,37 @@ def ntfy(profile: dict, title: str, text: str, click: str = "", answer_action: b
         return False
 
 
-def _accepts_answer_action(fn) -> bool:
+def _accepts(fn, name: str) -> bool:
     try:
         sig = inspect.signature(fn)
     except (TypeError, ValueError):
         return False
-    return "answer_action" in sig.parameters or any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
+    return name in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
 
 
 def push(profile: dict, title: str, text: str, url: str = "", skip: tuple = (), sent: dict | None = None,
-         answer_action: bool = False, kind: str = "alert", job_id: str | int = "") -> bool:
+         answer_action: bool = False, kind: str = "alert", job_id: str | int = "",
+         attention_id: str | int = "") -> bool:
     """Every configured channel (ntfy, Telegram, FCM) not in `skip`, dispatched concurrently so a slow channel
     never delays the others. True when at least one accepted the message."""
     tasks = {}
     if "ntfy" not in skip:
-        tasks["ntfy"] = lambda: (
-            ntfy(profile, title, text, url, answer_action=bool(answer_action))
-            if _accepts_answer_action(ntfy) else ntfy(profile, title, text, url)
-        )
+        def _ntfy():
+            kw = {}
+            if _accepts(ntfy, "answer_action"):
+                kw["answer_action"] = bool(answer_action)
+            if _accepts(ntfy, "urgent"):
+                kw["urgent"] = kind in _URGENT_KINDS
+            return ntfy(profile, title, text, url, **kw)
+        tasks["ntfy"] = _ntfy
     if "telegram" not in skip:
         tasks["telegram"] = lambda: telegram(profile, f"{title}\n{text}" + (f"\n{url}" if url else ""))
     if "fcm" not in skip:
-        tasks["fcm"] = lambda: fcm(title, text, kind=kind, job_id=job_id)
+        tasks["fcm"] = lambda: (
+            fcm(title, text, kind=kind, job_id=job_id, attention_id=attention_id)
+            if attention_id not in (None, "") and _accepts(fcm, "attention_id")
+            else fcm(title, text, kind=kind, job_id=job_id)
+        )
 
     results: dict[str, bool] = {}
     if len(tasks) > 1:

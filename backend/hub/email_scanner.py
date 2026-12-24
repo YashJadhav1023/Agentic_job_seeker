@@ -421,7 +421,8 @@ def scan_inbox(profile: dict | None = None, max_messages: int = 50) -> dict:
                     f"From: {from_name} ({from_email})\n"
                     f"Subject: {subject}\n\n"
                     f"AI Drafted Reply:\n{draft}\n\n"
-                    f"(Review and send via Job Seeker app)",
+                    f"(Review and send via NextRole app)",
+                    kind="email_reply",
                 )
             except Exception:
                 pass

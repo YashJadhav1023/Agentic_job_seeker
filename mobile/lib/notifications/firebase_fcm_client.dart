@@ -42,4 +42,8 @@ class FirebaseFcmClient implements FcmClient {
   @override
   Stream<Map<String, dynamic>> get onMessageOpenedAppData =>
       FirebaseMessaging.onMessageOpenedApp.map((m) => m.data);
+
+  @override
+  Stream<Map<String, dynamic>> get onForegroundMessageData =>
+      FirebaseMessaging.onMessage.map((m) => m.data);
 }

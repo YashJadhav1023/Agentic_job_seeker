@@ -53,6 +53,21 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
   bool _on(String channel) =>
       (_status?[channel] as Map?)?['configured'] == true;
 
+  int get _fcmDevices =>
+      int.tryParse('${(_status?['fcm'] as Map?)?['devices'] ?? 0}') ?? 0;
+
+  String _fcmText() {
+    if (_status?.containsKey('fcm') != true) return 'NextRole App Push: unavailable';
+    if (!_on('fcm')) {
+      return _fcmDevices > 0
+          ? 'NextRole App Push (Firebase): Server key missing · $_fcmDevices device(s)'
+          : 'NextRole App Push (Firebase): Not configured on server';
+    }
+    return _fcmDevices > 0
+        ? 'NextRole App Push (Firebase): Connected · $_fcmDevices device(s)'
+        : 'NextRole App Push (Firebase): Waiting for device registration';
+  }
+
   Future<void> _setUp() async {
     setState(() {
       _busy = true;
@@ -98,6 +113,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
             ? 'Sent. Check your phone.'
             : '${r['message'] ?? 'The alert could not be sent.'}';
         _testChannels =
+            '${ch.containsKey('fcm') ? 'App push: ${_word('fcm', ch['fcm'] == true)}, ' : ''}'
             'ntfy: ${_word('ntfy', ch['ntfy'] == true)}, '
             'Telegram: ${_word('telegram', ch['telegram'] == true)}';
       });
@@ -185,13 +201,21 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
           padding: const EdgeInsets.all(16),
           children: [
           Text(
-            'Get a pop-up on this phone when the bot has a question.',
+            'Get a pop-up on this phone when the bot has a question. '
+            'NextRole app push handles urgent and normal alerts. Adding ntfy '
+            '(free open-source app) adds backup pop-ups on phones that delay '
+            'background apps (like Samsung/Xiaomi) and works on iPhone too.',
             style: TextStyle(color: AppTheme.textSecondaryOf(context)),
           ),
           const SizedBox(height: 8),
           if (_error != null)
             Text(_error!, style: TextStyle(color: AppTheme.errorOf(context))),
           if (_status != null) ...[
+            _row(
+              Icons.phone_iphone_rounded,
+              _fcmText(),
+              _on('fcm') && _fcmDevices > 0,
+            ),
             _row(
               Icons.notifications_active_rounded,
               _on('ntfy') ? 'ntfy app alerts: on' : 'ntfy app alerts: off',
@@ -233,7 +257,9 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
           const SizedBox(height: 16),
           Text(
             'Telegram alerts also work if a Telegram chat is linked. '
-            'Both send the same question at the same time.',
+            'All channels send the same question at the same time.\n'
+            'Tip: On Android, set Battery → Unrestricted for NextRole (and ntfy) '
+            'so alerts arrive instantly.',
             style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondaryOf(context)),
           ),
           ],

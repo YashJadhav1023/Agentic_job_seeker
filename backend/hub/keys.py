@@ -152,7 +152,7 @@ def mark_failed(name: str, kind: str, hours: float = 6.0, profile: dict | None =
     if first:
         try:
             import notify  # lazy: notify imports core only
-            notify.telegram(profile or core.load_profile(), f"Agentic Job Seeker: {reason}. Paused for {hours:g}h.")
+            notify.push(profile or core.load_profile(), "API key alert", f"NextRole: {reason}. Paused for {hours:g}h.", kind="key_alert")
         except Exception:  # noqa: BLE001 - an alert must never break a run
             pass
 

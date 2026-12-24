@@ -10,11 +10,29 @@ abstract class FcmClient {
   Stream<String> get onTokenRefresh;
   Future<Map<String, dynamic>?> getInitialMessageData();
   Stream<Map<String, dynamic>> get onMessageOpenedAppData;
+
+  /// Data of pushes that arrive while the app is open (used to sync with the server).
+  Stream<Map<String, dynamic>> get onForegroundMessageData;
 }
 
 /// Route to open when the user taps an FCM alert notification.
 String reviewLocationFromAlertData(Map<String, dynamic> data) {
-  final jobId = int.tryParse('${data['job_id'] ?? ''}'.trim());
+  final kind = '${data['kind'] ?? ''}'.trim().toLowerCase();
+  final parsedJobId = int.tryParse('${data['job_id'] ?? ''}'.trim());
+  final jobId = parsedJobId != null && parsedJobId > 0 ? parsedJobId : null;
+  final parsedAttId = int.tryParse('${data['attention_id'] ?? ''}'.trim());
+  final attId = parsedAttId != null && parsedAttId > 0 ? parsedAttId : null;
+  if (kind == 'form_question') return '/questions';
+  if (kind == 'otp') return '/';
+  if (const {'login', 'human_check', 'captcha'}.contains(kind) &&
+      attId != null) {
+    return '/attention/$attId/view';
+  }
+  if (kind == 'question' && jobId == null) return '/questions';
+  if (kind == 'email_reply' || kind == 'reply') return '/inbox';
+  if (kind == 'job_match') return '/jobs?stage=ready';
+  if (kind == 'whatsapp_reply') return '/whatsapp';
+  if (kind == 'key_alert') return '/settings';
   if (jobId != null) {
     return '/jobs?stage=review&job_id=$jobId';
   }
@@ -43,6 +61,10 @@ class NoopFcmClient implements FcmClient {
   @override
   Stream<Map<String, dynamic>> get onMessageOpenedAppData =>
       const Stream.empty();
+
+  @override
+  Stream<Map<String, dynamic>> get onForegroundMessageData =>
+      const Stream.empty();
 }
 
 /// Coordinates FCM token registration and alert tap routing.
@@ -52,15 +74,20 @@ class FcmController {
     required this.onOpenRoute,
     this.permissionAlreadyPrompted = false,
     this.onPermissionPrompted,
+    this.onSyncMessage,
   });
 
   final FcmClient fcm;
   final void Function(String location) onOpenRoute;
   bool permissionAlreadyPrompted;
   final FutureOr<void> Function()? onPermissionPrompted;
+
+  /// Called with the push data when a message arrives while the app is open.
+  final void Function(Map<String, dynamic> data)? onSyncMessage;
   Future<void>? _initFuture;
   StreamSubscription<String>? _refreshSub;
   StreamSubscription<Map<String, dynamic>>? _openedSub;
+  StreamSubscription<Map<String, dynamic>>? _foregroundSub;
   ApiClient? _client;
   String? _lastRegisteredKey;
   String? _inFlightKey;
@@ -92,6 +119,11 @@ class FcmController {
         _handleOpenedMessage,
         onError: (_) {},
       );
+    } catch (_) {}
+    try {
+      _foregroundSub = fcm.onForegroundMessageData.listen((data) {
+        if (!_disposed) onSyncMessage?.call(data);
+      }, onError: (_) {});
     } catch (_) {}
     try {
       final initial = await fcm.getInitialMessageData();
@@ -152,5 +184,6 @@ class FcmController {
     _disposed = true;
     unawaited(_refreshSub?.cancel());
     unawaited(_openedSub?.cancel());
+    unawaited(_foregroundSub?.cancel());
   }
 }

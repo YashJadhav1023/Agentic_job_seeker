@@ -106,10 +106,12 @@ class ApiClient {
   Uri _u(String path, [Map<String, String>? q]) =>
       Uri.parse('$baseUrl$path').replace(queryParameters: q);
 
-  Future<dynamic> _send(Future<http.Response> Function() req) async {
+  static const _statusTimeout = Duration(seconds: 15);
+
+  Future<dynamic> _send(Future<http.Response> Function() req, {Duration timeout = _timeout}) async {
     final http.Response r;
     try {
-      r = await req().timeout(_timeout);
+      r = await req().timeout(timeout);
     } on Exception catch (e) {
       throw ApiException('Cannot reach server: $e');
     }
@@ -129,11 +131,12 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> health() async =>
-      (await _send(() => _http.get(_u('/health')))) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/health')), timeout: _statusTimeout)) as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> tools() async {
     final j = await _send(
       () => _http.get(_u('/api/v1/tools'), headers: _headers),
+      timeout: _statusTimeout,
     ) as Map<String, dynamic>;
     return (j['tools'] as List).cast<Map<String, dynamic>>();
   }
@@ -148,6 +151,7 @@ class ApiClient {
         headers: {..._headers, 'Content-Type': 'application/json'},
         body: jsonEncode(args),
       ),
+      timeout: tool == 'hub_status' ? _statusTimeout : _timeout,
     );
     return ToolResult.fromJson(j as Map<String, dynamic>);
   }
@@ -166,6 +170,7 @@ class ApiClient {
           _u('/api/v1/runs/${Uri.encodeComponent(id)}', {'tail': '$tail'}),
           headers: _headers,
         ),
+        timeout: _statusTimeout,
       )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> profile() async =>
@@ -209,12 +214,12 @@ class ApiClient {
     return (res['questions'] as List?) ?? const [];
   }
 
-  Future<bool> answerFormQuestion(int id, String answer) async {
+  Future<bool> answerFormQuestion(int id, String answer, {String? country}) async {
     final res = (await _send(
       () => _http.post(
         _u('/api/v1/form-questions/answer'),
         headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'id': id, 'answer': answer}),
+        body: jsonEncode({'id': id, 'answer': answer, 'country': ?country}),
       ),
     )) as Map<String, dynamic>;
     return res['saved'] == true;
@@ -476,6 +481,7 @@ class ApiClient {
     String action,
     List<int> jobIds, {
     bool? dryRun,
+    Map<String, int>? taskIds,
   }) async => (await _send(
     () => _http.post(
       _u('/api/v1/review/actions'),
@@ -483,6 +489,7 @@ class ApiClient {
       body: jsonEncode({
         'action': action,
         'job_ids': jobIds,
+        'task_ids': ?taskIds,
         'dry_run': ?dryRun,
       }),
     ),

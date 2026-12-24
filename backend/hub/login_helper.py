@@ -121,8 +121,8 @@ def main(platform: str) -> int:
         print("ERROR: Chrome closed immediately - the browser profile may be locked or the display is not running. "
               "Try again; if it repeats, check hub_status.chromium_installed.", flush=True)
         return 1
-    if cookie and not has_cookie(d, cookie):
-        print(f"ERROR: not signed in to {platform} (window closed or timed out before signing in). Try again.", flush=True)
+    if cookie and not has_cookie(d, cookie, since=start_c):
+        print(f"ERROR: no new sign-in confirmed for {platform}. Sign in again in the browser window.", flush=True)
         return 1
     if not saved(d):
         print("ERROR: no login session was saved (window closed before signing in?). Try again.", flush=True)

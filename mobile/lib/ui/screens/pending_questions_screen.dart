@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/job_widgets.dart' show openJobPosting;
 import '../widgets/nextrole.dart';
 import '../widgets/review_widgets.dart'
     show questionScopeLabel, reviewProvider;
@@ -131,28 +132,34 @@ class _QuestionCard extends ConsumerStatefulWidget {
 
 class _QuestionCardState extends ConsumerState<_QuestionCard> {
   final _controller = TextEditingController();
+  final _country = TextEditingController();
+  bool get _needsCountry => widget.question['requires_country'] == true;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _controller.addListener(() => setState(() {}));
+    _country.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _country.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     final answer = _controller.text.trim();
     final id = widget.question['id'];
-    if (answer.isEmpty || id is! int || _saving) return;
+    if (answer.isEmpty || id is! int || _saving || (_needsCountry && _country.text.trim().isEmpty)) return;
     setState(() => _saving = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final saved = await requireClientFrom(ref).answerFormQuestion(id, answer);
+      final saved = await requireClientFrom(ref).answerFormQuestion(
+        id, answer, country: _needsCountry ? _country.text.trim() : null,
+      );
       if (!saved) throw StateError('The server did not save the answer.');
       if (!mounted) return;
       _controller.clear();
@@ -174,9 +181,63 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     }
   }
 
+  Future<void> _remove() async {
+    final id = widget.question['id'];
+    if (id is! int || _saving) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove question?'),
+        content: const Text(
+          'Remove this pending question? Use this for a duplicate or leftover row when a country-specific answer already exists.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final removed = await requireClientFrom(ref).deleteFormQuestion(id);
+      if (!removed) throw StateError('The server did not remove the question.');
+      ref.invalidate(pendingQuestionsProvider);
+      ref.invalidate(memoryVaultProvider);
+      ref.invalidate(reviewProvider);
+      ref.invalidate(statusProvider);
+      messenger.showSnackBar(const SnackBar(content: Text('Question removed.')));
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not remove the question: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// Strict http(s) URL with a host and no whitespace, else null.
+  static Uri? _postingUri(Object? raw) {
+    if (raw is! String || raw.isEmpty || raw.contains(RegExp(r'\s'))) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) {
+      return null;
+    }
+    return uri;
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = widget.question;
+    final postingUri = _postingUri(q['source_job_url']);
+    final sourceTitle = '${q['source_job_title'] ?? ''}'.trim();
     final id = q['id'];
     final text = '${q['question'] ?? ''}'.trim();
     final group = '${q['context'] ?? ''}'.trim();
@@ -220,7 +281,16 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               ],
             ],
           ),
-          if (location.isNotEmpty) ...[
+          if (_needsCountry) ...[
+            const SizedBox(height: 10),
+            const Text('Check the posting first. This answer will be used only for this employer in the country you enter.'),
+            TextField(
+              key: ValueKey('pending-country-$id'),
+              controller: _country,
+              enabled: !_saving,
+              decoration: const InputDecoration(labelText: 'Country of employment'),
+            ),
+          ] else if (location.isNotEmpty) ...[
             const SizedBox(height: 4),
             Row(
               children: [
@@ -246,6 +316,25 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
             text,
             style: nrText(context, size: 13.5, weight: FontWeight.w800),
           ),
+          if (postingUri != null) ...[
+            const SizedBox(height: 6),
+            if (sourceTitle.isNotEmpty)
+              Text(
+                sourceTitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: nrText(context, size: 11.5, color: muted),
+              ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: ValueKey('pending-open-$id'),
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Open posting'),
+                onPressed: () => openJobPosting(context, postingUri.toString()),
+              ),
+            ),
+          ],
           if (options.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -284,7 +373,8 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
             width: double.infinity,
             child: FilledButton(
               key: ValueKey('pending-save-$id'),
-              onPressed: _controller.text.trim().isEmpty || _saving ? null : _save,
+              onPressed: _controller.text.trim().isEmpty || _saving ||
+                  (_needsCountry && _country.text.trim().isEmpty) ? null : _save,
               child: _saving
                   ? const SizedBox(
                       width: 16,
@@ -294,7 +384,15 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
                   : const Text('Save answer'),
             ),
           ),
-        ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: ValueKey('pending-remove-$id'),
+              icon: const Icon(Icons.delete_outline_rounded, size: 16),
+              label: const Text('Remove'),
+              onPressed: _saving ? null : _remove,
+            ),
+          ),        ],
       ),
     );
   }

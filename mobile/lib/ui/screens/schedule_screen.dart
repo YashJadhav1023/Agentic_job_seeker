@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/client.dart';
+import '../../models/automation_status.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -10,6 +11,46 @@ import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import '../widgets/queue_banner.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
+
+class _ScheduleSummary extends ConsumerWidget {
+  const _ScheduleSummary(this.alarms);
+  final List alarms;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(statusProvider);
+    final data = status.value;
+    if (data == null || status.hasError) {
+      return status.hasError
+          ? TextButton(onPressed: () => ref.invalidate(statusProvider), child: const Text('Retry schedule status'))
+          : const LinearProgressIndicator();
+    }
+    final summary = AutomationStatus(data, alarms: alarms);
+    final today = data['today'] as Map? ?? const {};
+    final caps = today['caps'] as Map? ?? const {};
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${summary.state} · Default · ${summary.mode()}',
+                style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 6),
+            Text(summary.next),
+            for (final interval in summary.intervals) Text(interval),
+            if (caps.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('Today · ${today['applications'] ?? '–'}/${caps['applications'] ?? '–'} applications'
+                  ' · ${today['emails_sent'] ?? '–'}/${caps['emails'] ?? '–'} emails'),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 const _days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const _dayLabel = {
@@ -329,79 +370,16 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
             final tasks = ((d['tasks'] as Map?) ?? const {})
                 .cast<String, dynamic>();
             return RefreshIndicator(
-              onRefresh: () => ref.refresh(alarmsProvider.future),
+              onRefresh: () {
+                ref.invalidate(statusProvider);
+                return ref.refresh(alarmsProvider.future);
+              },
               child: ListView(
                 controller: _scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                 children: [
+                  _ScheduleSummary(list),
                   const QueueBanner(),
-                  // 6-Slot High Concurrency Engine Banner
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          AppTheme.surfaceOf(context),
-                          AppTheme.softOf(context),
-                        ],
-                        begin: AlignmentDirectional.topStart,
-                        end: AlignmentDirectional.bottomEnd,
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: AppTheme.primary.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            Icons.bolt_rounded,
-                            color: AppTheme.textSecondaryOf(context),
-                            size: 22,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    'Parallel Engine',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                      color: AppTheme.textOf(context),
-                                    ),
-                                  ),
-                                  StatusChip('6 Slots Max', isMini: true),
-                                ],
-                              ),
-                              SizedBox(height: 4),
-                              Text(
-                                'Alarms dispatch tasks simultaneously in parallel without blocking each other.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.textSecondaryOf(context),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   Text(
                     'Server time ${'${d['server_time']}'.replaceFirst('T', ' ')}',
                     style: TextStyle(
@@ -505,18 +483,22 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
               if (!_confirmedAlarms.containsKey(al['id'])) al,
           ];
     return RefreshIndicator(
-      onRefresh: () => ref.refresh(alarmsProvider.future),
+      onRefresh: () {
+        ref.invalidate(statusProvider);
+        return ref.refresh(alarmsProvider.future);
+      },
       child: ListView(
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: nrScreenPadding,
         children: [
           ...widget.leading,
+          _ScheduleSummary(list),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'Parallel Engine · 6 slots max',
+                  'Scheduled alarms',
                   style: nrText(
                     context,
                     size: 11.5,

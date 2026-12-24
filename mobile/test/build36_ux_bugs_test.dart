@@ -258,7 +258,27 @@ void main() {
   });
 
   group('Home drill-downs', () {
-    testWidgets('hero Review 11 pending opens /questions with exactly 11 questions', (
+    testWidgets('a country-dependent answer requires a country before saving', (tester) async {
+      _size(tester);
+      final server = _Server(pending: [
+        {'id': 7, 'question': 'Do you require sponsorship?', 'company': 'Example',
+         'scope': 'example', 'requires_country': true, 'options': ['Yes', 'No']},
+      ]);
+      await tester.pumpWidget(_app(server, initial: '/questions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('pending-save-7'));
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      await tester.enterText(find.byKey(const ValueKey('pending-country-7')), 'India');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(server.answers.single, {'id': 7, 'answer': 'No', 'country': 'India'});
+    });
+
+    testWidgets('hero Answer 11 questions opens /questions with exactly 11 questions', (
       tester,
     ) async {
       _size(tester);
@@ -266,7 +286,7 @@ void main() {
         _app(_Server(pending: _questions(11)), reviewCounts: {'answer': 4}),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Review 11 pending'), findsOneWidget);
+      expect(find.text('Answer 11 questions'), findsOneWidget);
       expect(find.text('11 questions need 1-time answer'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -303,7 +323,7 @@ void main() {
         _app(_Server(), reviewCounts: {'answer': 4}),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Review 4 pending'), findsOneWidget);
+      expect(find.text('Review 4 applications'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-hero-review')));
       await tester.pumpAndSettle();
       expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
@@ -313,6 +333,10 @@ void main() {
         _app(_Server(), reviewCounts: {'answer': 4}),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-review')), 160,
+        scrollable: find.byType(Scrollable).first,
+      );
       await _tapKey(tester, 'home-review');
       expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
     });
@@ -354,16 +378,11 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      Color? fill(String key) => tester
-          .widget<Material>(find.byKey(ValueKey('jobs-stage:$key')))
-          .color;
-
       await pump('ready');
-      final surface = fill('failed');
-      expect(fill('ready'), isNot(surface));
+      expect(find.text('Ready (5)'), findsOneWidget);
       await pump('failed');
-      expect(fill('failed'), isNot(surface));
-      expect(fill('ready'), surface);
+      expect(find.text('Failed (5)'), findsOneWidget);
+      expect(find.text('Ready (5)'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

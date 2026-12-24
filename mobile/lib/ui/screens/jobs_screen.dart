@@ -107,21 +107,16 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   }
 
   int? _reviewTotal() {
-    return _stageTotal(
-      JobFilter(
-        needsReview: true,
-        excludeFailed: true,
-        runId: _runId,
-        sort: _sort,
-      ),
-    );
+    final items = ref.watch(reviewProvider).value?['items'] as List?;
+    if (items == null) return null;
+    return items.whereType<Map>().length;
   }
 
   Widget _stagePills() {
     final stages = <(String, String, String?, int?, Color)>[
       (
         'all',
-        'All',
+        _runId == null ? 'Active' : 'All',
         null,
         _stageTotal(
           JobFilter(activeOnly: _runId == null, runId: _runId, sort: _sort),
@@ -194,6 +189,41 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     }
     Color selectedFg(Color fill) =>
         fill.computeLuminance() > 0.25 ? const Color(0xFF0F172A) : Colors.white;
+    if (MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(12) > 15) {
+      final current = stages.firstWhere((s) => isOn(s.$1, s.$3), orElse: () => stages.first);
+      String caption(String label, int? count) => count == null ? label : '$label ($count)';
+      return OutlinedButton.icon(
+        key: const ValueKey('jobs-stage-selector'),
+        icon: const Icon(Icons.filter_list),
+        label: Text(caption(current.$2, current.$4)),
+        onPressed: _busy ? null : () async {
+          final picked = await showModalBottomSheet<String>(
+            context: context,
+            showDragHandle: true,
+            builder: (context) => SafeArea(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final (key, label, status, count, _) in stages)
+                    ListTile(
+                      key: ValueKey('jobs-stage:$key'),
+                      title: Text(caption(label, count)),
+                      selected: isOn(key, status),
+                      onTap: () => Navigator.pop(context, key),
+                    ),
+                ],
+              ),
+            ),
+          );
+          if (!mounted || picked == null) return;
+          _filterChanged(() {
+            _reviewStage = picked == 'review';
+            _status = stages.firstWhere((s) => s.$1 == picked).$3;
+          });
+        },
+      );
+    }
     return Wrap(
       key: const ValueKey('jobs-pipeline-pills'),
       spacing: 6,
@@ -480,6 +510,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       return;
     }
     bool? preview;
+    Map<String, int>? attempts;
+    if (action == 'not_applied') {
+      attempts = await confirmNotSent(context, jobs);
+      if (!mounted || attempts == null) return;
+    }
     if (askPreview) {
       preview = await reviewApplications(context, jobs);
       if (!mounted || preview == null) return;
@@ -491,7 +526,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     setState(() => _busy = true);
     try {
       final result = await requireClientFrom(ref)
-          .reviewAction(action, ids, dryRun: preview);
+          .reviewAction(action, ids, dryRun: preview, taskIds: attempts);
       if (!mounted) return;
       final launch = ApplicationLaunch.fromResult(result, ids);
       setState(() {
@@ -593,7 +628,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   }
 
   void _reconcileSelectableMap(Map<int, Map<String, dynamic>> selectable) {
-    _selected.removeWhere((id, _) => !selectable.containsKey(id));
+    // A refreshed attempt requires a new selection before resolving its hold.
+    _selected.removeWhere((id, old) =>
+        !selectable.containsKey(id) ||
+        (old['need'] == 'check_sent' && old['task_id'] != selectable[id]?['task_id']));
     for (final id in _selected.keys.toList()) {
       _selected[id] = selectable[id]!;
     }

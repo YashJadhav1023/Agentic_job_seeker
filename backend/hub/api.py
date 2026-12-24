@@ -550,7 +550,8 @@ def create_app() -> FastAPI:
     @app.post("/api/v1/review/actions", dependencies=auth)
     def post_review_actions(body: dict = Body(...)):
         try:
-            return review_inbox.act(body.get("action"), body.get("job_ids"), dry_run=body.get("dry_run"))
+            return review_inbox.act(body.get("action"), body.get("job_ids"), dry_run=body.get("dry_run"),
+                                    task_ids=body.get("task_ids"))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -571,7 +572,7 @@ def create_app() -> FastAPI:
         if not isinstance(ans, str) or not ans.strip():
             raise HTTPException(422, "answer must be a nonempty string")
         try:
-            saved = form_qa.save_answer(qid, ans)
+            saved = form_qa.save_answer(qid, ans, country=body.get("country") or "")
             if saved:
                 rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
                 comp = rows[0].get("company", "") if rows else ""

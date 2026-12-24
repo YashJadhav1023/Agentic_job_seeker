@@ -101,7 +101,7 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('Needs Review pill count stays at the list_jobs total', (t) async {
+    testWidgets('Needs Review pill count stays at the inbox total', (t) async {
       _phone(t, width: 900);
       await t.pumpWidget(
         ProviderScope(
@@ -133,11 +133,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('Needs Review (260)'), findsOneWidget);
+      expect(find.text('Needs Review (12)'), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('jobs-stage:review')));
       await t.pumpAndSettle();
-      expect(find.text('Needs Review (260)'), findsOneWidget);
-      expect(find.text('Needs Review (12)'), findsNothing);
+      expect(find.text('Needs Review (12)'), findsOneWidget);
+      expect(find.text('Needs Review (260)'), findsNothing);
       expect(find.text('12 review items'), findsOneWidget);
       expect(find.text('Newest'), findsNothing);
     });

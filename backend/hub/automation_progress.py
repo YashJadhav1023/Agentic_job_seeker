@@ -84,7 +84,9 @@ def _category(state, result, job_status="", job_reason=""):
 def progress(db):
     """First started live task per vacancy over all time, counted if it falls in the rolling week."""
     counts = dict.fromkeys(("jobs", "hands_free", "assisted", "unconfirmed", "blocked", "review", "unknown",
-                            "other", "model_answered"), 0)
+                            "other", "model_answered", "model_no_answer", "model_unavailable", "model_unused",
+                            "model_unknown"), 0)
+    counts["other_by_state"] = {}
     task_cols = {row[1] for row in db.execute("PRAGMA table_info(application_tasks)")}
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     has_run_id = "run_id" in task_cols
@@ -155,6 +157,19 @@ def progress(db):
             continue
 
         counts["jobs"] += 1
-        counts[_category(state, result, job_status or "", job_reason or "")] += 1
-        counts["model_answered"] += int(result.get("model_answered") is True)
+        category = _category(state, result, job_status or "", job_reason or "")
+        counts[category] += 1
+        if category == "other":
+            detail = counts["other_by_state"]
+            detail[state] = detail.get(state, 0) + 1
+        if result.get("model_answered") is True:
+            counts["model_answered"] += 1
+        elif result.get("model_attempted") is True:
+            counts["model_no_answer"] += 1
+        elif result.get("model_available") is False:
+            counts["model_unavailable"] += 1
+        elif result.get("model_available") is True and result.get("model_attempted") is False:
+            counts["model_unused"] += 1
+        else:
+            counts["model_unknown"] += 1
     return counts

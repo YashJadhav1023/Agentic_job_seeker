@@ -43,8 +43,17 @@ def form_questions(a):
 
 def form_answer(a):
     import form_qa
+    import selected_apply
     try:
-        return {"saved": form_qa.save_answer(int(a["id"]), a["answer"])}
+        qid = int(a["id"])
+        country = str((a or {}).get("country") or "")
+        saved = form_qa.save_answer(qid, a["answer"], country=country)
+        if saved:
+            rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
+            comp = rows[0].get("company", "") if rows else ""
+            scope = rows[0].get("scope", "") if rows else ""
+            selected_apply.release_qa_holds(company=comp, scope=scope)
+        return {"saved": saved}
     except ValueError as e:
         return {"error": str(e)}
 
@@ -70,7 +79,7 @@ def alarm_set(a):
     result = scheduler.alarm_set(a)
     if "alarm" in result:
         al = result["alarm"]
-        result["alarm"] = dict(al, next=result["next"],
+        result["alarm"] = dict(al, next=result["next"], next_at=scheduler.next_with_offset(result["next"]),
                                last=core.kv_get(f"alarm:{al['id']}:result"))
     return result
 

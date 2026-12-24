@@ -97,7 +97,7 @@ def eligible(profile, ids=None, limit=None, dry=True):
             ready.append({**job, "url": target})
             if len(ready) >= budget:
                 break
-    return ready, "" if ready else "no eligible company-page jobs (recent outcome or application guard)"
+    return ready, why or ("" if ready else "no eligible company-page jobs (recent outcome or application guard)")
 
 
 def record(job, r, dry, platform="career", keep_attempt_time=False, db=None):

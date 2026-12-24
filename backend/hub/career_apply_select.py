@@ -75,9 +75,15 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         attempts = {r[0]: (r[1], r[2]) for r in db.execute("SELECT job_id, COUNT(*), MAX(at) FROM form_attempts WHERE dry=0 GROUP BY job_id")}
         blocked_urls = {r[0] for r in db.execute(
             "SELECT url FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")}
+    import autopilot
     out, seen_companies = [], set()
+    location_holds = []
     blocklist = {str(x).lower() for x in c.get("company_blocklist") or []}
     for j in rows:
+        if mismatch := autopilot.location_mismatch(profile, j):
+            if ids:
+                location_holds.append(f"Job {j['id']}: {mismatch}")
+            continue  # before company deduplication and the per-run limit
         if j.get("status") in ("applied", "already_applied", "emailed", "form_submitted", "form_unconfirmed", "closed"):
             continue  # even explicit selection must not submit the same application again
         comp = str(j.get("company") or "").lower()
@@ -99,7 +105,7 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         out.append(j)
         if len(out) >= budget:
             break
-    return out, ("" if out else "no eligible company-page jobs")
+    return out, ("; ".join(location_holds) or ("" if out else "no eligible company-page jobs"))
 
 
 def _write_record(db, job: dict, r: dict, dry: bool, platform: str, st: str, at: str, note: str,

@@ -61,6 +61,12 @@ def test_a_chrome_crash_is_reported_even_with_an_old_saved_session(monkeypatch, 
     assert code == 1
 
 
+def test_closing_window_with_unchanged_session_is_not_a_new_login(monkeypatch, tmp_path):
+    monkeypatch.setattr(login_helper, "has_cookie", lambda d, cookie, since=None: since is None)
+    code, _ = _run(monkeypatch, tmp_path, rc=0, in_container=True, saved_before=True)
+    assert code == 1
+
+
 def _cookie_db(profile, rows):
     import sqlite3
     (profile / "Default" / "Network").mkdir(parents=True, exist_ok=True)

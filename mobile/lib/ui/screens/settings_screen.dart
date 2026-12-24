@@ -1319,7 +1319,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '• Preview mode by default — tools check without sending unless you confirm\n'
+                    '• Scheduled default · ${status?['dry_run_default'] == true ? 'Preview' : status?['dry_run_default'] != false || status?['real_actions_allowed'] == null ? 'Unknown' : status?['real_actions_allowed'] == true ? 'Live sends on' : 'Live sends blocked'}\n'
+                    '• Individual alarms can override the default mode\n'
                     '• Daily limits on applications and emails (set in your profile)\n'
                     '• One email per company per 60 days, opt-outs and bounces respected\n'
                     '• Email send window: ${'${status?['send_window'] ?? 'any time, every day'}'.split(' (').first}\n'

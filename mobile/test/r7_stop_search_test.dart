@@ -31,6 +31,9 @@ void main() {
         const JobsScreen(),
         client: testClient(
           handler: (request) async {
+            if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+              return http.Response('{"items":[]}', 200);
+            }
             calls++;
             return response('apply_to_jobs', {
               'error': 'Applications are paused. Resume them before starting another run.',
@@ -237,10 +240,15 @@ void main() {
     await tester.tap(start);
     await tester.pumpAndSettle();
     expect(posts, 0);
-    expect(
-      find.text('Pick at least one job board').hitTestable(),
-      findsOneWidget,
-    );
+    expect(find.text('Choose at least one job board.'), findsOneWidget);
+    expect(find.text('Pick at least one job board'), findsNothing);
+    final chip = find.widgetWithText(FilterChip, 'LinkedIn');
+    await reveal(tester, chip);
+    final before = tester.getSize(chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(chip), before);
+    expect(find.text('Choose at least one job board.'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

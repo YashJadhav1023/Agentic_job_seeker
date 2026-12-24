@@ -16,6 +16,49 @@ final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).review(),
 );
 
+Future<Map<String, int>?> confirmNotSent(
+  BuildContext context,
+  List<Map<String, dynamic>> jobs,
+) async {
+  final attempts = <String, int>{};
+  for (final job in jobs) {
+    final id = jobId(job);
+    final task = job['task_id'];
+    if (id == null || task is! int || task <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Refresh review and check the latest attempt first.')),
+      );
+      return null;
+    }
+    attempts['$id'] = task;
+  }
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Confirm not sent?'),
+      scrollable: true,
+      content: Text([
+        'This removes duplicate protection and allows a future application. '
+            'A missing email alone does not prove the application failed. '
+            'Check the employer’s site first.',
+        for (final job in jobs)
+          '${jobText(job, 'title')} · ${jobText(job, 'company')} (#${jobId(job)})',
+      ].join('\n\n')),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Still unsure'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Confirm not sent'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true ? attempts : null;
+}
+
 const reviewNeedOrder = <String>[
   'answer',
   'check_sent',
@@ -192,11 +235,7 @@ class _ReviewWhatsNeededSectionState
   bool _confirmingNaukri = false;
   Timer? _retryTimer;
 
-  List<Map<String, dynamic>> get _questions =>
-      (widget.job['questions'] as List? ?? const [])
-          .whereType<Map>()
-          .map((q) => q.cast<String, dynamic>())
-          .toList();
+  List<Map<String, dynamic>> get _questions => editableQuestions(widget.job);
 
   @override
   void initState() {
@@ -302,6 +341,11 @@ class _ReviewWhatsNeededSectionState
     final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
     final router = widget.router ?? GoRouter.maybeOf(context);
     bool? preview;
+    Map<String, int>? attempts;
+    if (action == 'not_applied') {
+      attempts = await confirmNotSent(context, [widget.job]);
+      if (!mounted || attempts == null) return;
+    }
     if (action == 'retry') {
       // Same choice as the list's Retry: preview or a live application.
       preview = await reviewApplications(context, [widget.job]);
@@ -324,7 +368,7 @@ class _ReviewWhatsNeededSectionState
           }
         }
       }
-      final result = await client.reviewAction(action, [id], dryRun: preview);
+      final result = await client.reviewAction(action, [id], dryRun: preview, taskIds: attempts);
       if (!mounted) return;
       ref.invalidate(reviewProvider);
       ref.invalidate(conversionProvider);
@@ -632,11 +676,9 @@ class _ReviewWhatsNeededSectionState
           InfoNotice(message: retryBlocked),
           const SizedBox(height: 16),
         ],
-        if (need == 'answer' && questions.isEmpty && detail.isNotEmpty) ...[
-          Text(
-            detail,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
+        if (need == 'answer' && questions.isEmpty) ...[
+          const InfoNotice(message: 'No editable question was captured. Open the posting to review the form before retrying.'),
+          if (detail.isNotEmpty) Text(detail, style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: 16),
         ],
         if (need == 'answer' && questions.isNotEmpty) ...[
@@ -739,11 +781,7 @@ class _ReviewWhatsNeededSectionState
           runSpacing: 8,
           children: [
             if (need == 'check_sent') ...[
-              FilledButton.tonal(
-                onPressed: _busy ? null : () => _runAction('not_applied'),
-                child: const Text('Not sent'),
-              ),
-              OutlinedButton.icon(
+              FilledButton.icon(
                 onPressed: _busy ? null : _checkEmails,
                 icon: const Icon(Icons.mark_email_read_outlined, size: 18),
                 label: const Text('Check email'),
@@ -754,7 +792,17 @@ class _ReviewWhatsNeededSectionState
                 onPressed: _busy ? null : () => _runAction('retry'),
                 child: const Text('Retry'),
               ),
-            if (!canRetry)
+            if (need == 'check_sent') ...[
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => openJobPosting(context, applyUrl),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open posting'),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _runAction('not_applied'),
+                child: const Text('Not sent'),
+              ),
+            ] else if (!canRetry)
               FilledButton.icon(
                 onPressed: _busy
                     ? null

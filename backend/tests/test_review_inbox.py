@@ -279,7 +279,7 @@ def test_mark_applied_records_application_and_closes_tasks():
 
 def test_not_applied_only_for_check_sent_and_allows_retry(monkeypatch, tmp_profile):
     j_unconfirmed = _add_job(50, status="form_unconfirmed")
-    _add_task(j_unconfirmed, state="form_unconfirmed",
+    inspected = _add_task(j_unconfirmed, state="form_unconfirmed",
               result={"status": "unconfirmed", "submission_attempted": True, "reason": "Uncertain"})
     with core.db() as db:
         db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,?,?)",
@@ -296,7 +296,11 @@ def test_not_applied_only_for_check_sent_and_allows_retry(monkeypatch, tmp_profi
     assert called == []
 
     # not_applied refuses non-check_sent and clears check_sent
-    r2 = review_inbox.act("not_applied", [j_unconfirmed, j_other])
+    for stale in (None, {}, {str(j_unconfirmed): inspected + 1}, {str(j_unconfirmed): True}):
+        refused = review_inbox.act("not_applied", [j_unconfirmed], task_ids=stale)
+        assert not refused["done"] and "Refresh" in refused["skipped"][0]["reason"]
+        assert not review_inbox.act("retry", [j_unconfirmed])["done"]
+    r2 = review_inbox.act("not_applied", [j_unconfirmed, j_other], task_ids={str(j_unconfirmed): inspected})
     assert r2["done"] == [j_unconfirmed]
     assert len(r2["skipped"]) == 1 and r2["skipped"][0]["job_id"] == j_other
 
@@ -362,6 +366,40 @@ def test_review_routes_require_bearer_auth_and_work(client, tmp_profile):
 
     r3 = client.post("/api/v1/review/actions", headers=H, json={"action": "skip", "job_ids": list(range(1, 102))})
     assert r3.status_code == 422
+
+
+def test_not_sent_api_cannot_retarget_an_attempt_added_after_inspection(client, tmp_profile):
+    jid = _add_job(91, status="form_unconfirmed")
+    data = {"status": "unconfirmed", "submission_attempted": True, "reason": "Uncertain"}
+    first = _add_task(jid, state="form_unconfirmed", result=data, batch_id="old-attempt")
+    inspected = client.get("/api/v1/review", headers=H).json()["items"][0]
+    assert inspected["task_id"] == first
+    latest = _add_task(jid, state="form_unconfirmed", result=data, batch_id="new-attempt")
+    payload = {"action": "not_applied", "job_ids": [jid]}
+    for extra in ({}, {"task_ids": {str(jid): first}}):
+        reply = client.post("/api/v1/review/actions", headers=H, json={**payload, **extra})
+        assert reply.status_code == 200
+        assert reply.json()["done"] == []
+        assert "Refresh" in reply.json()["skipped"][0]["reason"]
+        with core.db() as db:
+            assert db.execute("SELECT state FROM application_tasks WHERE id=?", (latest,)).fetchone()[0] == "form_unconfirmed"
+    reply = client.post("/api/v1/review/actions", headers=H, json={**payload, "task_ids": {str(jid): latest}})
+    assert reply.json()["done"] == [jid]
+
+
+def test_country_required_for_legacy_question_via_api(client, tmp_profile):
+    question = "Do you require visa sponsorship for this role?"
+    with form_qa._db() as db:
+        db.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope) VALUES(?,?,?,?,?,?)",
+                   ("legacy", question, "[]", "Example Co", core.now_iso(), "example co"))
+    item = client.get("/api/v1/form-questions", headers=H).json()["questions"][0]
+    assert item["requires_country"]
+    payload = {"id": item["id"], "answer": "Yes"}
+    url = "/api/v1/form-questions/answer"
+    assert client.post(url, headers=H, json=payload).status_code == 422
+    assert client.post(url, headers=H, json={**payload, "country": "India"}).json()["saved"]
+    assert form_qa.answers("Example Co", location="Pune, India")[form_qa.answer_key(question)] == "Yes"
+    assert form_qa.answer_key(question) not in form_qa.answers("Example Co", location="London, UK")
 
 
 def test_unknown_question_count_is_not_stated_as_one():

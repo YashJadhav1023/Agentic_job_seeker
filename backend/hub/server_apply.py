@@ -187,23 +187,62 @@ def autopilot_run(a):
     return r
 
 
+def _can_email_from_jd(row: dict, days: int, suppressed: set[str], domain_cache: dict[str, bool]) -> bool:
+    """True when autopilot can still email this row from an HR address in jd_emails (saved state only)."""
+    if row.get("status") not in ("scored", "queued"):
+        return False
+    try:
+        emails = json.loads(row.get("jd_emails") or "[]")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(emails, list):
+        return False
+    import contacts
+    for raw in emails:
+        if not isinstance(raw, str):
+            continue
+        addr = raw.strip().lower()
+        if "@" not in addr:
+            continue
+        dom = contacts.domain_of(addr)
+        if addr in suppressed or dom in suppressed:
+            continue
+        if dom not in domain_cache:
+            domain_cache[dom] = not autopilot.domain_recently_emailed(dom, days)
+        if domain_cache[dom]:
+            return True
+    return False
+
+
 def _ready_rows(rows: list[dict]) -> list[dict]:
     """Rows the owner can apply to now, one per vacancy, in the given order. Reads saved state only."""
     import login_helper
     import naukri_routes
     import selected_apply
     from posting_identity import same_vacancy, vacancy_parts
-    career_apply_on = autopilot.cfg(core.load_profile()).get("career_apply", True)
+    profile = core.load_profile()
+    career_apply_on = autopilot.cfg(profile).get("career_apply", True)
+    email_days = int((profile.get("hr_outreach") or {}).get("one_email_per_company_days", 60))
     linked = {m: login_helper.has_cookie(core.ROOT / ".profiles" / m, login_helper.SIGNED_IN[m])
               for m in ("linkedin", "naukri")}
+    suppressed: set[str] = set()
+    if any(r.get("jd_emails") not in (None, "", "[]") for r in rows):
+        with core.db() as db:
+            suppressed = {str(r[0]).strip().lower() for r in db.execute("SELECT key FROM suppression")}
+    domain_cache: dict[str, bool] = {}
     usable = []
     for row in rows:
+        can_email = _can_email_from_jd(row, email_days, suppressed, domain_cache)
         try:
             method = selected_apply.route(row)["application_method"]
         except ValueError:
+            if can_email:
+                usable.append((True, row))
             continue
         # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
-        if linked.get(method, True) or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row)):
+        if (linked.get(method, True)
+                or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
+                or can_email):
             usable.append((method != "career", row))
     groups = {}
     ids = set()

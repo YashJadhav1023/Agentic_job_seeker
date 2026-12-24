@@ -586,3 +586,122 @@ def test_eligible_excludes_active_same_vacancy_copy_check(safety_env):
     assert "error" in selected_apply.enqueue(safety_env.profile, [j2], False)
     assert career_apply.eligible(safety_env.profile, [j2], dry=False)[0] == []
 
+
+def test_dead_browser_new_context_stops_and_never_uses_up_attempts(safety_env, monkeypatch):
+    """When new_context fails from the 2nd call (Obscura unavailable), stop calling the dead browser and do not
+    insert form_attempts rows for jobs that never got a page."""
+    monkeypatch.setattr(obscura_client, "is_obscura_available", lambda: False)
+    ids = [
+        _add_job(f"https://boards.greenhouse.io/acme/jobs/{1001 + i}", company=f"DeadCo{i}")
+        for i in range(5)
+    ]
+    jobs = [_job_row(jid) for jid in ids]
+    ctx_calls = []
+
+    class DeadAfterFirstBrowser:
+        def new_context(self, **kw):
+            ctx_calls.append(len(ctx_calls) + 1)
+            if len(ctx_calls) >= 2:
+                raise RuntimeError("Target page, context or browser has been closed")
+            return types.SimpleNamespace(
+                backend="chromium",
+                pages=[],
+                set_default_timeout=lambda *_: None,
+                set_default_navigation_timeout=lambda *_: None,
+                close=lambda: None,
+            )
+
+        def close(self):
+            pass
+
+    import playwright.sync_api as pw_sync
+
+    class PW:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        class chromium:
+            @staticmethod
+            def launch(**_kw):
+                return DeadAfterFirstBrowser()
+
+    monkeypatch.setattr(pw_sync, "sync_playwright", lambda: PW())
+    safety_env.obscura_apply = lambda _ctx, j: {"job_id": j["id"], "status": "unresolved", "submission_attempted": False}
+    safety_env.chromium_apply = lambda _ctx, j: {"job_id": j["id"], "status": "unresolved", "submission_attempted": False}
+    recorded = []
+
+    def on_result(j, r):
+        recorded.append((j["id"], r))
+        career_apply.record(j, r, False)
+
+    out = career_apply.run_batch(safety_env.profile, jobs, dry=False, pause=(0, 0), emit=lambda *_: None,
+                                 on_result=on_result)
+
+    assert len(ctx_calls) == 2  # stopped trying the dead browser after the 2nd call failed
+    with core.db() as db:
+        attempt_job_ids = [r[0] for r in db.execute("SELECT job_id FROM form_attempts ORDER BY id").fetchall()]
+    assert attempt_job_ids == [ids[0]]
+    assert _apps() == []
+    by_id = {r["job_id"]: r for r in out}
+    assert len(by_id) == 5
+    for jid in ids[1:]:
+        r = by_id[jid]
+        assert r["status"] == "error"
+        assert r["reason_code"] == "browser_start_failed"
+        assert r["submission_attempted"] is False
+        assert r["submission_confirmed"] is False
+        assert r["not_attempted"] is True
+        assert _tasks(jid)[0]["state"] == "retryable"
+        assert _job_row(jid)["status"] == "scored"
+    # Automatic selection still picks jobs 2-5 because they used up zero attempts.
+    eligible_ids = [j["id"] for j in career_apply.eligible(safety_env.profile, dry=False)[0]]
+    assert set(ids[1:]).issubset(eligible_ids)
+
+
+def test_chromium_launch_failure_after_obscura_pass_reports_unattempted_without_attempt_rows(safety_env):
+    """When Chromium fails to launch after an earlier Obscura pass produced results, unattempted jobs get a
+    not-attempted retryable result (reason_code='browser_start_failed') with no form_attempts rows."""
+    g1 = _add_job("https://boards.greenhouse.io/acme/jobs/1101", company="PassCo")
+    w1 = _add_job("https://acme.wd5.myworkdayjobs.com/en-US/jobs/1102", company="LaunchFailCo")
+    safety_env.obscura_apply = lambda _ctx, j: {"job_id": j["id"], **_UNSUPPORTED}
+    safety_env.launch_error = True
+    recorded = []
+
+    def on_result(j, r):
+        recorded.append((j["id"], r))
+        career_apply.record(j, r, False)
+
+    out = career_apply.run_batch(safety_env.profile, [_job_row(g1), _job_row(w1)], dry=False, pause=(0, 0),
+                                 emit=lambda *_: None, on_result=on_result)
+
+    by_id = {r["job_id"]: r for r in out}
+    assert by_id[g1]["status"] == "unresolved"
+    assert by_id[w1]["status"] == "error"
+    assert by_id[w1]["reason_code"] == "browser_start_failed"
+    assert by_id[w1]["submission_attempted"] is False
+    assert by_id[w1]["submission_confirmed"] is False
+    assert by_id[w1]["not_attempted"] is True
+    assert selected_apply.result_state(by_id[w1]) == "retryable"
+    assert _apps() == []
+    with core.db() as db:
+        attempt_job_ids = [r[0] for r in db.execute("SELECT job_id FROM form_attempts ORDER BY id").fetchall()]
+    assert attempt_job_ids == [g1]
+
+
+def test_interrupt_during_headless_attempt_is_recorded_as_uncertain(safety_env):
+    jid = _add_job("https://boards.greenhouse.io/acme/jobs/204", company="GammaCo")
+
+    def interrupted(_ctx, _j):
+        raise KeyboardInterrupt
+
+    safety_env.obscura_apply = lambda _ctx, j: {"job_id": j["id"], **_UNSUPPORTED}
+    safety_env.chromium_apply = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        career_apply.run_batch(safety_env.profile, [_job_row(jid)], dry=False, pause=(0, 0), emit=lambda *_: None)
+
+    # The interrupted attempt is recorded at once; it must not stay running until a later reconcile.
+    assert _tasks(jid)[0]["state"] == "form_unconfirmed"
+    assert _job_row(jid)["status"] == "form_unconfirmed"

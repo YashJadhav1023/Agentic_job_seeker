@@ -485,3 +485,36 @@ def test_error_text_keeps_keys_out(net):
     with pytest.raises(llm.LLMError) as ei:
         llm.chat_json(PROMPT, conf(fallback_provider="none"), retries=0)
     assert PRIMARY_KEY not in str(ei.value)
+
+
+def test_post_scan_stops_after_fallback_429_when_primary_circuit_open(monkeypatch):
+    calls, logs = [], []
+
+    monkeypatch.setattr(res, "acquire_gate", lambda *a, **k: ("open", 0.0))
+
+    def fake_invoke(prompt, c, retries, *, text=False, role="primary"):
+        calls.append((role, c["provider"]))
+        raise llm.LLMError("rate limited", status=429)
+
+    monkeypatch.setattr(llm, "_invoke_provider", fake_invoke)
+    monkeypatch.setattr(llm, "cfg", lambda p: conf(batch_size=1))
+    monkeypatch.setattr(llm, "available", lambda c: (True, ""))
+    profile = {
+        "applicant": {"experience_years": 2},
+        "search": {"title_include": "engineer", "experience_years_filter": "0-3", "locations": ["Pune"]},
+        "llm": conf(batch_size=1),
+    }
+    texts = [f"hiring engineer {i}" for i in range(5)]
+
+    out = post_analyzer.analyze(profile, texts, log=logs.append)
+    assert len(calls) == 1
+    assert calls == [("fallback", "ollama")]
+    assert [r["via"] for r in out] == ["rules"] * 5
+
+
+def test_both_fail_raises_429_when_primary_other_error_and_fallback_429(net):
+    net.script["groq"] = [http_error(GROQ_URL, 503)]
+    net.script["ollama"] = [http_error(OLLAMA_URL, 429)]
+    with pytest.raises(llm.LLMError) as ei:
+        llm.chat_json(PROMPT, conf(), retries=0)
+    assert ei.value.status == 429

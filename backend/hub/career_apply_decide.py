@@ -533,8 +533,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if opts:
             if any("within" in norm(o.get("text", "")) for o in opts if not o.get("placeholder")):
                 # "Within N" promises a start by N days, so never pick a window shorter than the notice period.
+                # "Less than N" needs a strictly longer N, and "not within N" is not a window at all.
                 fits = [(d, i) for i, o in enumerate(opts) if not o.get("placeholder")
-                        and (d := parse_days(o.get("text", ""))) is not None and d >= float(days)]
+                        and (d := parse_days(o.get("text", ""))) is not None
+                        and not re.search(r"\bnot\b.*\bwithin\b", norm(o.get("text", "")))
+                        and (d > float(days) if re.search(r"less than|under|below|fewer than|<", str(o.get("text", "")).lower())
+                             else d >= float(days))]
                 i = min(fits)[1] if fits else None
             else:
                 i = nearest_numeric(opts, float(days), parse_days)

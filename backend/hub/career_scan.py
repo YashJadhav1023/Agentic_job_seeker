@@ -100,9 +100,7 @@ def scanner_provider() -> str:
 
 
 def api_key() -> str:
-    if _is_post_mocked():
-        return keys.get("firecrawl") or "mocked"
-    return keys.get("jina")
+    return keys.get("jina")  # only used for Jina requests; Firecrawl reads its own key in _default_post
 
 
 def _get(target_url: str, json_format: bool = False, timeout: int = 40):

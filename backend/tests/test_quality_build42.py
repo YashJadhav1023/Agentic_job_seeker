@@ -267,3 +267,17 @@ def test_firecrawl_provider_chain_and_no_firecrawl_key_sent_to_jina(monkeypatch)
     monkeypatch.setattr(career_scan.keys, "get", lambda svc: "")
     monkeypatch.setattr(career_scan.keys, "failed", lambda svc: "")
     assert career_scan.provider_chain() == ["direct"]
+
+
+def test_replaced_post_never_sends_the_firecrawl_key_to_jina(monkeypatch):
+    monkeypatch.setattr(career_scan, "_post", lambda *a, **k: {})
+    monkeypatch.setattr(career_scan.keys, "get", lambda svc: "fc-secret-fixture" if svc == "firecrawl" else "")
+    assert career_scan.api_key() == ""
+
+
+def test_less_than_option_is_not_chosen_when_notice_equals_its_limit():
+    d = {"kind": "select", "label": "What is your notice period?", "required": True,
+         "options": [{"text": "Less than 15 days", "value": "a"}, {"text": "Within 30 days", "value": "b"}]}
+    act, idx, note = cd.decide(d, {"notice_days": 15}, {"company": "Acme"})
+    assert (act, note) == ("select", "notice")
+    assert d["options"][idx]["text"] == "Within 30 days"

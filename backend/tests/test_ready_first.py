@@ -303,3 +303,33 @@ def test_caps_cooldowns_duplicates_uncertain_never_retry_and_preview_safety(cand
     cap_id = add_job("https://www.linkedin.com/jobs/view/5003", score=88.0, company="CapCo")
     capped = selected_apply.enqueue(candidate, [cap_id], False)
     assert "error" in capped and capped["jobs"] == 0
+
+
+def test_ready_only_keeps_emailable_jd_email_jobs_and_excludes_emailed_or_suppressed(candidate, monkeypatch):
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: False)
+    candidate["hr_outreach"] = {"one_email_per_company_days": 60}
+
+    indeed_emailable = add_job("https://in.indeed.com/viewjob?jk=em1", source="indeed", score=92.0, company="EmailCo")
+    indeed_no_email = add_job("https://in.indeed.com/viewjob?jk=em2", source="indeed", score=91.0, company="NoEmailCo")
+    linkedin_unlinked_email = add_job("https://www.linkedin.com/jobs/view/8001", source="linkedin", score=90.0, company="LiEmailCo")
+    already_domain = add_job("https://in.indeed.com/viewjob?jk=em3", source="indeed", score=89.0, company="SentCo")
+    suppressed_email = add_job("https://in.indeed.com/viewjob?jk=em4", source="indeed", score=88.0, company="SupCo")
+
+    with core.db() as db:
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@emailco.example"]), indeed_emailable))
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["jobs@liemailco.example"]), linkedin_unlinked_email))
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@sentco.example"]), already_domain))
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@supco.example"]), suppressed_email))
+        db.execute(
+            "INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
+            ("recruiter@sentco.example", "sentco.example", "Hi", core.now_iso(), "sent"),
+        )
+        db.execute("INSERT INTO suppression(key,reason,at) VALUES(?,?,?)", ("supco.example", "unsub", core.now_iso()))
+
+    out, ids = listed(ready_only=True)
+    assert ids == [indeed_emailable, linkedin_unlinked_email]
+    assert out["total"] == out["counts"]["scored"] == 2
+    assert indeed_no_email not in ids
+    assert already_domain not in ids
+    assert suppressed_email not in ids
+

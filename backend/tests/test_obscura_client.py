@@ -335,9 +335,12 @@ def test_run_batch_records_pending_jobs_once_when_chromium_cannot_run(batch_env,
                                  visible_fn=no_window, on_result=lambda j, r: recorded.append((j["id"], r["status"])))
 
     expected = [("c1", "captcha"), ("g1", "unresolved")]
-    if failure == "new_context":  # w1 never had a result: it is recorded as a safe, unsubmitted error
+    if failure in ("launch", "new_context"):  # w1 never got a page: safe, unsubmitted, not-attempted retryable result
         expected.append(("w1", "error"))
-        assert next(r for r in out if r["job_id"] == "w1")["submission_attempted"] is False
+        w1 = next(r for r in out if r["job_id"] == "w1")
+        assert w1["submission_attempted"] is False
+        assert w1["reason_code"] == "browser_start_failed"
+        assert w1["not_attempted"] is True
     assert sorted(recorded) == expected
     assert sorted((r["job_id"], r["status"]) for r in out) == expected
 

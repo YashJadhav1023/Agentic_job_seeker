@@ -480,8 +480,9 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool):
     if fb_c:
         try:
             return _invoke_provider(prompt, fb_c, retries, text=text, role="fallback")
-        except LLMError:
-            pass
+        except LLMError as fb_err:
+            if fb_err.status == 429:
+                raise fb_err
     raise primary_err
 
 

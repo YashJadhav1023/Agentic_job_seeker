@@ -290,6 +290,17 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         else:
             complete(j, r)
 
+    def _not_attempted_result(j, reason_code: str, reason: str) -> dict:
+        return {
+            "job_id": j["id"],
+            "status": "error",
+            "reason_code": reason_code,
+            "reason": reason,
+            "submission_attempted": False,
+            "submission_confirmed": False,
+            "not_attempted": True,
+        }
+
     def _run_headless_group(p, group_jobs: list, *, use_obscura: bool, allow_chromium_retry: bool) -> None:
         try:
             browser = _call_launch(launch_fn, p, headless=True, use_obscura=use_obscura)
@@ -297,11 +308,17 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
             if not results and not deferred:
                 raise
             emit(f"headless browser launch failed: {type(exc).__name__}")
+            reason = f"Headless browser could not start ({type(exc).__name__})"
+            for j in group_jobs:
+                if j["id"] in deferred or not can_start(j):
+                    continue
+                selected_apply.clear_job_marks(j)
+                settle_result(j, _not_attempted_result(j, "browser_start_failed", reason))
             return
         # launch() falls back to local Chromium silently; such a pass must not be repeated in Chromium.
         allow_chromium_retry = allow_chromium_retry and getattr(browser, "via_obscura", False) is True
         try:
-            for j in group_jobs:
+            for idx, j in enumerate(group_jobs):
                 if stopped():
                     break
                 if not can_start(j):
@@ -309,11 +326,24 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 try:
                     ctx = browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=False,
                                               locale="en-IN")
-                except Exception as exc:  # no page was opened, so nothing was submitted
-                    r = deferred.pop(j["id"], (j, {
-                        "job_id": j["id"], "status": "error",
-                        "reason": f"Browser page could not be opened ({type(exc).__name__})",
-                        "submission_attempted": False, "submission_confirmed": False}))[1]
+                except Exception as exc:  # no page was opened, so nothing was submitted; stop trying this browser
+                    reason = f"Browser page could not be opened ({type(exc).__name__})"
+                    r = deferred.pop(j["id"], (j, _not_attempted_result(j, "browser_start_failed", reason)))[1]
+                    selected_apply.clear_job_marks(j)
+                    if allow_chromium_retry and _should_retry_in_chromium(r):
+                        deferred[j["id"]] = (j, r)
+                    else:
+                        settle_result(j, r)
+                    for rem in group_jobs[idx + 1:]:
+                        if rem["id"] in deferred or not can_start(rem):
+                            continue
+                        rem_r = _not_attempted_result(rem, "browser_start_failed", reason)
+                        selected_apply.clear_job_marks(rem)
+                        if allow_chromium_retry:
+                            deferred[rem["id"]] = (rem, rem_r)
+                        else:
+                            settle_result(rem, rem_r)
+                    break
                 else:
                     try:
                         if stopped():
@@ -328,10 +358,13 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                     except selected_apply.JobTimedOut:
                         r = {"job_id": j["id"], "submission_confirmed": False,
                              **selected_apply.timeout_outcome(j, limit, dry)}
-                    except Exception as exc:
+                    except BaseException as exc:  # noqa: BLE001
                         r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
                              "reason": f"Application interrupted ({type(exc).__name__})",
                              "submission_confirmed": False}
+                        if not isinstance(exc, Exception):
+                            deferred[j["id"]] = (j, r)  # the final sweep records it before the interrupt ends the batch
+                            raise
                     finally:
                         try:
                             ctx.close()

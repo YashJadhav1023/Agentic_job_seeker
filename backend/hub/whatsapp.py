@@ -579,7 +579,7 @@ def handle_event(payload: dict) -> dict:
                   (core.now_iso(), text[:200], number))
     try:
         import notify
-        notify.telegram(core.load_profile(), f"WhatsApp reply from +{number}: {text[:200]}")
+        notify.push(core.load_profile(), f"WhatsApp reply from +{number}", text[:200], kind="whatsapp_reply")
     except Exception:  # noqa: BLE001 - an alert failure must not lose the reply
         pass
     return {"replied": number}

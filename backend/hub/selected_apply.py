@@ -1962,7 +1962,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                         import notify
                         role = (job or {}).get("title") or f"Job #{task['job_id']}"
                         comp = (job or {}).get("company") or ""
-                        notify.fcm(
+                        notify.push(
+                            profile,
                             f"Answer needed: {role}"[:120],
                             f"{comp + ': ' if comp else ''}{result.get('reason') or 'Tap to review and answer required questions.'}"[:240],
                             kind="question",

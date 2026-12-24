@@ -148,7 +148,7 @@ def test_topic_never_in_logs_or_stdout(client, tmp_profile, caplog, capsys, monk
 def test_status_shows_hint_only(client, tmp_profile):
     st = client.get("/api/v1/notifications/status", headers=H).json()
     assert st == {"ntfy": {"configured": False, "server": "https://ntfy.sh", "topic_hint": ""},
-                  "telegram": {"configured": False}, "last_test": {"at": None, "sent": None}}
+                  "telegram": {"configured": False}, "fcm": {"configured": False, "devices": 0}, "last_test": {"at": None, "sent": None}}
     _set_notifications(tmp_profile, {"ntfy_topic": "abcsynthetic_topic_99"})
     st = client.get("/api/v1/notifications/status", headers=H).json()
     assert st["ntfy"] == {"configured": True, "server": "https://ntfy.sh", "topic_hint": "abc..."}
@@ -168,7 +168,7 @@ def test_test_push_not_configured(client, tmp_profile):
     r = client.post("/api/v1/notifications/test", headers=H)
     assert r.status_code == 200
     body = r.json()
-    assert body["sent"] is False and body["channels"] == {"ntfy": False, "telegram": False}
+    assert body["sent"] is False and body["channels"] == {"ntfy": False, "telegram": False, "fcm": False}
     assert body["message"]
     st = client.get("/api/v1/notifications/status", headers=H).json()
     assert st["last_test"]["sent"] is False and st["last_test"]["at"]
@@ -180,9 +180,9 @@ def test_test_push_sends_and_remembers(client, tmp_profile, monkeypatch):
     monkeypatch.setattr(notify, "ntfy", lambda p, title, text, click="": got.append(("ntfy", title, text)) or True)
     monkeypatch.setattr(notify, "telegram", lambda p, text: got.append(("tg", text)) and False)
     body = client.post("/api/v1/notifications/test", headers=H).json()
-    assert body["sent"] is True and body["channels"] == {"ntfy": True, "telegram": False}
+    assert body["sent"] is True and body["channels"] == {"ntfy": True, "telegram": False, "fcm": False}
     assert phone_alerts.TEST_TEXT in got[0][2]
-    assert phone_alerts.TEST_TEXT == ("Test alert from your Job Seeker: if you can read this on your phone, "
+    assert phone_alerts.TEST_TEXT == ("Test alert from your NextRole: if you can read this on your phone, "
                                       "alerts work.")
     st = client.get("/api/v1/notifications/status", headers=H).json()
     assert st["last_test"]["sent"] is True and st["last_test"]["at"]

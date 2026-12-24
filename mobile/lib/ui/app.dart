@@ -319,6 +319,27 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
         _router.go(location);
       }
     },
+    onSyncMessage: (data) {
+      if (!mounted) return;
+      final kind = '${data['kind'] ?? ''}'.trim().toLowerCase();
+      ref.invalidate(statusProvider);
+      ref.invalidate(pendingQuestionsProvider);
+      ref.invalidate(attentionProvider);
+      ref.invalidate(reviewProvider);
+      ref.invalidate(runsProvider);
+      if (kind == 'application') {
+        ref.invalidate(todayActivityProvider);
+      }
+      if (kind == 'application' || kind == 'job_match' || kind == 'question') {
+        ref.invalidate(jobsProvider);
+      }
+      if (kind == 'email_reply' || kind == 'reply') {
+        ref.invalidate(recruiterInboxProvider);
+      }
+      if (kind == 'whatsapp_reply') {
+        ref.invalidate(whatsappProvider);
+      }
+    },
     permissionAlreadyPrompted:
         ref.read(settingsProvider).value?.fcmPermissionPrompted ?? false,
     onPermissionPrompted: () async {

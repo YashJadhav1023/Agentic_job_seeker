@@ -6,6 +6,7 @@ never written to logs, run logs or error messages.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import html
 import secrets
 from urllib.parse import urlparse
@@ -15,7 +16,7 @@ import core
 DEFAULT_SERVER = "https://ntfy.sh"
 INSTALL_URL = "https://play.google.com/store/apps/details?id=io.heckel.ntfy"
 FDROID_URL = "https://f-droid.org/packages/io.heckel.ntfy/"
-TEST_TEXT = "Test alert from your Job Seeker: if you can read this on your phone, alerts work."
+TEST_TEXT = "Test alert from your NextRole: if you can read this on your phone, alerts work."
 LAST_TEST_KEY = "notify:last_test"
 MAX_ANSWER = 200  # keep equal to attention.MAX_ANSWER (a test checks it)
 
@@ -67,31 +68,36 @@ def status(profile: dict) -> dict:
     last = core.kv_get(LAST_TEST_KEY) or {}
     return {"ntfy": {"configured": ok, "server": server_of(n), "topic_hint": (topic[:3] + "...") if ok else ""},
             "telegram": {"configured": bool(notify.telegram_ready(profile))},
+            "fcm": {"configured": bool(notify.fcm_ready(profile)), "devices": len(notify._fcm_tokens())},
             "last_test": {"at": last.get("at"), "sent": last.get("sent")}}
 
 
 def send_test(profile: dict) -> dict:
-    """One test message on every configured channel, the way notify.push sends it, with the result per channel."""
+    """One test message on every configured channel, dispatched concurrently like notify.push, with per-channel results."""
     import notify
-    title = "Job Seeker test alert"
-    channels = {"ntfy": False, "telegram": False}
-    try:
-        channels["ntfy"] = bool(notify.ntfy(profile, title, TEST_TEXT, ""))
-    except Exception:  # noqa: BLE001 - notify never raises; keep the route a plain 200 if it ever does
-        channels["ntfy"] = False
-    try:
-        channels["telegram"] = bool(notify.telegram(profile, f"{title}\n{TEST_TEXT}"))
-    except Exception:  # noqa: BLE001
-        channels["telegram"] = False
-    sent = channels["ntfy"] or channels["telegram"]
+    title = "NextRole test alert"
+    calls = {
+        "ntfy": lambda: notify.ntfy(profile, title, TEST_TEXT, ""),
+        "telegram": lambda: notify.telegram(profile, f"{title}\n{TEST_TEXT}"),
+        "fcm": lambda: notify.fcm(title, TEST_TEXT, kind="test"),
+    }
+    channels = {"ntfy": False, "telegram": False, "fcm": False}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        futs = {name: pool.submit(fn) for name, fn in calls.items()}
+        for name, fut in futs.items():
+            try:
+                channels[name] = bool(fut.result())
+            except Exception:  # noqa: BLE001 - notify never raises; keep the route a plain 200 if it ever does
+                channels[name] = False
+    sent = any(channels.values())
     core.kv_set(LAST_TEST_KEY, {"at": core.now_iso(), "sent": sent})
     out = {"sent": sent, "channels": channels}
     if not sent:
         st = status(profile)
-        if not st["ntfy"]["configured"] and not st["telegram"]["configured"]:
+        if not any(st[k]["configured"] for k in ("ntfy", "telegram", "fcm")):
             out["message"] = "No phone alerts are set up yet. Tap Set up alerts on this phone first."
         else:
-            out["message"] = "The alert could not be sent. Check the ntfy app and try again."
+            out["message"] = "The alert could not be sent. Check your alert settings and try again."
     return out
 
 

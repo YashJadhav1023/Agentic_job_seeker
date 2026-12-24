@@ -388,10 +388,11 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
             import notify
             opts_str = f" (Options: {', '.join(options[:4])})" if options else ""
             comp_str = f" for {company}" if company else ""
-            notify.telegram(core.load_profile(),
-                            f"❓ Missing Candidate Field{comp_str}:\n"
-                            f"\"{question}\"{opts_str}\n\n"
-                            f"Save your answer in the app (All Tools > form_questions). Employer-specific answers stay with this company.")
+            notify.push(core.load_profile(), "NextRole: answer needed",
+                        f"❓ Missing Candidate Field{comp_str}:\n"
+                        f"\"{question}\"{opts_str}\n\n"
+                        f"Save your answer in the app (All Tools > form_questions). Employer-specific answers stay with this company.",
+                        kind="form_question")
         except Exception:
             pass
 

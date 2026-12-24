@@ -306,7 +306,8 @@ def alert(profile: dict, job: dict, r: dict) -> None:
     try:
         import notify
         status_label = {"applied": "✅ Verified & Applied", "unconfirmed": "⚠️ Submitted (Awaiting Confirmation)"}.get(r["status"], r["status"])
-        notify.telegram(profile, f"Career Form Submission:\nStatus: {status_label}\nRole: {job.get('title')}\nCompany: {job.get('company')}")
+        notify.push(profile, f"Career Form: {status_label}", f"Role: {job.get('title')}\nCompany: {job.get('company')}",
+                    kind="application", job_id=job.get("id") or "")
     except Exception:  # noqa: BLE001
         pass
 

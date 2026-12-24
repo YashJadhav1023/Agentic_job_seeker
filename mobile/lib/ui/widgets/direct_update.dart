@@ -126,8 +126,17 @@ class _Updates extends Notifier<_Status> {
 
 /// Home checks once per session. Settings can refresh without a Job Hub connection.
 class DirectUpdatePanel extends ConsumerStatefulWidget {
-  const DirectUpdatePanel({super.key, this.settings = false});
+  const DirectUpdatePanel({
+    super.key,
+    this.settings = false,
+    this.afterFirstFrame,
+  });
   final bool settings;
+
+  /// Completes when the silent check may start. Defaults to the first
+  /// rasterized frame so the check never overlaps cold-start rendering.
+  @visibleForTesting
+  final Future<void> Function()? afterFirstFrame;
   @override
   ConsumerState<DirectUpdatePanel> createState() => _DirectUpdatePanelState();
 }
@@ -137,9 +146,16 @@ class _DirectUpdatePanelState extends ConsumerState<DirectUpdatePanel> {
   void initState() {
     super.initState();
     if (!widget.settings) {
-      scheduleMicrotask(() {
-        if (mounted) unawaited(ref.read(_updates.notifier).check(silent: true));
-      });
+      final wait =
+          widget.afterFirstFrame ??
+          () => WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+      unawaited(
+        Future<void>.sync(wait).then((_) {
+          if (mounted) {
+            unawaited(ref.read(_updates.notifier).check(silent: true));
+          }
+        }, onError: (Object _) {}),
+      );
     }
   }
 

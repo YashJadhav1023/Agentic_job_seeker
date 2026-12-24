@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Future<void> _now() async {}
+
 void main() {
   const bridge = MethodChannel('nextrole/updates');
   late List<String> calls;
@@ -47,6 +49,7 @@ void main() {
   });
 
   Future<void> show(WidgetTester t, {bool settings = false}) async {
+    Future<void> ready() async {}
     await t.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -54,7 +57,10 @@ void main() {
             body: SingleChildScrollView(
               child: SizedBox(
                 width: 292,
-                child: DirectUpdatePanel(settings: settings),
+                child: DirectUpdatePanel(
+                  settings: settings,
+                  afterFirstFrame: ready,
+                ),
               ),
             ),
           ),
@@ -97,7 +103,7 @@ void main() {
             home: Scaffold(
               body: Column(
                 children: [
-                  DirectUpdatePanel(),
+                  DirectUpdatePanel(afterFirstFrame: _now),
                   DirectUpdatePanel(settings: true),
                 ],
               ),
@@ -210,4 +216,54 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+
+  Widget host(Widget panel) => ProviderScope(
+    child: MaterialApp(home: Scaffold(body: panel)),
+  );
+
+  testWidgets('silent check waits for the first rasterized frame', (t) async {
+    final gate = Completer<void>();
+    await t.pumpWidget(host(DirectUpdatePanel(afterFirstFrame: () => gate.future)));
+    await t.pumpAndSettle();
+    expect(calls, isEmpty);
+    gate.complete();
+    await t.pumpAndSettle();
+    expect(calls, ['check']);
+  });
+
+  testWidgets('unmounting before first frame prevents the silent check', (
+    t,
+  ) async {
+    final gate = Completer<void>();
+    await t.pumpWidget(host(DirectUpdatePanel(afterFirstFrame: () => gate.future)));
+    await t.pumpWidget(host(const SizedBox()));
+    gate.complete();
+    await t.pumpAndSettle();
+    expect(calls, isEmpty);
+  });
+
+  testWidgets('a failing frame wait is ignored', (t) async {
+    await t.pumpWidget(
+      host(DirectUpdatePanel(afterFirstFrame: () => Future.error('boom'))),
+    );
+    await t.pumpAndSettle();
+    expect(calls, isEmpty);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('manual settings check does not wait for rasterization', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      host(
+        DirectUpdatePanel(
+          settings: true,
+          afterFirstFrame: () => Completer<void>().future,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap(t, 'Check for updates');
+    expect(calls, ['check']);
+  });
 }

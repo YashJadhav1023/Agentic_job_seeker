@@ -408,7 +408,9 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
           ),
           const SizedBox(height: 6),
           Text(
-            subtitle,
+            // Keep the live mode together even when the preceding time wraps.
+            subtitle.replaceAll('Live sends on', 'Live\u00a0sends\u00a0on'),
+            semanticsLabel: subtitle,
             style: nrText(
               context,
               size: 11,

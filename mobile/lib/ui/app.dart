@@ -25,6 +25,7 @@ import 'screens/tool_run_screen.dart';
 import 'screens/whatsapp_screen.dart';
 import 'screens/tools_screen.dart';
 import 'theme.dart';
+import 'widgets/device_registration_scope.dart';
 import 'widgets/lucide_icon.dart';
 import 'widgets/nextrole_nav.dart';
 import 'widgets/review_widgets.dart';
@@ -352,34 +353,103 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
     if (prompted != null) _fcm.permissionAlreadyPrompted = prompted;
   }
 
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_fcm.start());
-    _syncFcmPermissionPrompted();
-    unawaited(_fcm.setClient(ref.read(clientProvider)));
+  bool _scheduled = false;
+  bool _started = false;
+  bool _openSettingsOnError = false;
+  late final _light = AppTheme.lightTheme;
+  late final _dark = AppTheme.darkTheme;
+
+  void _startAlerts() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _started = true;
+      unawaited(_fcm.start());
+      _syncFcmPermissionPrompted();
+      unawaited(_fcm.setClient(ref.read(clientProvider)));
+    });
   }
 
   @override
   void dispose() {
-    _fcm.dispose();
-    if (widget.router == null) _router.dispose();
+    if (_scheduled) {
+      _fcm.dispose();
+      if (widget.router == null) _router.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // Avoid building a disconnected Home and starting an update check while
+    // the saved connection and appearance are still being read.
+    if (widget.router == null &&
+        !_scheduled &&
+        !_openSettingsOnError &&
+        ref.watch(clientProvider) == null &&
+        !ref.watch(settingsProvider).hasValue) {
+      if (!ref.read(settingsProvider).isLoading) {
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: _light,
+          home: Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Could not open your saved settings.'),
+                  TextButton(
+                    onPressed: () => ref.invalidate(settingsProvider),
+                    child: const Text('Try again'),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      _router.go('/settings?focus=server');
+                      setState(() => _openSettingsOnError = true);
+                    },
+                    child: const Text('Open Settings'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      return const Directionality(
+        textDirection: TextDirection.ltr,
+        child: ColoredBox(
+          color: AppTheme.lightBackground,
+          child: Center(
+            child: Text(
+              'Opening NextRole…',
+              style: TextStyle(
+                color: AppTheme.nextRoleBlue,
+                fontFamily: AppTheme.fontFamily,
+                fontWeight: FontWeight.w700,
+                fontSize: 20,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    _startAlerts();
     ref.listen<ApiClient?>(clientProvider, (_, next) {
+      if (!_started) return;
       _syncFcmPermissionPrompted();
       unawaited(_fcm.setClient(next));
     });
-    return MaterialApp.router(
-      title: 'NextRole',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: ref.watch(themeModeProvider),
-      routerConfig: _router,
+    final mode = ref.watch(themeModeProvider);
+    return DeviceRegistrationScope(
+      controller: _fcm,
+      child: MaterialApp.router(
+        title: 'NextRole',
+        debugShowCheckedModeBanner: false,
+        theme: mode == ThemeMode.dark ? _dark : _light,
+        themeMode: mode,
+        routerConfig: _router,
+      ),
     );
   }
 }

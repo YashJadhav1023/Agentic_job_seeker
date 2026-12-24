@@ -49,6 +49,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   Timer? _slowTimer;
   bool _foreground = true;
   bool _pollInFlight = false;
+  int _pollGen = 0;
   bool _sending = false;
   bool _resolving = false;
   bool _obscureText = true;
@@ -62,12 +63,37 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   String _pageTitle = '';
   String? _errorText;
   Offset? _lastTapNormalized;
-  late final DateTime _connectingSince = DateTime.now();
+  bool _connectSlow = false;
+  bool _captureFailed = false;
+  String _sessionState = '';
 
-  bool get _connectSlow =>
-      _frameBytes == null &&
+  bool get _canNav =>
       !_ended &&
-      DateTime.now().difference(_connectingSince) >= widget.slowConnectAfter;
+      !_sending &&
+      (_frameBytes != null ||
+          _sessionState == 'active' ||
+          _sessionState == 'starting');
+
+  String get _connectionMessage {
+    if (_captureFailed) return 'Could not capture the page. Retrying…';
+    if (_connectSlow) return 'Page is still loading or blocked by the site.';
+    return switch (_sessionState) {
+      'waiting' => 'Waiting for the browser session…',
+      'starting' => 'Starting the browser…',
+      'active' => 'Waiting for the live page…',
+      _ => 'Connecting to live page...',
+    };
+  }
+
+  void _startSlowTimer() {
+    _connectSlow = false;
+    _slowTimer?.cancel();
+    _slowTimer = Timer(widget.slowConnectAfter, () {
+      if (mounted && _frameBytes == null && !_ended) {
+        setState(() => _connectSlow = true);
+      }
+    });
+  }
 
   String _endedMessageFrom(ApiException e) {
     if (e.status == 401) {
@@ -84,15 +110,20 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _slowTimer = Timer(widget.slowConnectAfter, () {
-      if (mounted && _frameBytes == null && !_ended) setState(() {});
-    });
+    _startSlowTimer();
     _schedulePoll(Duration.zero);
   }
 
-  void _endSession(String message) {
+  void _cancelPoll() {
+    _pollGen++;
+    _pollInFlight = false;
     _timer?.cancel();
     _timer = null;
+  }
+
+  void _endSession(String message) {
+    _slowTimer?.cancel();
+    _cancelPoll();
     _textController.clear();
     if (!mounted) return;
     setState(() {
@@ -107,14 +138,11 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     final active = state == AppLifecycleState.resumed;
     if (_foreground == active) return;
     _foreground = active;
+    _cancelPoll();
     if (active && !_ended && !_resolving) {
       _schedulePoll(Duration.zero);
-    } else {
-      _timer?.cancel();
-      _timer = null;
-      if (!active) {
-        _textController.clear();
-      }
+    } else if (!active) {
+      _textController.clear();
     }
   }
 
@@ -147,6 +175,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       _endSession('Connect your server in Settings first.');
       return;
     }
+    final gen = _pollGen;
     _pollInFlight = true;
     var nextDelay = widget.pollInterval;
     try {
@@ -154,26 +183,46 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
         widget.attentionId,
         etag: _etag,
       );
-      if (!mounted) return;
+      if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
+        return;
+      }
       setState(() {
         _errorText = null;
-        if (frame.statusCode == 200 && frame.bytes != null) {
+        if (frame.statusCode == 204) {
+          final isCaptureFailure = frame.captureError == 'capture_failed';
+          // A short capture failure keeps the typed text; any other loss of the page clears it.
+          if (!isCaptureFailure) {
+            _textController.clear();
+          }
+          if (_frameBytes != null) {
+            // Reconnect without sending the old ETag or targeting stale pixels.
+            _frameBytes = null;
+            _etag = null;
+            _pageTitle = _pageUrl = '';
+            _startSlowTimer();
+          }
+          _sessionState = frame.sessionState;
+          _captureFailed = isCaptureFailure;
+        } else if (frame.statusCode == 200 && frame.bytes != null) {
           _slowTimer?.cancel();
+          _captureFailed = _connectSlow = false;
           _frameBytes = frame.bytes;
           _etag = frame.etag;
           _pageWidth = frame.width;
           _pageHeight = frame.height;
-          if (frame.url.isNotEmpty) _pageUrl = frame.url;
-          if (frame.title.isNotEmpty) _pageTitle = frame.title;
+          _pageUrl = frame.url;
+          _pageTitle = frame.title;
         } else if (frame.statusCode == 304) {
           _pageWidth = frame.width;
           _pageHeight = frame.height;
-          if (frame.url.isNotEmpty) _pageUrl = frame.url;
-          if (frame.title.isNotEmpty) _pageTitle = frame.title;
+          _pageUrl = frame.url;
+          _pageTitle = frame.title;
         }
       });
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
+        return;
+      }
       if (e.status == 404 || e.status == 401) {
         _endSession(_endedMessageFrom(e));
         return;
@@ -181,25 +230,33 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       setState(() => _errorText = e.message);
       nextDelay = const Duration(seconds: 2);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
+        return;
+      }
       setState(() => _errorText = 'Connection hiccup — retrying...');
       nextDelay = const Duration(seconds: 2);
     } finally {
-      _pollInFlight = false;
-      if (mounted && _foreground && !_ended && !_resolving) {
-        _schedulePoll(nextDelay);
+      if (gen == _pollGen) {
+        _pollInFlight = false;
+        if (mounted && _foreground && !_ended && !_resolving) {
+          _schedulePoll(nextDelay);
+        }
       }
     }
   }
 
-  Future<void> _sendInput(Map<String, dynamic> cmd, {bool clearText = false}) async {
-    if (_ended || _sending || _frameBytes == null) return;
+  Future<void> _sendInput(
+    Map<String, dynamic> cmd, {
+    bool clearText = false,
+    bool allowWithoutFrame = false,
+  }) async {
+    if (_ended || _sending || (!allowWithoutFrame && _frameBytes == null)) return;
     final client = ref.read(clientProvider);
     if (client == null) return;
     setState(() => _sending = true);
     try {
       await client.attentionViewInput(widget.attentionId, cmd);
-      if (!mounted) return;
+      if (!mounted || _ended) return;
       if (clearText) {
         _textController.clear();
       }
@@ -208,7 +265,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       }
       _schedulePoll(const Duration(milliseconds: 120));
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _ended) return;
       if (e.status == 404 || e.status == 401) {
         _endSession(_endedMessageFrom(e));
       } else {
@@ -229,7 +286,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   Future<void> _resolve(String status) async {
     if (_resolving) return;
     setState(() => _resolving = true);
-    _timer?.cancel();
+    _cancelPoll();
     try {
       final result = await requireClientFrom(ref).call(
         'attention_resolve',
@@ -388,16 +445,22 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
           IconButton(
             tooltip: 'Page back',
             icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-            onPressed: _ended
+            onPressed: !_canNav
                 ? null
-                : () => _sendInput({'type': 'nav', 'action': 'back'}),
+                : () => _sendInput(
+                    {'type': 'nav', 'action': 'back'},
+                    allowWithoutFrame: true,
+                  ),
           ),
           IconButton(
             tooltip: 'Reload page',
             icon: const Icon(Icons.refresh_rounded, size: 20),
-            onPressed: _ended
+            onPressed: !_canNav
                 ? null
-                : () => _sendInput({'type': 'nav', 'action': 'reload'}),
+                : () => _sendInput(
+                    {'type': 'nav', 'action': 'reload'},
+                    allowWithoutFrame: true,
+                  ),
           ),
           if (fallbackUrl.isNotEmpty)
             IconButton(
@@ -445,21 +508,21 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                       )
                     : _frameBytes == null
                     ? Center(
-                        child: Padding(
+                        child: SingleChildScrollView(
                           padding: const EdgeInsets.all(24),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const CircularProgressIndicator(),
-                              const SizedBox(height: 12),
+                              if (!_captureFailed) ...[
+                                const CircularProgressIndicator(),
+                                const SizedBox(height: 12),
+                              ],
                               Text(
-                                _connectSlow
-                                    ? 'Page is still loading or blocked by the site.'
-                                    : 'Connecting to live page...',
+                                _connectionMessage,
                                 style: const TextStyle(color: Colors.white70),
                                 textAlign: TextAlign.center,
                               ),
-                              if (_connectSlow && fallbackUrl.isNotEmpty) ...[
+                              if ((_captureFailed || _connectSlow) && fallbackUrl.isNotEmpty) ...[
                                 const SizedBox(height: 16),
                                 OutlinedButton.icon(
                                   onPressed: _openFallback,

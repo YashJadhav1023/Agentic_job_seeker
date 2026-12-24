@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/api/client.dart';
+import 'package:agentic_job_seeker/notifications/fcm_service.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/phone_alerts_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/device_registration_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,7 +73,41 @@ Widget _app(_Fake fake, {Future<bool> Function(Uri)? openUrl}) => ProviderScope(
   ),
 );
 
+class _PermissionFcm extends NoopFcmClient
+    implements NotificationPermissionReader {
+  NotificationPermission permission = NotificationPermission.denied;
+  int prompts = 0;
+
+  @override
+  Future<void> requestPermission() async => prompts++;
+
+  @override
+  Future<NotificationPermission> readNotificationPermission() async =>
+      permission;
+}
+
 void main() {
+  testWidgets('disabled notice follows the device permission on resume', (
+    t,
+  ) async {
+    final fcm = _PermissionFcm();
+    final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+    addTearDown(controller.dispose);
+    await t.pumpWidget(
+      DeviceRegistrationScope(controller: controller, child: _app(_Fake())),
+    );
+    await t.pumpAndSettle();
+    final notice = find.textContaining('Notifications are off for NextRole');
+    expect(notice, findsOneWidget);
+
+    fcm.permission = NotificationPermission.enabled;
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(notice, findsNothing);
+    expect(fcm.prompts, 0);
+  });
+
   for (final (ntfy, telegram) in const [
     (false, false),
     (true, false),

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/notifications/fcm_service.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
+import 'package:agentic_job_seeker/ui/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +26,17 @@ class _MemorySettingsStore implements SettingsStore {
   }
 }
 
+class _SlowStore extends _MemorySettingsStore {
+  final ready = Completer<ServerSettings>();
+  bool fail = false;
+
+  @override
+  Future<ServerSettings> load() async {
+    if (fail) throw StateError('Storage unavailable');
+    return ready.future;
+  }
+}
+
 class _FakeFcmClient implements FcmClient {
   _FakeFcmClient({this.token = 'fcm-token-1', this.initialMessage});
 
@@ -32,6 +45,9 @@ class _FakeFcmClient implements FcmClient {
   int initializeCalls = 0;
   int permissionCalls = 0;
   int getTokenCalls = 0;
+  int initFailures = 0;
+  int tokenFailures = 0;
+  Completer<String?>? pendingToken;
 
   final _refreshController = StreamController<String>.broadcast();
   final _openedController = StreamController<Map<String, dynamic>>.broadcast();
@@ -48,6 +64,7 @@ class _FakeFcmClient implements FcmClient {
   @override
   Future<void> initialize() async {
     initializeCalls++;
+    if (initializeCalls <= initFailures) throw StateError('Offline');
   }
 
   @override
@@ -58,6 +75,8 @@ class _FakeFcmClient implements FcmClient {
   @override
   Future<String?> getToken() async {
     getTokenCalls++;
+    if (getTokenCalls <= tokenFailures) throw StateError('Offline');
+    if (pendingToken != null) return pendingToken!.future;
     return token;
   }
 
@@ -81,6 +100,20 @@ class _FakeFcmClient implements FcmClient {
   }
 }
 
+class _SyncFailureFcm extends _FakeFcmClient {
+  @override
+  Future<void> initialize() {
+    if (++initializeCalls == 1) throw StateError('Platform not ready');
+    return Future.value();
+  }
+
+  @override
+  Future<void> requestPermission() {
+    if (++permissionCalls == 1) throw StateError('Activity not ready');
+    return Future.value();
+  }
+}
+
 Widget _buildScopedApp({
   required SettingsStore store,
   required http.Client mockHttp,
@@ -101,7 +134,263 @@ Widget _buildScopedApp({
   child: JobSeekerApp(router: router),
 );
 
+ApiClient _server(Future<http.Response> Function(http.Request) handler) =>
+    ApiClient(
+      baseUrl: 'https://jobs.example.com',
+      token: 'fixture',
+      httpClient: MockClient(handler),
+    );
+
 void main() {
+  testWidgets(
+    'first launch waits for storage, offers retry and avoids a false disconnect',
+    (tester) async {
+      final store = _SlowStore()..fail = true;
+      final fcm = _FakeFcmClient();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsStoreProvider.overrideWithValue(store),
+            fcmClientProvider.overrideWithValue(fcm),
+          ],
+          child: const JobSeekerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Could not open your saved settings.'), findsOneWidget);
+      store.fail = false;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Opening NextRole…'), findsOneWidget);
+      expect(find.text('Your next chapter starts here.'), findsNothing);
+      expect(fcm.initializeCalls, 0);
+      store.ready.complete(const ServerSettings());
+      await tester.pumpAndSettle();
+      expect(find.text('Your next chapter starts here.'), findsOneWidget);
+      expect(fcm.initializeCalls, 1);
+      expect(fcm.getTokenCalls, 0);
+      await tester.pumpWidget(const SizedBox());
+      await fcm.dispose();
+    },
+  );
+
+  testWidgets(
+    'settings load failure still lets user open Settings',
+    (tester) async {
+      final store = _SlowStore()..fail = true;
+      final fcm = _FakeFcmClient();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsStoreProvider.overrideWithValue(store),
+            fcmClientProvider.overrideWithValue(fcm),
+          ],
+          child: const JobSeekerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Could not open your saved settings.'), findsOneWidget);
+      await tester.tap(find.text('Open Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await fcm.dispose();
+    },
+  );
+
+  test('permission and theme updates keep the active connection', () async {
+    final store = _MemorySettingsStore(
+      const ServerSettings(
+        baseUrl: 'https://example.invalid',
+        token: 'fixture',
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [settingsStoreProvider.overrideWithValue(store)],
+    );
+    addTearDown(container.dispose);
+    await container.read(settingsProvider.future);
+    final first = container.read(clientProvider);
+    final settings = container.read(settingsProvider.notifier);
+    await settings.markFcmPermissionPrompted();
+    await settings.saveThemeMode(ThemeMode.dark);
+    expect(container.read(clientProvider), same(first));
+    await settings.save(store.current.copyWith(token: 'changed'));
+    expect(container.read(clientProvider), isNot(same(first)));
+  });
+
+  testWidgets('synchronous plugin errors and stuck preference writes recover', (
+    tester,
+  ) async {
+    final fcm = _SyncFailureFcm();
+    final write = Completer<void>();
+    final controller = FcmController(
+      fcm: fcm,
+      onOpenRoute: (_) {},
+      onPermissionPrompted: () => write.future,
+    );
+    await controller.setClient(
+      _server((_) async => http.Response('{"saved":true}', 200)),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(fcm.permissionCalls, 1);
+    expect(controller.permissionAlreadyPrompted, isFalse);
+    await tester.pump(const Duration(seconds: 4));
+    expect(fcm.permissionCalls, 2);
+    await tester.pump(const Duration(seconds: 15));
+    expect(controller.value, PushRegistration.registered);
+    expect(controller.permissionAlreadyPrompted, isTrue);
+    expect(fcm.initializeCalls, 2);
+    write.complete();
+    controller.dispose();
+    await fcm.dispose();
+  });
+
+  testWidgets('a newer token waits for the old upload and is saved last', (
+    tester,
+  ) async {
+    final fcm = _FakeFcmClient();
+    final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+    final response = Completer<http.Response>();
+    final sent = <String>[];
+    await controller.start();
+    final work = controller.setClient(
+      _server((request) async {
+        sent.add(jsonDecode(request.body)['token'] as String);
+        if (sent.length == 1) return response.future;
+        return http.Response('{"saved":true}', 200);
+      }),
+    );
+    await tester.pump();
+    fcm.emitRefresh('new-token');
+    await tester.pump();
+    expect(sent, ['fcm-token-1']);
+    response.complete(http.Response('{"saved":true}', 200));
+    await work;
+    await tester.pump();
+    expect(sent, ['fcm-token-1', 'new-token']);
+    expect(controller.value, PushRegistration.registered);
+    controller.dispose();
+    await fcm.dispose();
+  });
+
+  testWidgets(
+    'recovers from failed init and token lookup, then requires saved=true',
+    (tester) async {
+      final fcm = _FakeFcmClient(initialMessage: {'kind': 'reply'})
+        ..initFailures = 1
+        ..tokenFailures = 1;
+      final routes = <String>[];
+      final controller = FcmController(fcm: fcm, onOpenRoute: routes.add);
+      var posts = 0;
+      final server = _server(
+        (_) async => http.Response(jsonEncode({'saved': ++posts > 1}), 200),
+      );
+      await Future.wait([controller.start(), controller.setClient(server)]);
+      expect(controller.value, PushRegistration.retrying);
+      expect(fcm.permissionCalls, 0);
+      await tester.pump(const Duration(seconds: 2));
+      expect(fcm.initializeCalls, 2);
+      expect(routes, ['/inbox']);
+      expect(posts, 0);
+      await tester.pump(const Duration(seconds: 4));
+      expect(posts, 1);
+      expect(controller.value, PushRegistration.retrying);
+      await tester.pump(const Duration(seconds: 8));
+      expect(controller.value, PushRegistration.registered);
+      fcm.emitRefresh('fcm-token-1');
+      await tester.pump(const Duration(minutes: 1));
+      expect(posts, 2);
+      expect(fcm.getTokenCalls, 2);
+      expect(fcm.permissionCalls, 1);
+      expect(routes, ['/inbox']);
+      controller.dispose();
+      await fcm.dispose();
+    },
+  );
+
+  testWidgets('a refresh supersedes an unfinished lookup and stale retry', (
+    tester,
+  ) async {
+    final fcm = _FakeFcmClient()..pendingToken = Completer<String?>();
+    final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+    final sent = <String>[];
+    final server = _server((r) async {
+      sent.add(jsonDecode(r.body)['token'] as String);
+      return http.Response('{"saved":true}', sent.length == 1 ? 503 : 200);
+    });
+    await controller.start();
+    final work = controller.setClient(server);
+    await tester.pump();
+    fcm.emitRefresh('newer');
+    await tester.pump();
+    fcm.pendingToken!.complete('stale');
+    await work;
+    await tester.pump();
+    expect(sent, ['newer']);
+    fcm.emitRefresh('newest');
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 1));
+    expect(sent, ['newer', 'newest']);
+    expect(controller.value, PushRegistration.registered);
+    controller.dispose();
+    await fcm.dispose();
+  });
+
+  testWidgets(
+    'rejected credentials wait for correction, logout and disposal cancel retries',
+    (tester) async {
+      final fcm = _FakeFcmClient();
+      final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+      var calls = 0;
+      await controller.start();
+      await controller.setClient(
+        _server((_) async {
+          calls++;
+          return http.Response('{}', 401);
+        }),
+      );
+      await tester.pump(const Duration(minutes: 1));
+      expect(calls, 1);
+      expect(controller.value, PushRegistration.rejected);
+      final offline = _server((_) async {
+        calls++;
+        return http.Response('{}', 503);
+      });
+      await controller.setClient(offline);
+      expect(controller.value, PushRegistration.retrying);
+      await controller.setClient(null);
+      await tester.pump(const Duration(minutes: 1));
+      expect(calls, 2);
+      await controller.setClient(offline);
+      controller.dispose();
+      await tester.pump(const Duration(minutes: 1));
+      expect(calls, 3);
+      await fcm.dispose();
+    },
+  );
+
+  testWidgets('missing device token retries are bounded and can be restarted', (
+    tester,
+  ) async {
+    final fcm = _FakeFcmClient(token: null);
+    final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+    await controller.start();
+    await controller.setClient(
+      _server((_) async => http.Response('{"saved":true}', 200)),
+    );
+    for (final seconds in [2, 4, 8, 16, 60]) {
+      await tester.pump(Duration(seconds: seconds));
+    }
+    expect(fcm.getTokenCalls, 5);
+    expect(controller.value, PushRegistration.failed);
+    fcm.token = 'restored';
+    await controller.retry();
+    expect(controller.value, PushRegistration.registered);
+    controller.dispose();
+    await fcm.dispose();
+  });
+
   testWidgets(
     'registers FCM token once with bearer auth after server URL and token are configured',
     (tester) async {
@@ -389,10 +678,12 @@ void main() {
     expect(
       tester
           .widget<Semantics>(
-            find.ancestor(
-              of: find.byKey(const ValueKey('jobs-stage:review')),
-              matching: find.byType(Semantics),
-            ).first,
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('jobs-stage:review')),
+                  matching: find.byType(Semantics),
+                )
+                .first,
           )
           .properties
           .selected,
@@ -665,4 +956,153 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  testWidgets('corrected credentials register after a 401 without looping', (
+    tester,
+  ) async {
+    final fcm = _FakeFcmClient();
+    final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+    var rejectedCalls = 0;
+    await controller.start();
+    await controller.setClient(
+      _server((_) async {
+        rejectedCalls++;
+        return http.Response('{}', 401);
+      }),
+    );
+    await tester.pump(const Duration(minutes: 1));
+    expect(rejectedCalls, 1);
+    expect(controller.value, PushRegistration.rejected);
+    final sent = <String>[];
+    await controller.setClient(
+      _server((r) async {
+        sent.add(r.headers['Authorization'] ?? '');
+        return http.Response('{"saved":true}', 200);
+      }),
+    );
+    expect(controller.value, PushRegistration.registered);
+    await tester.pump(const Duration(minutes: 1));
+    expect(rejectedCalls, 1);
+    expect(sent, ['Bearer fixture']);
+    controller.dispose();
+    await fcm.dispose();
+  });
+
+  for (final status in [408, 429, 503]) {
+    testWidgets('$status retries on a bounded backoff, then manual retry works', (
+      tester,
+    ) async {
+      final fcm = _FakeFcmClient();
+      final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+      var calls = 0;
+      var healthy = false;
+      await controller.start();
+      await controller.setClient(
+        _server((_) async {
+          calls++;
+          return healthy
+              ? http.Response('{"saved":true}', 200)
+              : http.Response('{}', status);
+        }),
+      );
+      expect(calls, 1);
+      expect(controller.value, PushRegistration.retrying);
+      for (final seconds in [2, 4, 8, 16]) {
+        await tester.pump(Duration(seconds: seconds - 1));
+        expect(calls, 1 + [2, 4, 8, 16].indexOf(seconds));
+        await tester.pump(const Duration(seconds: 1));
+        expect(calls, 2 + [2, 4, 8, 16].indexOf(seconds));
+      }
+      expect(calls, 5);
+      expect(controller.value, PushRegistration.failed);
+      await tester.pump(const Duration(minutes: 5));
+      expect(calls, 5);
+      healthy = true;
+      await controller.retry();
+      expect(calls, 6);
+      expect(controller.value, PushRegistration.registered);
+      controller.dispose();
+      await fcm.dispose();
+    });
+  }
+
+  test('storage load error keeps saved data and recovers on invalidate', () async {
+    final store = _SlowStore()
+      ..current = const ServerSettings(
+        baseUrl: 'https://example.invalid',
+        token: 'fixture',
+      )
+      ..fail = true;
+    final container = ProviderContainer(
+      overrides: [settingsStoreProvider.overrideWithValue(store)],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(settingsProvider, (_, _) {});
+    addTearDown(sub.close);
+    await expectLater(container.read(settingsProvider.future), throwsStateError);
+    expect(container.read(settingsProvider).hasError, isTrue);
+    expect(store.current.token, 'fixture');
+    store.fail = false;
+    store.ready.complete(store.current);
+    container.invalidate(settingsProvider);
+    final recovered = await container.read(settingsProvider.future);
+    expect(recovered.token, 'fixture');
+    expect(recovered.baseUrl, 'https://example.invalid');
+    expect(container.read(clientProvider), isNotNull);
+  });
+
+  testWidgets('400 rejection clears cached token so retry fetches a fresh one', (
+    tester,
+  ) async {
+    final fcm = _FakeFcmClient();
+    var tokenCalls = 0;
+    final tokens = <String>[];
+    final controller = FcmController(
+      fcm: _TokenSeqFcm(fcm, () => 'tok-${++tokenCalls}'),
+      onOpenRoute: (_) {},
+      permissionAlreadyPrompted: true,
+    );
+    await controller.start();
+    await controller.setClient(
+      _server((r) async {
+        tokens.add(r.body);
+        return tokens.length == 1
+            ? http.Response('{}', 400)
+            : http.Response('{"saved":true}', 200);
+      }),
+    );
+    await tester.pump(const Duration(minutes: 1));
+    expect(controller.value, PushRegistration.rejected);
+    expect(tokens.length, 1);
+    await controller.retry();
+    expect(controller.value, PushRegistration.registered);
+    expect(tokenCalls, 2);
+    expect(tokens.length, 2);
+    expect(tokens[1], isNot(tokens[0]));
+    controller.dispose();
+    await fcm.dispose();
+  });
+}
+
+class _TokenSeqFcm implements FcmClient {
+  _TokenSeqFcm(this._base, this._next);
+  final _FakeFcmClient _base;
+  final String Function() _next;
+
+  @override
+  Future<void> initialize() => _base.initialize();
+  @override
+  Future<void> requestPermission() => _base.requestPermission();
+  @override
+  Future<String?> getToken() async => _next();
+  @override
+  Stream<String> get onTokenRefresh => _base.onTokenRefresh;
+  @override
+  Future<Map<String, dynamic>?> getInitialMessageData() =>
+      _base.getInitialMessageData();
+  @override
+  Stream<Map<String, dynamic>> get onMessageOpenedAppData =>
+      _base.onMessageOpenedAppData;
+  @override
+  Stream<Map<String, dynamic>> get onForegroundMessageData =>
+      _base.onForegroundMessageData;
 }

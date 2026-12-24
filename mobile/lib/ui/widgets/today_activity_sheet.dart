@@ -11,7 +11,6 @@ import 'nextrole.dart';
 Future<void> showTodayActivitySheet(BuildContext context, int initialTab) =>
     showModalBottomSheet<void>(
       context: context,
-      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,

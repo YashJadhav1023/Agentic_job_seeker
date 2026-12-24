@@ -108,6 +108,7 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
       builder: (_, s) => SettingsScreen(
         key: ValueKey('settings:${s.uri.query}'),
         focusServer: s.uri.queryParameters['focus'] == 'server',
+        focusToken: s.uri.queryParameters['focus'] == 'token',
       ),
     ),
     // Full-screen editor on the root navigator. It must be pushable from

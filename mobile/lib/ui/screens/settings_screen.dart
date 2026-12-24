@@ -31,11 +31,15 @@ class SettingsScreen extends ConsumerStatefulWidget {
     super.key,
     this.resumeOnly = false,
     this.focusServer = false,
+    this.focusToken = false,
   });
   final bool resumeOnly;
 
   /// Opened from a connection error: focus the Server URL field.
   final bool focusServer;
+
+  /// Opened from a rejected token: focus the API Token field.
+  final bool focusToken;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -45,6 +49,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _url = TextEditingController();
   final _urlFocus = FocusNode();
   final _token = TextEditingController();
+  final _tokenFocus = FocusNode();
   bool _obscure = true;
   bool _testing = false;
   String? _testMsg;
@@ -60,13 +65,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.focusServer) {
+    if (widget.focusServer || widget.focusToken) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _urlFocus.requestFocus();
-        _url.selection = TextSelection(
+        final field = widget.focusToken ? _token : _url;
+        (widget.focusToken ? _tokenFocus : _urlFocus).requestFocus();
+        field.selection = TextSelection(
           baseOffset: 0,
-          extentOffset: _url.text.length,
+          extentOffset: field.text.length,
         );
       });
     }
@@ -76,6 +82,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void dispose() {
     _urlFocus.dispose();
     _url.dispose();
+    _tokenFocus.dispose();
     _token.dispose();
     super.dispose();
   }
@@ -578,6 +585,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _token,
+                    focusNode: _tokenFocus,
                     obscureText: _obscure,
                     autocorrect: false,
                     enableSuggestions: false,

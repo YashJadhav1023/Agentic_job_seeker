@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
+import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/remote_view_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/report_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/schedule_screen.dart';
@@ -267,92 +268,126 @@ void main() {
     },
   );
 
-  testWidgets(
-    'showJobDetails, reviewApplications, and showTodayActivitySheet cover bottom navigation bar',
-    (tester) async {
-      final client = _client((req) async {
-        if (req.url.path.endsWith('/api/v1/today')) {
-          return http.Response(
-            jsonEncode({'applications': [], 'emails_sent': []}),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        return _toolJson('hub_status', {});
-      });
-
-      final nestedKey = GlobalKey<NavigatorState>();
+  testWidgets('a notification tap to another tab leaves no sheet over it', (
+    tester,
+  ) async {
+    final client = _client((req) async {
+      if (req.url.path.endsWith('/list_jobs')) {
+        return _toolJson('list_jobs', {'jobs': [], 'total': 0});
+      }
+      return http.Response('{}', 200);
+    });
+    for (final open in <void Function(BuildContext)>[
+      (c) => showTodayActivitySheet(c, 0),
+      (c) => showJobDetails(c, {
+        'id': 1,
+        'title': 'DevOps Role',
+        'company': 'Acme',
+        'status': 'scored',
+      }),
+    ]) {
+      final router = buildRouter(initialLocation: '/');
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [clientProvider.overrideWithValue(client)],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: Scaffold(
-              body: Navigator(
-                key: nestedKey,
-                onGenerateRoute: (_) => MaterialPageRoute<void>(
-                  builder: (innerCtx) => Column(
-                    children: [
-                      TextButton(
-                        onPressed: () => showJobDetails(innerCtx, {
-                          'id': 1,
-                          'title': 'DevOps Role',
-                          'company': 'Acme',
-                          'status': 'scored',
-                        }),
-                        child: const Text('Open Job'),
-                      ),
-                      TextButton(
-                        onPressed: () => reviewApplications(innerCtx, [
-                          {'id': 1, 'title': 'DevOps Role', 'company': 'Acme'},
-                        ]),
-                        child: const Text('Open Review'),
-                      ),
-                      TextButton(
-                        onPressed: () => showTodayActivitySheet(innerCtx, 0),
-                        child: const Text('Open Today'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              bottomNavigationBar: const SizedBox(
-                height: 64,
-                child: Center(child: Text('Bottom Nav')),
-              ),
+          key: UniqueKey(),
+          overrides: [
+            settingsStoreProvider.overrideWithValue(_FakeSettingsStore()),
+            clientProvider.overrideWithValue(client),
+            statusProvider.overrideWith((ref) async => <String, dynamic>{}),
+            runsProvider.overrideWith((ref) async => const []),
+            queueProvider.overrideWith(
+              (ref) async => const {'running': [], 'queued': []},
             ),
-          ),
+            attentionProvider.overrideWith((ref) async => const []),
+            pendingQuestionsProvider.overrideWith((ref) async => const []),
+            memoryVaultProvider.overrideWith((ref) async => const []),
+            todayActivityProvider.overrideWith(
+              (ref) async => {'applications': [], 'emails_sent': []},
+            ),
+          ],
+          child: JobSeekerApp(router: router),
         ),
       );
       await tester.pumpAndSettle();
 
-      for (final (trigger, expectedText) in [
-        ('Open Job', 'DevOps Role'),
-        ('Open Review', 'Review your next move'),
-        ('Open Today', 'Today'),
-      ]) {
-        await tester.tap(find.text(trigger));
-        await tester.pumpAndSettle();
-        expect(find.text(expectedText), findsOneWidget);
-        // If pushed on the root navigator, the sheet route sits above the
-        // Scaffold containing the bottom nav bar (no hit inside Bottom Nav).
-        final navCenter = tester.getCenter(find.text('Bottom Nav'));
-        final hit = tester.hitTestOnBinding(navCenter);
-        final hitBottomNav = hit.path.any(
-          (entry) =>
-              entry.target is RenderBox &&
-              tester.renderObject(find.text('Bottom Nav')) == entry.target,
-        );
-        expect(
-          hitBottomNav,
-          isFalse,
-          reason: '$trigger sheet should overlay the bottom navigation bar',
-        );
-        Navigator.of(tester.element(find.text(expectedText))).pop();
-        await tester.pumpAndSettle();
-      }
+      open(tester.element(find.byType(HomeScreen)));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
 
+      // A tapped job_match alert routes exactly like this (app.dart).
+      router.go('/jobs?stage=ready');
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BottomSheet), findsNothing);
       await tester.pumpWidget(const SizedBox());
-    },
-  );
+      router.dispose();
+    }
+  });
+
+  testWidgets('ErrorPanel shows the server error hint for a gateway timeout', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          savedBaseUrlProvider.overrideWithValue('https://jobs.example.com'),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Scaffold(
+            body: ErrorPanel(
+              error: ApiException('Gateway Timeout', status: 504),
+              onRetry: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Server error'), findsOneWidget);
+    expect(find.textContaining('took too long'), findsNothing);
+    expect(find.textContaining('unexpected error'), findsOneWidget);
+  });
+
+  testWidgets('Update API token opens Settings on the token field', (
+    tester,
+  ) async {
+    final router = buildRouter(initialLocation: '/');
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsStoreProvider.overrideWithValue(_FakeSettingsStore()),
+          statusProvider.overrideWith(
+            (ref) async => throw ApiException('Invalid token', status: 401),
+          ),
+          runsProvider.overrideWith((ref) async => const []),
+          queueProvider.overrideWith(
+            (ref) async => const {'running': [], 'queued': []},
+          ),
+          attentionProvider.overrideWith((ref) async => const []),
+          pendingQuestionsProvider.overrideWith((ref) async => const []),
+          memoryVaultProvider.overrideWith((ref) async => const []),
+        ],
+        child: JobSeekerApp(router: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Update API token'));
+    await tester.pumpAndSettle();
+
+    bool focused(String label) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: find.widgetWithText(TextField, label),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .focusNode
+        .hasFocus;
+    expect(focused('API Token'), isTrue);
+    expect(focused('Server URL'), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

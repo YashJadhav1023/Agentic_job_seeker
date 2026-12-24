@@ -261,7 +261,6 @@ class _HomeHeader extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: () => showModalBottomSheet<void>(
             context: context,
-            useRootNavigator: true,
             useSafeArea: true,
             showDragHandle: true,
             isScrollControlled: true,

@@ -333,7 +333,7 @@ def _semantic(d: dict, job: dict, it):
     if skill_threshold(label) or not form_qa.is_semantic_eligible(label, it):
         return None
     return form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
-                                  kind=d["kind"], intent_name=it)
+                                  kind=d["kind"], intent_name=it, location=job.get("location", ""))
 
 
 MAX_USER_QUESTIONS = 3  # per job: the user answers in the app while the form waits
@@ -360,7 +360,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             if not form_qa.claim_skill_question(label):
                 # Already asked (possibly by another concurrent application).
                 F.setdefault("qa", {}).update(form_qa.answers(
-                    job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job)))
+                    job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job),
+                    location=job.get("location", "")))
                 continue
             label_for_user = f"How many years of experience with {skill}? (0-50)"
             opts = []
@@ -379,7 +380,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             continue
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
-        form_qa.remember(label, reply, job.get("company", ""))
+        form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""))
         F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
         n += 1
     return n

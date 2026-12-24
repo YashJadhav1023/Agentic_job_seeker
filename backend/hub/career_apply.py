@@ -163,7 +163,8 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         try:
             import form_qa
             Fj["qa"] = form_qa.answers(
-                company=j.get("company", ""), aliases=form_qa.greenhouse_company_aliases(j))
+                company=j.get("company", ""), aliases=form_qa.greenhouse_company_aliases(j),
+                location=j.get("location", ""))
         except Exception:
             Fj["qa"] = {}
         return apply_one(ctx, j, Fj, dry, make_asker(Fj, j), human=human,

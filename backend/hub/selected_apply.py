@@ -283,10 +283,12 @@ def _profile_fingerprint(profile: dict | None) -> str:
     return hashlib.sha256(json.dumps(relevant, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _qa_fingerprint(company: str = "", db=None) -> str:
+def _qa_fingerprint(company: str = "", db=None, location: str = "") -> str:
     import form_qa
     from screening_answers import number, skill_question
     company_scope = form_qa.key(company)
+    loc_key = form_qa.location_country_key(location)
+    loc_scope = f"{company_scope}@{loc_key}" if company_scope and loc_key else ""
     ans = {}
     own_conn = db is None
     conn = core.db() if own_conn else db
@@ -295,18 +297,33 @@ def _qa_fingerprint(company: str = "", db=None) -> str:
         if has_table:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(form_qa)")}
             if "scope" in cols:
-                rows = conn.execute(
-                    "SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
-                    "AND (scope='' OR (?<>'' AND scope=?)) ORDER BY scope",
-                    (company_scope, company_scope),
-                )
+                scopes = [s for s in (company_scope, loc_scope) if s]
+                if scopes:
+                    ph = ",".join("?" for _ in scopes)
+                    rows = list(conn.execute(
+                        "SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                        f"AND (scope='' OR scope IN ({ph})) ORDER BY scope",
+                        scopes,
+                    ))
+                else:
+                    rows = list(conn.execute(
+                        "SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' AND scope=''"
+                    ))
+                rank = {"": 0, company_scope: 1, loc_scope: 2}
+                rows.sort(key=lambda r: rank.get(r["scope"] or "", 0))
+                ans = {
+                    form_qa.answer_key(r["question"]): r["answer"]
+                    for r in rows
+                    if not (r["scope"] and "@" not in r["scope"] and form_qa.is_location_dependent(r["question"]))
+                    and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)
+                }
             else:
                 rows = conn.execute("SELECT question,answer FROM form_qa WHERE answer IS NOT NULL AND answer<>''")
-            ans = {
-                form_qa.answer_key(r["question"]): r["answer"]
-                for r in rows
-                if not skill_question(r["question"]) or number(r["answer"], 50) is not None
-            }
+                ans = {
+                    form_qa.answer_key(r["question"]): r["answer"]
+                    for r in rows
+                    if not skill_question(r["question"]) or number(r["answer"], 50) is not None
+                }
     finally:
         if own_conn:
             conn.close()
@@ -360,7 +377,10 @@ def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | Non
 def release_qa_holds(company: str = "", scope: str = "") -> int:
     """Release Q&A-related apply holds when the user updates a global or matching-company answer."""
     import form_qa
-    comp_key = form_qa.key(company or scope or "")
+    base_scope, _, scope_loc = (scope or "").partition("@")
+    if scope_loc == "__unknown_location__":
+        return 0  # unknown-location answers cannot safely release any country's hold
+    comp_key = form_qa.key(company or base_scope)
     deleted = 0
     with core.db() as db:
         rows = db.execute("SELECT key, value FROM kv WHERE key LIKE 'apply_hold:%'").fetchall()
@@ -376,6 +396,12 @@ def release_qa_holds(company: str = "", scope: str = "") -> int:
                 continue
             hold_comp = form_qa.key(hold.get("company") or "")
             if not comp_key or not scope or hold_comp == comp_key:
+                if scope_loc:
+                    if hold.get("job_id") is None:
+                        continue  # fail closed when hold has no verifiable job/location
+                    job = db.execute("SELECT location FROM jobs WHERE id=?", (hold["job_id"],)).fetchone()
+                    if not job or form_qa.location_country_key(job["location"] or "") != scope_loc:
+                        continue  # the answer is for this country only
                 db.execute("DELETE FROM kv WHERE key=?", (r["key"],))
                 deleted += 1
     return deleted
@@ -502,15 +528,16 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
                 profile = {}
         canon = canonical_posting_url(target)
         title = ""
-        if not company or job_id is None:
-            with core.db() as db:
-                row = db.execute("SELECT id,company,title FROM jobs WHERE url=? OR apply_url=? LIMIT 1", (canon, canon)).fetchone()
-                if row:
-                    job_id = row["id"] if job_id is None else job_id
-                    company = company or row["company"] or ""
-                    title = row["title"] or ""
+        location = ""
+        with core.db() as db:
+            row = db.execute("SELECT id,company,title,location FROM jobs WHERE url=? OR apply_url=? LIMIT 1", (canon, canon)).fetchone()
+            if row:
+                job_id = row["id"] if job_id is None else job_id
+                company = company or row["company"] or ""
+                title = row["title"] or ""
+                location = row["location"] or ""
         profile_fp = _profile_fingerprint(profile)
-        qa_fp = _qa_fingerprint(company)
+        qa_fp = _qa_fingerprint(company, location=location)
         now = datetime.now(timezone.utc)
         prev = core.kv_get(hkey)
         max_hold_retried = False
@@ -1443,7 +1470,8 @@ class BrowserExecutor:
         resume_path = (self.profile.get("applicant") or {}).get("resume_path", "")
         facts = career_apply.facts(self.profile, composer.resume_text(resume_path))
         facts["qa"] = form_qa.answers(
-            company=job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job))
+            company=job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job),
+            location=job.get("location", ""))
         facts["cover_note"] = career_apply.tailored_cover(facts, job)
         before = list(getattr(self.context, "pages", None) or [])
         result = career_apply.apply_one(

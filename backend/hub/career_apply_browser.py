@@ -2068,7 +2068,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     try:
                         import form_qa
                         for label in unanswered:
-                            form_qa.record_unanswered(label, opts_map.get(label, []), job.get("company", ""))
+                            form_qa.record_unanswered(label, opts_map.get(label, []), job.get("company", ""),
+                                                  location=job.get("location", ""))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
                     res.update(status="unresolved", reason_code="ats_unanswered",
@@ -2112,7 +2113,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         if d["kind"] != "file" and intent(d) != "marketing":
                             form_qa.record_unanswered(d.get("label") or d.get("name") or "",
                                                       [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")],
-                                                      job.get("company", ""), group=d.get("group") or "")
+                                                      job.get("company", ""), group=d.get("group") or "",
+                                                      location=job.get("location", ""))
                 except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                     pass
                 res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +

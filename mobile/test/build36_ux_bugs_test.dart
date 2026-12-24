@@ -214,7 +214,7 @@ void main() {
         {'id': 1, 'answer': '30 days'},
       ]);
       expect(
-        find.text('Answer saved — future matching forms will reuse it.'),
+        find.text('Answer saved — reused only for matching forms.'),
         findsOneWidget,
       );
       expect(find.text('1 pending question'), findsOneWidget);

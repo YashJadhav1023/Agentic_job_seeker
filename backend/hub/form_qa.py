@@ -17,7 +17,8 @@ from screening_answers import NEGATION_RX, skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
-  asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '')"""
+  asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '')"""
 
 _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
                          r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
@@ -46,6 +47,67 @@ _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]atio
                         r"previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)|"
                         r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18|"
                         r"\bf2f\b|face[\s-]to[\s-]face|in[\s-]person.{0,30}interview)\b", re.I)
+
+
+# Questions whose right answer depends on the country of the job, when the question names no country itself.
+_LOCATION_DEPENDENT = re.compile(
+    r"\b(?:visa|sponsor\w*|work\s+(?:permit|authori[sz]ation)|right\s+to\s+work|"
+    r"(?:authori[sz]ed|eligible|legally\s+(?:able|allowed|eligible|authori[sz]ed))\s+to\s+work|relocat\w*|hybrid|"
+    r"in[- ]office|on[- ]site|onsite|commut\w*|work(?:ing)?\s+from\s+(?:the\s+)?office|location\s+requirements?|"
+    r"country\s+where\s+this\s+(?:role|job|position|vacancy)|"
+    r"where\s+this\s+(?:role|job|position|vacancy)\s+is\s+(?:located|posted|based)|in\s+this\s+country)\b", re.I)
+_CITY_COUNTRY = {c: "india" for c in ("pune", "mumbai", "bengaluru", "bangalore", "hyderabad", "chennai", "delhi",
+                                      "new delhi", "noida", "gurgaon", "gurugram", "kolkata", "ahmedabad", "kochi")}
+_CITY_COUNTRY["london"] = "united kingdom"
+_EXTRA_COUNTRY_ALIASES = {"turkiye": "turkey"}
+_UK_DOTTED_RX = re.compile(r"\bu\s+k\b")
+_AMBIGUOUS_MODIFIED_RX = re.compile(r"\b(?:new\s+jersey|isle\s+of\s+man|west\s+virginia|new\s+mexico)\b")
+
+
+def _extract_countries(text: str, profile: bool = False) -> set:
+    from career_apply_decide import _AMBIGUOUS_COUNTRY_NAMES, _authorization_countries, _UNSUPPORTED_AUTH_COUNTRY_RX, fold
+    folded = fold(text)
+    cleaned = _AMBIGUOUS_MODIFIED_RX.sub(" ", folded)
+    found = _authorization_countries(cleaned, profile=profile) | set(_UNSUPPORTED_AUTH_COUNTRY_RX.findall(cleaned))
+    if _UK_DOTTED_RX.search(cleaned):
+        found.add("united kingdom")
+    normalized = {_EXTRA_COUNTRY_ALIASES.get(c, c) for c in found}
+    if not profile:
+        # Remove bare ambiguous tokens when only seen inside modified phrases (already stripped above).
+        normalized = {c for c in normalized if c not in _AMBIGUOUS_COUNTRY_NAMES or re.search(rf"\b{re.escape(c)}\b", cleaned)}
+    return normalized
+
+
+def _explicit_countries(text: str) -> set:
+    return _extract_countries(text, profile=False)
+
+
+def location_country_key(location: str) -> str:
+    """Stable country key of a job location ('Pune, India' -> 'india'); an unrecognised place keeps its own key."""
+    from career_apply_decide import fold
+    if not str(location or "").strip():
+        return ""
+    raw_parts = [p.strip() for p in str(location).split(",") if p.strip()]
+    # Multi-country locations ("Pune, India / San Jose, Costa Rica") must not collapse to alphabetically first.
+    all_found = _extract_countries(location, profile=True)
+    if len(all_found) > 1:
+        return "/".join(sorted(all_found))[:60]
+    for part in reversed(raw_parts):  # "City, Region, Country": the country is last
+        folded = fold(part)
+        found = _extract_countries(part, profile=True)
+        if found:
+            return sorted(found)[0]
+        if len(raw_parts) == 1 and folded in _CITY_COUNTRY:
+            return _CITY_COUNTRY[folded]
+    folded = fold(location)
+    if folded in ("remote", "remote only"):
+        return "remote"
+    return key(location)[:60]
+
+
+def is_location_dependent(question: str) -> bool:
+    q = str(question or "")
+    return bool(_LOCATION_DEPENDENT.search(q) and not _explicit_countries(q))
 
 
 def is_sensitive(question: str, intent_name: str = "") -> bool:
@@ -112,13 +174,13 @@ def _index_answer(qkey: str, question: str, answer: str, scope: str) -> None:
 
 
 def semantic_match(question: str, company: str = "", options: list | None = None,
-                   kind: str = "text", intent_name: str = "") -> tuple[str, str] | None:
+                   kind: str = "text", intent_name: str = "", location: str = "") -> tuple[str, str] | None:
     from career_apply_decide import explicit_bool, match_option
 
     if not is_semantic_eligible(question, intent_name):
         return None
-    scope = scope_for(question, company)
-    if scope == "__unknown_company__":
+    scope = scope_for(question, company, location)
+    if scope == "__unknown_company__" or scope.endswith("@__unknown_location__"):
         return None
     try:
         profile = _smart_profile()
@@ -170,7 +232,7 @@ def _is_postal_fact(question: str) -> bool:
     return bool(_POSTAL_EXPLICIT_RX.search(full) or _PIN_CODE_RX.search(full))
 
 
-def scope_for(question: str, company: str = "") -> str:
+def scope_for(question: str, company: str = "", location: str = "") -> str:
     if skill_question(question):
         return ""
     q = key(question)
@@ -179,6 +241,11 @@ def scope_for(question: str, company: str = "") -> str:
         return ""  # possession of a passport is a candidate fact, not permission to work for an employer
     if (_POSTAL_EXPLICIT_RX.search(full) or _PIN_CODE_RX.search(full)) and _PIN_SECURITY_RX.search(full):
         return key(company) or "__unknown_company__"
+    if is_location_dependent(question):
+        comp = key(company)
+        if not comp:
+            return "__unknown_company__"
+        return f"{comp}@{location_country_key(location) or '__unknown_location__'}"
     if not _CONTEXTUAL.search(q) and (_is_postal_fact(question) or _CANDIDATE_FACT.match(q)):
         return ""
     return key(company) or "__unknown_company__"
@@ -194,8 +261,8 @@ def answer_key(question: str) -> str:
     return key(question)
 
 
-def _storage_key(question: str, company: str = "") -> tuple[str, str]:
-    scope = scope_for(question, company)
+def _storage_key(question: str, company: str = "", location: str = "") -> tuple[str, str]:
+    scope = scope_for(question, company, location)
     return (answer_key(question) + ("\x1f" + scope if scope else ""), scope)
 
 
@@ -207,6 +274,12 @@ def _db():
         c.execute("BEGIN IMMEDIATE")
         if "context" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
             c.execute("ALTER TABLE form_qa ADD COLUMN context TEXT NOT NULL DEFAULT ''")
+        c.commit()
+    if "location" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+        # Additive: the job location a question was asked for. Concurrent workers migrate under the write lock.
+        c.execute("BEGIN IMMEDIATE")
+        if "location" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+            c.execute("ALTER TABLE form_qa ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         c.commit()
     if "scope" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
         # Acquire the SQLite write lock before checking again; concurrent workers can migrate safely.
@@ -301,12 +374,13 @@ def greenhouse_company_aliases(job, http=None) -> tuple[str, ...]:
     return ()
 
 
-def answers(company: str = "", aliases: tuple[str, ...] = ()) -> dict:
+def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> dict:
     """Answers permitted for this company; omitting company returns stable candidate facts only.
 
     `aliases` (e.g. the Greenhouse slug and board display name for one employer) widen the scope to those
     alias scopes only; the primary company scope takes precedence over alias scopes, which take precedence
-    over global candidate facts. Unrelated companies never match."""
+    over global candidate facts. Location-dependent answers (visa, relocation, office attendance) are read only
+    from the `company@country` scope of this job's location. Unrelated companies never match."""
     from career_apply_fields import SALARY_INTENTS, intent
     company_scope = key(company)
     alias_scopes = []
@@ -320,6 +394,14 @@ def answers(company: str = "", aliases: tuple[str, ...] = ()) -> dict:
         rank[scope] = i + 1
     if scopes and company_scope and company_scope != "__unknown_company__":
         rank[company_scope] = len(alias_scopes) + 1
+    loc = location_country_key(location)
+    if loc:
+        base = len(alias_scopes) + 2
+        for i, scope in enumerate(alias_scopes):
+            rank[f"{scope}@{loc}"] = base + i
+        if company_scope and company_scope != "__unknown_company__":
+            rank[f"{company_scope}@{loc}"] = base + len(alias_scopes)
+        scopes = scopes + [f"{s}@{loc}" for s in scopes]
     with _db() as c:
         if scopes:
             placeholders = ",".join("?" for _ in scopes)
@@ -332,6 +414,7 @@ def answers(company: str = "", aliases: tuple[str, ...] = ()) -> dict:
         # A salary amount is reused only for the employer it was given to, never as a global fact.
         return {answer_key(r["question"]): r["answer"] for r in rows
                 if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
+                and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
                 and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
 
 
@@ -347,13 +430,14 @@ def claim_skill_question(question: str, company: str = "") -> bool:
                               (k, canonical, "[]", "", core.now_iso(), scope)).rowcount)
 
 
-def record_unanswered(question: str, options: list, company: str = "", group: str = "") -> None:
+def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "") -> None:
     """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
     (shown by the app); it never changes the saved key, so answers keep matching on the option text."""
     skill = skill_question(question)
     if skill:
-        question, options, company, group = f"Skill experience years: {skill}", [], "", ""
-    k, scope = _storage_key(question, company)
+        question, options, company, group, location = f"Skill experience years: {skill}", [], "", "", ""
+    location = str(location or "").strip()[:120]
+    k, scope = _storage_key(question, company, location)
     if len(key(question)) < 3:
         return
     group = str(group or "").strip()[:300]
@@ -362,6 +446,8 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
     inserted = False
     with _db() as c:
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
+            if location:
+                c.execute("UPDATE form_qa SET location=? WHERE qkey=? AND location=''", (location, k))
             if group:
                 # Fill an empty context. If a different group asks the same option text (e.g. "Yes"), the context is
                 # ambiguous, so clear it and let the app show the bare option rather than the wrong prompt.
@@ -379,19 +465,20 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                     c.execute("UPDATE form_qa SET options=? WHERE qkey=?",
                               (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
-        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context) VALUES(?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context,location) VALUES(?,?,?,?,?,?,?,?)",
                   (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120],
-                   core.now_iso(), scope, group))
+                   core.now_iso(), scope, group, location))
         inserted = True
     if inserted:
         try:
             import notify
             opts_str = f" (Options: {', '.join(options[:4])})" if options else ""
             comp_str = f" for {company}" if company else ""
+            loc_str = f"Location: {location}\n" if location else ""
             notify.push(core.load_profile(), "NextRole: answer needed",
                         f"❓ Missing Candidate Field{comp_str}:\n"
-                        f"\"{question}\"{opts_str}\n\n"
-                        f"Save your answer in the app (All Tools > form_questions). Employer-specific answers stay with this company.",
+                        f"{loc_str}\"{question}\"{opts_str}\n\n"
+                        f"Save your answer in the app (Questions). Employer and country-specific answers stay scoped to that company/country.",
                         kind="form_question")
         except Exception:
             pass
@@ -438,7 +525,8 @@ def save_answer(qid: int, answer: str) -> bool:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
         saved = bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
     if saved:
-        _replace_promoted(row["question"], row["answer"], answer, row["qkey"])
+        if "@" not in (row["scope"] or ""):
+            _replace_promoted(row["question"], row["answer"], answer, row["qkey"])
         _index_answer(row["qkey"], row["question"], answer, row["scope"])
     return saved
 
@@ -467,21 +555,28 @@ def _demote_answer(question: str, answer: str, qkey: str) -> None:
         logging.getLogger(__name__).warning("Could not remove promoted form answer from profile")
 
 
-def remember(question: str, answer: str, company: str = "") -> None:
+def remember(question: str, answer: str, company: str = "", location: str = "") -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
     skill = skill_question(question)
     if skill:
         if number(answer, 50) is None:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
-        question, company = f"Skill experience years: {skill}", ""
-    k, scope = _storage_key(question, company)
+        question, company, location = f"Skill experience years: {skill}", "", ""
+    location = str(location or "").strip()[:120]
+    k, scope = _storage_key(question, company, location)
     answer = str(answer or "").strip()[:1000]
     if len(key(question)) < 3 or not answer:
         return
     with _db() as c:
         old = c.execute("SELECT answer FROM form_qa WHERE qkey=?", (k,)).fetchone()
-        if not c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
-            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope) VALUES(?,?,?,?,?,?,?,?)",
-                      (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope))
-    _replace_promoted(question, old["answer"] if old else None, answer, k)
+        if c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
+            if location:
+                c.execute("UPDATE form_qa SET location=? WHERE qkey=? AND location=''", (location, k))
+        else:
+            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope,location) "
+                      "VALUES(?,?,?,?,?,?,?,?,?)",
+                      (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope,
+                       location))
+    if "@" not in scope:
+        _replace_promoted(question, old["answer"] if old else None, answer, k)
     _index_answer(k, question, answer, scope)

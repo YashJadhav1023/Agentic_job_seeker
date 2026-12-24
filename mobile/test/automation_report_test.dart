@@ -30,11 +30,16 @@ void main() {
           'unconfirmed': 1,
           'assisted': 1,
           'model_answered': 12,
+          'model_unused': 6,
+          'model_unknown': 2,
+          'other_by_state': {'closed': 1},
         }),
       );
       expect(find.text('75.0%  ·  98% target'), findsOneWidget);
       expect(find.textContaining('2 blocked'), findsOneWidget);
       expect(find.textContaining('12 of 20'), findsOneWidget);
+      expect(find.textContaining('2 activity unknown'), findsOneWidget);
+      expect(find.textContaining('1 closed'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

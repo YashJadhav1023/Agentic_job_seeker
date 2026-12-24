@@ -249,7 +249,8 @@ def _record_unanswered(d: dict, job: dict) -> None:
     try:
         import form_qa
         form_qa.record_unanswered(d["label"], [o["text"] for o in d["options"]], job.get("company", ""),
-                                  location=job.get("location", ""), job_url=job.get("url", ""))
+                                  location=job.get("location", ""), job_url=job.get("url", ""),
+                                  job_id=job.get("id"), job_title=job.get("title", ""))
     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
         pass
 

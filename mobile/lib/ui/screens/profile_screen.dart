@@ -1991,9 +1991,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     }
   }
 
-  Future<void> _editQa(int id, String question, String answer) async {
+  Future<void> _editQa(int id, String question, String answer, {bool requiresCountry = false}) async {
     final formKey = GlobalKey<FormState>();
     var value = answer;
+    var country = '';
     final edited = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2015,6 +2016,14 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                     ? 'Enter an answer'
                     : null,
               ),
+              if (requiresCountry)
+                TextFormField(
+                  decoration: const InputDecoration(labelText: 'Country of employment'),
+                  onChanged: (text) => country = text,
+                  validator: (text) => (text ?? '').trim().isEmpty
+                      ? 'Enter a country'
+                      : null,
+                ),
             ],
           ),
         ),
@@ -2036,7 +2045,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     );
     if (edited == null || !mounted) return;
     await _changeQa(
-      () => requireClientFrom(ref).answerFormQuestion(id, edited),
+      () => requireClientFrom(ref).answerFormQuestion(
+        id,
+        edited,
+        country: requiresCountry ? country.trim() : null,
+      ),
       'The answer was not saved.',
     );
   }
@@ -2300,7 +2313,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                 label: const Text('Edit'),
                 onPressed: _qaBusy
                     ? null
-                    : () => _editQa(qid, question, answer),
+                    : () => _editQa(qid, question, answer, requiresCountry: qMap['requires_country'] == true),
               ),
               TextButton.icon(
                 icon: const Icon(Icons.delete_outline_rounded, size: 16),

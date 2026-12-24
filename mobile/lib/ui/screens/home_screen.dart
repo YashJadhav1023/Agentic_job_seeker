@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../models/automation_status.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
@@ -93,7 +94,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.invalidate(pendingQuestionsProvider);
     ref.invalidate(memoryVaultProvider);
     ref.invalidate(reviewProvider);
-    await ref.refresh(statusProvider.future).then<void>((_) {});
+    try {
+      await ref.refresh(statusProvider.future).then<void>((_) {});
+    } catch (_) {
+      // The watched provider renders the failure and a retry action.
+    }
   }
 
   @override
@@ -165,6 +170,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   onRefresh: _refresh,
                   child: status.when(
                     skipLoadingOnRefresh: true,
+                    skipLoadingOnReload: true,
                     loading: () => ListView(
                       padding: nrScreenPadding,
                       children: [
@@ -185,7 +191,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         header,
                         ErrorPanel(
                           error: e,
-                          onRetry: () => ref.invalidate(statusProvider),
+                          onRetry: _refresh,
                         ),
                       ],
                     ),
@@ -334,17 +340,17 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
-    final stopped = (data['autopilot'] as Map?)?['stopped'] == true;
+    final automation = AutomationStatus(data);
+    final stopped = automation.paused;
     final linked = linkedPlatforms(data);
-    final live =
-        data['real_actions_allowed'] == true &&
-        data['dry_run_default'] == false;
     final where = linked.isEmpty
         ? 'No job sites linked yet'
-        : 'Applying on ${_joinNames(linked)}';
+        : 'Saved sign-ins · ${_joinNames(linked)}';
     final subtitle = stopped
         ? 'STOP is on · scheduled searches and sending are paused'
-        : '$where · ${live ? 'Live sends on' : 'Review First'}';
+        : '$where · Default · ${automation.mode()}'
+          '${linked.contains('Indeed') ? '\nFinish Indeed applications on your phone.' : ''}'
+          '${data['scheduler'] != null ? '\n${automation.next}' : ''}';
     return NrHeroCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -364,9 +370,7 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  stopped ? 'Full Autopilot Paused' : 'Full Autopilot Active',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  'Autopilot · ${automation.state}',
                   style: nrText(
                     context,
                     size: 15,
@@ -430,8 +434,10 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
                   key: ValueKey(
                     widget.pending > 0 ? 'home-hero-review' : 'home-hero-search',
                   ),
-                  label: widget.pending > 0
-                      ? 'Review ${widget.pending} pending'
+                  label: widget.questions > 0
+                      ? 'Answer ${widget.questions} question${widget.questions == 1 ? '' : 's'}'
+                      : widget.pending > 0
+                      ? 'Review ${widget.pending} application${widget.pending == 1 ? '' : 's'}'
                       : 'Search Jobs',
                   icon: widget.pending > 0 ? 'bell-ring' : 'search',
                   onTap: () => widget.questions > 0
@@ -474,7 +480,7 @@ class _HeroButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 34),
+          constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           alignment: Alignment.center,
           decoration: filled
@@ -500,8 +506,7 @@ class _HeroButton extends StatelessWidget {
               Flexible(
                 child: Text(
                   label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                   style: nrText(
                     context,
                     size: filled ? 12 : 11.5,
@@ -997,7 +1002,7 @@ class _PendingCard extends ConsumerWidget {
         ? '$q question${q == 1 ? '' : 's'} need${q == 1 ? 's' : ''} 1-time answer'
         : '$reviewTotal application${reviewTotal == 1 ? '' : 's'} need${reviewTotal == 1 ? 's' : ''} your review';
     final subtitle = q > 0
-        ? 'Answer once — memorized for all future jobs'
+        ? 'Saved answers are used only for matching questions and employers.'
         : needs;
     return NrCard(
       key: const ValueKey('home-pending'),

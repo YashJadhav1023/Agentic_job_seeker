@@ -163,6 +163,8 @@ def _questions_for(
     detail_key = form_qa.key(detail)
     matched = []
     for q in pending_rows:
+        if q.get("requires_country"):
+            continue  # resolve the country explicitly in Pending questions before reusing
         scope = q.get("scope") or ""
         if "@" in scope:
             if not _location_scope_matches(scope, company_key, location):
@@ -184,7 +186,7 @@ def _questions_for(
     for q in all_rows:
         if not str(q.get("answer") or "").strip():
             continue
-        if q["id"] in seen_ids or not _scope_matches(q, company_key, location):
+        if q.get("requires_country") or q["id"] in seen_ids or not _scope_matches(q, company_key, location):
             continue
         q_key = form_qa.key(q.get("question") or "")
         if len(q_key) < 3:
@@ -301,7 +303,7 @@ def _platform_for(job: dict, task: dict | None) -> str:
         return "career"
 
 
-def act(action: str, job_ids, dry_run: bool | None = None) -> dict:
+def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | None = None) -> dict:
     """Apply an owner review action (retry, skip, mark_applied, not_applied) to up to 100 job IDs."""
     if action not in ("retry", "skip", "mark_applied", "not_applied"):
         raise ValueError("action must be retry, skip, mark_applied, or not_applied")
@@ -381,8 +383,12 @@ def act(action: str, job_ids, dry_run: bool | None = None) -> dict:
             if not task or _need_for(task["state"], _parse_result(task["result"])) != "check_sent":
                 skipped.append({"job_id": jid, "reason": "only check_sent jobs can be marked not_applied"})
                 continue
+            inspected = task_ids.get(str(jid)) if isinstance(task_ids, dict) else None
+            if type(inspected) is not int or inspected != task["id"]:
+                skipped.append({"job_id": jid, "reason": "Refresh review and check the latest attempt first."})
+                continue
             try:
-                selected_apply.review(jid, task["id"], "not_submitted")
+                selected_apply.review(jid, inspected, "not_submitted")
                 done.append(jid)
             except ValueError as exc:
                 skipped.append({"job_id": jid, "reason": str(exc)})

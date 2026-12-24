@@ -313,8 +313,12 @@ def _is_open_search(want: set) -> bool:
     return not want or bool(want & {"global", "worldwide", "anywhere", "all", "all cities"})
 
 
-_REMOTE_RX = re.compile(r"\b(?:remote|wfh|work from home)\b", re.I)
-_NOT_REMOTE_RX = re.compile(r"\b(?:not|non|no|without)[- ]+remote\b|\bremote[- ]+(?:not|unavailable|no)\b", re.I)
+_REMOTE_TERM = r"(?:remote|wfh|work[- ]+from[- ]+home)"
+_REMOTE_RX = re.compile(rf"\b{_REMOTE_TERM}\b", re.IGNORECASE)
+_REMOTE_TERMS = rf"{_REMOTE_TERM}(?:(?:\s*/\s*|\s+(?:or|nor)\s+){_REMOTE_TERM})?"
+_NOT_REMOTE_RX = re.compile(
+    rf"\b(?:not|non|no|without)[- ]+(?:a[- ]+)?{_REMOTE_TERMS}\b"
+    rf"|\b{_REMOTE_TERMS}[- :]+(?:(?:is[- ]+)?not|unavailable|no)\b", re.IGNORECASE)
 
 
 def _foreign_remote_mismatch(profile: dict, location: str) -> str:
@@ -443,6 +447,12 @@ def score_new(profile: dict, c: dict) -> dict:
     out = {"scored": 0, "skipped": 0}
     with core.db() as db:
         rows = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='new'")]
+        # Only reconsider automatic geographic exclusions. Never revive owner
+        # skips, closed listings or duplicate holds when preferences change.
+        excluded = db.execute(
+            "SELECT * FROM jobs WHERE status='skip' AND "
+            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %')")
+        rows.extend(job for row in excluded if not location_mismatch(profile, job := dict(row)))
         active = [dict(r) for r in db.execute(
             "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted', 'form_unconfirmed')"
         )]
@@ -529,9 +539,10 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=No
                 if job.get("apply_type") == "external" or (
                         employer and host != "linkedin.com" and not host.endswith(".linkedin.com")):
                     continue
-            reason, _ = selected_apply.job_ineligible_reason(db, job, chosen, c, dry, profile=profile)
+            reason, extra = selected_apply.job_ineligible_reason(db, job, chosen, c, dry, profile=profile)
             if reason:
-                hold_msg = selected_apply.hold_reason(db, platform, chosen["target_url"], dry, profile=profile, job=job)
+                hold_msg = (reason if extra.get("reason_code") == "location_mismatch" else
+                            selected_apply.hold_reason(db, platform, chosen["target_url"], dry, profile=profile, job=job))
                 if hold_msg:
                     held.append({
                         "job_id": job["id"],
@@ -915,6 +926,9 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
     for j in jobs:
         if out["emailed"] + len(out["dry_drafts"]) >= budget or stopped():
             break
+        if not job_ids and (mismatch := location_mismatch(profile, j)):
+            note(j, "skipped", mismatch)
+            continue
         restricted = bool(platform_blocked(j["source"]))
         import selected_apply
         with core.db() as db:

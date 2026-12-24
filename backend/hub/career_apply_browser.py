@@ -2069,7 +2069,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         import form_qa
                         for label in unanswered:
                             form_qa.record_unanswered(label, opts_map.get(label, []), job.get("company", ""),
-                                                      location=job.get("location", ""), job_url=job.get("url", ""))
+                                                      location=job.get("location", ""), job_url=job.get("url", ""),
+                                                      job_id=job.get("id"), job_title=job.get("title", ""))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
                     res.update(status="unresolved", reason_code="ats_unanswered",
@@ -2114,7 +2115,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             form_qa.record_unanswered(d.get("label") or d.get("name") or "",
                                                       [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")],
                                                       job.get("company", ""), group=d.get("group") or "",
-                                                      location=job.get("location", ""), job_url=job.get("url", ""))
+                                                      location=job.get("location", ""), job_url=job.get("url", ""),
+                                                      job_id=job.get("id"), job_title=job.get("title", ""))
                 except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                     pass
                 res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +
@@ -2126,7 +2128,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 else:
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
                     if d.get("required"):
-                        res.update(status="unresolved", reason=f"could not fill required field {(d.get('label') or d['kind'])[:50]}")
+                        res.update(status="unresolved", reason=f"could not fill required field {(d.get('label') or d['kind'])[:300]}")
                         return res
             page.wait_for_timeout(step_pause_ms)
             if _blocked(page, res):
@@ -2366,6 +2368,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if getattr(account, "owner_help", False):
             res["owner_help"] = True
         res["model_answered"] = getattr(ask, "answered", False) is True
+        res["model_available"] = ask is not None
+        res["model_attempted"] = getattr(ask, "attempted", False) is True or res["model_answered"]
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
             res["status"] = "unconfirmed"
         held.close()

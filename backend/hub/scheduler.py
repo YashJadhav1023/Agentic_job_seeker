@@ -323,6 +323,10 @@ def due_alarms(now: datetime) -> list:
     return out
 
 
+def next_with_offset(when: str | None) -> str | None:
+    return datetime.fromisoformat(when).astimezone().isoformat(timespec="minutes") if when else None
+
+
 def status() -> dict:
     try:
         p = core.load_profile()
@@ -330,11 +334,16 @@ def status() -> dict:
         p = {}
     out = {"thread_running": bool(_thread and _thread.is_alive()),
            "alarms": [dict(al, next=next_fire(al), last=core.kv_get(f"alarm:{al['id']}:result")) for al in alarms()]}
+    # Keep the original wall-clock fields for existing clients. Convert each
+    # occurrence at its own date so daylight saving changes keep the right offset.
+    for alarm in out["alarms"]:
+        alarm["next_at"] = next_with_offset(alarm["next"])
     for key, (section, _) in JOBS.items():
         hours = float((p.get(section) or {}).get("schedule_every_hours") or 0)
         last = core.kv_get(f"scheduler:{key}:last")
         nxt = (datetime.fromisoformat(last) + timedelta(hours=hours)).isoformat(timespec="minutes") if (last and hours) else None
-        out[key] = {"every_hours": hours, "last": core.kv_get(f"scheduler:{key}:result"), "next": nxt if hours else None}
+        out[key] = {"every_hours": hours, "last": core.kv_get(f"scheduler:{key}:result"), "next": nxt if hours else None,
+                    "next_at": next_with_offset(nxt)}
     return out
 
 

@@ -98,8 +98,9 @@ void main() {
       ),
     );
 
-    // A missing answer offers the answer-once action, which opens details.
-    await tester.tap(find.text('Answer Once & Remember'));
+    // There is no editable question in this payload.
+    expect(find.text('Answer Once & Remember'), findsNothing);
+    await tester.tap(find.text('Review form'));
     await tester.pumpAndSettle();
     expect(applyTapped, isFalse);
     expect(find.text('DevOps Engineer'), findsAtLeastNWidgets(2));

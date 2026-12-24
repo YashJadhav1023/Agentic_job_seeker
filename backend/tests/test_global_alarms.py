@@ -116,6 +116,17 @@ def test_one_failing_task_does_not_stop_the_rest(monkeypatch, prof):
     assert "no chrome" in res[0]["error"] and res[1]["run_id"] == "ok"
 
 
+def test_interval_status_has_timezone_even_when_all_alarms_are_off(monkeypatch, prof):
+    monkeypatch.setattr(core, "load_profile", lambda: prof)
+    prof["autopilot"]["schedule_every_hours"] = 2
+    core.kv_set("scheduler:autopilot:last", "2026-10-28T09:00:00")
+    monkeypatch.setattr(scheduler, "alarms", lambda: [{"id": "off", "enabled": False}])
+    summary = scheduler.status()
+    assert summary["alarms"][0]["next_at"] is None
+    assert summary["autopilot"]["next"] == "2026-10-28T11:00"
+    assert datetime.fromisoformat(summary["autopilot"]["next_at"]) == datetime(2026, 10, 28, 11).astimezone()
+
+
 def test_interval_preview_does_not_override_manual_live(monkeypatch, prof):
     prof["safety"]["dry_run_default"] = True
     prof["autopilot"]["schedule_every_hours"] = 2

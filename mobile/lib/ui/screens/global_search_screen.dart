@@ -172,7 +172,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     if (_phase == _Phase.searching) return;
     if (_sites.isEmpty) {
       setState(() => _error = 'Choose at least one job board.');
-      showLaunchError(context, 'Pick at least one job board');
       return;
     }
     final now = widget.now();
@@ -946,8 +945,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               size: 14,
               color: AppTheme.primaryTextOf(context),
             )
-          : null,
-      labelPadding: EdgeInsets.only(left: on ? 2 : 4, right: 4),
+          : const SizedBox.square(dimension: 14),
+      labelPadding: const EdgeInsets.only(left: 2, right: 4),
       labelStyle: nrText(
         context,
         size: 11.5,
@@ -965,8 +964,14 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       padding: const EdgeInsets.symmetric(horizontal: 4),
-      onSelected: (selected) =>
-          setState(() => selected ? _sites.add(id) : _sites.remove(id)),
+      onSelected: (selected) => setState(() {
+        if (selected) {
+          _sites.add(id);
+          if (_error == 'Choose at least one job board.') _error = null;
+        } else {
+          _sites.remove(id);
+        }
+      }),
     );
   }
 

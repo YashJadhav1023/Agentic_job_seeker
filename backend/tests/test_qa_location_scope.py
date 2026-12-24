@@ -188,6 +188,31 @@ def test_legacy_unanswered_bare_visa_row_hidden_and_empty_location_not_copied():
     assert all(q["location"] == "" for q in beta["questions"])
 
 
+def test_missing_country_must_be_confirmed_and_only_reused_in_that_country():
+    _legacy_row(VISA, None)
+    item = form_qa.pending()[0]
+    assert item["requires_country"]
+    for country in ("", "Anywhere", "India / United Kingdom"):
+        with pytest.raises(ValueError, match="country of employment"):
+            form_qa.save_answer(item["id"], "No", country=country)
+    assert form_qa.save_answer(item["id"], "No", country="India")
+    key = form_qa.answer_key(VISA)
+    assert form_qa.answers("Veeam Software", location="Pune, India")[key] == "No"
+    assert key not in form_qa.answers("Veeam Software", location="London, UK")
+    assert key not in form_qa.answers("Other Company", location="India")
+    with pytest.raises(ValueError, match="changed"):
+        form_qa.save_answer(item["id"], "Yes", country="United Kingdom")
+
+
+def test_country_correction_cannot_overwrite_existing_answer():
+    _legacy_row(VISA, None)
+    item = form_qa.pending()[0]
+    form_qa.remember(VISA, "Yes", "Veeam Software", "Pune, India")
+    with pytest.raises(ValueError, match="already exists"):
+        form_qa.save_answer(item["id"], "No", country="India")
+    assert form_qa.answers("Veeam Software", location="India")[form_qa.answer_key(VISA)] == "Yes"
+
+
 def test_qa_fingerprint_tracks_company_country_answers():
     fp_before = selected_apply._qa_fingerprint("Veeam Software", location="San Jose, Costa Rica")
     form_qa.remember(VISA, "Yes", "Veeam Software", location="San Jose, Costa Rica")

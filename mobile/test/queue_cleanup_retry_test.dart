@@ -214,7 +214,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(calls.any((b) => b['active_only'] == true), isTrue);
-    expect(find.text('All (314)'), findsOneWidget);
+    expect(find.text('Active (314)'), findsOneWidget);
     expect(find.byKey(const ValueKey('jobs-stage:archived')), findsOneWidget);
     expect(find.text('Skipped / Closed (519)'), findsOneWidget);
 

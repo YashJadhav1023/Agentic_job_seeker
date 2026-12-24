@@ -254,6 +254,9 @@ void main() {
       tester,
       (_) => [for (var id = 1; id <= 105; id++) _job(id)],
       handler: (request) async {
+        if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+          return http.Response('{"items":[]}', 200);
+        }
         calls.add(request);
         return http.Response('{"profile":{}}', 200);
       },

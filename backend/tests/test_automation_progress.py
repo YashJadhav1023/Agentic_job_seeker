@@ -42,7 +42,20 @@ def test_counts_one_completed_live_task_per_job_and_excludes_old_previews_and_qu
     record(db, 11, "applied", good, dry=True)
     assert automation_progress.progress(db) == {
         "jobs": 7, "hands_free": 1, "assisted": 1, "blocked": 1, "review": 1,
-        "unconfirmed": 1, "other": 1, "unknown": 1, "model_answered": 2}
+        "unconfirmed": 1, "other": 1, "other_by_state": {"closed": 1}, "unknown": 1, "model_answered": 2,
+        "model_no_answer": 0, "model_unused": 0, "model_unavailable": 0, "model_unknown": 5}
+
+
+def test_model_activity_is_not_inferred_from_missing_legacy_flags(db):
+    record(db, 1, "failed", {"model_available": False})
+    record(db, 2, "closed", {"model_available": True, "model_attempted": False})
+    record(db, 3, "requires_input", {"model_attempted": True, "model_answered": False})
+    record(db, 4, "requires_input", {"model_answered": False})
+    summary = automation_progress.progress(db)
+    assert summary["other_by_state"] == {"failed": 1, "closed": 1}
+    for name in ("model_no_answer", "model_unused", "model_unavailable", "model_unknown"):
+        assert summary[name] == 1
+    assert summary["model_answered"] == 0
 
 
 def test_no_false_confirmations_for_manual_legacy_or_damaged_records(db):

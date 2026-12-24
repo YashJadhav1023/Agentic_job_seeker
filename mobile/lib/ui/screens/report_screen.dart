@@ -41,6 +41,21 @@ class AutomationProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final total = _n(data['jobs']);
+    final other = data['other_by_state'] as Map? ?? const {};
+    final breakdown = [
+      for (final (key, label) in [
+        ('failed', 'failed'), ('closed', 'closed'), ('retryable', 'retryable'),
+        ('cancelled', 'cancelled'), ('already_applied', 'already applied'),
+      ])
+        if (_n(other[key]) > 0) '${_n(other[key])} $label',
+    ];
+    final activity = [
+      for (final (key, label) in [
+        ('model_no_answer', 'tried without a usable answer'), ('model_unused', 'available but unused'),
+        ('model_unavailable', 'unavailable'), ('model_unknown', 'activity unknown'),
+      ])
+        if (_n(data[key]) > 0) '${_n(data[key])} $label',
+    ];
     final confirmed = _n(data['hands_free']).clamp(0, total < 0 ? 0 : total);
     final ratio = total > 0 ? confirmed / total : 0.0;
     final percent = (ratio * 1000).floor() / 10;
@@ -59,16 +74,18 @@ class AutomationProgress extends StatelessWidget {
         const SizedBox(height: 6),
         Text(
           '${_n(data['blocked'])} blocked  ·  ${_n(data['review'])} need review  ·  ${_n(data['unconfirmed'])} unconfirmed\n'
-          '${_n(data['assisted'])} assisted  ·  ${_n(data['unknown'])} unknown  ·  ${_n(data['other'])} other',
+          '${_n(data['assisted'])} assisted  ·  ${_n(data['unknown'])} unknown'
+          '${breakdown.isEmpty ? '  ·  ${_n(data['other'])} other' : '\n${breakdown.join('  ·  ')}'}',
           style: TextStyle(color: AppTheme.textSecondaryOf(context), height: 1.55),
         ),
         const SizedBox(height: 6),
-        Text('Model returned an answer for ${_n(data['model_answered'])} of $total jobs.',
+        Text('AI answers recorded for ${_n(data['model_answered'])} of $total jobs. '
+            '${activity.isEmpty ? (_n(data['model_answered']) < total ? 'Other AI activity was not recorded.' : '') : activity.join(' · ')}',
             style: TextStyle(color: AppTheme.textSecondaryOf(context))),
       ] else
         Text('No completed live attempts in the last 7 days.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
       const SizedBox(height: 6),
-      Text('First completed live attempt per job in the last 7 days. Previews are excluded.',
+      Text('Counts vacancies whose first live attempt was in the last 7 days. Previews and repeat attempts are excluded.',
           style: TextStyle(fontSize: 12, color: AppTheme.textMutedOf(context))),
     ]));
   }

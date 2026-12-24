@@ -213,9 +213,9 @@ void main() {
 
     expect(find.text('NextRole'), findsOneWidget);
     expect(find.textContaining('Hi Asha'), findsOneWidget);
-    expect(find.text('Full Autopilot Active'), findsOneWidget);
+    expect(find.text('Autopilot · Status unavailable'), findsOneWidget);
     expect(
-      find.textContaining('Applying on LinkedIn & Naukri · Review First'),
+      find.textContaining('Saved sign-ins · LinkedIn & Naukri · Default · Preview'),
       findsOneWidget,
     );
     expect(find.text('Run Cycle'), findsOneWidget);
@@ -278,7 +278,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Full Autopilot Paused'), findsOneWidget);
+    expect(find.text('Autopilot · Paused'), findsOneWidget);
     expect(find.textContaining('STOP is on'), findsOneWidget);
     expect(find.text('1. Upload your resume'), findsOneWidget);
     expect(find.text('0 / 3 Ready'), findsOneWidget);

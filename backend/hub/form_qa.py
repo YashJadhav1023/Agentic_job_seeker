@@ -19,7 +19,8 @@ from screening_answers import NEGATION_RX, skill_question, number
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
   asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '',
-  location TEXT NOT NULL DEFAULT '')"""
+  location TEXT NOT NULL DEFAULT '',
+  source_job_id INTEGER, source_job_title TEXT NOT NULL DEFAULT '', source_job_url TEXT NOT NULL DEFAULT '')"""
 
 _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
                          r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
@@ -282,6 +283,14 @@ def _db():
         if "location" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
             c.execute("ALTER TABLE form_qa ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         c.commit()
+    for col, ddl in (("source_job_id", "INTEGER"), ("source_job_title", "TEXT NOT NULL DEFAULT ''"),
+                     ("source_job_url", "TEXT NOT NULL DEFAULT ''")):
+        if col not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+            # Additive: the exact job a question was first asked for. Concurrent workers migrate under the write lock.
+            c.execute("BEGIN IMMEDIATE")
+            if col not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
+                c.execute(f"ALTER TABLE form_qa ADD COLUMN {col} {ddl}")
+            c.commit()
     if "scope" not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
         # Acquire the SQLite write lock before checking again; concurrent workers can migrate safely.
         c.execute("BEGIN IMMEDIATE")
@@ -468,7 +477,7 @@ def is_raw_field_key(label: str) -> bool:
 
 
 def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "",
-                      job_url: str = "") -> None:
+                      job_url: str = "", job_id: int | None = None, job_title: str = "") -> None:
     """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
     (shown by the app); it never changes the saved key, so answers keep matching on the option text."""
     if is_raw_field_key(question):
@@ -478,6 +487,18 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
     if skill:
         question, options, company, group, location = f"Skill experience years: {skill}", [], "", "", ""
     location = str(location or "").strip()[:120]
+    src_id = job_id if type(job_id) is int and job_id > 0 else None
+    raw_url = str(job_url or "").strip()
+    try:
+        parsed = urlparse(raw_url)
+        valid_url = (len(raw_url) <= 500 and parsed.scheme in ("http", "https")
+                     and bool(parsed.hostname) and not any(ch.isspace() for ch in raw_url))
+    except ValueError:
+        valid_url = False
+    src_url = raw_url if valid_url else ""
+    src_title = str(job_title or "").strip()[:200]
+    if skill:
+        src_id, src_url, src_title = None, "", ""
     k, scope = _storage_key(question, company, location)
     if len(key(question)) < 3:
         return
@@ -489,6 +510,12 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
             if location:
                 c.execute("UPDATE form_qa SET location=? WHERE qkey=? AND location=''", (location, k))
+            if src_id:
+                c.execute("UPDATE form_qa SET source_job_id=? WHERE qkey=? AND source_job_id IS NULL", (src_id, k))
+            if src_title:
+                c.execute("UPDATE form_qa SET source_job_title=? WHERE qkey=? AND source_job_title=''", (src_title, k))
+            if src_url:
+                c.execute("UPDATE form_qa SET source_job_url=? WHERE qkey=? AND source_job_url=''", (src_url, k))
             if group:
                 # Fill an empty context. If a different group asks the same option text (e.g. "Yes"), the context is
                 # ambiguous, so clear it and let the app show the bare option rather than the wrong prompt.
@@ -506,9 +533,10 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                     c.execute("UPDATE form_qa SET options=? WHERE qkey=?",
                               (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
-        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context,location) VALUES(?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context,location,"
+                  "source_job_id,source_job_title,source_job_url) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                   (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120],
-                   core.now_iso(), scope, group, location))
+                   core.now_iso(), scope, group, location, src_id, src_title, src_url))
         inserted = True
     if inserted:
         try:
@@ -525,16 +553,29 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
             pass
 
 
+def _needs_country(row) -> bool:
+    scope = row["scope"] or ""
+    return (bool(row["company"]) and ("@" not in scope or scope.endswith("@__unknown_location__"))
+            and is_location_dependent(row["question"]))
+
+
+def _public_question(row) -> dict:
+    item = dict(row, options=json.loads(row["options"] or "[]"))
+    if _needs_country(row):
+        item["requires_country"] = True
+    return item
+
+
 def pending() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa WHERE answer IS NULL OR answer='' ORDER BY seen DESC, id").fetchall()
-    return [dict(r, options=json.loads(r["options"] or "[]")) for r in rows]
+    return [_public_question(r) for r in rows]
 
 
 def all_questions() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa ORDER BY id DESC").fetchall()
-    return [dict(r, options=json.loads(r["options"] or "[]")) for r in rows]
+    return [_public_question(r) for r in rows]
 
 
 def delete_question(qid: int) -> bool:
@@ -556,12 +597,27 @@ def delete_question(qid: int) -> bool:
     return True
 
 
-def save_answer(qid: int, answer: str) -> bool:
+def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
     answer = str(answer or "").strip()[:1000]
     if not answer:
         raise ValueError("answer is empty")
     with _db() as c:
-        row = c.execute("SELECT qkey,question,scope,answer FROM form_qa WHERE id=?", (qid,)).fetchone()
+        if not c.in_transaction:
+            c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT * FROM form_qa WHERE id=?", (qid,)).fetchone()
+        if row and _needs_country(row):
+            if not isinstance(country, str) or len(country) > 100 or len(_extract_countries(country, profile=True)) != 1:
+                raise ValueError("Enter one recognized country of employment before saving this answer.")
+            country = country.strip()
+            new_key, scope = _storage_key(row["question"], row["company"], country)
+            dup = c.execute("SELECT id FROM form_qa WHERE qkey=? AND id<>?", (new_key, qid)).fetchone()
+            if dup:
+                raise ValueError(f"This question already exists for that country (#{dup['id']}). "
+                                 f"Delete this duplicate or review #{dup['id']} instead.")
+            c.execute("UPDATE form_qa SET qkey=?, scope=?, location=? WHERE id=?", (new_key, scope, country, qid))
+            row = c.execute("SELECT * FROM form_qa WHERE id=?", (qid,)).fetchone()
+        elif row and country:
+            raise ValueError("This question has changed. Refresh before saving.")
         if row and skill_question(row["question"]) and number(answer, 50) is None:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
         saved = bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)

@@ -285,8 +285,10 @@ TOOLS = {
     "form_questions": ("Application-form questions the bot could not answer from your profile (it skipped those forms). "
                        "Answer each once with form_answer and every later form that asks it is filled with your answer. all=true "
                        "also lists answered ones.", _s("", all={"type": "boolean"})),
-    "form_answer": ("Save your answer to a form question (id from form_questions). Reused on every later form.",
-                    _s("", id={"type": "integer"}, answer={"type": "string", "maxLength": 1000})),
+    "form_answer": ("Save your answer to a form question (id from form_questions). Reused on every later form. "
+                    "country is needed only for country-specific questions.",
+                    _s("", id={"type": "integer"}, answer={"type": "string", "maxLength": 1000},
+                       country={"type": "string", "maxLength": 100})),
     "attention_resolve": ("Close a 'needs you' request: skipped = the bot gives up on that job now; done = you finished it; "
                           "value = the code or answer the bot asked for (otp / question rows).",
                           _s("", id={"type": "integer"}, status={"type": "string", "enum": ["done", "skipped"]},

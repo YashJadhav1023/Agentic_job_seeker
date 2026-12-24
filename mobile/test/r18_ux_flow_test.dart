@@ -418,7 +418,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Test Alert'), findsNothing);
         expect(find.text('Run Cycle'), findsOneWidget);
-        expect(find.text('Review 2 pending'), findsOneWidget);
+        expect(find.text('Answer 2 questions'), findsOneWidget);
         expect(find.text('Naukri · Phone apply'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
@@ -630,15 +630,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const ValueKey('jobs-stage-selector')));
+      await tester.pumpAndSettle();
+      expect(find.text('Active (3)'), findsWidgets);
       for (final label in const [
-        'All (3)',
         'Ready (3)',
-        'Needs Review (3)',
+        'Needs Review (0)',
         'Drafts (3)',
         'Emailed (3)',
         'Applied (3)',
         'Failed (3)',
       ]) {
+        await tester.scrollUntilVisible(
+          find.text(label), 60, scrollable: find.byType(Scrollable).last,
+        );
         expect(find.text(label), findsOneWidget);
       }
       expect(find.textContaining('Autofilled'), findsNothing);

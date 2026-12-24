@@ -446,6 +446,14 @@ String jobUsefulReason(Map<String, dynamic> job, {bool detailFirst = false}) {
   return readableReason(jobText(job, detailFirst ? 'reason' : 'detail'));
 }
 
+List<Map<String, dynamic>> editableQuestions(Map<String, dynamic> job) =>
+    (job['questions'] as List? ?? const [])
+        .whereType<Map>()
+        .where((q) => (int.tryParse('${q['id']}') ?? 0) > 0 &&
+            '${q['question'] ?? ''}'.trim().isNotEmpty)
+        .map((q) => q.cast<String, dynamic>())
+        .toList();
+
 String jobNeedMessage(Map<String, dynamic> job) {
   final phonePlatform = phoneHandoffPlatform(job);
   if (phonePlatform.isNotEmpty) {
@@ -454,21 +462,22 @@ String jobNeedMessage(Map<String, dynamic> job) {
   final state = jobState(job);
   final need = jobText(job, 'need');
   final why = jobUsefulReason(job);
-  final questions = (job['questions'] as List? ?? const [])
-      .whereType<Map>()
+  final questions = editableQuestions(job)
       .map((q) => questionLabel(q))
       .where((q) => q.isNotEmpty)
       .toList();
   final needed = switch (need) {
     'answer' =>
       questions.isEmpty
-          ? 'Needed: answer the screening questions once.'
+          ? 'Review the required field on the employer’s form.'
           : 'Needed: answer ${questions.length == 1 ? '"${questions.first}"' : '${questions.length} questions, starting with "${questions.first}"'} once.',
     'check_sent' => 'Needed: check on the employer site whether it was sent.',
     'company_site' => 'Needed: apply on the company site.',
     'human_check' => 'Needed: complete a human check on the site.',
     'sign_in' => 'Needed: sign in to the job site again.',
     'error' => 'Needed: review the error, then retry or skip.',
+    _ when state == 'requires_input' && questions.isEmpty =>
+      'Open the application to review the required field.',
     _ when state == 'requires_input' =>
       'Needed: answer the open screening questions once.',
     _ when state == 'login_required' =>
@@ -486,7 +495,7 @@ String jobNeedMessage(Map<String, dynamic> job) {
       : state == 'needs_review' || state == 'failed' || state == 'error'
       ? 'Why: the last attempt did not finish. Open the details to see what happened.'
       : '';
-  final memory = need == 'answer' || state == 'requires_input'
+  final memory = questions.isNotEmpty && (need == 'answer' || state == 'requires_input')
       ? ' Saved answers fill matching questions in future applications.'
       : '';
   return [needed, if (reason.isNotEmpty) reason].join(' ') + memory;
@@ -516,7 +525,7 @@ String readableReason(String reason) {
     return ('Apply on phone', warn.$1, warn.$2);
   }
   if (need == 'answer' || state == 'requires_input') {
-    return ('Needs 1-Time Answer', warn.$1, warn.$2);
+    return (editableQuestions(job).isEmpty ? 'Form needs review' : 'Needs 1-Time Answer', warn.$1, warn.$2);
   }
   if (const {'failed', 'error'}.contains(state) || need == 'error') {
     return ('Failed', AppTheme.errorOf(context), AppTheme.errorSoftOf(context));
@@ -702,7 +711,7 @@ class JobCard extends StatelessWidget {
         : review
         ? (
             jobText(job, 'need') == 'answer' || state == 'requires_input'
-                ? 'Answer Once & Remember'
+                ? editableQuestions(job).isEmpty ? 'Review form' : 'Answer Once & Remember'
                 : 'Review application',
             busy ? null : details,
             failed,
@@ -1128,6 +1137,26 @@ Future<void> showJobDetails(
   );
 }
 
+String applicationRouteSummary(List<Map<String, dynamic>> jobs) {
+  var phone = 0, missing = 0, routed = 0;
+  for (final job in jobs) {
+    if (phoneHandoffUrl(job) != null) {
+      phone++;
+    } else if (jobText(job, 'route_issue').isNotEmpty) {
+      missing++;
+    } else if (const {'career', 'linkedin', 'naukri'}.contains(job['application_method'])) {
+      routed++;
+    }
+  }
+  final unchecked = jobs.length - phone - missing - routed;
+  return [
+    if (routed > 0) '$routed with an application link',
+    if (missing > 0) '$missing blocked',
+    if (phone > 0) '$phone to finish on phone',
+    if (unchecked > 0) '$unchecked awaiting a link check',
+  ].join(' · ');
+}
+
 /// Returns the explicit dry-run choice, or null when the review is dismissed.
 Future<bool?> reviewApplications(
   BuildContext context,
@@ -1156,6 +1185,10 @@ Future<bool?> reviewApplications(
           Text(
             '${jobs.length} selected application${jobs.length == 1 ? '' : 's'}. Your saved resume and profile will be used.',
           ),
+          if (jobs.length > 1) ...[
+            const SizedBox(height: 8),
+            Text(applicationRouteSummary(jobs)),
+          ],
           const SizedBox(height: 20),
           for (final job in jobs) ...[
             ListTile(
@@ -1167,8 +1200,16 @@ Future<bool?> reviewApplications(
               title: Text(jobText(job, 'title', 'Untitled role')),
               subtitle: Text(
                 [
-                  jobText(job, 'company', 'Company not provided'),
-                  jobMethod(job),
+                  [
+                    jobText(job, 'company', 'Company not provided'),
+                    if (jobText(job, 'location').isNotEmpty) jobText(job, 'location'),
+                  ].join(' · '),
+                  if (phoneHandoffUrl(job) != null)
+                    'Finish on your phone'
+                  else if (jobText(job, 'route_issue').isNotEmpty)
+                    jobText(job, 'route_issue')
+                  else
+                    jobMethod(job),
                   if (const {'failed', 'error', 'retryable'}
                           .contains(jobState(job)) &&
                       jobUsefulReason(job, detailFirst: true).isNotEmpty)

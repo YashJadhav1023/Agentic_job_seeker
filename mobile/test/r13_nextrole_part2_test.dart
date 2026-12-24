@@ -144,8 +144,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Jobs Pipeline'), findsOneWidget);
     for (final label in [
-      'All (12)',
-      'Needs Review (4)',
+      'Active (12)',
+      'Needs Review (1)',
       'Drafts (1)',
       'Emailed (3)',
       'Applied (6)',
@@ -165,8 +165,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('jobs-stage:review')));
     await tester.pumpAndSettle();
     expect(find.byType(JobsScreen), findsOneWidget);
-    // The pill keeps the list_jobs total; the inbox count is a header.
-    expect(find.text('Needs Review (4)'), findsOneWidget);
+    // The pill and the inbox count refer to the same items.
+    expect(find.text('Needs Review (1)'), findsOneWidget);
     expect(find.text('Needs 1-Time Answer'), findsOneWidget);
     expect(
       find.textContaining('Needed: answer "Notice period?" once.'),
@@ -177,6 +177,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Answer Once & Remember'), findsOneWidget);
+  });
+
+  test('batch distinguishes a missing link from an unchecked route', () {
+    expect(applicationRouteSummary([
+      {'application_method': 'linkedin'},
+      {'route_issue': 'Needs an employer link'},
+      {'company': 'No route yet'},
+    ]), '1 with an application link · 1 blocked · 1 awaiting a link check');
   });
 
   test('review message says what is needed and why for each need', () {
@@ -481,6 +489,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (tap != null) {
+          if (tap == 'jobs-stage:review') {
+            await tester.tap(find.byKey(const ValueKey('jobs-stage-selector')));
+            await tester.pumpAndSettle();
+          }
           await tester.tap(find.byKey(ValueKey(tap)));
           await tester.pumpAndSettle();
         }

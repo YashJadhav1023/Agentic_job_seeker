@@ -140,7 +140,7 @@ String runOutcomeText(Map<String, dynamic> run) {
     'email_failures': ('email failure', 'email failures'),
   };
   return labels.entries
-      .where((entry) => summary[entry.key] is num)
+      .where((entry) => summary[entry.key] is num && (summary[entry.key] as num) > 0)
       .map((entry) {
         final count = summary[entry.key] as num;
         final label = count == 1 ? entry.value.$1 : entry.value.$2;

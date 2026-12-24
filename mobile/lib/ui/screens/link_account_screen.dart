@@ -42,6 +42,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   Uri? _pendingUrl;
   Timer? _queuePoll;
   int _opToken = 0;
+  bool _launchFailed = false;
   bool _openingPending = false;
 
   @override
@@ -70,6 +71,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     _openingPending = false;
     setState(() {
       _busy = platform;
+      _launchFailed = false;
       _activeRunId = null;
       _queued = false;
       _pendingUrl = null;
@@ -80,9 +82,14 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       final r = await client.browserSession(platform);
       if (!mounted || opToken != _opToken) return;
       final queued = r['queued'] == true;
-      final runId = r['run_id'] as String?;
+      final rawRun = r['run_id'];
+      final runId = rawRun is String ? rawRun : null;
+      if (runId == null || runId.trim().isEmpty) {
+        throw const FormatException('Missing sign-in run. Try again.');
+      }
       final pos = (r['position'] as num?)?.toInt() ?? 0;
-      final url = Uri.parse('${r['url']}');
+      final rawUrl = r['url'];
+      final url = Uri.parse(rawUrl is String ? rawUrl : '');
       if (!queued) {
         setState(() {
           _activeRunId = runId;
@@ -90,8 +97,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           _pendingUrl = url;
         });
         await _openBrowser(platform, url, opToken);
-        if (!mounted || opToken != _opToken) return;
-        _waitForLink(platform, opToken);
       } else {
         // The sign-in run is queued behind another browser task: Chrome has not started yet, so opening the
         // link now would show a blank window. Wait for the run to start, then open a fresh ticket.
@@ -126,7 +131,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
   Future<void> _openBrowser(String platform, Uri url, int opToken) async {
     if (!mounted || opToken != _opToken) return;
+    _poll?.cancel();
+    _queuePoll?.cancel();
     setState(() {
+      _launchFailed = false;
       _pendingUrl = url;
       _queued = false;
     });
@@ -137,9 +145,13 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       ok = false;
     }
     if (!mounted || opToken != _opToken) return;
-    setState(() => _message = ok
-        ? 'Sign in to ${_label(platform)} in the browser that opened. It closes by itself when you are signed in; this page updates then.'
-        : 'Could not open the browser. Open this link manually: $url');
+    setState(() {
+      _launchFailed = !ok;
+      _message = ok
+          ? 'Sign in to ${_label(platform)} in the browser. This page updates when sign-in finishes.'
+          : 'Could not open the browser. Tap Open sign-in page to try again.';
+    });
+    if (ok) _waitForLink(platform, opToken);
   }
 
   void _watchQueue(String platform, String? runId, Uri url, int opToken) {
@@ -194,11 +206,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             t.cancel();
             _queuePoll = null;
             ref.invalidate(accountsProvider);
-            final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
-            if (!mounted || opToken != _opToken) return;
-            final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
-            if (linked) ref.invalidate(statusProvider);
-            finishStopped(linked ? '${_label(platform)} is linked.' : 'Sign-in was cancelled or stopped. Tap Link to try again.');
+            finishStopped('Sign-in was cancelled or stopped. Tap Link to try again.');
             return;
           }
           if (e.status == 401 || e.status == 403) {
@@ -249,28 +257,38 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           try {
             final fresh = await client.browserSession(platform);
             if (!mounted || opToken != _opToken) return;
-            final freshRunId = fresh['run_id'] as String?;
-            final freshStr = fresh['url'] as String?;
-            if (freshRunId != null) _activeRunId = freshRunId;
-            if (freshStr != null && freshStr.isNotEmpty) freshUrl = Uri.parse(freshStr);
+            final rawRun = fresh['run_id'];
+            final freshRunId = rawRun is String ? rawRun : null;
+            final rawFresh = fresh['url'];
+            final freshStr = rawFresh is String ? rawFresh : null;
+            if (freshRunId == null || freshRunId.trim().isEmpty || freshStr == null || freshStr.isEmpty) {
+              finishStopped('Sign-in could not be confirmed. Tap Link to try again.');
+              return;
+            }
+            final parsedUrl = Uri.parse(freshStr);
+            _activeRunId = freshRunId;
+            freshUrl = parsedUrl;
+            if (fresh['queued'] == true) {
+              setState(() {
+                _queued = true;
+                _pendingUrl = freshUrl;
+                _message = 'Waiting in queue for the sign-in browser.';
+              });
+              _watchQueue(platform, freshRunId, freshUrl, opToken);
+              return;
+            }
           } catch (_) {
             // Keep the original URL if fetching a fresh ticket fails.
           }
           if (!mounted || opToken != _opToken) return;
           await _openBrowser(platform, freshUrl, opToken);
-          if (!mounted || opToken != _opToken) return;
-          _waitForLink(platform, opToken);
           return;
         }
         if (run['exit_code'] != null || run['state'] == 'cancelled') {
           t.cancel();
           _queuePoll = null;
           ref.invalidate(accountsProvider);
-          final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
-          if (!mounted || opToken != _opToken) return;
-          final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
-          if (linked) ref.invalidate(statusProvider);
-          finishStopped(linked ? '${_label(platform)} is linked.' : 'Sign-in stopped before the browser opened. Tap Link to try again.');
+          finishStopped('Sign-in stopped before the browser opened. Tap Link to try again.');
         }
       } finally {
         tickBusy = false;
@@ -281,23 +299,40 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   Future<void> _openPending() async {
     final platform = _busy;
     if (platform == null || _openingPending) return;
-    final opToken = _opToken;
+    final opToken = ++_opToken;
+    _poll?.cancel();
+    _queuePoll?.cancel();
     _openingPending = true;
     try {
       // Single-use tickets (120s TTL) are consumed on first open, so always mint a fresh ticket on manual open.
       final fresh = await requireClientFrom(ref).browserSession(platform);
       if (!mounted || opToken != _opToken) return;
-      final freshRunId = fresh['run_id'] as String?;
-      final freshStr = fresh['url'] as String?;
-      if (freshRunId != null) _activeRunId = freshRunId;
-      if (freshStr != null && freshStr.isNotEmpty) {
-        final freshUrl = Uri.parse(freshStr);
-        setState(() => _pendingUrl = freshUrl);
-        await _launchBrowser(freshUrl);
+      final rawRun = fresh['run_id'];
+      final freshRunId = rawRun is String ? rawRun : null;
+      final rawFresh = fresh['url'];
+      final freshStr = rawFresh is String ? rawFresh : null;
+      if (freshRunId == null || freshRunId.trim().isEmpty || freshStr == null || freshStr.isEmpty) {
+        throw const FormatException('Incomplete sign-in session.');
+      }
+      final freshUrl = Uri.parse(freshStr);
+      _activeRunId = freshRunId;
+      if (fresh['queued'] == true) {
+        setState(() {
+          _queued = true;
+          _launchFailed = false;
+          _pendingUrl = freshUrl;
+          _message = 'Waiting in queue for the sign-in browser.';
+        });
+        _watchQueue(platform, freshRunId, freshUrl, opToken);
+      } else {
+        await _openBrowser(platform, freshUrl, opToken);
       }
     } catch (e) {
       if (!mounted || opToken != _opToken) return;
-      setState(() => _message = 'Could not open sign-in link: $e');
+      setState(() {
+        _launchFailed = true;
+        _message = 'Could not open sign-in. Check your connection and try again.';
+      });
     } finally {
       if (opToken == _opToken) _openingPending = false;
     }
@@ -328,21 +363,40 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
   void _waitForLink(String platform, int opToken) {
     _poll?.cancel();
+    final runId = _activeRunId;
+    final client = requireClientFrom(ref);
+    var checking = false;
     _polls = 0;
     _poll = Timer.periodic(const Duration(seconds: 3), (t) async {
       if (!mounted || opToken != _opToken) {
         t.cancel();
         return;
       }
+      if (checking) return;
+      checking = true;
       _polls++;
-      ref.invalidate(accountsProvider);
-      final a = await ref.read(accountsProvider.future).catchError((_) => <String, dynamic>{});
-      final linked = ((a['platforms'] as Map?) ?? const {})[platform] == true;
-      if (!mounted || opToken != _opToken) {
-        t.cancel();
-        return;
+      bool linked = false;
+      bool finished = runId == null;
+      try {
+        if (runId != null) {
+          final run = await client.run(runId, tail: 1);
+          if (!mounted || !t.isActive || opToken != _opToken) return;
+          finished = run['exit_code'] != null || run['state'] == 'cancelled';
+          if (run['exit_code'] == 0 && run['state'] != 'cancelled') {
+            // A saved account flag alone can predate this attempt.
+            final accounts = await ref.refresh(accountsProvider.future);
+            linked = (accounts['platforms'] as Map?)?[platform] == true;
+          }
+        }
+      } on ApiException catch (error) {
+        finished = const [401, 403, 404].contains(error.status);
+      } catch (_) {
+        finished = false;
+      } finally {
+        checking = false;
       }
-      if (linked || _polls > 200) {
+      if (!mounted || !t.isActive || opToken != _opToken) return;
+      if (finished || _polls >= 200) {
         t.cancel();
         ref.invalidate(statusProvider);
         setState(() {
@@ -350,7 +404,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           _activeRunId = null;
           _queued = false;
           _pendingUrl = null;
-          _message = linked ? '${_label(platform)} is linked.' : 'Timed out waiting for sign-in. Tap Link to try again.';
+          _message = linked
+              ? '${_label(platform)} is linked.'
+              : finished
+                  ? 'New sign-in could not be confirmed. Try again.'
+                  : 'Timed out waiting for sign-in. Tap Link to try again.';
         });
       }
     });
@@ -391,7 +449,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(children: [
-                        if (_busy != null)
+                        if (_busy != null && !_launchFailed)
                           const Padding(
                             padding: EdgeInsets.only(right: 12),
                             child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -404,15 +462,15 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                           spacing: 8,
                           runSpacing: 4,
                           children: [
-                            if (_queued && _activeRunId != null)
+                            if (_activeRunId != null || _launchFailed)
                               TextButton(
                                 onPressed: _cancelWait,
                                 child: const Text('Cancel wait'),
                               ),
-                            if (_pendingUrl != null)
+                            if (_pendingUrl != null && !_queued)
                               OutlinedButton(
                                 onPressed: _openPending,
-                                child: Text(_queued ? 'Open window anyway' : 'Open sign-in page'),
+                                child: const Text('Open sign-in page'),
                               ),
                           ],
                         ),
@@ -446,9 +504,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
                         : Text(label),
                     subtitle: Text(
                       id == 'naukri'
-                          ? '${linked[id] == true ? 'Linked' : 'Not linked'} · finish applications on your phone'
+                          ? '${linked[id] == true ? 'Session saved' : 'Not linked'} · finish applications on your phone'
                           : linked[id] == true
-                          ? 'Linked'
+                          ? 'Session saved'
                           : 'Not linked',
                     ),
                     trailing: FilledButton.tonal(

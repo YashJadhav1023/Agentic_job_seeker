@@ -640,6 +640,8 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
         return guarded["reason"], extra
     if not job.get("title"):
         return "The posting title is missing; verify the job before applying.", {"application_method": chosen["application_method"]}
+    if profile and (mismatch := autopilot.location_mismatch(profile, job)):
+        return mismatch, {"application_method": chosen["application_method"], "reason_code": "location_mismatch"}
     if any(str(x).lower() in str(job.get("company") or "").lower() for x in config.get("company_blocklist") or []):
         return "This company is excluded by your preferences.", {"application_method": chosen["application_method"]}
     employer_only = (chosen["application_method"] == "naukri" and config.get("career_apply", True)
@@ -1290,8 +1292,9 @@ def decorate(jobs: list[dict]) -> list[dict]:
         else:
             try:
                 job["application_method"] = route(job)["application_method"]
-            except ValueError:
+            except ValueError as error:
                 job["application_method"] = None
+                job["route_issue"] = str(error)
     return jobs
 
 
@@ -1653,6 +1656,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 result = {"status": "cancelled", "reason": "Applications were paused before this job started."}
             elif not job:
                 result = {"status": "error", "reason": "The selected job was removed."}
+            elif mismatch := autopilot.location_mismatch(profile, job):
+                result = {"status": "cancelled", "reason": mismatch, "reason_code": "location_mismatch",
+                          "submission_attempted": False}
             elif not dry:
                 allowed, reason = core.live_apply_allowed(profile)
                 if not allowed:
@@ -1889,8 +1895,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                     result["fallback_from"] = original_method
                                     if initial_result.get("owner_help") is not False:
                                         result["owner_help"] = initial_result.get("owner_help") or result.get("owner_help") or None
-                                    if initial_result.get("model_answered") is True:
-                                        result["model_answered"] = True
+                                    for field in ("model_answered", "model_available", "model_attempted"):
+                                        if initial_result.get(field) is True:
+                                            result[field] = True
                             if (employer_link and result.get("reason_code") == "external_route"
                                     and (employer_deferred or autopilot.stopped())):
                                 result = {"status": "cancelled", "submission_attempted": False, "submission_confirmed": False,

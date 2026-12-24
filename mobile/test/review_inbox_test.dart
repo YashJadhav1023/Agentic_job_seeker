@@ -301,10 +301,20 @@ void main() {
 
       await tester.tap(find.text('Not sent'));
       await tester.pumpAndSettle();
+      expect(actionBodies, isEmpty);
+      expect(find.textContaining('duplicate protection'), findsOneWidget);
+      await tester.tap(find.text('Still unsure'));
+      await tester.pumpAndSettle();
+      expect(actionBodies, isEmpty);
+      await tester.tap(find.text('Not sent'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm not sent'));
+      await tester.pumpAndSettle();
 
       expect(actionBodies.single, {
         'action': 'not_applied',
         'job_ids': [461],
+        'task_ids': {'461': 550},
       });
       expect(find.textContaining('1 done, 1 skipped: already applied'), findsOneWidget);
       expect(reviewFetches, 2);

@@ -67,7 +67,7 @@ void main() {
       final message = jobNeedMessage({
         'need': 'answer',
         'questions': [
-          {'question': 'Debian', 'context': 'Which Linux distros have you used?'},
+          {'id': 1, 'question': 'Debian', 'context': 'Which Linux distros have you used?'},
         ],
       });
       expect(message, contains('Which Linux distros have you used?: Debian'));

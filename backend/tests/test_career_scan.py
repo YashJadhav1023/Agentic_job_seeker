@@ -111,16 +111,23 @@ def test_extract_jobs_via_direct(monkeypatch, monkeypatch_env, profile):
     assert jobs[0]["title"] == "DevOps Engineer"
 
 
-def test_run_stops_when_credits_run_out(monkeypatch):
+def test_run_falls_back_when_credits_run_out(monkeypatch, profile):
     monkeypatch.setenv("JOBHUB_FIRECRAWL_API_KEY", "fc-test")
-    monkeypatch.setattr(core, "load_profile", lambda: {"search": {"title_include": "devops", "title_exclude": "senior"}})
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
 
     def broke(path, body, timeout=90):
         raise career_scan.OutOfCredits("Firecrawl credits exhausted")
 
     monkeypatch.setattr(career_scan, "_post", broke)
-    out = career_scan.run({"companies": ["a.com", "b.com"]})
-    assert out["scanned"] == 0 and "exhausted" in out["stopped"]
+    import career_scrapy
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: False)
+    out = career_scan.run({"companies": ["acme.com"]})
+    assert "error" not in out and "stopped" not in out
+    assert out["scanned"] == 1 and out["saved"] == 2
+    assert out["fallback_used"] is True
+    assert any(ev["from"] == "firecrawl" and "exhausted" in ev["reason"] for ev in out["fallbacks"])
 
 
 def test_tool_is_registered():
@@ -427,8 +434,113 @@ def test_mocked_firecrawl_takes_precedence_over_jina(monkeypatch):
     assert career_scan.scanner_provider() == "firecrawl"
 
 
-def test_run_checks_jina_cooldown_before_scanning(monkeypatch):
+def test_run_falls_back_during_jina_cooldown(monkeypatch, profile):
     monkeypatch.setenv("JOBHUB_JINA_API_KEY", "jina_" + "a" * 32)
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
     monkeypatch.setattr(career_scan.keys, "failed", lambda service: "Jina unavailable" if service == "jina" else "")
-    monkeypatch.setattr(career_scan, "scan_company", lambda *a: pytest.fail("Must not scan during cooldown"))
-    assert career_scan.run({"companies": ["acme.com"]}) == {"error": "Jina unavailable"}
+    monkeypatch.setattr(career_scan, "_get", lambda *a, **k: pytest.fail("Must not call Jina during cooldown"))
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    import career_scrapy
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: False)
+    out = career_scan.run({"companies": ["acme.com"]})
+    assert out["scanned"] == 1 and out["saved"] == 2
+    assert out["provider_warnings"] == ["Jina unavailable"]
+
+
+def test_extract_jobs_falls_back_from_firecrawl_to_scrapy_jsonld(monkeypatch):
+    import career_scrapy
+    monkeypatch.setenv("JOBHUB_FIRECRAWL_API_KEY", "fc-test")
+    monkeypatch.setattr(career_scan, "_post", lambda *a, **k: (_ for _ in ()).throw(career_scan.OutOfCredits("no credits")))
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: True)
+    monkeypatch.setattr(career_scrapy, "crawl_extract", lambda url: (
+        "", [], [{"title": "DevOps Engineer", "location": "Remote", "url": "https://acme.com/jobs/1", "description": "AWS"}],
+    ))
+    events = []
+    jobs = career_scan.extract_jobs("https://acme.com/careers", fallback_events=events)
+    assert len(jobs) == 1 and jobs[0]["title"] == "DevOps Engineer"
+    assert events and events[0]["from"] == "firecrawl"
+
+
+def test_extract_jobs_drops_from_scrapy_to_direct_on_error(monkeypatch):
+    import career_scrapy
+    monkeypatch.setattr(career_scan, "scanner_provider", lambda: "scrapy")
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: True)
+    monkeypatch.setattr(career_scrapy, "crawl_extract", lambda url: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    events = []
+    jobs = career_scan.extract_jobs("https://acme.com/careers", fallback_events=events)
+    assert len(jobs) >= 1
+    assert any(ev["from"] == "scrapy" for ev in events)
+
+
+def test_career_scrapy_jsonld_parsing_and_missing_package(monkeypatch):
+    import career_scrapy
+    html = (
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@graph":[{"@type":"JobPosting","title":"SRE","url":"/jobs/sre",'
+        '"jobLocation":{"address":{"addressLocality":"Pune","addressCountry":"IN"}},"description":"<p>K8s</p>"}]}'
+        '</script>'
+    )
+    jobs = career_scrapy._extract_jsonld_jobs(html, "https://acme.com/careers")
+    assert jobs == [{"title": "SRE", "location": "Pune, IN", "url": "https://acme.com/jobs/sre", "description": "K8s"}]
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: False)
+    with pytest.raises(RuntimeError, match="not installed"):
+        career_scrapy.crawl_find("https://acme.com")
+
+def _obscura_chain(monkeypatch, scrapy_empty=True):
+    import career_scrapy
+    import obscura_client
+    monkeypatch.setenv("JOBHUB_FIRECRAWL_API_KEY", "fc-test")
+    monkeypatch.setattr(career_scan, "_post", lambda *a, **k: (_ for _ in ()).throw(career_scan.OutOfCredits("no credits")))
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: True)
+    monkeypatch.setattr(career_scrapy, "crawl_extract", lambda url: ("", [], []))
+    monkeypatch.setattr(obscura_client, "is_cli_available", lambda: True)
+    return obscura_client
+
+
+def test_provider_chain_order_includes_obscura_before_direct(monkeypatch):
+    _obscura_chain(monkeypatch)
+    assert career_scan.provider_chain(None) == ["firecrawl", "scrapy", "obscura", "direct"]
+    assert career_scan.provider_chain("firecrawl")[-3:] == ["scrapy", "obscura", "direct"]
+
+
+def test_extract_jobs_firecrawl_exhausted_scrapy_empty_obscura_jsonld(monkeypatch):
+    oc = _obscura_chain(monkeypatch)
+    html = ('<html><script type="application/ld+json">{"@type":"JobPosting","title":"SRE Engineer",'
+            '"url":"https://acme.com/jobs/9"}</script></html>')
+    monkeypatch.setattr(oc, "fetch_rendered_html", lambda url, timeout=30: html)
+    events = []
+    jobs = career_scan.extract_jobs("https://acme.com/careers", fallback_events=events)
+    assert [j["title"] for j in jobs] == ["SRE Engineer"]
+    assert [e["from"] for e in events] == ["firecrawl"]
+
+
+def test_extract_jobs_obscura_markdown_links(monkeypatch):
+    oc = _obscura_chain(monkeypatch)
+    monkeypatch.setattr(oc, "fetch_rendered_html", lambda url, timeout=30: (
+        '<html><body><a href="/jobs/1">Cloud Engineer</a></body></html>'))
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    jobs = career_scan.extract_jobs("https://acme.com/careers")
+    assert jobs and jobs[0]["url"] == "https://acme.com/jobs/1"
+
+
+def test_extract_jobs_obscura_error_falls_back_to_direct(monkeypatch):
+    oc = _obscura_chain(monkeypatch)
+    monkeypatch.setattr(oc, "fetch_rendered_html", lambda url, timeout=30: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(career_scan, "_fetch_direct", _fake_direct)
+    monkeypatch.setattr(career_scan.llm, "chat_json", lambda *a, **k: {})
+    events = []
+    jobs = career_scan.extract_jobs("https://acme.com/careers", fallback_events=events)
+    assert len(jobs) >= 1
+    assert any(e["from"] == "obscura" for e in events)
+
+
+def test_find_career_url_obscura_then_direct(monkeypatch):
+    oc = _obscura_chain(monkeypatch)
+    import career_scrapy
+    monkeypatch.setattr(career_scrapy, "crawl_find", lambda target, timeout=30: ("", []))
+    monkeypatch.setattr(oc, "fetch_rendered_html", lambda url, timeout=30: (
+        '<html><a href="https://acme.com/careers">Careers</a></html>'))
+    assert career_scan.find_career_url("acme.com") == "https://acme.com/careers"

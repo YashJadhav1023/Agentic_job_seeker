@@ -64,11 +64,22 @@ def launch_args(
     *,
     base: tuple[str, ...] = ("--password-store=basic",),
     visible: bool = False,
+    memory_saver: bool = False,
 ) -> list[str]:
     """Return Chromium launch flags; disables HTTP/2 for Naukri and keeps visible windows inside Xvfb 1280x900."""
     args = list(base)
     if (platform or "").strip().lower() == "naukri" and "--disable-http2" not in args:
         args.append("--disable-http2")
+    if memory_saver and os.name != "nt":
+        for flag in (
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--renderer-process-limit=2",
+        ):
+            if flag not in args:
+                args.append(flag)
     if visible:
         for flag in ("--window-position=0,0", "--window-size=1280,870"):
             if not any(a.startswith(flag.split("=", 1)[0] + "=") for a in args):

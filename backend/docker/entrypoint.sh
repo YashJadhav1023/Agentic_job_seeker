@@ -26,10 +26,10 @@ if [ -n "${JOBHUB_VNC_PASSWORD:-}" ]; then
     echo "entrypoint: remote browser on :6080 (proxied at /browser/)"
 fi
 
-# Moli headless CDP engine (~40MB RAM vs Chromium ~400MB)
-if command -v moli >/dev/null 2>&1; then
-    moli serve --port 9222 --layout --resource >/tmp/moli.log 2>&1 &
-    echo "entrypoint: moli CDP server running on 127.0.0.1:9222"
+# Obscura headless CDP engine (loopback only; Xvfb/noVNC stays for human logins)
+if command -v obscura >/dev/null 2>&1; then
+    obscura serve --host 127.0.0.1 --port 9222 >/tmp/obscura.log 2>&1 &
+    echo "entrypoint: obscura CDP server running on 127.0.0.1:9222"
 fi
 
 exec uvicorn api:create_app --factory --app-dir /app/hub --host 0.0.0.0 --port 8000 \

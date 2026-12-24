@@ -319,7 +319,9 @@ def test_api_endpoints_auth_204_200_304_422_429_404(monkeypatch):
     assert client.get("/api/v1/attention/999999/view/frame", headers=_auth()).status_code == 404
 
     # 204 before session or frame exists
-    assert client.get(f"/api/v1/attention/{rid}/view/frame", headers=_auth()).status_code == 204
+    r204 = client.get(f"/api/v1/attention/{rid}/view/frame", headers=_auth())
+    assert r204.status_code == 204
+    assert r204.headers["x-session-state"] == "waiting"
 
     # Input returns 404 before active session exists
     assert client.post(
@@ -329,6 +331,13 @@ def test_api_endpoints_auth_204_200_304_422_429_404(monkeypatch):
     ).status_code == 404
 
     d = _activate(rid)
+    r_starting = client.get(f"/api/v1/attention/{rid}/view/frame", headers=_auth())
+    assert r_starting.status_code == 204
+    assert r_starting.headers["x-session-state"] == "starting"
+    remote_view._set_capture_error(rid, "capture_failed")
+    r_err = client.get(f"/api/v1/attention/{rid}/view/frame", headers=_auth())
+    assert r_err.status_code == 204
+    assert r_err.headers["x-capture-error"] == "capture_failed"
     jpeg = b"\xff\xd8\xff\xe0framebytes"
     etag = remote_view.write_frame(
         rid,
@@ -382,12 +391,20 @@ def test_api_endpoints_auth_204_200_304_422_429_404(monkeypatch):
     ).status_code == 429
 
     assert attention.resolve(rid, "done")
-    assert client.get(f"/api/v1/attention/{rid}/view/frame", headers=_auth()).status_code == 404
+    r_done = client.get(f"/api/v1/attention/{rid}/view/frame", headers=_auth())
+    assert r_done.status_code == 404
+    assert "Completed" in r_done.json()["detail"]
     assert client.post(
         f"/api/v1/attention/{rid}/view/input",
         headers=_auth(),
         json={"type": "key", "key": "Enter"},
     ).status_code == 404
+
+    rid_skip = attention.request("human_check", "Example", "https://example.com/j2", "verify", profile=P)
+    assert attention.resolve(rid_skip, "skipped")
+    r_skip = client.get(f"/api/v1/attention/{rid_skip}/view/frame", headers=_auth())
+    assert r_skip.status_code == 404
+    assert "skipped" in r_skip.json()["detail"]
 
 
 def test_viewer_active_respects_max_age():

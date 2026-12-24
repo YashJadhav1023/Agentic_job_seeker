@@ -24,9 +24,9 @@ def main(resume: str, dry: bool) -> int:
         return 3
     ua = f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major()}.0.0.0 Safari/537.36"
     import browser_runtime
-    import moli_client
+    import obscura_client
     with sync_playwright() as p:
-        ctx = moli_client.sync_moli_context(p, platform="naukri", user_agent=ua, viewport={"width": 1280, "height": 900})
+        ctx = obscura_client.sync_obscura_context(p, platform="naukri", user_agent=ua, viewport={"width": 1280, "height": 900})
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
                 str(ROOT / ".profiles" / "naukri"), headless=not bool(os.environ.get("DISPLAY")), channel="chromium", user_agent=ua,

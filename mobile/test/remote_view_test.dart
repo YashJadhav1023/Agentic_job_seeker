@@ -388,4 +388,76 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('204 disables input controls and surfaces noVNC after slow connect', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final client = ApiClient(
+      baseUrl: 'https://jobs.example.com',
+      token: 't' * 40,
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('/view/frame')) {
+          return http.Response('', 204);
+        }
+        if (req.url.path.endsWith('/view/input')) {
+          sent.add(jsonDecode(req.body) as Map<String, dynamic>);
+          return http.Response('{"queued":true}', 200);
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [clientProvider.overrideWithValue(client)],
+        child: const MaterialApp(
+          home: RemoteViewScreen(
+            attentionId: 63,
+            site: 'Naukri',
+            fallbackUrl: 'https://jobs.example.com/api/v1/attention/open?id=63&k=z',
+            pollInterval: Duration(milliseconds: 50),
+            slowConnectAfter: Duration.zero,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Page is still loading or blocked by the site.'), findsOneWidget);
+    expect(find.text('Open in browser (noVNC)'), findsOneWidget);
+    final field = tester.widget<TextField>(find.byKey(const ValueKey('remote-view-text-input')));
+    expect(field.enabled, isFalse);
+    final sendBtn = tester.widget<FilledButton>(find.byKey(const ValueKey('remote-view-send')));
+    expect(sendBtn.onPressed, isNull);
+    expect(sent, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('404 with skipped detail displays specific reason', (tester) async {
+    final client = ApiClient(
+      baseUrl: 'https://jobs.example.com',
+      token: 't' * 40,
+      httpClient: MockClient((req) async {
+        return http.Response(
+          jsonEncode({'detail': 'This browser request was skipped.'}),
+          404,
+        );
+      }),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [clientProvider.overrideWithValue(client)],
+        child: const MaterialApp(
+          home: RemoteViewScreen(
+            attentionId: 63,
+            site: 'Naukri',
+            pollInterval: Duration(milliseconds: 50),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('This browser request was skipped.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

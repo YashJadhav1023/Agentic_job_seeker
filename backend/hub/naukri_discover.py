@@ -115,9 +115,9 @@ def main(params):
     exc = re.compile(params["exclude"], re.I) if params.get("exclude") else None
     sys.path.insert(0, str(ROOT / "hub"))
     import browser_runtime
-    import moli_client
+    import obscura_client
     with sync_playwright() as p:
-        ctx = moli_client.sync_moli_context(p, platform="naukri")
+        ctx = obscura_client.sync_obscura_context(p, platform="naukri")
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
                 str(ROOT / ".profiles" / "naukri"), headless=not bool(os.environ.get("DISPLAY")), channel="chromium",

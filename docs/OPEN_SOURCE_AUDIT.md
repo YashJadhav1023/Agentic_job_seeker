@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary
 
-Agentic Job Seeker integrates an intelligent backend (FastAPI, SQLite, Playwright/Moli) with a modern cross-platform Flutter frontend and containerized micro-services (Ollama, Caddy, Evolution-Go).
+Agentic Job Seeker integrates an intelligent backend (FastAPI, SQLite, Playwright/Obscura) with a modern cross-platform Flutter frontend and containerized micro-services (Ollama, Caddy, Evolution-Go).
 
 This audit evaluates all external open-source packages, vendored repositories, and container images to identify licensing compatibility, security posture, operational risks, and recommendations for retention or replacement.
 
@@ -18,7 +18,7 @@ This audit evaluates all external open-source packages, vendored repositories, a
 
 | Component / Library | Origin / Repository | Purpose | License | Retention Strategy |
 | :--- | :--- | :--- | :--- | :--- |
-| **Moli** | `lexmount/moli` | Lightweight headless browser with Chrome DevTools Protocol (~40MB RAM vs Chromium ~400MB) | Apache-2.0 / MIT | **Retain & Prioritize**. Excellent resource savings on small cloud VMs. |
+| **Obscura** | `h4ckf0r0day/obscura` (v0.2.9, standard non-stealth Linux build only) | Lightweight headless browser with Chrome DevTools Protocol and a `fetch` CLI for JS-rendered pages | Apache-2.0 | **Retain & Prioritize**. Replaces Moli. CDP stays on loopback; CDP `Page.startScreencast` is ready for an optional Flutter viewer, while Xvfb/noVNC remains for interactive human logins and CAPTCHAs. No stealth or fingerprint spoofing is used. |
 | **Playwright** | `microsoft/playwright` | Browser automation framework for career site forms & interactive logins | Apache-2.0 | **Retain**. Core automation engine with reliable selector engine. |
 | **python-jobspy** | `cullenwatson/JobSpy` | Scrapes LinkedIn, Indeed, Glassdoor without logins/credentials | MIT | **Retain**. Safe, guest-mode discovery fallback. |
 | **mailscout** | `mailscout` (PyPI) | Fast MX and SMTP email deliverability & contact verification | MIT | **Retain**. Lightweight local verification before outreach. |

@@ -108,17 +108,62 @@ def record(job, r, dry, platform="career", keep_attempt_time=False, db=None):
         selected_apply.remember_route(platform, job["url"], dry, r)
 
 
+COMPLEX_ATS_HOSTS = (
+    "myworkdayjobs.com",
+    "workday.com",
+    "icims.com",
+    "successfactors.com",
+    "successfactors.eu",
+    "smartrecruiters.com",
+)
+_OBSCURA_RETRY_STATUSES = ("error", "unresolved")
+_OBSCURA_RETRY_CODES = ("unsupported_control", "step_stuck", "form_not_found")
+
+
+def requires_chromium(url: str) -> bool:
+    """Return True for complex ATS/form hosts that should skip Obscura and run in headless Chromium."""
+    from urllib.parse import urlsplit
+
+    raw = str(url or "").strip().lower()
+    if not raw:
+        return False
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").removeprefix("www.")
+    if host == "forms.gle" or (host == "docs.google.com" and parts.path.startswith("/forms")):
+        return True
+    return any(host == dom or host.endswith("." + dom) for dom in COMPLEX_ATS_HOSTS)
+
+
+def _should_retry_in_chromium(r: dict) -> bool:
+    if r.get("submission_attempted") is not False:
+        return False
+    return (
+        r.get("status") in _OBSCURA_RETRY_STATUSES
+        or r.get("reason_code") in _OBSCURA_RETRY_CODES
+    )
+
+
+def _call_launch(launch_fn, p, *, headless: bool = True, use_obscura: bool = True):
+    if launch_fn is launch:
+        return launch_fn(p, headless=headless, use_obscura=use_obscura)
+    return launch_fn(p, headless=headless)
+
+
 # ---------------------------------------------------------------- batch runner (CLI used by the autopilot)
-def launch(p, headless: bool = True):
-    if headless:
+def launch(p, headless: bool = True, *, use_obscura: bool = True):
+    if headless and use_obscura:
         try:
-            import moli_client
-            if moli_client.is_moli_available():
-                return p.chromium.connect_over_cdp(moli_client.MOLI_URL)
+            import obscura_client
+            if obscura_client.is_obscura_available():
+                return p.chromium.connect_over_cdp(obscura_client.OBSCURA_URL)
         except Exception:
             pass  # Fall back to local Chromium launch
     import browser_runtime
-    return p.chromium.launch(headless=headless, executable_path=browser_runtime.executable(p))
+    return p.chromium.launch(
+        headless=headless,
+        executable_path=browser_runtime.executable(p),
+        args=browser_runtime.launch_args(memory_saver=headless),
+    )
 
 
 def launch_visible(p):
@@ -140,7 +185,7 @@ ASSISTED_INTERRUPTED = "Assisted application interrupted; review before retrying
 
 def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), launch_fn=launch, visible_fn=launch_visible,
               on_result=None) -> list:
-    """Every job runs headless first (Moli when available, ~40 MB). A job stopped by a CAPTCHA or a login wall the bot
+    """Every job runs headless first (Obscura when available, ~40 MB). A job stopped by a CAPTCHA or a login wall the bot
     could not get past is retried once in visible Chromium with the user's help; OTPs and questions need no window."""
     from playwright.sync_api import sync_playwright
     import composer
@@ -235,10 +280,11 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                                "WHERE id=? AND status='queued'", (tid, core.now_iso(), j["id"]))
         emit("RESULT " + json.dumps(r))
 
-    with sync_playwright() as p:
-        browser = launch_fn(p, headless=True)
+    def _run_headless_group(p, group_jobs: list, *, use_obscura: bool, allow_chromium_retry: bool) -> list:
+        retry_on_chromium = []
+        browser = _call_launch(launch_fn, p, headless=True, use_obscura=use_obscura)
         try:
-            for j in jobs:
+            for j in group_jobs:
                 if stopped():
                     break
                 if not can_start(j):
@@ -264,6 +310,10 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                     except Exception:  # noqa: BLE001
                         pass
                 selected_apply.clear_job_marks(j)
+                if allow_chromium_retry and _should_retry_in_chromium(r):
+                    emit(f"retrying job {j.get('id')} in headless Chromium after Obscura {r.get('status')}")
+                    retry_on_chromium.append(j)
+                    continue
                 results.append(r)
                 if can_help and r.get("status") in NEEDS_WINDOW and r.get("submission_attempted") is False:
                     retry.append((len(results) - 1, j))
@@ -272,6 +322,27 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 time.sleep(random.uniform(*pause))
         finally:
             browser.close()
+        return retry_on_chromium
+
+    with sync_playwright() as p:
+        use_smart_routing = False
+        if launch_fn is launch:
+            try:
+                import obscura_client
+                use_smart_routing = obscura_client.is_obscura_available()
+            except Exception:
+                use_smart_routing = False
+        if use_smart_routing:
+            light_jobs = [j for j in jobs if not requires_chromium(j.get("url") or "")]
+            chromium_jobs = [j for j in jobs if requires_chromium(j.get("url") or "")]
+            if light_jobs:
+                chromium_jobs = _run_headless_group(
+                    p, light_jobs, use_obscura=True, allow_chromium_retry=True
+                ) + chromium_jobs
+            if chromium_jobs and not stopped():
+                _run_headless_group(p, chromium_jobs, use_obscura=False, allow_chromium_retry=False)
+        else:
+            _run_headless_group(p, jobs, use_obscura=True, allow_chromium_retry=False)
 
         shared = None
         try:

@@ -76,18 +76,18 @@ def test_send_approved_reply_allows_human_recruiter_on_board_domain(tmp_path, mo
 @pytest.mark.parametrize(
     "location,expected_reason",
     [
-        ("Argentina - Remote", "remote restricted to Argentina"),
-        ("Mexico - Remote", "remote restricted to Mexico"),
-        ("Brazil - Remote", "remote restricted to Brazil"),
-        ("US Only - Remote", "remote restricted outside India"),
-        ("Remote - US", "remote restricted outside India"),
-        ("Remote - U.S.", "remote restricted outside India"),
-        ("Remote (UK)", "remote restricted outside India"),
-        ("Remote (U.K.)", "remote restricted outside India"),
-        ("US, Remote", "remote restricted outside India"),
-        ("EMEA - Remote", "remote restricted outside India"),
-        ("AMER - Remote", "remote restricted outside India"),
-        ("EU - Remote", "remote restricted outside India"),
+        ("Argentina - Remote", ""),
+        ("Mexico - Remote", ""),
+        ("Brazil - Remote", ""),
+        ("US Only - Remote", ""),
+        ("Remote - US", ""),
+        ("Remote - U.S.", ""),
+        ("Remote (UK)", ""),
+        ("Remote (U.K.)", ""),
+        ("US, Remote", ""),
+        ("EMEA - Remote", ""),
+        ("AMER - Remote", ""),
+        ("EU - Remote", ""),
         ("APAC Only - Remote", ""),
         ("India / US - Remote", ""),
         ("India - Remote", ""),
@@ -96,6 +96,8 @@ def test_send_approved_reply_allows_human_recruiter_on_board_domain(tmp_path, mo
         ("Global - Remote", ""),
         ("Anywhere - Remote", ""),
         ("India - Hybrid; Pune, Maharashtra, India", ""),
+        ("London, UK (Hybrid)", "location outside search preferences"),
+        ("San Jose, Costa Rica", "location outside search preferences"),
     ],
 )
 def test_score_job_filters_foreign_country_remote(location, expected_reason):
@@ -124,6 +126,40 @@ def test_score_job_filters_foreign_country_remote(location, expected_reason):
         assert score == 0 and reason == expected_reason
     else:
         assert reason == "" and score >= 70
+
+
+@pytest.mark.parametrize(
+    "location,expected_reason",
+    [
+        ("Argentina - Remote", "remote restricted to Argentina"),
+        ("Mexico - Remote", "remote restricted to Mexico"),
+        ("US Only - Remote", "remote restricted outside India"),
+        ("EMEA - Remote", "remote restricted outside India"),
+    ],
+)
+def test_score_job_filters_foreign_remote_without_remote_opt_in(location, expected_reason):
+    import autopilot
+
+    profile = {
+        "applicant": {"location": {"country": "India", "city": "Pune"}, "experience_years": 2},
+        "search": {
+            "keywords": ["DevOps Engineer"],
+            "locations": ["Pune", "Bangalore"],
+            "title_include": "devops|cloud|sre",
+            "title_exclude": "senior",
+        },
+        "limits": {},
+    }
+    cfg = {"company_blocklist": [], "max_years_tolerance": 1}
+    rp = {"skills": {"Kubernetes", "Docker", "Terraform", "AWS"}}
+    job = {
+        "title": "DevOps Engineer",
+        "company": "Acme",
+        "location": location,
+        "description": "Looking for a DevOps Engineer with Kubernetes, Docker, Terraform, and AWS experience. " * 4,
+    }
+    score, _matched, reason = autopilot.score_job(profile, cfg, rp, job)
+    assert score == 0 and reason == expected_reason
 
 
 def test_foreign_remote_handles_string_applicant_location():

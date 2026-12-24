@@ -284,6 +284,7 @@ void showApplicationLaunchFeedback(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
+              'No application task started. '
               '${launch.skipped.length} selected job'
               '${launch.skipped.length == 1 ? '' : 's'} could not be started:',
             ),

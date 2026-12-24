@@ -441,10 +441,10 @@ def test_greenhouse_postal_code_is_not_a_security_code_step(browser, F, tmp_path
     assert res.get("security_code") is None and res["status"] != "applied", (res, events)
 
 
-def test_workday_apply_that_opens_no_form_is_never_retried(browser, F, tmp_path):
+def test_workday_apply_that_opens_no_form_is_needs_review_not_unconfirmed(browser, F, tmp_path):
     pages = {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": "<title>Acme Careers</title><p>Loading</p>"}
     res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
-    assert res["submission_attempted"] is True and res["status"] in ("unconfirmed", "no_form"), res
+    assert res["submission_attempted"] is False and res["status"] == "no_form", res
 
 
 def test_workday_apply_that_shows_a_confirmation_is_applied(browser, F, tmp_path):

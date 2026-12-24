@@ -158,16 +158,23 @@ def test_firecrawl_without_key_uses_direct_without_posting(monkeypatch):
     assert "error" not in out and out["scanned"] == 0 and not called
 
 
-def test_firecrawl_402_puts_key_on_cooldown_and_stops_the_scan(monkeypatch):
+def test_firecrawl_402_puts_key_on_cooldown_and_falls_back(monkeypatch):
+    import career_scrapy
+    import obscura_client
     monkeypatch.setenv("JOBHUB_FIRECRAWL_API_KEY", "fc-testkey1234567")
     monkeypatch.setattr("notify.telegram", lambda p, t: True)
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: False)
+    monkeypatch.setattr(obscura_client, "is_cli_available", lambda: False)
+    monkeypatch.setattr(career_scan, "_fetch_direct", lambda url: ("", []))
     calls = []
     monkeypatch.setattr(career_scan.requests, "post", lambda *a, **k: calls.append(1) or FakeResp(402, text="Payment required"))
     monkeypatch.setattr(core, "load_profile", lambda: {"search": {"title_include": "x", "title_exclude": "y"}})
     out = career_scan.run({"companies": ["a.com", "b.com", "c.com"]})
-    assert "credits exhausted" in out["stopped"] and len(calls) == 1  # first company failed, the rest were not even tried
+    assert "credits exhausted" in keys.failed("firecrawl")
+    assert len(calls) == 1  # first company cooled Firecrawl; remaining companies used fallback
+    assert out["scanned"] == 3 and out["fallback_used"] is True and "stopped" not in out
     again = career_scan.run({"companies": ["a.com"]})
-    assert "error" in again and len(calls) == 1  # still on cooldown: no new request
+    assert again["provider_warnings"] and len(calls) == 1  # still on cooldown: no new request
 
 
 def test_firecrawl_401_marks_key_invalid(monkeypatch):

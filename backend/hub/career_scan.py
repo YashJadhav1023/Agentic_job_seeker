@@ -375,10 +375,14 @@ def provider_chain(primary: str | None = None) -> list[str]:
     return list(dict.fromkeys(order))
 
 
+_CURRENT_FALLBACKS: list[dict] | None = None
+
+
 def _record_fallback(events: list[dict] | None, provider: str, reason: object) -> None:
     msg = keys.redact(str(reason))[:160]
-    if events is not None:
-        events.append({"from": provider, "reason": msg})
+    target = events if events is not None else _CURRENT_FALLBACKS
+    if target is not None:
+        target.append({"from": provider, "reason": msg})
     print(f"[career] {provider} unavailable ({msg}); falling back", flush=True)
 
 
@@ -554,27 +558,34 @@ def extract_jobs(url: str, fallback_events: list[dict] | None = None) -> list:
 
 def scan_company(profile: dict, company: str, per_company: int = 10, fallback_events: list[dict] | None = None) -> int:
     """Save relevant open roles of one company (name or domain). Returns how many new jobs were saved."""
+    global _CURRENT_FALLBACKS
     domain = company if "." in company else contacts.resolve_domain(company)
     if not domain:
         return 0
-    page = find_career_url(domain, fallback_events=fallback_events)
-    if not page:
-        return 0
-    saved = 0
-    for j in extract_jobs(page, fallback_events=fallback_events):
-        title = (j.get("title") or "").strip()
-        if not title or not autopilot.title_ok(profile, title) \
-                or autopilot.location_mismatch(profile, {"location": j.get("location") or ""}):
-            continue
-        url = urljoin(page, (j.get("url") or "").strip())
-        if autopilot.save_job({"source": "career", "url": url, "title": title,
-                               "company": company if "." not in company else domain.split(".")[0].title(),
-                               "location": j.get("location") or "", "description": j.get("description") or "",
-                               "company_site": domain, "apply_type": "external"}):
-            saved += 1
-        if saved >= per_company:
-            break
-    return saved
+    prev = _CURRENT_FALLBACKS
+    if fallback_events is not None:
+        _CURRENT_FALLBACKS = fallback_events
+    try:
+        page = find_career_url(domain)
+        if not page:
+            return 0
+        saved = 0
+        for j in extract_jobs(page):
+            title = (j.get("title") or "").strip()
+            if not title or not autopilot.title_ok(profile, title) \
+                    or autopilot.location_mismatch(profile, {"location": j.get("location") or ""}):
+                continue
+            url = urljoin(page, (j.get("url") or "").strip())
+            if autopilot.save_job({"source": "career", "url": url, "title": title,
+                                   "company": company if "." not in company else domain.split(".")[0].title(),
+                                   "location": j.get("location") or "", "description": j.get("description") or "",
+                                   "company_site": domain, "apply_type": "external"}):
+                saved += 1
+            if saved >= per_company:
+                break
+        return saved
+    finally:
+        _CURRENT_FALLBACKS = prev
 
 
 def default_companies(limit: int) -> list:

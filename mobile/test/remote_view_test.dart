@@ -422,6 +422,7 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('Page is still loading or blocked by the site.'), findsOneWidget);
     expect(find.text('Open in browser (noVNC)'), findsOneWidget);
     final field = tester.widget<TextField>(find.byKey(const ValueKey('remote-view-text-input')));

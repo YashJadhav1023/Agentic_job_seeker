@@ -4,8 +4,20 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'fcm_service.dart';
 
 /// Real Firebase Cloud Messaging implementation used by the app entrypoint.
-class FirebaseFcmClient implements FcmClient {
+class FirebaseFcmClient implements NotificationPermissionReader {
   const FirebaseFcmClient();
+
+  @override
+  Future<NotificationPermission> readNotificationPermission() async {
+    final settings = await FirebaseMessaging.instance.getNotificationSettings();
+    return switch (settings.authorizationStatus) {
+      AuthorizationStatus.authorized ||
+      AuthorizationStatus.provisional => NotificationPermission.enabled,
+      AuthorizationStatus.denied ||
+      AuthorizationStatus.deniedPermanently => NotificationPermission.denied,
+      _ => NotificationPermission.unknown,
+    };
+  }
 
   @override
   Future<void> initialize() async {

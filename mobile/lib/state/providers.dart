@@ -72,13 +72,16 @@ class SecureSettingsStore implements SettingsStore {
   static const _s = FlutterSecureStorage();
 
   @override
-  Future<ServerSettings> load() async => ServerSettings(
-    baseUrl: await _s.read(key: 'base_url') ?? '',
-    token: await _s.read(key: 'api_token') ?? '',
-    fcmPermissionPrompted:
-        await _s.read(key: 'fcm_permission_prompted') == 'true',
-    themeMode: _themeFromName(await _s.read(key: 'theme_mode')),
-  );
+  Future<ServerSettings> load() async {
+    // Fetch the connection and appearance in one platform round trip.
+    final values = await _s.readAll();
+    return ServerSettings(
+      baseUrl: values['base_url'] ?? '',
+      token: values['api_token'] ?? '',
+      fcmPermissionPrompted: values['fcm_permission_prompted'] == 'true',
+      themeMode: _themeFromName(values['theme_mode']),
+    );
+  }
 
   @override
   Future<void> save(ServerSettings s) async {
@@ -101,7 +104,23 @@ final settingsStoreProvider = Provider<SettingsStore>(
 
 class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   @override
-  Future<ServerSettings> build() => ref.read(settingsStoreProvider).load();
+  Future<ServerSettings> build() async {
+    // Stop waiting for an unresponsive platform channel. Cancel the deadline
+    // if the app is closed or this load is replaced before storage responds.
+    final deadline = Completer<ServerSettings>();
+    final timer = Timer(const Duration(seconds: 10), () {
+      deadline.completeError(TimeoutException('Settings unavailable'));
+    });
+    ref.onDispose(timer.cancel);
+    try {
+      return await Future.any([
+        ref.read(settingsStoreProvider).load(),
+        deadline.future,
+      ]);
+    } finally {
+      timer.cancel();
+    }
+  }
 
   Future<void> save(ServerSettings s) async {
     await ref.read(settingsStoreProvider).save(s);
@@ -133,6 +152,8 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
 final settingsProvider =
     AsyncNotifierProvider<SettingsNotifier, ServerSettings>(
       SettingsNotifier.new,
+      // A locked or unavailable keystore needs an explicit user retry.
+      retry: (_, _) => null,
     );
 
 final httpClientProvider = Provider<http.Client?>((ref) => null);
@@ -141,11 +162,16 @@ final fcmClientProvider = Provider<FcmClient>((ref) => const NoopFcmClient());
 
 /// Null until the server is configured in Settings.
 final clientProvider = Provider<ApiClient?>((ref) {
-  final s = ref.watch(settingsProvider).value;
-  if (s == null || !s.configured) return null;
+  // Changing the theme or saving the permission flag must not close the
+  // client and restart all outstanding requests, including registration.
+  final connection = ref.watch(settingsProvider.select((settings) {
+    final s = settings.value;
+    return s != null && s.configured ? (s.baseUrl, s.token) : null;
+  }));
+  if (connection == null) return null;
   final client = ApiClient(
-    baseUrl: s.baseUrl,
-    token: s.token,
+    baseUrl: connection.$1,
+    token: connection.$2,
     httpClient: ref.watch(httpClientProvider),
   );
   ref.onDispose(client.close);
@@ -293,6 +319,7 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
       'status': f.status
     else if (f.activeOnly)
       'active_only': true,
+    if (f.status == 'scored') 'ready_only': true,
     if (f.minScore != null) 'min_score': f.minScore,
     if (f.runId != null && f.runId!.isNotEmpty) 'run_id': f.runId,
     if (f.sort != null && f.sort!.isNotEmpty) 'sort': f.sort,

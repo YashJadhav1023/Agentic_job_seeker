@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../notifications/fcm_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/device_registration_scope.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 Future<bool> _launch(Uri u) =>
@@ -21,7 +23,11 @@ class PhoneAlertsScreen extends ConsumerStatefulWidget {
   ConsumerState<PhoneAlertsScreen> createState() => _PhoneAlertsScreenState();
 }
 
-class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
+class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
+    with WidgetsBindingObserver {
+  FcmController? _device;
+  NotificationPermission _permission = NotificationPermission.unknown;
+  int _permissionRead = 0;
   Map<String, dynamic>? _status;
   String? _error;
   bool _busy = false;
@@ -34,7 +40,39 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Also runs on every registration change, so read only for a new controller.
+    final device = DeviceRegistrationScope.maybeOf(context);
+    if (identical(device, _device)) return;
+    _device = device;
+    _readPermission();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _readPermission();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _readPermission() async {
+    final read = ++_permissionRead;
+    final permission =
+        await _device?.readNotificationPermission() ??
+        NotificationPermission.unknown;
+    // A slow earlier read must not replace a newer one.
+    if (!mounted || read != _permissionRead) return;
+    setState(() => _permission = permission);
   }
 
   Future<void> _load() async {
@@ -64,7 +102,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
           : 'NextRole App Push (Firebase): Not configured on server';
     }
     return _fcmDevices > 0
-        ? 'NextRole App Push (Firebase): Connected · $_fcmDevices device(s)'
+        ? 'NextRole App Push (Firebase) · Server: Connected · $_fcmDevices device(s)'
         : 'NextRole App Push (Firebase): Waiting for device registration';
   }
 
@@ -193,6 +231,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
   @override
   Widget build(BuildContext context) {
     final setup = _setup;
+    final device = DeviceRegistrationScope.maybeOf(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Phone alerts')),
       body: ContentFrame(
@@ -210,6 +249,32 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen> {
           const SizedBox(height: 8),
           if (_error != null)
             Text(_error!, style: TextStyle(color: AppTheme.errorOf(context))),
+          if (device != null && device.value != PushRegistration.idle) ...[
+            Text(switch (device.value) {
+              PushRegistration.registering => 'Registering this device…',
+              PushRegistration.retrying => 'This device is waiting to retry registration.',
+              PushRegistration.registered =>
+                'This device token is registered with the server. Allow notifications in Android settings and send a test alert to confirm delivery.',
+              PushRegistration.rejected => 'Server rejected registration. Check the server address and API token in Settings.',
+              PushRegistration.failed => 'This device could not register. Check your connection and Google Play services.',
+              PushRegistration.idle => '',
+            }),
+            if (device.value == PushRegistration.failed ||
+                device.value == PushRegistration.retrying ||
+                device.value == PushRegistration.rejected)
+              TextButton(
+                onPressed: device.retry,
+                child: const Text('Retry registration'),
+              ),
+          ],
+          if (_permission == NotificationPermission.denied)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'Notifications are off for NextRole on this device. Turn them on in Android settings.',
+                style: TextStyle(color: AppTheme.errorOf(context)),
+              ),
+            ),
           if (_status != null) ...[
             _row(
               Icons.phone_iphone_rounded,

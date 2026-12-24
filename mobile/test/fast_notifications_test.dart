@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/notifications/fcm_service.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/phone_alerts_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/device_registration_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,9 @@ import 'package:http/testing.dart';
 class _SyncFcm extends NoopFcmClient {
   _SyncFcm();
   final controller = StreamController<Map<String, dynamic>>.broadcast();
+
+  @override
+  Future<String?> getToken() async => 'device-fixture';
 
   @override
   Stream<Map<String, dynamic>> get onForegroundMessageData => controller.stream;
@@ -110,6 +114,45 @@ void main() {
     fcm.controller.add({'kind': 'other'});
     await Future<void>.delayed(Duration.zero);
     expect(seen.length, 1);
+    await fcm.controller.close();
+  });
+
+  testWidgets('server count does not hide a failed device registration', (
+    t,
+  ) async {
+    final fcm = _SyncFcm();
+    final registration = FcmController(fcm: fcm, onOpenRoute: (_) {});
+    var attempts = 0;
+    await registration.setClient(
+      ApiClient(
+        baseUrl: 'https://example.invalid',
+        token: 'fixture',
+        httpClient: MockClient((_) async {
+          attempts++;
+          return http.Response('{"saved":true}', attempts == 1 ? 401 : 200);
+        }),
+      ),
+    );
+    await t.pumpWidget(
+      DeviceRegistrationScope(
+        controller: registration,
+        child: _phoneAlerts(devices: 2),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('Connected · 2 device(s)'), findsOneWidget);
+    expect(find.textContaining('Server rejected registration'), findsOneWidget);
+    await t.tap(find.text('Retry registration'));
+    await t.pumpAndSettle();
+    expect(
+      find.text(
+        'This device token is registered with the server. Allow notifications in Android settings and send a test alert to confirm delivery.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Retry registration'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+    registration.dispose();
     await fcm.controller.close();
   });
 

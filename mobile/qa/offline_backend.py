@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import closing
 import ipaddress
 import os
 from pathlib import Path
@@ -106,7 +107,9 @@ def main():
         checks = Counter()
         for db in sandbox.rglob("hub.db"):
             try:
-                with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
+                # Connection.__exit__ ends the transaction but leaves the file
+                # open. Windows cannot remove the temporary DB until close().
+                with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
                     conn.execute("PRAGMA query_only=ON")
                     ok = conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                     fk = len(conn.execute("PRAGMA foreign_key_check").fetchall())

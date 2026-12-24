@@ -13,6 +13,8 @@ class RemoteViewFrame {
     this.url = '',
     this.title = '',
     this.etag,
+    this.sessionState = '',
+    this.captureError = '',
   });
 
   final int statusCode;
@@ -22,6 +24,8 @@ class RemoteViewFrame {
   final String url;
   final String title;
   final String? etag;
+  final String sessionState;
+  final String captureError;
 }
 
 /// Error returned by the Agentic Job Seeker API (HTTP error or transport failure).
@@ -349,6 +353,7 @@ class ApiClient {
         headers: {..._headers, 'Content-Type': 'application/json'},
         body: jsonEncode({'token': token, 'platform': platform}),
       ),
+      timeout: _statusTimeout,
     )) as Map<String, dynamic>;
     return res['saved'] == true;
   }
@@ -530,7 +535,13 @@ class ApiClient {
       throw ApiException('Cannot reach server: $e');
     }
     if (r.statusCode == 204) {
-      return const RemoteViewFrame(statusCode: 204);
+      final metadata = r.headers.map((key, value) =>
+          MapEntry(key.toLowerCase(), value.trim().toLowerCase()));
+      return RemoteViewFrame(
+        statusCode: 204,
+        sessionState: metadata['x-session-state'] ?? '',
+        captureError: metadata['x-capture-error'] ?? '',
+      );
     }
     if (r.statusCode >= 400) {
       dynamic body;

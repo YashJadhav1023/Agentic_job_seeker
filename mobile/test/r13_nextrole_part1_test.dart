@@ -11,6 +11,7 @@ import 'package:agentic_job_seeker/ui/widgets/common.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -203,6 +204,43 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox());
     });
+  });
+
+  testWidgets('each live mode label stays on one line on narrow Home', (tester) async {
+    _phone(tester);
+    tester.view.physicalSize = const Size(320, 900);
+    await tester.pumpWidget(_app(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(320, 900), textScaler: TextScaler.linear(1.3)),
+        child: const HomeScreen(),
+      ),
+      client: _client([]),
+      status: {
+        ..._status,
+        'dry_run_default': false,
+        'scheduler': {
+          'thread_running': true,
+          'autopilot': {'every_hours': 2, 'next_at': '2026-12-24T18:57:00+05:30'},
+        },
+      },
+    ));
+    await tester.pumpAndSettle();
+    final label = find.textContaining('Saved sign-ins');
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: label, matching: find.byType(RichText)),
+    );
+    final rendered = tester.widget<Text>(label);
+    const mode = 'Live\u00a0sends\u00a0on';
+    final matches = mode.allMatches(rendered.data!).toList();
+    expect(matches, hasLength(2));
+    expect(rendered.semanticsLabel, contains('Live sends on'));
+    for (final match in matches) {
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: match.start, extentOffset: match.end),
+      );
+      expect(boxes.map((box) => box.top).toSet(), hasLength(1));
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Home shows the NextRole layout from real state', (tester) async {

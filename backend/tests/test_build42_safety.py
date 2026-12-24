@@ -705,3 +705,20 @@ def test_interrupt_during_headless_attempt_is_recorded_as_uncertain(safety_env):
     # The interrupted attempt is recorded at once; it must not stay running until a later reconcile.
     assert _tasks(jid)[0]["state"] == "form_unconfirmed"
     assert _job_row(jid)["status"] == "form_unconfirmed"
+
+
+def test_failed_recording_after_browser_failure_leaves_no_job_running(safety_env):
+    w1 = _add_job("https://acme.wd5.myworkdayjobs.com/en-US/jobs/207", company="ZetaCo")
+    safety_env.chromium_context_error = True
+    calls = []
+
+    def on_result(j, r):
+        calls.append(j["id"])
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        career_apply.run_batch(safety_env.profile, [_job_row(w1)], dry=False, pause=(0, 0), emit=lambda *_: None,
+                               on_result=on_result)
+    assert _tasks(w1)[0]["state"] != "running"
+    assert _job_row(w1)["status"] != "queued"

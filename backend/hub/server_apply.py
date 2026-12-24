@@ -202,7 +202,7 @@ def _can_email_from_jd(row: dict, days: int, suppressed: set[str], domain_cache:
         if not isinstance(raw, str):
             continue
         addr = raw.strip().lower()
-        if "@" not in addr:
+        if contacts.is_junk_email(addr):  # also rejects a missing name or domain
             continue
         dom = contacts.domain_of(addr)
         if addr in suppressed or dom in suppressed:
@@ -232,17 +232,17 @@ def _ready_rows(rows: list[dict]) -> list[dict]:
     domain_cache: dict[str, bool] = {}
     usable = []
     for row in rows:
-        can_email = _can_email_from_jd(row, email_days, suppressed, domain_cache)
         try:
             method = selected_apply.route(row)["application_method"]
         except ValueError:
-            if can_email:
+            if _can_email_from_jd(row, email_days, suppressed, domain_cache):
                 usable.append((True, row))
             continue
         # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
+        # The email check reads the database, so it runs only when the form route is not usable.
         if (linked.get(method, True)
                 or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
-                or can_email):
+                or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
             usable.append((method != "career", row))
     groups = {}
     ids = set()

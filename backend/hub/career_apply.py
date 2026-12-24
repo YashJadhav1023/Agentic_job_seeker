@@ -290,6 +290,11 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         else:
             complete(j, r)
 
+    def settle_unattempted(j, r):
+        deferred[j["id"]] = (j, r)  # the final sweep records it if this fails part-way
+        settle_result(j, r)
+        deferred.pop(j["id"], None)
+
     def _not_attempted_result(j, reason_code: str, reason: str) -> dict:
         return {
             "job_id": j["id"],
@@ -313,7 +318,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 if j["id"] in deferred or not can_start(j):
                     continue
                 selected_apply.clear_job_marks(j)
-                settle_result(j, _not_attempted_result(j, "browser_start_failed", reason))
+                settle_unattempted(j, _not_attempted_result(j, "browser_start_failed", reason))
             return
         # launch() falls back to local Chromium silently; such a pass must not be repeated in Chromium.
         allow_chromium_retry = allow_chromium_retry and getattr(browser, "via_obscura", False) is True
@@ -333,7 +338,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                     if allow_chromium_retry and _should_retry_in_chromium(r):
                         deferred[j["id"]] = (j, r)
                     else:
-                        settle_result(j, r)
+                        settle_unattempted(j, r)
                     for rem in group_jobs[idx + 1:]:
                         if rem["id"] in deferred or not can_start(rem):
                             continue
@@ -342,7 +347,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                         if allow_chromium_retry:
                             deferred[rem["id"]] = (rem, rem_r)
                         else:
-                            settle_result(rem, rem_r)
+                            settle_unattempted(rem, rem_r)
                     break
                 else:
                     try:

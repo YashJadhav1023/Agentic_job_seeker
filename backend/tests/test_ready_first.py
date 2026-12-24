@@ -333,3 +333,13 @@ def test_ready_only_keeps_emailable_jd_email_jobs_and_excludes_emailed_or_suppre
     assert already_domain not in ids
     assert suppressed_email not in ids
 
+
+@pytest.mark.parametrize("address", ["noreply@acme.example", "privacy@acme.example", "hr@"])
+def test_ready_only_does_not_count_an_address_autopilot_would_reject(candidate, monkeypatch, address):
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: False)
+    junk = add_job("https://in.indeed.com/viewjob?jk=junk1", source="indeed", score=92.0, company="JunkCo")
+    with core.db() as db:
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps([address]), junk))
+
+    out, ids = listed(ready_only=True)
+    assert junk not in ids

@@ -355,7 +355,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/attention/answer")
     def attention_answer_post(req: Request, id: int = Form(0), k: str = Form(""),
-                              value: str = Form("", max_length=200)):
+                              value: str = Form("", max_length=1000)):
         import attention
         import phone_alerts
         _answer_row(req, id, k, need_open=False)  # a late answer is still signed: remembered, not lost

@@ -75,13 +75,13 @@ def test_invalid_late_answer_gets_a_message_and_keeps_the_claim(client, sent):
 
 # ---------------------------------------------------------------- V2-03: one answer length everywhere
 def test_answer_length_is_the_same_in_page_api_and_storage(client, sent):
-    assert phone_alerts.MAX_ANSWER == attention.MAX_ANSWER == 200
+    assert phone_alerts.MAX_ANSWER == attention.MAX_ANSWER == 1000
     rid, (_, _, url) = _question(sent)
     k = url.split("k=")[1]
     page = client.get(f"/api/v1/attention/answer?id={rid}&k={k}")
-    assert 'maxlength="200"' in page.text
-    too_long = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "x" * 201})
+    assert 'maxlength="1000"' in page.text
+    too_long = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": "x" * 1001})
     assert too_long.status_code == 422 and attention.get(rid)["status"] == "open"
-    full = "y" * 200
+    full = "y" * 1000
     ok = client.post("/api/v1/attention/answer", data={"id": rid, "k": k, "value": full})
     assert ok.status_code == 200 and attention.get(rid)["value"] == full  # nothing is silently cut

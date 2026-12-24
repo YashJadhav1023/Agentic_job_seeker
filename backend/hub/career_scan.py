@@ -466,7 +466,8 @@ def scan_company(profile: dict, company: str, per_company: int = 10) -> int:
     saved = 0
     for j in extract_jobs(page):
         title = (j.get("title") or "").strip()
-        if not title or not autopilot.title_ok(profile, title):
+        if not title or not autopilot.title_ok(profile, title) \
+                or autopilot.location_mismatch(profile, {"location": j.get("location") or ""}):
             continue
         url = urljoin(page, (j.get("url") or "").strip())
         if autopilot.save_job({"source": "career", "url": url, "title": title,

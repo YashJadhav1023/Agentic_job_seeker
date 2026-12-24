@@ -237,7 +237,8 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
     if numeric and number(reply, 50) is None:
         return None  # a years-with-a-skill question needs a number from 0 to 50
     try:
-        form_qa.remember(store, reply, job.get("company", ""), location=job.get("location", ""))
+        form_qa.remember(store, reply, job.get("company", ""), location=job.get("location", ""),
+                         job_url=job.get("url", ""))
     except ValueError:  # form_qa refuses an answer it cannot store; the question stays unanswered
         return None
     F.setdefault("qa", {})[form_qa.answer_key(store)] = reply
@@ -248,7 +249,7 @@ def _record_unanswered(d: dict, job: dict) -> None:
     try:
         import form_qa
         form_qa.record_unanswered(d["label"], [o["text"] for o in d["options"]], job.get("company", ""),
-                                location=job.get("location", ""))
+                                  location=job.get("location", ""), job_url=job.get("url", ""))
     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
         pass
 

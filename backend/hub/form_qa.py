@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from urllib.parse import unquote, urlparse
 
 import requests
@@ -314,8 +315,12 @@ def _alnum(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
 
 
+_BOARD_NAME_MISSES: dict[str, float] = {}
+_BOARD_NAME_MISS_TTL_SEC = 300.0
+
+
 def greenhouse_board_name(url: str, http=None) -> str:
-    """Display name of the Greenhouse board in `url`, cached in kv; '' on any failure (fail closed, no cache poisoning)."""
+    """Display name of the Greenhouse board in `url`, cached in kv; '' on any failure (short negative cache in memory)."""
     slug = greenhouse_slug(url)
     if not slug:
         return ""
@@ -326,21 +331,35 @@ def greenhouse_board_name(url: str, http=None) -> str:
         cached = None
     if isinstance(cached, str) and cached.strip():
         return cached
+    now = time.monotonic()
+    if http is None:
+        exp = _BOARD_NAME_MISSES.get(slug)
+        if exp is not None and exp > now:
+            return ""
     getter = http or requests.get
     try:
         resp = getter(f"https://boards-api.greenhouse.io/v1/boards/{slug}", timeout=8)
     except Exception:
+        if http is None:
+            _BOARD_NAME_MISSES[slug] = now + _BOARD_NAME_MISS_TTL_SEC
         return ""
     if getattr(resp, "status_code", None) != 200:
+        if http is None:
+            _BOARD_NAME_MISSES[slug] = now + _BOARD_NAME_MISS_TTL_SEC
         return ""
     try:
         data = resp.json()
     except Exception:
+        if http is None:
+            _BOARD_NAME_MISSES[slug] = now + _BOARD_NAME_MISS_TTL_SEC
         return ""
     name = data.get("name") if isinstance(data, dict) else None
     if not isinstance(name, str) or not name.strip():
+        if http is None:
+            _BOARD_NAME_MISSES[slug] = now + _BOARD_NAME_MISS_TTL_SEC
         return ""
     name = name.strip()
+    _BOARD_NAME_MISSES.pop(slug, None)
     try:
         core.kv_set(cache_key, name)
     except Exception:
@@ -372,6 +391,15 @@ def greenhouse_company_aliases(job, http=None) -> tuple[str, ...]:
     if not company_key or company_key in {_alnum(slug), _alnum(board_name)}:
         return (slug, board_name)
     return ()
+
+
+def canonical_company(company: str, job_url: str = "", http=None) -> str:
+    """A Greenhouse board URL whose company is empty or just the board slug gets the board display name, so one
+    employer is not split into `madisonlogicinc` and `Madison Logic`. Anything else is returned unchanged."""
+    slug = greenhouse_slug(job_url) if job_url else ""
+    if not slug or (company and _alnum(company) != _alnum(slug)):
+        return company
+    return greenhouse_board_name(job_url, http=http) or company
 
 
 def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> dict:
@@ -430,9 +458,22 @@ def claim_skill_question(question: str, company: str = "") -> bool:
                               (k, canonical, "[]", "", core.now_iso(), scope)).rowcount)
 
 
-def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "") -> None:
+_RAW_FIELD_KEY_RX = re.compile(r"[a-z_]+\[[0-9a-f-]{20,}\](?:\[[a-z]*\d+\])*", re.I)
+
+
+def is_raw_field_key(label: str) -> bool:
+    """True for unreadable internal field IDs such as Lever's `cards[<uuid>][field0]*`."""
+    cleaned = re.sub(r"[\s*:\u2731]+$", "", str(label or "").split("|")[0].strip())
+    return bool(_RAW_FIELD_KEY_RX.fullmatch(cleaned))
+
+
+def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "",
+                      job_url: str = "") -> None:
     """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
     (shown by the app); it never changes the saved key, so answers keep matching on the option text."""
+    if is_raw_field_key(question):
+        return
+    company = canonical_company(company, job_url)
     skill = skill_question(question)
     if skill:
         question, options, company, group, location = f"Skill experience years: {skill}", [], "", "", ""
@@ -555,13 +596,18 @@ def _demote_answer(question: str, answer: str, qkey: str) -> None:
         logging.getLogger(__name__).warning("Could not remove promoted form answer from profile")
 
 
-def remember(question: str, answer: str, company: str = "", location: str = "") -> None:
+def remember(question: str, answer: str, company: str = "", location: str = "", group: str = "",
+             job_url: str = "") -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
+    company = canonical_company(company, job_url)
     skill = skill_question(question)
+    group = str(group or "").strip()[:300]
     if skill:
         if number(answer, 50) is None:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
-        question, company, location = f"Skill experience years: {skill}", "", ""
+        question, company, location, group = f"Skill experience years: {skill}", "", "", ""
+    if group and key(group) == key(question):
+        group = ""
     location = str(location or "").strip()[:120]
     k, scope = _storage_key(question, company, location)
     answer = str(answer or "").strip()[:1000]
@@ -572,11 +618,13 @@ def remember(question: str, answer: str, company: str = "", location: str = "") 
         if c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE qkey=?", (answer, core.now_iso(), k)).rowcount:
             if location:
                 c.execute("UPDATE form_qa SET location=? WHERE qkey=? AND location=''", (location, k))
+            if group:
+                c.execute("UPDATE form_qa SET context=? WHERE qkey=? AND context=''", (group, k))
         else:
-            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope,location) "
-                      "VALUES(?,?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope,context,location) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?)",
                       (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope,
-                       location))
+                       group, location))
     if "@" not in scope:
         _replace_promoted(question, old["answer"] if old else None, answer, k)
     _index_answer(k, question, answer, scope)

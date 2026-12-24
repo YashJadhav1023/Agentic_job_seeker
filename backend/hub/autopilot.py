@@ -304,10 +304,30 @@ _FOREIGN_REMOTE_PREFIX_RX = re.compile(r"\b(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|l
 _FOREIGN_REMOTE_SUFFIX_RX = re.compile(r"\bremote\s*(?:[-/,(: ]+)\s*(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)(?!\w)", re.I)
 
 
+def _search_locations(profile: dict) -> set:
+    return {str(l).strip().lower() for l in (profile.get("search") or {}).get("locations") or [] if str(l).strip()}
+
+
+def _is_open_search(want: set) -> bool:
+    """No location chosen, or Global / Worldwide / Anywhere chosen: every location is allowed."""
+    return not want or bool(want & {"global", "worldwide", "anywhere", "all", "all cities"})
+
+
+_REMOTE_RX = re.compile(r"\b(?:remote|wfh|work from home)\b", re.I)
+_NOT_REMOTE_RX = re.compile(r"\b(?:not|non|no|without)[- ]+remote\b|\bremote[- ]+(?:not|unavailable|no)\b", re.I)
+
+
 def _foreign_remote_mismatch(profile: dict, location: str) -> str:
-    """Return a skip reason when a remote posting is scoped strictly to another country."""
+    """Return a skip reason when a remote posting is scoped strictly to another country.
+    Never when the owner chose Remote (or Global / nothing) in search.locations: remote is fine worldwide then."""
+    want = _search_locations(profile)
+    if _is_open_search(want) or "remote" in want:
+        return ""
     loc = (location or "").strip().lower()
     if not loc or "remote" not in loc:
+        return ""
+    loc_no_neg = _NOT_REMOTE_RX.sub(" ", loc)
+    if "remote" not in loc_no_neg:
         return ""
     applicant = profile.get("applicant")
     ap_loc = applicant.get("location") if isinstance(applicant, dict) else None
@@ -331,6 +351,61 @@ def _foreign_remote_mismatch(profile: dict, location: str) -> str:
     return ""
 
 
+def location_mismatch(profile: dict, job: dict) -> str:
+    """Skip reason when a job is outside the owner's search.locations, else "".
+    Empty list or Global / Worldwide / Anywhere: everything passes. A remote job passes whenever "Remote" is listed
+    (any country). A hybrid / on-site job must match a listed city or country; an unknown location passes."""
+    want = _search_locations(profile)
+    if _is_open_search(want):
+        return ""
+    text = " ".join([str(job.get("location") or "")] + [str(c) for c in job.get("cities") or []]).strip()
+    mode = str(job.get("work_mode") or "").strip().lower()
+    text_no_neg = _NOT_REMOTE_RX.sub(" ", text)
+    remote = mode == "remote" or (
+        mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"}
+        and bool(_REMOTE_RX.search(text_no_neg))
+    )
+    if remote and "remote" in want:
+        return ""
+    if not text:
+        return ""
+    foreign = _foreign_remote_mismatch(profile, text) if remote else ""
+    if foreign:
+        return foreign
+    import careerops
+    import form_qa
+    from career_apply_decide import fold
+    low = text.lower()
+    job_country = form_qa.location_country_key(text)
+    known_job_countries = form_qa._extract_countries(text, profile=True)
+    # "Delhi, NY" / "London, ON": a trailing US/CA state or province code conflicts with non-US/CA city homonyms.
+    comma_parts = [p.strip().lower() for p in text.split(",") if p.strip()]
+    us_ca_region = len(comma_parts) >= 2 and bool(re.fullmatch(
+        r"al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|"
+        r"pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc|on|bc|qc|ab|mb|sk|ns|nb|pe|nl", comma_parts[-1]))
+    bare_country_aliases = {"us", "u s", "usa", "u s a", "uk", "u k", "uae", "u a e", "eu"}
+    for w in want - {"remote"}:
+        for name in {w, careerops.CITY_ALIASES.get(w, w)}:
+            if len(name) <= 2:
+                continue  # avoid prose false positives like "in" or "us"; country match below handles ISO codes
+            expected_country = form_qa._CITY_COUNTRY.get(name)
+            if expected_country and (
+                (known_job_countries and expected_country not in known_job_countries)
+                or (us_ca_region and expected_country not in {"united states", "canada"})
+            ):
+                continue
+            if re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", low):
+                return ""
+        if "," in w or "/" in w:
+            continue
+        w_found = form_qa._extract_countries(w, profile=True)
+        w_fold = fold(w)
+        if w_found and (w_fold in w_found or w_fold in form_qa._EXTRA_COUNTRY_ALIASES or w_fold in bare_country_aliases) \
+                and form_qa.location_country_key(w) == job_country:
+            return ""
+    return "location outside search preferences"
+
+
 def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     """-> (score 0-100, matched skills, reason). reason is set when the job is rejected."""
     title, jd = job["title"], job.get("description") or ""
@@ -338,7 +413,7 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
         return 0, [], "title filter"
     if any(b.lower() in (job.get("company") or "").lower() for b in c["company_blocklist"]):
         return 0, [], "company blocklist"
-    geo_reason = _foreign_remote_mismatch(profile, job.get("location") or "")
+    geo_reason = location_mismatch(profile, job)
     if geo_reason:
         return 0, [], geo_reason
     parsed = composer.parse_jd(title, job.get("company", ""), jd, profile)

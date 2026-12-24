@@ -290,7 +290,7 @@ TOOLS = {
     "attention_resolve": ("Close a 'needs you' request: skipped = the bot gives up on that job now; done = you finished it; "
                           "value = the code or answer the bot asked for (otp / question rows).",
                           _s("", id={"type": "integer"}, status={"type": "string", "enum": ["done", "skipped"]},
-                             value={"type": "string", "maxLength": 200})),
+                             value={"type": "string", "maxLength": 1000})),
 }
 READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 READ_NET = dict(READ, openWorldHint=True)

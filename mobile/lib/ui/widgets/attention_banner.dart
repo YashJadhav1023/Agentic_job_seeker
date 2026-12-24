@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +10,7 @@ import '../../state/providers.dart';
 import '../screens/remote_view_screen.dart';
 import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
+import 'job_widgets.dart' show openJobPosting;
 import 'polling_helper.dart';
 
 /// Interactive Human Interface: prompts the user when a career portal requires
@@ -416,6 +419,32 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     );
   }
 
+  static bool _validPostingUrl(String raw) {
+    final url = raw.trim();
+    if (url.isEmpty || RegExp(r'\s').hasMatch(url)) return false;
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        const {'http', 'https'}.contains(uri.scheme) &&
+        uri.host.isNotEmpty;
+  }
+
+  static List<String> _choices(Map<String, dynamic> r) {
+    var expect = r['expect'];
+    if (expect is String && expect.trim().isNotEmpty) {
+      try {
+        expect = jsonDecode(expect);
+      } on FormatException {
+        return const [];
+      }
+    }
+    final raw = expect is Map ? expect['choices'] : null;
+    if (raw is! List) return const [];
+    return [
+      for (final c in raw)
+        if (c is String && c.trim().isNotEmpty) c,
+    ];
+  }
+
   static String _title(Map<String, dynamic> r) {
     final site = '${r['site']}';
     switch (r['kind']) {
@@ -524,10 +553,47 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                       ),
                     ],
                   ),
+                  if ('${r['location'] ?? ''}'.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.location_on_outlined,
+                          size: 14,
+                          color: AppTheme.textSecondaryOf(context),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            '${r['location']}'.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppTheme.textSecondaryOf(context),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (_validPostingUrl('${r['url'] ?? ''}'))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: Text(
+                          r['kind'] == 'question' ? 'Open posting' : 'Open page',
+                        ),
+                        onPressed: () =>
+                            openJobPosting(context, '${r['url']}'.trim()),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   if (r['needs_value'] == true)
                     _AnswerBox(
                       key: ValueKey('answer-${r['id']}'),
+                      choices: _choices(r),
                       reason: '${r['reason'] ?? ''}',
                       numeric: r['kind'] == 'otp',
                       onSend: (v) => _sendValue(r['id'] as int, v),
@@ -594,12 +660,14 @@ class _AnswerBox extends StatefulWidget {
     super.key,
     required this.reason,
     required this.numeric,
+    this.choices = const [],
     required this.onSend,
     required this.onSkip,
   });
 
   final String reason;
   final bool numeric;
+  final List<String> choices;
   final Future<void> Function(String value) onSend;
   final VoidCallback onSkip;
 
@@ -643,8 +711,31 @@ class _AnswerBoxState extends State<_AnswerBox> {
           ),
           const SizedBox(height: 8),
         ],
+        if (widget.choices.isNotEmpty) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final c in widget.choices)
+                ChoiceChip(
+                  label: Text(c, overflow: TextOverflow.ellipsis),
+                  selected: _c.text == c,
+                  onSelected: (_) => setState(() {
+                    _c.text = c;
+                    _c.selection = TextSelection.collapsed(offset: c.length);
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
         TextField(
           controller: _c,
+          maxLength: 1000,
+          maxLines: widget.numeric ? 1 : null,
+          buildCounter:
+              (_, {required currentLength, required isFocused, maxLength}) =>
+                  null,
           keyboardType: widget.numeric
               ? TextInputType.number
               : TextInputType.text,

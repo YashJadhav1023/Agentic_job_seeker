@@ -575,6 +575,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 'reason',
                 'detail',
                 'platform',
+                'location',
               ].any((key) => jobText(job, key).toLowerCase().contains(query)),
         )
         .toList();

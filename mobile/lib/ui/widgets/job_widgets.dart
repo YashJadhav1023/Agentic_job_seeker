@@ -253,6 +253,19 @@ String jobSource(Map<String, dynamic> job) {
   };
 }
 
+/// Groups skipped rows by reason: 12 · reason lines, most common first.
+List<String> groupedSkipReasons(List<Map<String, dynamic>> skipped) {
+  final counts = <String, int>{};
+  for (final item in skipped) {
+    final reason = '${item['reason'] ?? ''}'.trim();
+    final key = reason.isEmpty ? 'Needs review' : reason;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  final entries = counts.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  return [for (final e in entries) '${e.value} · ${e.key}'];
+}
+
 void showApplicationLaunchFeedback(
   BuildContext context,
   ApplicationLaunch launch,
@@ -260,6 +273,39 @@ void showApplicationLaunchFeedback(
   required bool preview,
   String? runId,
 }) {
+  if (launch.acceptedIds.isEmpty && launch.skipped.isNotEmpty) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('No applications started'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'No application task started. '
+              '${launch.skipped.length} selected job'
+              '${launch.skipped.length == 1 ? '' : 's'} could not be started:',
+            ),
+            const SizedBox(height: 8),
+            for (final line in groupedSkipReasons(launch.skipped))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(line),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    return;
+  }
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(

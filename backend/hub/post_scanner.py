@@ -182,6 +182,7 @@ async def _collect(page, url: str, scrolls: int, label: str, max_posts: int = 80
 
 
 async def scan(queries, sc: dict | None = None):
+    SCAN_STATS.update(queries=0, posts=0, new=0)
     import browser_runtime
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browser_runtime.subprocess_browsers_path(core.ROOT))
     from playwright.async_api import async_playwright
@@ -219,12 +220,16 @@ async def scan(queries, sc: dict | None = None):
                 post["fp"] = fp
                 raw.append(post)
                 new += 1
+            SCAN_STATS["queries"] += 1
+            SCAN_STATS["posts"] += len(posts)
+            SCAN_STATS["new"] += new
             print(f"[{label}] {len(posts)} posts, {new} not seen before", flush=True)
         await ctx.close()
     return process(p, raw, sc)
 
 
 LAST_LEADS: list = []  # leads found by the latest process() call (read by auto_apply)
+SCAN_STATS = {"queries": 0, "posts": 0, "new": 0}  # filled by scan(), read by build_post_details
 
 
 def process(p: dict, posts: list, sc: dict) -> dict:
@@ -328,6 +333,42 @@ def auto_apply(p: dict, leads: list, dry: bool, log=print) -> dict:
     return out
 
 
+def build_post_details(summary: dict, leads: list, apply: dict | None, stats: dict | None = None) -> dict:
+    """Plain-English notes and per-lead findings for the app's run breakdown."""
+    stats = stats or SCAN_STATS
+    jobs_res = apply.get("jobs") if isinstance(apply, dict) else None
+    emails_res = apply.get("emails") if isinstance(apply, dict) else None
+    jobs_ok = isinstance(jobs_res, dict) and not jobs_res.get("error")
+    emails_ok = isinstance(emails_res, dict) and not emails_res.get("error")
+    link_slot = 0
+    findings = []
+    for lead in leads[:30]:
+        links = [u for u in (lead.get("links") or []) if isinstance(u, str) and u.startswith("https://")]
+        emails = [e for e in (lead.get("emails") or []) if isinstance(e, str)]
+        channel = "both" if links and emails else "email" if emails else "link" if links else "none"
+        link_queued = False
+        if channel in ("link", "both"):
+            link_queued = jobs_ok and link_slot < 10
+            link_slot += 1
+        if apply is None:
+            status = "not_requested"
+        elif channel == "none":
+            status = "no_link"
+        elif apply.get("dry_run", True):
+            status = "dry_run"
+        elif channel == "email":
+            status = "email_queued" if emails_ok else "needs_review"
+        elif channel == "link":
+            status = "queued" if link_queued else "needs_review"
+        else:
+            status = "queued" if (link_queued or emails_ok) else "needs_review"
+        findings.append({"role": lead.get("role", ""), "company": lead.get("company", ""), "author": lead.get("author", ""),
+                         "location": lead.get("location", ""), "emails": emails[:5],
+                         "links": [core.redact_url(u) for u in links[:3]], "apply_channel": channel, "apply_status": status})
+    return {"phase_notes": core.posts_phase_notes(stats["queries"], stats["posts"], stats["new"], summary, apply),
+            "post_findings": findings}
+
+
 if __name__ == "__main__":
     prof = core.load_profile()
     opts = json.loads(os.environ.get("JOBHUB_POST_OPTS") or "{}")
@@ -337,5 +378,8 @@ if __name__ == "__main__":
             cfg[dst] = int(opts[src])
     qs = json.loads(os.environ["JOBHUB_POST_QUERIES"]) if os.getenv("JOBHUB_POST_QUERIES") else queries_for_run(prof, cfg)
     summary = asyncio.run(scan(qs, cfg))
+    applied = None
     if opts.get("auto_apply"):
-        print("AUTO-APPLY " + json.dumps(auto_apply(prof, list(LAST_LEADS), bool(opts.get("dry_run", True))), default=str), flush=True)
+        applied = auto_apply(prof, list(LAST_LEADS), bool(opts.get("dry_run", True)))
+        print("AUTO-APPLY " + json.dumps(applied, default=str), flush=True)
+    core.save_run_summary({"details": build_post_details(summary, list(LAST_LEADS), applied)}, kind="posts")

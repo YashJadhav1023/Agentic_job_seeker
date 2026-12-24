@@ -14,6 +14,7 @@ import 'screens/global_search_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/jobs_screen.dart';
 import 'screens/link_account_screen.dart';
+import 'screens/pending_questions_screen.dart';
 import 'screens/naukri_alerts_screen.dart';
 import 'screens/report_screen.dart';
 import 'screens/recruiter_inbox_screen.dart';
@@ -119,6 +120,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
       ),
     ),
     // Purpose-built screens for tools that used to open as a raw form + JSON dump.
+    GoRoute(
+      path: '/questions',
+      builder: (_, _) => const PendingQuestionsScreen(),
+    ),
     GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),
     GoRoute(path: '/tools', builder: (_, _) => const ToolsScreen()),
     GoRoute(
@@ -348,7 +353,7 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       unawaited(_fcm.setClient(next));
     });
     return MaterialApp.router(
-      title: 'NextRole — Job Seeker',
+      title: 'NextRole',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

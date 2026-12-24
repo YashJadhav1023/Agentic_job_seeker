@@ -210,6 +210,11 @@ final pendingQuestionsProvider =
           .toList();
     });
 
+/// What was applied to / emailed today (GET /api/v1/today).
+final todayActivityProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+  (ref) => requireClient(ref).todayActivity(),
+);
+
 /// Every saved and pending screening question; answered ones form the
 /// AI Memory Vault.
 final memoryVaultProvider =

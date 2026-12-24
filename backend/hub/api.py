@@ -234,6 +234,10 @@ def create_app() -> FastAPI:
     async def call(name: str, args: dict = Body(default_factory=dict)):
         return await run_in_threadpool(run_tool, name, args)
 
+    @app.get("/api/v1/today", dependencies=auth)
+    def today():
+        return core.today_activity()
+
     @app.get("/api/v1/runs", dependencies=auth)
     def runs(limit: int = 30):
         limit = max(1, min(limit, 200))

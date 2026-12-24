@@ -139,7 +139,7 @@ def test_tool_is_registered():
 def test_extract_jobs_caps_markdown_prompt_to_12000(monkeypatch):
     import llm
     seen = {}
-    monkeypatch.setattr(career_scan, "scanner_provider", lambda: "jina")
+    monkeypatch.setenv("JOBHUB_JINA_API_KEY", "jina_" + "a" * 32)
     monkeypatch.setattr(career_scan, "_get", lambda url, json_format=False: "X" * 30000)
 
     def fake_chat_json(prompt, *a, **k):
@@ -498,6 +498,29 @@ def _obscura_chain(monkeypatch, scrapy_empty=True):
     monkeypatch.setattr(career_scrapy, "crawl_extract", lambda url: ("", [], []))
     monkeypatch.setattr(obscura_client, "is_cli_available", lambda: True)
     return obscura_client
+
+
+def test_no_keys_and_cooling_keys_use_available_local_providers_first(monkeypatch):
+    import career_scrapy
+    import obscura_client
+
+    monkeypatch.setattr(career_scrapy, "is_available", lambda: True)
+    monkeypatch.setattr(obscura_client, "is_cli_available", lambda: True)
+    monkeypatch.setattr(career_scan.keys, "get", lambda service: "")
+    assert career_scan.provider_chain("firecrawl") == ["scrapy", "obscura", "direct"]
+    assert career_scan.scanner_provider() == "scrapy"
+    monkeypatch.setattr(career_scan.keys, "get", lambda service: "fixture")
+    monkeypatch.setattr(career_scan.keys, "failed", lambda service: "cooling" if service == "firecrawl" else "")
+    assert career_scan.provider_chain("firecrawl") == ["jina", "scrapy", "obscura", "direct"]
+    monkeypatch.setattr(career_scan.keys, "failed", lambda service: "cooling")
+    assert career_scan.provider_chain() == ["scrapy", "obscura", "direct"]
+    visited = []
+    def find(provider, target):
+        visited.append(provider)
+        return target if provider == "obscura" else ""
+    monkeypatch.setattr(career_scan, "_find_with_provider", find)
+    assert career_scan.find_career_url("example.org")
+    assert visited == ["scrapy", "obscura"]
 
 
 def test_provider_chain_order_includes_obscura_before_direct(monkeypatch):

@@ -6,6 +6,7 @@ import re
 import socket
 import sys
 import time
+from contextvars import ContextVar
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -94,20 +95,14 @@ def _is_post_mocked() -> bool:
 
 
 def scanner_provider() -> str:
-    """Return the active scanning provider: 'firecrawl', 'jina', or 'direct' (open-source)."""
-    if _is_post_mocked():
-        return "firecrawl"
-    if keys.get("jina"):
-        return "jina"
-    if keys.get("firecrawl"):
-        return "firecrawl"
-    return "direct"
+    """Return the first available provider, including optional local providers."""
+    return provider_chain()[0]
 
 
 def api_key() -> str:
     if _is_post_mocked():
         return keys.get("firecrawl") or "mocked"
-    return keys.get("jina") or keys.get("firecrawl")
+    return keys.get("jina")
 
 
 def _get(target_url: str, json_format: bool = False, timeout: int = 40):
@@ -337,50 +332,35 @@ def _is_cooling(service: str) -> str:
 
 
 def provider_chain(primary: str | None = None) -> list[str]:
-    """Ordered providers to try when scanning: Jina/Firecrawl -> Scrapy -> Obscura -> direct."""
+    """Prefer configured, available providers. Keep a direct fetch as last resort."""
     import career_scrapy
     import obscura_client
 
-    def _tail() -> list[str]:
-        tail = []
-        if career_scrapy.is_available():
-            tail.append("scrapy")
-        if obscura_client.is_cli_available():
-            tail.append("obscura")
-        return tail
-
-    order: list[str] = []
-    if primary is None:
-        if _is_post_mocked():
-            order.append("firecrawl")
-        if keys.get("jina") and not _is_cooling("jina"):
-            order.append("jina")
-        if keys.get("firecrawl") and not _is_cooling("firecrawl"):
-            order.append("firecrawl")
-        order += _tail()
-        order.append("direct")
-    else:
-        if primary in ("jina", "firecrawl") and _is_cooling(primary) and not (primary == "firecrawl" and _is_post_mocked()):
-            pass
-        else:
-            order.append(primary)
-        if primary in ("jina", "firecrawl"):
-            other = "firecrawl" if primary == "jina" else "jina"
-            if keys.get(other) and not _is_cooling(other):
-                order.append(other)
-        order += _tail()
-        if primary != "direct":
-            order.append("direct")
-    # Preserve order while removing duplicates.
-    return list(dict.fromkeys(order))
+    if primary == "direct":
+        return ["direct"]
+    order = []
+    if primary not in ("scrapy", "obscura"):
+        preferred = primary or ("firecrawl" if _is_post_mocked() else "jina")
+        for service in dict.fromkeys((preferred, "jina", "firecrawl")):
+            if service not in ("jina", "firecrawl"):
+                continue
+            injected = service == "firecrawl" and _is_post_mocked()
+            if (injected or keys.get(service)) and not _is_cooling(service):
+                order.append(service)
+    if primary != "obscura" and career_scrapy.is_available():
+        order.append("scrapy")
+    if obscura_client.is_cli_available():
+        order.append("obscura")
+    return [*order, "direct"]
 
 
-_CURRENT_FALLBACKS: list[dict] | None = None
+# The one-argument provider hooks may run in overlapping scanner threads.
+_CURRENT_FALLBACKS: ContextVar[list[dict] | None] = ContextVar("career_fallbacks", default=None)
 
 
 def _record_fallback(events: list[dict] | None, provider: str, reason: object) -> None:
     msg = keys.redact(str(reason))[:160]
-    target = events if events is not None else _CURRENT_FALLBACKS
+    target = events if events is not None else _CURRENT_FALLBACKS.get()
     if target is not None:
         target.append({"from": provider, "reason": msg})
     print(f"[career] {provider} unavailable ({msg}); falling back", flush=True)
@@ -558,13 +538,10 @@ def extract_jobs(url: str, fallback_events: list[dict] | None = None) -> list:
 
 def scan_company(profile: dict, company: str, per_company: int = 10, fallback_events: list[dict] | None = None) -> int:
     """Save relevant open roles of one company (name or domain). Returns how many new jobs were saved."""
-    global _CURRENT_FALLBACKS
     domain = company if "." in company else contacts.resolve_domain(company)
     if not domain:
         return 0
-    prev = _CURRENT_FALLBACKS
-    if fallback_events is not None:
-        _CURRENT_FALLBACKS = fallback_events
+    token = _CURRENT_FALLBACKS.set(fallback_events)
     try:
         page = find_career_url(domain)
         if not page:
@@ -585,7 +562,7 @@ def scan_company(profile: dict, company: str, per_company: int = 10, fallback_ev
                 break
         return saved
     finally:
-        _CURRENT_FALLBACKS = prev
+        _CURRENT_FALLBACKS.reset(token)
 
 
 def default_companies(limit: int) -> list:

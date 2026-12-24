@@ -42,6 +42,8 @@ _PLAIN_REASONS = {
     "navigation_stalled": "The job page did not open in time, so nothing was sent. Apply yourself or retry later.",
     "http_error": "The bot could not load this job page.",
     "browser_action_error": "The browser ran into an error while filling this form.",
+    "browser_start_failed": "The browser could not start for this attempt. Retry later.",
+    "retryable_error": "A temporary error stopped this attempt before submission. You can retry.",
     "unstable_form": "The form kept changing while the bot was filling it.",
     "step_stuck": "The form got stuck on a step. Open it to see why.",
     "job_timeout": "The application took too long and timed out before finishing.",

@@ -1,5 +1,6 @@
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -203,13 +204,16 @@ def test_memory_saver_launch_args_are_opt_in(monkeypatch):
         assert flag in saver_args
 
 
-def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, tmp_path):
+@pytest.fixture
+def batch_env(monkeypatch, tmp_path):
+    """run_batch with a fake Playwright; the flags make single browser steps fail."""
+    import autopilot
     import career_apply
     import obscura_client
     import selected_apply
     import playwright.sync_api as pw_sync
 
-    launches = []
+    env = SimpleNamespace(launches=[], cdp_error=False, launch_error=False, context_error=False, root=tmp_path)
 
     class DummyCtx:
         def set_default_timeout(self, _): pass
@@ -217,9 +221,11 @@ def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, 
         def close(self): pass
 
     class DummyBrowser:
-        def __init__(self, use_obscura):
-            self.use_obscura = use_obscura
+        def __init__(self, local):
+            self.local = local
         def new_context(self, **kw):
+            if self.local and env.context_error:
+                raise RuntimeError("no context")
             return DummyCtx()
         def close(self): pass
 
@@ -229,14 +235,19 @@ def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, 
         class chromium:
             @staticmethod
             def connect_over_cdp(url):
-                launches.append("obscura")
-                return DummyBrowser(True)
+                if env.cdp_error:
+                    raise RuntimeError("cdp down")
+                env.launches.append("obscura")
+                return DummyBrowser(False)
             @staticmethod
             def launch(**kw):
-                launches.append("chromium")
-                return DummyBrowser(False)
+                if env.launch_error:
+                    raise RuntimeError("no chromium")
+                env.launches.append("chromium")
+                return DummyBrowser(True)
 
     monkeypatch.setattr(pw_sync, "sync_playwright", lambda: DummyPW())
+    monkeypatch.setattr(autopilot, "stopped", lambda: False)
     monkeypatch.setattr(obscura_client, "is_obscura_available", lambda: True)
     monkeypatch.setattr(career_apply, "make_human", lambda *a: None)
     monkeypatch.setattr(career_apply, "make_asker", lambda *a: None)
@@ -247,6 +258,12 @@ def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, 
 
     import browser_runtime
     monkeypatch.setattr(browser_runtime, "executable", lambda p: "chromium")
+    monkeypatch.setattr(career_apply, "ROOT", tmp_path)
+    return env
+
+
+def test_run_batch_routes_complex_ats_and_retries_obscura_failures(batch_env, monkeypatch):
+    import career_apply
 
     seen = []
     def fake_apply_one(ctx, j, *a, **kw):
@@ -257,7 +274,6 @@ def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, 
         return {"job_id": j["id"], "status": "dry_filled", "submission_attempted": False}
 
     monkeypatch.setattr(career_apply, "apply_one", fake_apply_one)
-    monkeypatch.setattr(career_apply, "ROOT", tmp_path)
 
     jobs = [
         {"id": "g1", "url": "https://boards.greenhouse.io/acme/jobs/1", "title": "SRE", "company": "Acme"},
@@ -272,7 +288,7 @@ def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, 
         emit=lambda *_: None,
         on_result=lambda j, r: recorded.append((j["id"], r["status"])),
     )
-    assert launches == ["obscura", "chromium"]
+    assert batch_env.launches == ["obscura", "chromium"]
     assert seen == [
         "https://boards.greenhouse.io/acme/jobs/1",
         "https://boards.greenhouse.io/acme/jobs/1",
@@ -280,3 +296,67 @@ def test_run_batch_routes_complex_ats_and_retries_obscura_failures(monkeypatch, 
     ]
     assert [r["status"] for r in out] == ["dry_filled", "dry_filled"]
     assert recorded == [("g1", "dry_filled"), ("w1", "dry_filled")]
+
+
+def _batch_job(jid, url="https://boards.greenhouse.io/acme/jobs/"):
+    return {"id": jid, "url": url + jid, "title": "SRE", "company": "Acme"}
+
+
+_UNSUPPORTED = {"status": "unresolved", "reason_code": "unsupported_control", "submission_attempted": False}
+
+
+@pytest.mark.parametrize("failure", ["stop", "can_start", "launch", "new_context"])
+def test_run_batch_records_pending_jobs_once_when_chromium_cannot_run(batch_env, monkeypatch, failure):
+    import autopilot
+    import career_apply
+
+    def fake_apply_one(ctx, j, *a, **kw):
+        if j["id"] == "c1":
+            return {"job_id": j["id"], "status": "captcha", "submission_attempted": False}
+        if failure == "stop":
+            (batch_env.root / "data").mkdir()
+            (batch_env.root / "data" / "STOP").touch()
+        elif failure == "can_start":
+            monkeypatch.setattr(autopilot, "stopped", lambda: True)
+        elif failure == "launch":
+            batch_env.launch_error = True
+        else:
+            batch_env.context_error = True
+        return {"job_id": j["id"], **_UNSUPPORTED}
+
+    def no_window(p):
+        raise RuntimeError("no display")
+
+    monkeypatch.setattr(career_apply, "apply_one", fake_apply_one)
+    monkeypatch.setattr(career_apply, "make_human", lambda *a: object())
+    jobs = [_batch_job("c1"), _batch_job("g1"), _batch_job("w1", "https://acme.wd5.myworkdayjobs.com/jobs/")]
+    recorded = []
+    out = career_apply.run_batch({"applicant": {}}, jobs, dry=False, pause=(0, 0), emit=lambda *_: None,
+                                 visible_fn=no_window, on_result=lambda j, r: recorded.append((j["id"], r["status"])))
+
+    expected = [("c1", "captcha"), ("g1", "unresolved")]
+    if failure == "new_context":  # w1 never had a result: it is recorded as a safe, unsubmitted error
+        expected.append(("w1", "error"))
+        assert next(r for r in out if r["job_id"] == "w1")["submission_attempted"] is False
+    assert sorted(recorded) == expected
+    assert sorted((r["job_id"], r["status"]) for r in out) == expected
+
+
+def test_run_batch_does_not_repeat_chromium_after_silent_cdp_fallback(batch_env, monkeypatch):
+    import career_apply
+
+    batch_env.cdp_error = True
+    seen = []
+
+    def fake_apply_one(ctx, j, *a, **kw):
+        seen.append(j["id"])
+        return {"job_id": j["id"], **_UNSUPPORTED}
+
+    monkeypatch.setattr(career_apply, "apply_one", fake_apply_one)
+    recorded = []
+    career_apply.run_batch({"applicant": {}}, [_batch_job("g1")], dry=True, pause=(0, 0), emit=lambda *_: None,
+                           on_result=lambda j, r: recorded.append((j["id"], r["status"])))
+
+    assert batch_env.launches == ["chromium"]
+    assert seen == ["g1"]
+    assert recorded == [("g1", "unresolved")]

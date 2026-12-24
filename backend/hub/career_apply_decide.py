@@ -384,7 +384,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
         form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group,
-                         job_url=job.get("url", ""))
+                         job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
         F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
         n += 1
     return n
@@ -531,7 +531,13 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if days is None:
             return unresolved("notice period unknown")
         if opts:
-            i = nearest_numeric(opts, float(days), parse_days)
+            if any("within" in norm(o.get("text", "")) for o in opts if not o.get("placeholder")):
+                # "Within N" promises a start by N days, so never pick a window shorter than the notice period.
+                fits = [(d, i) for i, o in enumerate(opts) if not o.get("placeholder")
+                        and (d := parse_days(o.get("text", ""))) is not None and d >= float(days)]
+                i = min(fits)[1] if fits else None
+            else:
+                i = nearest_numeric(opts, float(days), parse_days)
             return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
         value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
     elif it == "skill_years" and not skill_question(label):

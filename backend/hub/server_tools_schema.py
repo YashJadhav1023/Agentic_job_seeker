@@ -114,6 +114,8 @@ TOOLS = {
                      offset={"type": "integer", "minimum": 0}, needs_review={"type": "boolean"},
                      exclude_failed={"type": "boolean", "description": "with needs_review, leave error/failed jobs out"},
                      active_only={"type": "boolean", "description": "exclude skipped and closed jobs unless filtering by status or review"},
+                     ready_only={"type": "boolean", "description": "with status=scored: only jobs with a usable apply route, "
+                                                                   "one per vacancy"},
                      statuses={"type": "array", "items": {"type": "string"}, "description": "match any of these statuses"},
                      run_id={"type": "string"}, job_ids={"type": "array", "items": {"type": "integer"}})),
     "job_match": ("Explain resume evidence, recognized skill gaps and stated experience for a saved job. Local analysis; no application is sent.",

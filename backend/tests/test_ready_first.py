@@ -8,6 +8,7 @@ import autopilot
 import core
 import form_qa
 import selected_apply
+import server_apply
 
 
 @pytest.fixture
@@ -55,6 +56,57 @@ def add_job(url, *, source="linkedin", title="Software Engineer", company="Examp
             (source, url, title, company, status, score, apply_url),
         )
         return row.lastrowid
+
+
+def describe(job_id, location, description):
+    with core.db() as db:
+        db.execute("UPDATE jobs SET location=?,description=? WHERE id=?", (location, description, job_id))
+
+
+def listed(**args):
+    out = server_apply.list_jobs({"status": "scored", **args})
+    return out, [job["id"] for job in out["jobs"]]
+
+
+def test_ready_only_excludes_unlinked_board_rows_and_keeps_employer_links(candidate, monkeypatch):
+    linked = set()
+    monkeypatch.setattr("login_helper.has_cookie", lambda path, names: path.name in linked)
+    board = add_job("https://www.linkedin.com/jobs/view/6001", score=90.0, company="BoardCo")
+    direct = add_job("https://www.linkedin.com/jobs/view/6002", score=80.0, company="DirectCo",
+                     apply_url="https://boards.greenhouse.io/directco/jobs/6002")
+    naukri = add_job("https://www.naukri.com/job-listings-engineer-6003", source="naukri", score=70.0, company="NaukriCo")
+
+    ready, ids = listed(ready_only=True)
+    assert ids == [direct]
+    assert ready["total"] == ready["counts"]["scored"] == 1
+
+    linked.add("linkedin")
+    assert listed(ready_only=True)[1] == [board, direct]
+
+    raw, ids = listed()
+    assert ids == [board, direct, naukri]
+    assert raw["total"] == raw["counts"]["scored"] == 3
+
+
+def test_ready_only_collapses_duplicate_vacancies_before_paging(candidate, monkeypatch):
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: True)
+    text = "Build and run the Python deployment platform for the payments team in Pune."
+    board = add_job("https://www.linkedin.com/jobs/view/7001", score=95.0)
+    employer = add_job("https://boards.greenhouse.io/exampleco/jobs/7002", source="career", score=85.0)
+    describe(board, "Pune", text)
+    describe(employer, "Pune", text)
+    other_role = add_job("https://www.linkedin.com/jobs/view/7003", score=75.0)
+    describe(other_role, "Mumbai", "Maintain the Android application used by warehouse staff in Mumbai.")
+
+    first, first_ids = listed(ready_only=True, limit=1)
+    assert first_ids == [employer]
+    assert first["total"] == 2 and first["next_offset"] == 1
+    second, second_ids = listed(ready_only=True, limit=1, offset=1)
+    assert second_ids == [other_role]
+    assert second["has_more"] is False
+
+    history = server_apply.list_jobs({})
+    assert [job["id"] for job in history["jobs"]] == [board, employer, other_role]
 
 
 def test_blocked_top_scored_jobs_fill_slots_with_lower_scored_ready_jobs(candidate, monkeypatch):

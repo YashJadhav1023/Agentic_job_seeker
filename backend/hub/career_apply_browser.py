@@ -1689,10 +1689,19 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             meta = {}
         # The upload button can appear before the saved list or the selected document.
         # Reading the cards again is safe in preview and never opens a file chooser.
+        pending_record = bool(meta.get("pending")) and meta.get("sha256") == digest and meta.get("name") == name
+        pending_prev = meta.get("before_upload") if pending_record and isinstance(meta.get("before_upload"), list) else None
         expected_id = meta.get("value") if meta.get("sha256") == digest else ""
         for _ in range(10):
-            if info["cards"] and (not expected_id or any(c["value"] == expected_id for c in info["cards"])):
-                break
+            if info["cards"]:
+                if expected_id and any(c["value"] == expected_id for c in info["cards"]):
+                    break
+                if pending_prev is not None and any(
+                        c["name"] == name and c["value"].strip() and c["value"] not in pending_prev
+                        for c in info["cards"]):
+                    break
+                if not expected_id and pending_prev is None:
+                    break
             scope.wait_for_timeout(150)
             info = read()
             if info is None:

@@ -16,6 +16,7 @@ import core
 import keys
 import llm
 import llm_resilience as res
+import post_analyzer
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
@@ -452,6 +453,31 @@ def test_telemetry_never_stores_prompts_responses_or_secrets(net):
         assert needle not in blob
     st = llm.status({"llm": c})
     assert PRIMARY_KEY not in json.dumps(st) and "PROMPT-MARKER" not in json.dumps(st)
+
+
+@pytest.mark.parametrize("status,calls_per_scan", [(429, 2), (500, 4), (None, 4)])
+def test_post_scan_stops_calling_llm_only_after_429(monkeypatch, status, calls_per_scan):
+    calls, logs = [], []
+
+    def batch(profile, texts, c):
+        calls.append(texts[0])
+        if texts[0].endswith("B"):
+            e = llm.LLMError("BODY-MARKER " + PRIMARY_KEY)
+            e.status = status
+            raise e
+        return [{"is_job_posting": False}]
+
+    monkeypatch.setattr(llm, "cfg", lambda p: {"provider": "openai", "batch_size": 1})
+    monkeypatch.setattr(llm, "available", lambda c: (True, ""))
+    monkeypatch.setattr(post_analyzer, "_llm_batch", batch)
+    profile = {"search": {"title_include": "engineer"}}
+    texts = ["hiring engineer A", "hello", "hiring engineer B", "hiring engineer C", "hiring engineer D"]
+    via = ["llm:openai", "gate", "rules"] + (["rules"] * 2 if status == 429 else ["llm:openai"] * 2)
+
+    for scan in (1, 2):  # the second, independent scan tries the LLM again
+        assert [r["via"] for r in post_analyzer.analyze(profile, texts, log=logs.append)] == via
+        assert len(calls) == scan * calls_per_scan
+    assert "BODY-MARKER" not in str(logs) and PRIMARY_KEY not in str(logs)
 
 
 def test_error_text_keeps_keys_out(net):

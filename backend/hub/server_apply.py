@@ -187,6 +187,37 @@ def autopilot_run(a):
     return r
 
 
+def _ready_rows(rows: list[dict]) -> list[dict]:
+    """Rows the owner can apply to now, one per vacancy, in the given order. Reads saved state only."""
+    import login_helper
+    import naukri_routes
+    import selected_apply
+    from posting_identity import same_vacancy, vacancy_parts
+    career_apply_on = autopilot.cfg(core.load_profile()).get("career_apply", True)
+    linked = {m: login_helper.has_cookie(core.ROOT / ".profiles" / m, login_helper.SIGNED_IN[m])
+              for m in ("linkedin", "naukri")}
+    usable = []
+    for row in rows:
+        try:
+            method = selected_apply.route(row)["application_method"]
+        except ValueError:
+            continue
+        # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
+        if linked.get(method, True) or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row)):
+            usable.append((method != "career", row))
+    groups = {}
+    ids = set()
+    for _, row in sorted(usable, key=lambda item: item[0]):  # stable; the employer's own link wins over a board copy
+        # Same evidence rule as the application duplicate guard: company and title alone do not prove a copy.
+        company, title, _, _ = vacancy_parts(row)
+        group = groups.setdefault((company, title), [])
+        if company and title and any(same_vacancy(row, other) for other in group):
+            continue
+        group.append(row)
+        ids.add(row["id"])
+    return [row for row in rows if row["id"] in ids]
+
+
 def list_jobs(a):
     import selected_apply
     selected_apply.reconcile()
@@ -265,12 +296,22 @@ def list_jobs(a):
         if sort_mode == "newest"
         else "score DESC, id DESC"
     )
+    columns = ("id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,"
+               "resolve_note,found_at,posted,updated_at")
+    ready_only = a.get("ready_only") is True and a.get("status") == "scored"
     with core.db() as c:
-        total = c.execute("SELECT COUNT(*) FROM jobs" + where, args).fetchone()[0]
-        rows = [dict(r) for r in c.execute(
-            "SELECT id,source,title,company,location,score,matched,status,reason,contact,url,apply_url,apply_type,resolve_note,found_at,posted,updated_at FROM jobs"
-            + where + f" ORDER BY {order_sql} LIMIT ? OFFSET ?", (*args, limit, offset))]
+        if ready_only:
+            # Filter before paging so the total and the pages agree.
+            ready = _ready_rows([dict(r) for r in c.execute(f"SELECT * FROM jobs{where} ORDER BY {order_sql}", args)])
+            total = len(ready)
+            rows = [{k: r[k] for k in columns.split(",")} for r in ready[offset:offset + limit]]
+        else:
+            total = c.execute("SELECT COUNT(*) FROM jobs" + where, args).fetchone()[0]
+            rows = [dict(r) for r in c.execute(
+                f"SELECT {columns} FROM jobs{where} ORDER BY {order_sql} LIMIT ? OFFSET ?", (*args, limit, offset))]
         counts = {r["status"]: r["n"] for r in c.execute("SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
+        if ready_only:
+            counts["scored"] = total
         import career_apply
         for r in rows:
             r["matched"] = json.loads(r["matched"] or "[]")

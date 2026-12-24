@@ -190,14 +190,15 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
         _errorText = null;
         if (frame.statusCode == 204) {
           final isCaptureFailure = frame.captureError == 'capture_failed';
+          // A short capture failure keeps the typed text; any other loss of the page clears it.
+          if (!isCaptureFailure) {
+            _textController.clear();
+          }
           if (_frameBytes != null) {
             // Reconnect without sending the old ETag or targeting stale pixels.
             _frameBytes = null;
             _etag = null;
             _pageTitle = _pageUrl = '';
-            if (!isCaptureFailure) {
-              _textController.clear();
-            }
             _startSlowTimer();
           }
           _sessionState = frame.sessionState;
@@ -264,7 +265,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       }
       _schedulePoll(const Duration(milliseconds: 120));
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _ended) return;
       if (e.status == 404 || e.status == 401) {
         _endSession(_endedMessageFrom(e));
       } else {

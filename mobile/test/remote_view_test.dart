@@ -1058,4 +1058,68 @@ void main() {
     expect(sentInputs, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('a waiting 204 after capture_failed still clears the typed text', (tester) async {
+    var step = 0;
+    final client = ApiClient(
+      baseUrl: 'https://jobs.example.com',
+      token: 'fixture',
+      httpClient: MockClient((req) async {
+        if (!req.url.path.endsWith('/view/frame')) return http.Response('{}', 200);
+        if (step == 0) return http.Response.bytes(_oneByOnePng, 200, headers: {'etag': '"a"'});
+        return http.Response('', 204, headers: {
+          'X-Session-State': step == 1 ? 'active' : 'waiting',
+          if (step == 1) 'X-Capture-Error': 'capture_failed',
+        });
+      }),
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [clientProvider.overrideWithValue(client)],
+      child: const MaterialApp(home: RemoteViewScreen(attentionId: 202, pollInterval: Duration(milliseconds: 100))),
+    ));
+    final field = find.byKey(const ValueKey('remote-view-text-input'));
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pump();
+    await tester.enterText(field, 'secret');
+    step = 1;
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller?.text, 'secret');
+    step = 2;
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller?.text, '');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a late input error after the session ends shows nothing over the ended view', (tester) async {
+    var ended = false;
+    final inputReply = Completer<http.Response>();
+    final client = ApiClient(
+      baseUrl: 'https://jobs.example.com',
+      token: 'fixture',
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('/view/input')) return inputReply.future;
+        if (!req.url.path.endsWith('/view/frame')) return http.Response('{}', 200);
+        if (ended) return http.Response('{"detail":"This browser request was skipped."}', 404);
+        return http.Response('', 204, headers: {'X-Session-State': 'active', 'X-Capture-Error': 'capture_failed'});
+      }),
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [clientProvider.overrideWithValue(client)],
+      child: const MaterialApp(home: RemoteViewScreen(attentionId: 203, pollInterval: Duration(milliseconds: 100))),
+    ));
+    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Reload page'));
+    ended = true;
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump();
+    expect(find.text('This browser request was skipped.'), findsOneWidget);
+    inputReply.complete(http.Response('{"detail":"Server is busy."}', 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('This browser request was skipped.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

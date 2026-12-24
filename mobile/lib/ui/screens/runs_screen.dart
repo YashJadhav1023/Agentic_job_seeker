@@ -10,7 +10,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
-import '../widgets/job_widgets.dart' show jobSource;
+import '../widgets/job_widgets.dart' show jobSource, openJobPosting;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -1363,6 +1363,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                 ? details['held_count'] as int
                 : heldItems.length;
             final sentEmails = _detailMaps(details['sent_emails']);
+            final postFindings = _detailMaps(details['post_findings']);
             final emailsSent = summary['emails_sent'] is num
                 ? (summary['emails_sent'] as num).toInt()
                 : 0;
@@ -1460,6 +1461,10 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                           ? (details['email_lookup'] as Map).cast<String, dynamic>()
                           : null,
                     ),
+                    const SizedBox(height: 16),
+                  ],
+                  if (postFindings.isNotEmpty) ...[
+                    _PostFindingsCard(findings: postFindings),
                     const SizedBox(height: 16),
                   ],
                   if (sentEmails.isNotEmpty) ...[
@@ -1772,6 +1777,131 @@ class _RunBreakdownCard extends StatelessWidget {
               Text('Email: $lookupText', style: theme.textTheme.bodySmall),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Matched hiring posts from a `posts` run: who posted, how to apply and
+/// what happened to that application.
+class _PostFindingsCard extends StatelessWidget {
+  const _PostFindingsCard({required this.findings});
+
+  final List<Map<String, dynamic>> findings;
+
+  static String _channel(String raw) => switch (raw) {
+    'email' => 'Apply by email',
+    'link' => 'Career link',
+    'both' => 'Email + Link',
+    _ => '',
+  };
+
+  static String _status(String raw) => switch (raw) {
+    'applied' => 'Applied',
+    'dry_run' => 'Dry-run preview',
+    'queued' || 'email_queued' => 'Queued',
+    'needs_review' => 'Needs review',
+    'no_link' => 'No link',
+    _ => '',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      key: const ValueKey('post-findings-card'),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Matched posts (${findings.length})',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 10),
+            for (final f in findings) _finding(context, f),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _finding(BuildContext context, Map<String, dynamic> f) {
+    final theme = Theme.of(context);
+    String s(String k) => '${f[k] ?? ''}'.trim();
+    final role = s('role');
+    final who = s('company').isNotEmpty ? s('company') : s('author');
+    final where = s('location');
+    final channel = _channel(s('apply_channel'));
+    final status = _status(s('apply_status'));
+    final emails = [
+      for (final e in (f['emails'] as List? ?? const []))
+        if ('$e'.trim().isNotEmpty) '$e'.trim(),
+    ];
+    final links = [
+      for (final l in (f['links'] as List? ?? const []))
+        if ('$l'.startsWith('https://')) '$l',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            role.isEmpty ? 'Hiring post' : role,
+            style: theme.textTheme.titleSmall,
+          ),
+          if (who.isNotEmpty || where.isNotEmpty)
+            Text(
+              [who, where].where((p) => p.isNotEmpty).join(' · '),
+              style: theme.textTheme.bodySmall,
+            ),
+          if (channel.isNotEmpty || status.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (channel.isNotEmpty)
+                  NrBadge(
+                    channel,
+                    background: AppTheme.primarySoftOf(context),
+                    foreground: AppTheme.primaryTextOf(context),
+                    fontSize: 11,
+                  ),
+                if (status.isNotEmpty)
+                  NrBadge(
+                    status,
+                    background: AppTheme.warnSoftOf(context),
+                    foreground: AppTheme.warnOf(context),
+                    fontSize: 11,
+                  ),
+              ],
+            ),
+          ],
+          for (final e in emails)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: SelectableText(e, style: theme.textTheme.bodySmall),
+            ),
+          for (final l in links)
+            InkWell(
+              onTap: () => openJobPosting(context, l),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  l,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppTheme.primaryOf(context),
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

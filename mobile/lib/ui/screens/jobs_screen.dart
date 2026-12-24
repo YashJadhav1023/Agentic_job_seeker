@@ -264,6 +264,12 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     if (widget.initialStage == 'review') {
       _reviewStage = true;
       _status = null;
+    } else if (widget.initialStage == 'ready') {
+      _status = 'scored';
+      _reviewStage = false;
+    } else if (widget.initialStage == 'failed') {
+      _status = jobsFailedGroup;
+      _reviewStage = false;
     }
     if (_reviewOnly && widget.initialJobId != null) {
       Future.microtask(() {
@@ -282,7 +288,19 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     }
     if (oldWidget.initialStage != widget.initialStage) {
       _reviewStage = widget.initialStage == 'review';
-      if (_reviewStage) {
+      if (widget.initialStage == 'ready') {
+        _status = 'scored';
+        _offset = 0;
+        _selected.clear();
+      } else if (widget.initialStage == 'failed') {
+        _status = jobsFailedGroup;
+        _offset = 0;
+        _selected.clear();
+      } else if (!_reviewStage) {
+        _status = null;
+        _offset = 0;
+        _selected.clear();
+      } else {
         _status = null;
         _offset = 0;
         _selected.clear();

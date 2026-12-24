@@ -501,8 +501,9 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=No
         # A run that died before its task results were flushed must not look like a silent empty run.
         outcomes = core.application_outcomes(r["run_id"])
     hit = next((str(item.get("reason") or item.get("status")) for item in outcomes
-                if item.get("status") in ("captcha", "login", "restricted")
-                or item.get("reason_code") in ("human_verification", "rate_limited", "access_denied")), "")
+                if (item.get("application_method") or platform) == platform and not item.get("fallback_from")
+                and (item.get("status") in ("captcha", "login", "restricted")
+                     or item.get("reason_code") in ("human_verification", "rate_limited", "access_denied"))), "")
     if hit and not naukri_preview and not platform_blocked(platform):
         block_platform(platform, c["platform_cooldown_hours"], hit)
     out = {"platform": platform, "state": st.get("state"), "restriction": hit, "run_id": r["run_id"],

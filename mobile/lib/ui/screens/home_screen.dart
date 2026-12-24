@@ -12,6 +12,7 @@ import '../widgets/nextrole.dart';
 import '../widgets/polling_helper.dart';
 import '../widgets/queue_banner.dart';
 import '../widgets/review_widgets.dart';
+import '../widgets/today_activity_sheet.dart';
 import 'feature_menu_screen.dart' show fullAutopilot, setAutomatedRuns;
 import 'runs_screen.dart' show runIsRunning, runIsQueued, runTitle, runNotice;
 
@@ -194,7 +195,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       children: [
                         header,
                         const SizedBox(height: nrBlockGap),
-                        _AutopilotHero(data, pending: pending),
+                        _AutopilotHero(data, pending: pending, questions: qCount),
                         const SizedBox(height: nrBlockGap),
                         const AttentionBanner(),
                         const QueueBanner(),
@@ -252,7 +253,13 @@ class _HomeHeader extends StatelessWidget {
         child: InkWell(
           key: const ValueKey('home-bell'),
           customBorder: const CircleBorder(),
-          onTap: () => context.go('/jobs?stage=review'),
+          onTap: () => showModalBottomSheet<void>(
+            context: context,
+            useSafeArea: true,
+            showDragHandle: true,
+            isScrollControlled: true,
+            builder: (_) => const _HomeAlertsSheet(),
+          ),
           child: Container(
             width: 40,
             height: 40,
@@ -292,9 +299,14 @@ class _HomeHeader extends StatelessWidget {
 }
 
 class _AutopilotHero extends ConsumerStatefulWidget {
-  const _AutopilotHero(this.data, {required this.pending});
+  const _AutopilotHero(
+    this.data, {
+    required this.pending,
+    required this.questions,
+  });
   final Map<String, dynamic> data;
   final int pending;
+  final int questions;
   @override
   ConsumerState<_AutopilotHero> createState() => _AutopilotHeroState();
 }
@@ -422,7 +434,9 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
                       ? 'Review ${widget.pending} pending'
                       : 'Search Jobs',
                   icon: widget.pending > 0 ? 'bell-ring' : 'search',
-                  onTap: () => widget.pending > 0
+                  onTap: () => widget.questions > 0
+                      ? context.push('/questions')
+                      : widget.pending > 0
                       ? context.go('/jobs?stage=review')
                       : context.go('/search'),
                 ),
@@ -567,6 +581,7 @@ class _DailyCaps extends StatelessWidget {
           Expanded(
             child: _CapCard(
               key: const ValueKey('cap:applications'),
+              onTap: () => showTodayActivitySheet(context, 0),
               label: 'Applied today',
               value: today['applications'],
               cap: caps['applications'],
@@ -578,6 +593,7 @@ class _DailyCaps extends StatelessWidget {
           Expanded(
             child: _CapCard(
               key: const ValueKey('cap:emails'),
+              onTap: () => showTodayActivitySheet(context, 1),
               label: 'HR emails',
               value: today['emails_sent'],
               cap: caps['emails'],
@@ -599,7 +615,9 @@ class _CapCard extends StatelessWidget {
     required this.cap,
     required this.accent,
     required this.colors,
+    required this.onTap,
   });
+  final VoidCallback onTap;
   final String label;
   final Object? value;
   final Object? cap;
@@ -614,7 +632,7 @@ class _CapCard extends StatelessWidget {
     final pct = v != null && c != null ? '${(v / c * 100).round()}%' : '';
     return NrCard(
       padding: const EdgeInsets.all(14),
-      onTap: () => context.go('/runs'),
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -700,7 +718,7 @@ class _BacklogQueueCard extends ConsumerWidget {
       child: NrCard(
         key: const ValueKey('home-backlog-card'),
         padding: const EdgeInsets.all(14),
-        onTap: () => context.go('/jobs'),
+        onTap: () => context.go(ready > 0 ? '/jobs?stage=ready' : '/jobs?stage=failed'),
         child: Row(
           children: [
             Container(
@@ -984,7 +1002,9 @@ class _PendingCard extends ConsumerWidget {
     return NrCard(
       key: const ValueKey('home-pending'),
       leftAccent: AppTheme.warnAccentOf(context),
-      onTap: () => context.go('/jobs?stage=review'),
+      onTap: () => q > 0
+          ? context.push('/questions')
+          : context.go('/jobs?stage=review'),
       child: Row(
         children: [
           NrIconTile(
@@ -1019,7 +1039,9 @@ class _PendingCard extends ConsumerWidget {
           NrSoftButton(
             key: const ValueKey('home-review'),
             label: 'Review',
-            onPressed: () => context.go('/jobs?stage=review'),
+            onPressed: () => q > 0
+                ? context.push('/questions')
+                : context.go('/jobs?stage=review'),
           ),
         ],
       ),
@@ -1068,4 +1090,165 @@ class _RunNotices extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Everything that needs the user right now, opened from the bell.
+class _HomeAlertsSheet extends ConsumerWidget {
+  const _HomeAlertsSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(statusProvider).value;
+    final cooldowns =
+        (status?['autopilot'] as Map?)?['cooldowns'] as Map? ?? const {};
+    final attention = ref.watch(attentionProvider).value ?? const [];
+    final qCount = ref.watch(pendingQuestionsProvider).value?.length ?? 0;
+    final reviewCounts =
+        ref.watch(reviewProvider).value?['counts'] as Map? ?? const {};
+    final reviewCount = reviewCounts.values
+        .whereType<num>()
+        .fold<int>(0, (a, b) => a + b.toInt());
+    final router = GoRouter.of(context);
+    final navigator = Navigator.of(context);
+    void open(void Function() go) {
+      navigator.pop();
+      go();
+    }
+
+    final rows = <Widget>[
+      for (final entry in cooldowns.entries)
+        _AlertRow(
+          key: ValueKey('alert-cooldown-${entry.key}'),
+          icon: 'clock',
+          title: 'Paused for ${_friendlyPlatform(entry.key)}',
+          subtitle: '${entry.value}',
+        ),
+      for (final r in attention)
+        _AlertRow(
+          key: ValueKey('alert-attention-${r['id']}'),
+          icon: 'bell-ring',
+          title: '${r['site'] ?? ''}'.trim().isEmpty
+              ? 'The bot needs you'
+              : '${r['site']} needs you',
+          subtitle: '${r['job'] ?? ''}'.trim().isEmpty
+              ? 'Tap to open and continue'
+              : '${r['job']}',
+          onTap: () => open(
+            () => router.push(
+              '/attention/${r['id']}/view',
+              extra: <String, dynamic>{
+                'site': '${r['site'] ?? ''}',
+                'job': '${r['job'] ?? ''}',
+                'open_url': '${r['open_url'] ?? ''}',
+                'kind': '${r['kind'] ?? ''}',
+              },
+            ),
+          ),
+        ),
+      if (qCount > 0)
+        _AlertRow(
+          key: const ValueKey('alert-questions'),
+          icon: 'circle-alert',
+          title: 'Answer $qCount 1-time question${qCount == 1 ? '' : 's'}',
+          subtitle: 'Answer once and it is reused on future forms',
+          onTap: () => open(() => router.push('/questions')),
+        ),
+      if (reviewCount > 0)
+        _AlertRow(
+          key: const ValueKey('alert-review'),
+          icon: 'list-checks',
+          title:
+              'Review $reviewCount application${reviewCount == 1 ? '' : 's'}',
+          subtitle: 'Open the review inbox',
+          onTap: () => open(() => router.go('/jobs?stage=review')),
+        ),
+    ];
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Needs your attention',
+            style: nrText(context, size: 17, weight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          if (rows.isEmpty)
+            NrCard(
+              key: const ValueKey('alerts-caught-up'),
+              color: AppTheme.successSoftOf(context),
+              borderColor: Colors.transparent,
+              child: Text(
+                'All caught up. Nothing needs you right now.',
+                style: nrText(
+                  context,
+                  size: 13,
+                  weight: FontWeight.w700,
+                  color: AppTheme.successOf(context),
+                ),
+              ),
+            )
+          else
+            for (final row in rows)
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: row),
+        ],
+      ),
+    );
+  }
+}
+
+class _AlertRow extends StatelessWidget {
+  const _AlertRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.onTap,
+  });
+  final String icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => NrCard(
+    padding: const EdgeInsets.all(12),
+    radius: 14,
+    leftAccent: AppTheme.warnAccentOf(context),
+    onTap: onTap,
+    child: Row(
+      children: [
+        NrIconTile(
+          icon,
+          size: 36,
+          iconSize: 18,
+          background: AppTheme.warnSoftOf(context),
+          foreground: AppTheme.warnAccentOf(context),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: nrText(context, size: 13, weight: FontWeight.w800),
+              ),
+              if (subtitle.isNotEmpty)
+                Text(
+                  subtitle,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(
+                    context,
+                    size: 11.5,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }

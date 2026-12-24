@@ -436,6 +436,34 @@ def applied_today() -> int:
                          (start_of_today_iso(),)).fetchone()[0]
 
 
+def today_activity(limit: int = 100) -> dict:
+    """What the hub did today: the applications and emails behind applied_today() / sent_today()."""
+    sync_applications()
+    cap = max(1, min(int(limit), 500))
+    start = start_of_today_iso()
+    with db() as c:
+        apps_n = c.execute("SELECT COUNT(*) FROM applications WHERE status='applied' AND julianday(at)>=julianday(?)",
+                           (start,)).fetchone()[0]
+        apps = c.execute("SELECT id, platform, title, company, location, url, status, at FROM applications "
+                         "WHERE status='applied' AND julianday(at)>=julianday(?) ORDER BY julianday(at) DESC, id DESC LIMIT ?",
+                         (start, cap)).fetchall()
+        mails_n = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
+                            (start,)).fetchone()[0]
+        mails = c.execute("SELECT id, to_email, domain, subject, sent_at, result FROM emails_sent "
+                          "WHERE result='sent' AND julianday(sent_at)>=julianday(?) ORDER BY julianday(sent_at) DESC, id DESC LIMIT ?",
+                          (start, cap)).fetchall()
+    return {
+        "date": start[:10],
+        "applications_count": apps_n,
+        "applications": [{"id": r["id"], "platform": r["platform"], "title": r["title"], "company": r["company"],
+                          "location": r["location"], "url": redact_url(r["url"] or ""), "status": r["status"], "at": r["at"]}
+                         for r in apps],
+        "emails_count": mails_n,
+        "emails_sent": [{"id": r["id"], "to_email": r["to_email"], "domain": r["domain"], "subject": redact(r["subject"] or ""),
+                         "sent_at": r["sent_at"], "result": r["result"]} for r in mails],
+    }
+
+
 def uncertain_today() -> int:
     """Today's live submissions with an unknown outcome. They hold a daily-cap slot until resolved, for the legacy bots
     exactly as for the apply lanes (the same count as selected_apply's cap check)."""
@@ -1205,8 +1233,14 @@ def _sanitize_run_details(raw) -> dict | None:
         for h in _dlist(raw.get("held_jobs"), 30)]
     notes = raw.get("phase_notes")
     out["phase_notes"] = [_dtext(n) for n in [n for n in notes if isinstance(n, str)][:10]] if isinstance(notes, list) else []
-    for key in ("held_jobs", "discovered_jobs", "applications_items", "sent_emails"):
-        while len(json.dumps(out).encode("utf-8")) > _DETAILS_MAX_BYTES and out[key]:
+    if "post_findings" in raw:
+        out["post_findings"] = [
+            {**str_keys(f, ("role", "company", "author", "location", "apply_channel", "apply_status")),
+             "emails": [_dtext(e) for e in f.get("emails", []) if isinstance(e, str)][:5] if isinstance(f.get("emails"), list) else [],
+             "links": [redact_url(_dtext(u)) for u in f.get("links", []) if isinstance(u, str)][:3] if isinstance(f.get("links"), list) else []}
+            for f in _dlist(raw.get("post_findings"), 30)]
+    for key in ("held_jobs", "discovered_jobs", "applications_items", "sent_emails", "post_findings"):
+        while len(json.dumps(out).encode("utf-8")) > _DETAILS_MAX_BYTES and out.get(key):
             del out[key][len(out[key]) // 2:]
     if len(json.dumps(out).encode("utf-8")) > _DETAILS_MAX_BYTES:  # keep only the small summary fields
         out = {k: out[k] for k in ("phase_notes", "held_count", "scoring", "email_lookup", "discovered_counts")
@@ -1235,6 +1269,52 @@ def _details_from_autopilot_log(log_path: str) -> dict | None:
         obj, _ = json.JSONDecoder().raw_decode(text[i + len("SUMMARY "):])
         import autopilot  # lazy: autopilot imports this module
         return _sanitize_run_details(autopilot.outcome_summary(obj).get("details"))
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        return None
+
+
+def posts_phase_notes(queries: int, scanned: int, new: int, summary: dict, apply: dict | None) -> list[str]:
+    """Plain-English account of a posts run; shared by the worker and the log fallback."""
+    notes = [f"Scanned {scanned} posts ({new} new) across {queries} queries"]
+    notes.append(f"Matched {summary.get('matched', 0)} posts · {summary.get('new_hr_emails', 0)} HR emails · "
+                 f"{summary.get('leads', 0)} leads · {summary.get('alerts_sent', 0)} alerts")
+    if apply is not None:
+        mode = "Dry run" if apply.get("dry_run", True) else "Live"
+        parts = []
+        for key, label in (("jobs", "links"), ("emails", "emails")):
+            res = apply.get(key)
+            if isinstance(res, dict):
+                parts.append(f"{label}: {redact(str(res.get('error') or res.get('run_id') or 'handled'))[:80]}")
+        notes.append(f"Auto-apply mode: {mode} (" + ("; ".join(parts) if parts else "no matching links or emails to send") + ")")
+    return [_dtext(n) for n in notes]
+
+
+_POSTS_LOG_BYTES = 2097152
+_POSTS_QUERY_RX = re.compile(r"^\[(.+?)\] (\d+) posts, (\d+) not seen before\s*$")
+
+
+def _details_from_posts_log(log_path: str) -> dict | None:
+    """Plain-English details of a finished posts run, rebuilt read-only from its worker log."""
+    try:
+        with open(log_path, "rb") as f:
+            text = f.read(_POSTS_LOG_BYTES).decode("utf-8", errors="replace")
+        queries = scanned = new = 0
+        summary = apply = None
+        for line in text.splitlines():
+            m = _POSTS_QUERY_RX.match(line)
+            if m:
+                queries += 1
+                scanned += int(m.group(2))
+                new += int(m.group(3))
+            elif line.startswith("DONE: {"):
+                summary = json.loads(line[6:])
+            elif line.startswith("AUTO-APPLY {"):
+                apply = json.loads(line[11:])
+        if not queries and summary is None:
+            return None
+        summary = summary if isinstance(summary, dict) else {}
+        return _sanitize_run_details({"phase_notes": posts_phase_notes(queries, scanned, new, summary, apply
+                                                                       if isinstance(apply, dict) else None)})
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return None
 
@@ -1333,13 +1413,19 @@ def run_status(rid: str, tail: int = 40, *, include_details: bool | None = None)
         selected_apply.reconcile(rid, statuses={rid: result})
         outcomes = application_outcomes(rid)
     result["application_outcomes"] = outcomes
+    load_details = (tail > 3) if include_details is None else include_details
     if isinstance(summary, dict):
-        load_details = (tail > 3) if include_details is None else include_details
-        if load_details and r["kind"] == "autopilot" and "details" not in summary:
+        if load_details and not alive and r["kind"] == "autopilot" and "details" not in summary:
             logged = _details_from_autopilot_log(r["log"])
             if logged is not None:
                 summary = {**summary, "details": logged}
+        elif load_details and not alive and r["kind"] == "posts" and "details" not in summary:
+            logged = _details_from_posts_log(r["log"])
+            if logged is not None:
+                summary = {**summary, "details": logged}
         result["outcome_summary"] = summary
+    elif load_details and not alive and r["kind"] == "posts" and (logged := _details_from_posts_log(r["log"])) is not None:
+        result["outcome_summary"] = {"details": logged}
     elif r["kind"] == "applications-selected":
         result["outcome_summary"] = {
             "applications_submitted": sum(x.get("submission_confirmed") is True and

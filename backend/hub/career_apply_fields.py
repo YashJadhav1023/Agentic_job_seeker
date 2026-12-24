@@ -265,6 +265,9 @@ DATA_CONSENT_RX = re.compile(r"privacy|terms|\bgdpr\b|data (processing|protectio
 CONSENT_RX = re.compile(r"agree|consent|acknowledg|certif|accurate|true and (correct|complete)|read and understood|"
                         r"gdpr|policy|i confirm|i declare|authori[sz]e|" + DATA_CONSENT_RX.pattern, re.I)
 
+# "privacy notice", "cookie notice"...: a legal notice, never a notice period.
+LEGAL_NOTICE_RX = re.compile(r"\b(?:privacy|data[\s-]+protection|recruitment|candidate|legal|cookie|copyright|disclaimer|terms)\s+notices?\b")
+
 # Ordered rules: first match wins. Intent names are consumed by value_for().
 PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|no))?[\s_-]*country[\s_-]*code|"
                            r"country[\s_-]*calling[\s_-]*code|"
@@ -375,10 +378,15 @@ def intent(d: dict) -> str | None:
     screening = _screening_intent(label)
     if screening is not None:
         return screening
+    b_no_legal = LEGAL_NOTICE_RX.sub(" ", b)
+    has_notice_period = any(rx.search(b_no_legal) for n, rx in RULES if n == "notice")
+    if LEGAL_NOTICE_RX.search(b) and CONSENT_RX.search(b) and not has_notice_period:
+        return "consent"
     for name, rx in RULES:
+        target = b_no_legal if name == "notice" else b
         if name == "email" and d.get("type") == "email":
             return name
-        if rx.search(b):
+        if rx.search(target):
             return name
     if d.get("type") == "email":
         return "email"

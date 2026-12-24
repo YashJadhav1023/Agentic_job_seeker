@@ -220,6 +220,11 @@ class ApiClient {
     return res['saved'] == true;
   }
 
+  /// Today's applications and sent HR emails (GET /api/v1/today).
+  Future<Map<String, dynamic>> todayActivity() async =>
+      (await _send(() => _http.get(_u('/api/v1/today'), headers: _headers)))
+          as Map<String, dynamic>;
+
   Future<bool> addCustomFormQuestion(String question, String answer) async {
     final res = (await _send(
       () => _http.post(

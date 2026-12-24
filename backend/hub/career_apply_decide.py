@@ -351,8 +351,11 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         if d["kind"] == "file" or intent(d) == "marketing" or not d.get("required") or decide(d, F, job, ask)[0] != "unresolved":
             continue
         label = (d.get("label") or d.get("name") or "").split("|")[0].strip()
-        if len(form_qa.key(label)) < 3:
-            continue
+        if len(form_qa.key(label)) < 3 or form_qa.is_raw_field_key(label):
+            continue  # an unreadable form key (e.g. Lever cards[<uuid>][field0]) is never asked: manual review instead
+        group = (d.get("group") or "").strip()
+        if group and form_qa.key(group) == form_qa.key(label):
+            group = ""
         opts = (["Yes", "No"] if d["kind"] == "checkbox" else
                 [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
         skill = skill_question(label)
@@ -366,7 +369,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             label_for_user = f"How many years of experience with {skill}? (0-50)"
             opts = []
         else:
-            label_for_user = label
+            label_for_user = f"{group} — {label}" if group else label
         budget["left"] -= 1
         import attention
         # The request keeps the real question and expected answer, so a late answer from the phone is checked and
@@ -380,7 +383,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             continue
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
-        form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""))
+        form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group,
+                         job_url=job.get("url", ""))
         F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
         n += 1
     return n

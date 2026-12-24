@@ -156,7 +156,7 @@ def save_results(profile: dict, results: list, boards: dict, per_company: int = 
                 break
             if not (j.get("url") and j.get("title")):
                 continue
-            if not title_matches(profile, j.get("title", "")):
+            if not title_matches(profile, j.get("title", "")) or not location_ok(profile, j):
                 continue
             out["matched"] += 1
             if is_live(j["url"], http) is False:
@@ -191,16 +191,9 @@ def freehire_search(query: str, country: str = "in", limit: int = 50, http=None)
 
 
 def location_ok(profile: dict, job: dict) -> bool:
-    """Job is in one of the profile cities (or remote when 'Remote' is listed). No cities in the profile: keep all."""
-    want = {str(l).strip().lower() for l in (profile.get("search") or {}).get("locations") or [] if l}
-    want -= {"all", "all cities", ""}
-    if not want:
-        return True
-    want |= {CITY_ALIASES[w] for w in want if w in CITY_ALIASES}
-    text = " ".join([job.get("location") or ""] + list(job.get("cities") or [])).lower()
-    if "remote" in want and (job.get("work_mode") == "remote" or "remote" in text):
-        return True
-    return any(w in text for w in want if w != "remote")
+    """Owner's search.locations rule (autopilot.location_mismatch): remote is fine when 'Remote' is listed, hybrid and
+    on-site jobs must match a listed city or country, and no list (or Global) keeps everything."""
+    return not autopilot.location_mismatch(profile, job)
 
 
 def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> dict:

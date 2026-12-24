@@ -2,6 +2,7 @@
 
 Imported by server.py, which re-exports every name (server.<name>).
 """
+import json
 import time
 from datetime import datetime
 
@@ -18,6 +19,12 @@ def attention_list(_):
     items = attention.pending()
     for r in items:
         r.pop("value", None)
+        if isinstance(r.get("expect"), str):
+            try:
+                parsed = json.loads(r["expect"]) if r["expect"].strip() else {}
+                r["expect"] = parsed if isinstance(parsed, dict) else {}
+            except (ValueError, TypeError):
+                r["expect"] = {}
         r["needs_value"] = r["kind"] in attention.VALUE_KINDS
         r["open_url"] = "" if r["needs_value"] else attention.open_link(r["id"])
         r["minutes_left"] = max(0, int((r.pop("expires") - time.time()) // 60))

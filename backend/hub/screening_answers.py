@@ -53,6 +53,9 @@ def skill_question(question):
             return None
         if not re.fullmatch(r"[a-z0-9][a-z0-9 .+#/_-]{0,60}", skill) or re.search(r"\b(?:and|or|at least|minimum|this|our|the role|years|months|experience)\b", skill):
             return None
+        if re.search(r"\b(?:developer|engineer|architect|specialist|lead)s?$", skill) \
+                or re.search(r"\b(?:project|product|engineering|devops|account|hiring|delivery|program|team|operations|it)\s+(?:manager|admin|administrator)s?$", skill):
+            return None  # a job title ("terraform developer", "engineering manager"), not a skill
         return skill_key(skill)
     return None
 

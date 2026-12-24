@@ -1372,8 +1372,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
         if not cands:
-            if ats_clicked:
-                res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
+            # An ATS Apply (Workday / Greenhouse / Lever / Ashby) only opens its form and submits with an explicit
+            # Submit, so no form after it means nothing was sent: needs_review, not form_unconfirmed.
             buttons = _buttons(page)
             if (platform == "career" and not link_hop and not res["submission_attempted"] and not ats_clicked
                     and not res.get("ats")):
@@ -1572,8 +1572,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res["submission_attempted"] = False
     if scope is None:
         if not _blocked(page, res):
-            if ats_clicked:
-                res["submission_attempted"] = True  # the ATS Apply led to no form: unclear, so never retried
+            # An ATS Apply (Workday / Greenhouse / Lever / Ashby) only opens its form and submits with an explicit
+            # Submit, so no form after it means nothing was sent: needs_review, not form_unconfirmed.
             res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
@@ -2069,7 +2069,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         import form_qa
                         for label in unanswered:
                             form_qa.record_unanswered(label, opts_map.get(label, []), job.get("company", ""),
-                                                  location=job.get("location", ""))
+                                                      location=job.get("location", ""), job_url=job.get("url", ""))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
                     res.update(status="unresolved", reason_code="ats_unanswered",
@@ -2114,7 +2114,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             form_qa.record_unanswered(d.get("label") or d.get("name") or "",
                                                       [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")],
                                                       job.get("company", ""), group=d.get("group") or "",
-                                                      location=job.get("location", ""))
+                                                      location=job.get("location", ""), job_url=job.get("url", ""))
                 except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                     pass
                 res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +
@@ -2439,7 +2439,7 @@ def make_user_asker(profile: dict, job: dict):
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
         job["_awaiting_answer"] = question
         answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile,
-                                      stop=_stop_requested)
+                                      stop=_stop_requested, location=str(job.get("location") or ""))
         job.pop("_awaiting_answer", None)
         return answer
     return ask_user

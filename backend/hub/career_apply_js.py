@@ -63,7 +63,10 @@ COLLECT_JS = r"""() => {
         if (/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(t)) { p.push(t); break; }
       }
     }
-    return [...new Set(p.filter(Boolean))].join(' | ').slice(0, 300);
+    // Same text twice ("Q*" from the label, "Q" from aria-label) is one part: compare without a trailing * or :.
+    const seenP = new Set();
+    return p.filter(x => { const k = x.toLowerCase().replace(/[\s*:\u2731]+$/, '').replace(/\s+/g, ' ').trim();
+      if (!k || seenP.has(k)) return false; seenP.add(k); return true; }).join(' | ').slice(0, 300);
   };
   // Ashby marks a required question with a CSS ::after asterisk or a "required" class on its label, not in the text.
   const isReqEl = l => {
@@ -182,9 +185,15 @@ COLLECT_JS = r"""() => {
         || el.closest('[data-ajs-skip]')) continue;
     el.setAttribute('data-ajs', 'e' + (++n));
     const label = labelOf(el) || txt(el);
-    out.push({kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
+    const cd = {kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
       checked:el.getAttribute('aria-checked') === 'true', required:el.getAttribute('aria-required') === 'true' || /[*\u2731]/.test(label),
-      options:[], value:''});
+      options:[], value:''};
+    const cg = el.closest('fieldset,[role=group]');
+    if (cg && cg.querySelectorAll('input[type=checkbox],[role=checkbox]').length > 1) {
+      const gq = groupQuestion(el);
+      if (gq && gq !== label) cd.group = gq;
+    }
+    out.push(cd);
   }
   // Google Forms dropdowns: a div[role=listbox] that is not an ATS combobox menu (those are referenced by aria-controls).
   const cleanTxt = e => (e.textContent || '').replace(/\s+/g, ' ').trim();
@@ -271,8 +280,16 @@ FIELD_ERRORS_JS = r"""() => {
   return [...root.querySelectorAll('input,select,textarea,[aria-invalid=true]')]
     .filter(e => !e.disabled && (vis(e) || e.type === 'file' && e.hasAttribute('data-ajs'))
       && (e.getAttribute('aria-invalid') === 'true' || e.validity?.valid === false))
-    .map(e => ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
-      + (e.validationMessage || 'invalid value')).slice(0,180)).slice(0,5);
+    .map(e => {
+      // One required box of a multi-select group fails until any box is checked: name the group once, not each box.
+      const g = e.type === 'checkbox' && e.validity?.valueMissing ? e.closest('fieldset,[role=group]') : null;
+      if (g && g.querySelectorAll('input[type=checkbox]').length > 1) {
+        const q = (g.querySelector('legend')?.innerText || g.getAttribute('aria-label') || 'this question').replace(/\s+/g, ' ').trim();
+        return ('select at least one option for ' + q).slice(0,180);
+      }
+      return ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
+        + (e.validationMessage || 'invalid value')).slice(0,180); })
+    .filter((m, i, a) => a.indexOf(m) === i).slice(0,5);
 }
 """
 

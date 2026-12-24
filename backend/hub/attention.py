@@ -74,6 +74,7 @@ def _db():
         ("qkey", "TEXT DEFAULT ''"),  # question: the canonical form_qa question (not the display prompt)
         ("expect", "TEXT DEFAULT ''"),  # question: JSON {"max": n} or {"choices": [...]}, checked on a late answer
         ("notify_channels", "TEXT DEFAULT ''"),  # channels that already accepted the alert, comma separated
+        ("location", "TEXT NOT NULL DEFAULT ''"),  # question: job location, so a late answer keeps its country scope
         ("run_id", "TEXT DEFAULT ''"),  # worker run waiting on this request (used to expire abandoned waits)
     ):
         if col not in cols:
@@ -174,7 +175,7 @@ def resolve(rid: int, status: str = "done") -> bool:
     return bool(n)
 
 
-MAX_ANSWER = 200  # the page, the API and this module all use the same length: nothing is cut silently
+MAX_ANSWER = 1000  # the page, the API and this module all use the same length: nothing is cut silently
 LATE_ANSWER_GRACE_SEC = 24 * 3600  # an answer after the deadline is still remembered, but only for this long, once
 
 
@@ -243,7 +244,7 @@ def answer_or_remember(rid: int, value: str) -> dict:
     if not claimed:
         return result
     try:
-        form_qa.remember(question, value, company)
+        form_qa.remember(question, value, company, location=r.get("location") or "", job_url=r.get("url") or "")
     except ValueError:  # e.g. a skill question that needs a number: give the claim back so the owner can retry
         with _db() as c:
             c.execute("UPDATE attention SET late_answered=0 WHERE id=?", (rid,))
@@ -252,7 +253,7 @@ def answer_or_remember(rid: int, value: str) -> dict:
 
 
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-            run_id: str = "") -> int:
+            run_id: str = "", location: str = "") -> int:
     """Open a request. kind: login | human_check. -> request id.
 
     The notification goes out here when this process holds the API token (our own runs); vendored bots never get the
@@ -264,11 +265,11 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
     expect = {k: meta[k] for k in ("max", "choices") if meta.get(k) not in (None, [], ())}
     with _db() as c:
-        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
                          str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
-                         str(run_id or "")[:100])).lastrowid
+                         str(run_id or "")[:100], str(location or "").strip()[:120])).lastrowid
     try:
         if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
             _notify(rid, p)
@@ -469,12 +470,12 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, sto
 
 
 def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-              sleep=time.sleep, stop=None, run_id: str | None = None) -> str | None:
+              sleep=time.sleep, stop=None, run_id: str | None = None, location: str = "") -> str | None:
     """Ask the user to type something in the app (kind otp | question). Works without the remote browser."""
     if not cfg(profile).get("enabled"):
         return None
     rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
-    rid = request(kind, site, url, reason, job, profile, run_id=rid_run)
+    rid = request(kind, site, url, reason, job, profile, run_id=rid_run, location=location)
     try:
         return wait_value(rid, sleep=sleep, stop=stop)
     except BaseException:

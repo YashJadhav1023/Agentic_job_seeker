@@ -36,10 +36,10 @@ OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha"
 NAUKRI_PREVIEW_REASON = "Naukri did not open this job for the bot. Open it and apply yourself."
 _NO_ENDPOINT_ATS_RX = re.compile(
     r"^(?:(?P<sub1>.+)\.)?(?P<base>keka\.com|zohorecruit\.(?:com|in)|smartrecruiters\.com|icims\.com|"
-    r"successfactors\.(?:com|eu)|bamboohr\.com|avature\.net)$",
+    r"successfactors\.(?:com|eu)|bamboohr\.com|avature\.net|contactrh\.com|rippling\.com)$",
     re.I,
 )
-_PATH_TENANT_ATS_BASES = frozenset({"smartrecruiters.com"})
+_PATH_TENANT_ATS_BASES = frozenset({"smartrecruiters.com", "rippling.com"})
 _GENERIC_ATS_SUBS = frozenset({
     "www", "jobs", "job", "careers", "career", "apply", "recruiting", "talent",
     "performancemanager", "performancemanager4", "performancemanager5", "performancemanager8",
@@ -99,14 +99,18 @@ def _ats_tenant_owned(url: str, company: str, career_resolve) -> bool:
     else:
         sub = (m.group("sub1") or "").lower()
         tokens = [t for t in re.split(r"[.\-]+", sub) if t and t not in _GENERIC_ATS_SUBS]
+    # A numbered duplicate tenant ("SopraSteria1") names the same company.
+    tokens = [re.sub(r"(?<=[a-z])\d{1,2}$", "", t) for t in tokens]
     if not tokens:
         return False
     joined_company = re.sub(r"[^a-z0-9]", "", "".join(sorted(non_generic)))
+    # The whole name in order, generic words included ("thewarehousegroup").
+    whole_name = "".join(re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", company.lower())))
     return any(
         _tenant_label_matches_word(tok, w)
         for tok in tokens
         for w in non_generic
-    ) or (bool(joined_company) and joined_company in tokens)
+    ) or (bool(joined_company) and joined_company in tokens) or (len(whole_name) >= 5 and whole_name in tokens)
 
 
 def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
@@ -117,10 +121,8 @@ def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
         return False
     m = _NO_ENDPOINT_ATS_RX.match((parsed.hostname or "").lower().rstrip("."))
     if m and m.group("base").lower() in _PATH_TENANT_ATS_BASES:
-        if len(segs) < 2:
-            return False
-        posting_seg = segs[1].lower()
-        return posting_seg not in career_resolve._GENERIC_PATH_WORDS
+        # /<tenant>/<posting> (SmartRecruiters) or /<tenant>/jobs/<posting> (Rippling).
+        return any(s.lower() not in career_resolve._GENERIC_PATH_WORDS for s in segs[1:])
     return career_resolve.names_one_posting(url)
 
 
@@ -134,6 +136,8 @@ _VERIFY_DETAIL_MESSAGES = {
     "http_403": "The employer portal blocked verification (HTTP 403).",
     "http_429": "The employer portal rate-limited verification (HTTP 429).",
     "posting_not_found": "The posting was not found on the employer portal.",
+    "not_public_ats": "The employer link is not this company's own site or a known job portal.",
+    "short_link_unverified": "The short link did not lead to this company's job posting.",
 }
 
 

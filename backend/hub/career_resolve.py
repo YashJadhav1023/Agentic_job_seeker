@@ -116,7 +116,7 @@ def ats_jobs(slug: str, http=None) -> tuple:
 ATS_HOST_RX = re.compile(r"(^|\.)(myworkdayjobs\.com|myworkdaysite\.com|greenhouse\.io|lever\.co|smartrecruiters\.com|ashbyhq\.com|workable\.com|"
                          r"darwinbox\.in|successfactors\.(com|eu)|taleo\.net|icims\.com|oraclecloud\.com|jobvite\.com|"
                          r"bamboohr\.com|breezy\.hr|recruitee\.com|keka\.com|zohorecruit\.(com|in)|freshteam\.com|"
-                         r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com))$", re.I)
+                         r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com)|contactrh\.com|rippling\.com)$", re.I)
 JOBPAGE_RX = re.compile(r"(job|career|position|opening|requisition|vacanc|apply)", re.I)
 WORKDAY_GENERIC_COMPANY_WORDS = {
     "software", "careers", "career", "jobs", "job", "global", "solutions", "technologies",
@@ -366,6 +366,18 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
     if parsed.scheme != "https" or parsed.port not in (None, 443) or not job.get("company") or not job.get("title"):
         return fail("not_https_or_identity")
     host = parsed.hostname or ""
+    if host.lower().rstrip(".") == "grnh.se":
+        # Greenhouse's own short link: read its one redirect (never follow it) and verify the board posting it names.
+        try:
+            hop = (http or requests.get)(target, timeout=(2, 3), allow_redirects=False)
+        except requests.RequestException:
+            return fail("request_error")
+        location = str((getattr(hop, "headers", None) or {}).get("Location") or "")
+        next_host = (urlsplit(location).hostname or "").lower().rstrip(".")
+        if (hop.status_code not in (301, 302, 303, 307, 308) or urlsplit(location).scheme != "https"
+                or not (next_host == "greenhouse.io" or next_host.endswith(".greenhouse.io"))):
+            return fail("short_link_unverified")
+        return verify_explicit_route(job, location, http=http, detail=detail)
     parts = [unquote(s).lower() for s in parsed.path.split("/") if s]
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
     if ATS_HOST_RX.search(host):

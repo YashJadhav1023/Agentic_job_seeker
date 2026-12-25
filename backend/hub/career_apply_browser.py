@@ -2325,6 +2325,19 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         break
                     res["security_code"] = "entered"
                 errs = _new_text(before, after)
+                refused = _submit_refused(scope, descs, platform, kind, errs)
+                if refused:  # the same form is still open with field errors: the employer did not take it
+                    res.update(status="unresolved", reason_code="submit_rejected", submission_attempted=False,
+                               reason="The employer's form refused Submit and stayed open, so nothing was sent: "
+                                      + "; ".join(refused)[:400])
+                    return res
+                shot_dir.mkdir(parents=True, exist_ok=True)
+                after_shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}-after-submit.png"
+                try:  # evidence for the owner: what the page showed when no confirmation came
+                    page.screenshot(path=str(after_shot), full_page=True)
+                    res["after_submit_screenshot"] = str(after_shot)
+                except Exception:  # noqa: BLE001
+                    pass
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 res.update(status="unconfirmed", reason="no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else ""))
                 if (ROOT / "data" / "STOP").exists():
@@ -2550,6 +2563,25 @@ def submission_evidence(before: str, after: str) -> str:
         if match and norm(match.group(0)) not in previous:
             return line[:300]
     return ""
+
+
+FIELD_ERROR_LINE_RX = re.compile(r"\b(?:is required|required field|field is required|is invalid|"
+                                 r"can(?:no|['’])t be (?:blank|empty))\b", re.I)
+
+
+def _submit_refused(scope, descs, platform, kind, new_text: str) -> list[str]:
+    """Field errors when Submit left the SAME form open (same fields, Submit still there): the employer refused it,
+    so nothing was sent. [] when the form changed or left (a code step, a new page): that stays uncertain."""
+    try:
+        if _field_structure(_collect(scope)) != _field_structure(descs):
+            return []
+        if not any(_nav_kind(x, platform, kind) == "submit" for x in _buttons(scope)):
+            return []
+    except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
+        return []
+    lines = [ln[:180] for ln in new_text.splitlines()
+             if len(ln) <= 200 and FIELD_ERROR_LINE_RX.search(ln) and not SUCCESS_RX.search(ln)]
+    return list(dict.fromkeys(lines + _field_errors(scope)))[:5]
 
 
 def _field_errors(scope) -> list[str]:

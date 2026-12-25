@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlparse
 
-from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, decide
+from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
 from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS, UPLOAD_BUSY_JS
@@ -2288,10 +2288,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             preview_upload = False
             if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
                 job_ctx = dict(job, page_text=_body_text(page))  # a salary question without a unit reads the page for an India/INR signal
+            F_plan = _with_group_saved_yes(F, descs)
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
                     continue
-                act, val, note = decide(d, F, job_ctx, ask)
+                act, val, note = decide(d, F_plan, job_ctx, ask)
                 if act == "upload" and intent(d) == "resume" and d.get("resume_done") and _resume_still_held(scope, d, val):
                     continue  # a dropzone that read the file and cleared itself: a second upload would be judged failed
                 if platform == "linkedin" and act == "upload":

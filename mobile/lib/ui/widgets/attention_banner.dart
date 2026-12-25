@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -23,9 +24,19 @@ class AttentionBanner extends ConsumerStatefulWidget {
   ConsumerState<AttentionBanner> createState() => _AttentionBannerState();
 }
 
+class _PendingSkip {
+  _PendingSkip({required this.id, required this.client, required this.timer});
+  final int id;
+  final ApiClient client;
+  final Timer timer;
+}
+
 class _AttentionBannerState extends ConsumerState<AttentionBanner>
     with WidgetsBindingObserver {
+  static const _skipUndoDelay = Duration(seconds: 5);
   late final AdaptivePoller _poller;
+  final _pendingSkips = <int, _PendingSkip>{};
+  final _sendingSkips = <int>{};
 
   @override
   void initState() {
@@ -48,28 +59,72 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
 
   @override
   void dispose() {
+    final pending = _pendingSkips.values.toList();
+    _pendingSkips.clear();
+    for (final p in pending) {
+      p.timer.cancel();
+      unawaited(_sendSkip(p.client, p.id));
+    }
     _poller.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  Future<void> _skip(int id) async {
+  Future<String?> _sendSkip(ApiClient client, int id) async {
     try {
-      final result = await requireClientFrom(ref)
+      final result = await client
           .call('attention_resolve', {'id': id, 'status': 'skipped'});
       if (result.isError) {
-        throw ApiException(
-          result.error ?? 'This request could not be skipped.',
-        );
+        return result.error ?? 'This request could not be skipped.';
       }
-      if (!mounted) return;
-      ref.invalidate(attentionProvider);
+      return null;
+    } catch (error) {
+      return '$error';
+    }
+  }
+
+  Future<void> _commitSkip(ApiClient client, int id) async {
+    final err = await _sendSkip(client, id);
+    if (!mounted) return;
+    _sendingSkips.remove(id);
+    if (err != null) {
+      setState(() {});
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(err)));
+      return;
+    }
+    ref.invalidate(attentionProvider);
+  }
+
+  void _undoSkip(int id) {
+    final entry = _pendingSkips.remove(id);
+    if (entry == null) return;
+    entry.timer.cancel();
+    if (mounted) setState(() {});
+  }
+
+  void _skip(int id) {
+    if (_pendingSkips.containsKey(id) || _sendingSkips.contains(id)) return;
+    final ApiClient client;
+    try {
+      client = requireClientFrom(ref);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('$error')));
       }
+      return;
     }
+    final timer = Timer(_skipUndoDelay, () {
+      final entry = _pendingSkips.remove(id);
+      if (entry == null) return;
+      _sendingSkips.add(id);
+      if (mounted) setState(() {});
+      unawaited(_commitSkip(entry.client, entry.id));
+    });
+    setState(() {
+      _pendingSkips[id] = _PendingSkip(id: id, client: client, timer: timer);
+    });
   }
 
   /// Sends an OTP or a form answer; late form answers can be saved for next time.
@@ -476,7 +531,45 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     return Column(
       children: [
         for (final r in items)
-          Padding(
+          if (r['id'] is int && _sendingSkips.contains(r['id']))
+            const SizedBox.shrink()
+          else if (r['id'] is int && _pendingSkips.containsKey(r['id']))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Container(
+                key: ValueKey('skipped-undo-${r['id']}'),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceOf(context),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.borderOf(context)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.skip_next_rounded,
+                      size: 18,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Skipped -',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.textSecondaryOf(context),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _undoSkip(r['id'] as int),
+                      child: const Text('Undo'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Container(
               padding: const EdgeInsets.all(14),

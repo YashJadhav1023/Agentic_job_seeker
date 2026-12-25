@@ -252,6 +252,30 @@ def _group_salary_intent(group: str) -> bool:
     return bool(group) and intent({"kind": "radio", "label": group}) in SALARY_INTENTS
 
 
+def _saved_option_bool(opt_text: str, F: dict):
+    """Per-option saved Yes/No answer (pre-Build-46 checkbox card format) in F['qa']."""
+    import form_qa
+    ans = (F.get("qa") or {}).get(form_qa.answer_key(opt_text))
+    return explicit_bool(ans) if ans is not None else None
+
+
+def _with_group_saved_yes(F: dict, descs: list) -> dict:
+    """Shallow copy of F annotated with each checkbox group's saved per-option 'Yes' choices."""
+    groups = _group_checkbox_members(descs)
+    if not groups:
+        return F
+    saved_yes = {}
+    for grp, members in groups.items():
+        yes_opts = [opt for m in members if (opt := _checkbox_option_text(m)) and _saved_option_bool(opt, F) is True]
+        if yes_opts:
+            saved_yes[grp] = {o.casefold() for o in yes_opts}
+    if not saved_yes:
+        return F
+    out = dict(F)
+    out["_group_saved_yes"] = saved_yes
+    return out
+
+
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
@@ -286,9 +310,22 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                     pass
             elif chosen is not None:
                 return ("check", None, "saved group answer")
-        # Never auto-pick a salary range checkbox via individual option saved answer, semantic match, or LLM.
+        # Pre-Build-46 per-option saved answers (keyed by option text + company/scope).
+        # Tick saved "Yes" options directly; only when no option has a saved "Yes" do we ask the grouped question.
+        opt_saved = _saved_option_bool(opt_text, F)
+        grp_yes = (F.get("_group_saved_yes") or {}).get(grp)
+        if opt_saved is True:
+            return ("check", None, "saved option answer")
+        if grp_yes:
+            return ("uncheck", None, "saved option answer")
+        # Never auto-pick a salary range checkbox via semantic match or LLM.
         if _group_salary_intent(grp):
             return ("unresolved", None, "salary range requires owner choice")
+        if d.get("checked"):
+            return ("skip", None, "prefilled")
+        if d.get("required"):
+            return ("unresolved", None, "checkbox group requires owner choice")
+        return ("skip", None, "optional checkbox")
     out = _decide(d, F, job)
     if it in SALARY_INTENTS:
         # The validated profile amount wins. A gap is filled only by this employer's answer to this exact question
@@ -398,6 +435,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
     import attention
     import form_qa
     all_groups = _group_checkbox_members(all_descs if all_descs is not None else descs)
+    F_plan = _with_group_saved_yes(F, all_descs if all_descs is not None else descs)
     asked_groups: set[str] = set()
     n = 0
     for d in descs:
@@ -406,7 +444,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         it = _decision_intent(d)
         if it == "captcha":
             continue  # handled separately by apply_one with a cropped image; never saved to form_qa
-        if d["kind"] == "file" or it == "marketing" or not d.get("required") or decide(d, F, job, ask)[0] != "unresolved":
+        if d["kind"] == "file" or it == "marketing" or not d.get("required") or decide(d, F_plan, job, ask)[0] != "unresolved":
             continue
         group = (d.get("group") or "").strip()
         # Multi-checkbox group: ask ONE question with the group's real title and all its options.

@@ -301,18 +301,45 @@ SURFACE_JS = r"""() => {
 
 FIELD_ERRORS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
+  const cbGroup = e => {
+    if (e.type !== 'checkbox') return null;
+    const g = e.closest('fieldset,[role=group]');
+    if (g) {
+      const boxes = [...g.querySelectorAll('input[type=checkbox]')].filter(x => !x.disabled);
+      if (boxes.length > 1) {
+        const ab = (g.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => txt(document.getElementById(id))).filter(Boolean).join(' ');
+        const q = (txt(g.querySelector('legend')) || g.getAttribute('aria-label') || ab || txt(g.querySelector('label:not(:has(input)),[class*=question],[class*=label],h3,h4,p')) || 'this question').slice(0, 140);
+        return {boxes, q};
+      }
+    }
+    if (e.name) {
+      const boxes = [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === e.name && !x.disabled);
+      if (boxes.length > 1) {
+        let q = 'this question';
+        for (let w = e.closest('div,li,p'), i = 0; i < 4 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+          if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && x.name !== e.name)) break;
+          const l = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
+          if (l && !l.contains(e) && txt(l)) { q = txt(l).slice(0, 140); break; }
+        }
+        return {boxes, q};
+      }
+    }
+    return null;
+  };
   return [...root.querySelectorAll('input,select,textarea,[aria-invalid=true]')]
     .filter(e => !e.disabled && (vis(e) || e.type === 'file' && e.hasAttribute('data-ajs'))
       && (e.getAttribute('aria-invalid') === 'true' || e.validity?.valid === false))
     .map(e => {
-      // One required box of a multi-select group fails until any box is checked: name the group once, not each box.
-      const g = e.type === 'checkbox' && e.validity?.valueMissing ? e.closest('fieldset,[role=group]') : null;
-      if (g && g.querySelectorAll('input[type=checkbox]').length > 1) {
-        const q = (g.querySelector('legend')?.innerText || g.getAttribute('aria-label') || 'this question').replace(/\s+/g, ' ').trim();
-        return ('select at least one option for ' + q).slice(0,180);
+      // Required checkbox group ("at least one"): once any box in the group is checked, unchecked siblings'
+      // valueMissing is satisfied; when none is checked, report the group once instead of each box's message.
+      const grp = e.validity?.valueMissing && e.getAttribute('aria-invalid') !== 'true' ? cbGroup(e) : null;
+      if (grp) {
+        if (grp.boxes.some(x => x.checked)) return '';
+        return ('select at least one option for ' + grp.q).slice(0,180);
       }
       return ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
         + (e.validationMessage || 'invalid value')).slice(0,180); })
+    .filter(Boolean)
     .filter((m, i, a) => a.indexOf(m) === i).slice(0,5);
 }
 """

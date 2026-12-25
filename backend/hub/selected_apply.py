@@ -508,6 +508,15 @@ def cooldown_hours(result, dry, *, method="", job=None):
     return 0
 
 
+def needs_owner_answer(result: dict) -> bool:
+    """A stopped task the owner must answer a question for ("Answer needed" push). Not-sent stops have none (B45)."""
+    code = result.get("reason_code")
+    return bool(code in ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
+                or result.get("missing_questions")
+                or (result.get("status") == "unresolved"
+                    and code not in ("step_stuck", "resume_not_selected", "mail_challenge_busy") + core.NOT_SENT_CODES))
+
+
 def remember_route(method, target, dry, result, *, profile: dict | None = None, company: str = "", job_id: int | None = None):
     hours = cooldown_hours(result, dry, method=method)
     if hours:
@@ -520,6 +529,8 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
         with core.db() as db:
             db.execute("DELETE FROM kv WHERE key=?", (hkey,))
         return
+    if result.get("reason_code") in core.NOT_SENT_CODES:
+        return  # B45: nothing to answer, nothing sent: the owner's Retry must not wait out a 7-day Q&A hold
     if not dry and status in ("unresolved", "requires_input") and result.get("submission_attempted") is not True:
         if profile is None:
             try:
@@ -1993,10 +2004,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
                                (task["previous_status"], core.now_iso(), task["job_id"]))
             if (not dry and state in ("requires_input", "needs_review") and result.get("submission_attempted") is not True
-                    and (result.get("reason_code") in ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
-                         or result.get("missing_questions")
-                         or (result.get("status") == "unresolved"
-                             and result.get("reason_code") not in ("step_stuck", "resume_not_selected", "mail_challenge_busy")))):
+                    and needs_owner_answer(result)):
                 fcm_key = f"fcm_q_notified:{task['id']}:{task['job_id']}"
                 if not core.kv_get(fcm_key):
                     core.kv_set(fcm_key, core.now_iso())

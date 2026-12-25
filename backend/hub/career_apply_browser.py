@@ -15,9 +15,10 @@ from urllib.parse import urlparse
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
-from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS
+from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, FORM_STATE_JS, SURFACE_JS, UPLOAD_BUSY_JS
 
 CONFIRMATION_WAIT_MS = 12000
+UPLOAD_SETTLE_MS = 30000  # B45: the longest wait for a resume the form is still uploading / reading before Submit
 STEP_WAIT_MS = 3000
 STEP_RECHECK_MS = 5000  # LinkedIn only: one more wait for a slow step before step_stuck; Next is never pressed again
 RESUME_UPLOAD_WAIT_MS = 20000  # LinkedIn can take several seconds to list a new upload; a refusal toast ends it early
@@ -1120,6 +1121,31 @@ _DROPZONE_SHOWS_JS = """(e, name) => {
   return false;
 }"""
 
+# B45: tag the widget box that holds this file input alone (up to the form), before the upload. Greenhouse swaps the
+# button row, input included, for the file name after a good upload, so the proof is read from the box.
+_MARK_UPLOAD_BOX_JS = """e => {
+  document.querySelectorAll('[data-ajs-upbox]').forEach(x => x.removeAttribute('data-ajs-upbox'));
+  let box = null;
+  for (let w = e.parentElement, i = 0; i < 6 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+    if (w.querySelectorAll('input[type=file]').length !== 1) break;
+    box = w;
+  }
+  if (box) box.setAttribute('data-ajs-upbox', '1');
+}"""
+
+
+def _upload_shown(scope, loc, fname: str) -> bool:
+    if loc.count() and loc.evaluate("e => e.files.length > 0"):
+        return True
+    if not fname:
+        return False
+    box = scope.locator("[data-ajs-upbox]")
+    if box.count() and box.first.evaluate(
+            "(b, n) => b.querySelectorAll('input[type=file]').length <= 1 && (b.innerText || '').toLowerCase().includes(n)",
+            fname):
+        return True
+    return bool(loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname))
+
 
 def _iti_phone_ok(loc, actual, val) -> bool:
     """intl-tel-input moves the dial code into its country selector and keeps the national digits in the input.
@@ -1178,6 +1204,7 @@ _INPUT_LABEL_JS = """e => {
     return r.width >= 2 && r.height >= 2 && s.visibility !== 'hidden' && s.display !== 'none'; });
   if (!l) return '';
   if (l.querySelector('a,button')) return 'link';
+  document.querySelectorAll('[data-ajs-label]').forEach(x => x.removeAttribute('data-ajs-label'));  // a stale tag would take the click
   l.setAttribute('data-ajs-label', '1');
   return 'label';
 }"""
@@ -1294,17 +1321,18 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                 return (loc.get_attribute("aria-checked") == "true") == checked
             return _set_native_checked(scope, loc, checked, why)
         elif act == "upload":
-            loc.set_input_files(val, timeout=8000)
-            if loc.evaluate("e => e.files.length > 0"):
-                return True
-            # Dropzone widgets read the file on change and clear the input; the file name shown in this input's own
-            # widget (never one holding another file input) is the proof.
+            # Dropzone widgets read the file on change and clear the input, or swap the input out for the file name;
+            # the file name shown in this input's own widget (never one holding another file input) is the proof.
             fname = Path(str(val)).name.strip().lower()
-            if not fname:
-                return False
-            for _ in range(10):
-                if loc.evaluate(_DROPZONE_SHOWS_JS, fname):
+            loc.evaluate(_MARK_UPLOAD_BOX_JS)
+            if fname and _upload_shown(scope, loc, fname):
+                fname = ""  # the name was on screen before the upload: it proves nothing
+            loc.set_input_files(val, timeout=8000)
+            for _ in range(20):
+                if _upload_shown(scope, loc, fname):
                     return True
+                if loc.count() and not fname:
+                    return False
                 loc.page.wait_for_timeout(150)
             return False
         return True
@@ -2184,6 +2212,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     why["required"] = bool(d.get("required"))
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
+                    if act == "upload" and (d.get("required") or intent(d) == "resume"):
+                        # B45 (job 729): never press Submit without the resume; nothing was sent, so Retry stays open.
+                        res.update(status="unresolved", reason_code="resume_upload_failed",
+                                   reason="Not sent: the resume did not attach to the form "
+                                          f"({_field_name(d)}), so the bot did not press Submit. Retry, or apply yourself.")
+                        return res
                     if d.get("required"):
                         res.update(status="unresolved", reason=f"could not fill required field {(d.get('label') or d['kind'])[:300]}")
                         return res
@@ -2275,6 +2309,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
+            stop = None
+            if final and not dry:
+                # B45 (jobs 729, 868): the resume must be attached and read, and every required answer still set.
+                stop, gated = _pre_submit_stop(page, scope, F)
+                descs = gated or descs
             if final or nxt is None:
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}.png"
@@ -2283,6 +2322,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["screenshot"] = str(shot)
                 except Exception:  # noqa: BLE001
                     pass
+            if stop:
+                res.update(status="unresolved", submission_attempted=False, **stop)
+                return res
             if dry and final:
                 res.update(status="dry_filled", reason="DRY-RUN: reached final review, form filled, not submitted")
                 return res
@@ -2301,6 +2343,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
                 before = _body_text(page)
+                before_form = _form_state(scope)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
                 mark("apply_click")
@@ -2325,7 +2368,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         break
                     res["security_code"] = "entered"
                 errs = _new_text(before, after)
-                refused = _submit_refused(scope, descs, platform, kind, errs)
+                refused = _submit_refused(scope, descs, platform, kind, before_form, res)
                 if refused:  # the same form is still open with field errors: the employer did not take it
                     res.update(status="unresolved", reason_code="submit_rejected", submission_attempted=False,
                                reason="The employer's form refused Submit and stayed open, so nothing was sent: "
@@ -2567,21 +2610,104 @@ def submission_evidence(before: str, after: str) -> str:
 
 FIELD_ERROR_LINE_RX = re.compile(r"\b(?:is required|required field|field is required|is invalid|"
                                  r"can(?:no|['’])t be (?:blank|empty))\b", re.I)
+# Wording that names a requirement without refusing the form (review 2, finding 2).
+_NOT_A_FIELD_ERROR_RX = re.compile(r"no (?:further|more|other) action|nothing (?:else|more|further)|verif|security code|"
+                                   r"(?:verification|access|confirmation|one[- ]time) code|one[- ]time|\botp\b|check your (?:e-?mail|inbox)", re.I)
 
 
-def _submit_refused(scope, descs, platform, kind, new_text: str) -> list[str]:
-    """Field errors when Submit left the SAME form open (same fields, Submit still there): the employer refused it,
-    so nothing was sent. [] when the form changed or left (a code step, a new page): that stays uncertain."""
+def _field_name(d: dict) -> str:
+    """The form's own name for a control (first label part), without a required mark. Never an answer."""
+    name = str(d.get("label") or d.get("name") or d.get("kind") or "").split(" | ")[0]
+    return re.sub(r"[\s*:\u2731]+$", "", re.sub(r"\(optional\)", "", name, flags=re.I)).strip()[:120]
+
+
+def _form_state(scope) -> dict:
+    try:
+        return scope.evaluate(FORM_STATE_JS) or {}
+    except Exception:  # noqa: BLE001 - an unreadable form proves nothing
+        return {}
+
+
+def _unfilled(d: dict, values: dict) -> bool:
+    tags = [o.get("i") for o in d.get("options") or []] if d.get("kind") == "radio" else [d.get("i")]
+    return all(not values.get(t) for t in tags if t)
+
+
+def _submit_refused(scope, descs, platform, kind, before: dict, res: dict) -> list[str]:
+    """Errors that PROVE the employer refused Submit, so nothing was sent; [] when anything is uncertain (review 2):
+    no security-code step ran, every value filled before Submit is still there (no reset), the same form is open with
+    an ENABLED Submit, and each error, read from the form's own root (never another frame), names a field the bot
+    left empty or is that field's own invalid mark."""
+    if res.get("security_code") or not before.get("values"):
+        return []
+    after = _form_state(scope)
+    bv, av = before["values"], after.get("values") or {}
+    if any(v and av.get(k) != v for k, v in bv.items()):
+        return []  # a value the bot set is gone or changed: a reset after an accepted Submit looks like this
     try:
         if _field_structure(_collect(scope)) != _field_structure(descs):
             return []
-        if not any(_nav_kind(x, platform, kind) == "submit" for x in _buttons(scope)):
+        if not any(_nav_kind(x, platform, kind) == "submit" and not x.get("disabled") for x in _buttons(scope)):
             return []
     except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
         return []
-    lines = [ln[:180] for ln in new_text.splitlines()
-             if len(ln) <= 200 and FIELD_ERROR_LINE_RX.search(ln) and not SUCCESS_RX.search(ln)]
-    return list(dict.fromkeys(lines + _field_errors(scope)))[:5]
+    empty = [d for d in descs if _unfilled(d, bv)]
+    names = [n for n in (norm(_field_name(d)) for d in empty) if len(n) >= 3]
+    lines = [ln.strip()[:180] for ln in _new_text(before.get("text") or "", after.get("text") or "").splitlines()
+             if len(ln) <= 200 and FIELD_ERROR_LINE_RX.search(ln) and not SUCCESS_RX.search(ln)
+             and not _NOT_A_FIELD_ERROR_RX.search(ln) and any(n in norm(ln) for n in names)]
+    bad = set(after.get("invalid") or []) - set(before.get("invalid") or [])
+    marks = [f"{_field_name(d)}: marked invalid" for d in empty
+             if any(t in bad for t in ([o.get("i") for o in d.get("options") or []] + [d.get("i")]))]
+    return list(dict.fromkeys(lines + marks))[:5]
+
+
+def _upload_busy(scope) -> str:
+    try:
+        return scope.evaluate(UPLOAD_BUSY_JS) or ""
+    except Exception:  # noqa: BLE001 - an unreadable page is checked by the required-field pass below
+        return ""
+
+
+def _pre_submit_stop(page, scope, F: dict):
+    """-> (stop, descs). stop is None when Submit may be pressed, else the not-sent result fields (B45). Waits up to
+    UPLOAD_SETTLE_MS for an upload the form is still reading, then checks every required control on the form now."""
+    deadline = time.monotonic() + UPLOAD_SETTLE_MS / 1000
+    busy = _upload_busy(scope)
+    while busy and time.monotonic() < deadline:
+        page.wait_for_timeout(250)
+        busy = _upload_busy(scope)
+    if busy:
+        return {"reason_code": "resume_upload_pending",
+                "reason": f"Not sent: the form still showed '{busy[:80]}' after {UPLOAD_SETTLE_MS // 1000} s, so the bot "
+                          "did not press Submit. Retry later, or apply yourself."}, None
+    now = _collect(scope)
+    fname = Path(str((F or {}).get("resume_path") or "")).name.strip().lower()
+    for d in now:
+        if not d.get("required"):
+            continue
+        k = d.get("kind")
+        if k == "file":
+            loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+            if d.get("uploaded") or (fname and loc.evaluate(_DROPZONE_SHOWS_JS, fname)):
+                continue
+            return {"reason_code": "resume_upload_failed",
+                    "reason": f"Not sent: the required upload '{_field_name(d)}' was empty when the bot was about to "
+                              "press Submit, so it did not press it. Retry, or apply yourself."}, now
+        if k == "radio" or (k == "checkbox" and not d.get("group")):
+            empty = not d.get("checked")
+        elif k == "select":
+            v = d.get("value") or ""
+            empty = not v or any(o.get("placeholder") and o.get("value") == v for o in d.get("options") or [])
+        elif k in ("text", "textarea") and d.get("role") != "combobox":
+            empty = not str(d.get("value") or "").strip()
+        else:
+            continue
+        if empty:
+            return {"reason_code": "required_unfilled",
+                    "reason": f"Not sent: the required question '{_field_name(d)}' was empty when the bot was about to "
+                              "press Submit, so it did not press it. Retry."}, now
+    return None, now
 
 
 def _field_errors(scope) -> list[str]:

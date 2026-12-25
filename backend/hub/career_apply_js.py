@@ -36,6 +36,8 @@ COLLECT_JS = r"""() => {
   document.querySelectorAll('[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
   const out = [], seenGroup = new Set();
   let n = 0;
+  const fileGroup = el => { const g = el.closest('[role=group][aria-labelledby]');
+    return g && g.querySelectorAll('input[type=file]').length === 1 ? g : null; };
   const labelOf = el => {
     const p = [];
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) p.push(txt(l)); }
@@ -53,6 +55,10 @@ COLLECT_JS = r"""() => {
         if (q && !q.contains(el) && txt(q)) { p.push(txt(q)); break; }
       }
     }
+    // Greenhouse job boards (live, 25 Dec 2026): the hidden input's own label says "Attach"; the field name sits on the
+    // role=group wrapper's aria-labelledby. Use it only when that group holds this one file input.
+    const fg = el.type === 'file' ? fileGroup(el) : null;
+    if (fg) (fg.getAttribute('aria-labelledby') || '').split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) p.unshift(txt(x)); });
     if (el.type === 'file' && !/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(p.join(' '))) {
       // Custom upload widgets often put "Curriculum" in a sibling heading or
       // text node instead of a real label. Inspect only the nearby widget.
@@ -163,7 +169,8 @@ COLLECT_JS = r"""() => {
       d.required = el.required || el.getAttribute('aria-required') === 'true' || ((/[*\u2731]/.test(d.label) || reqLabel(el)) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
-      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume'); }
+      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume');
+        if (fileGroup(el)?.getAttribute('aria-required') === 'true') d.required = true; }
     }
     out.push(d);
   }
@@ -290,6 +297,38 @@ FIELD_ERRORS_JS = r"""() => {
       return ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
         + (e.validationMessage || 'invalid value')).slice(0,180); })
     .filter((m, i, a) => a.indexOf(m) === i).slice(0,5);
+}
+"""
+
+# B45: a resume the site is still reading ("Analyzing resume..." on Lever, live job 868). Returns the short visible
+# line, 'busy' for an aria-busy box, or ''.
+UPLOAD_BUSY_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  const rx = /\b(?:analy[sz]ing|uploading|parsing)\b[^.\n]{0,40}(?:resume|résumé|\bcv\b|file|document|attachment)|^(?:uploading|analy[sz]ing)\s*(?:\.{3}|…)?$/i;
+  let best = '';
+  for (const e of root.querySelectorAll('*')) {
+    if (e.children.length > 3 || !vis(e)) continue;
+    const t = txt(e);
+    if (t && t.length <= 80 && rx.test(t) && (!best || t.length < best.length)) best = t;   // the line itself, not its box
+  }
+  return best || ([...root.querySelectorAll('[aria-busy=true]')].some(vis) ? 'busy' : '');
+}
+"""
+
+# B45 review 2: the form's own state around Submit, read from the application root only (never other frames):
+# each tagged control's value, the tags the form marks invalid, and the root's text.
+FORM_STATE_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  const values = {}, invalid = [];
+  for (const e of document.querySelectorAll('[data-ajs]')) {
+    const k = e.getAttribute('data-ajs');
+    const box = e.type === 'radio' || e.type === 'checkbox' || ['radio', 'checkbox'].includes(e.getAttribute('role'));
+    values[k] = box ? ((e.checked || e.getAttribute('aria-checked') === 'true') ? '1' : '')
+      : e.type === 'file' ? (e.files && e.files.length ? String(e.files.length) : '') : String(e.value ?? '');
+    if (e.getAttribute('aria-invalid') === 'true') invalid.push(k);
+  }
+  const r = root === document ? document.body : root;
+  return {values, invalid, text: ((r && r.innerText) || '').slice(0, 20000)};
 }
 """
 

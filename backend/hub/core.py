@@ -1203,6 +1203,11 @@ def _alive(pid: int, log_path: str = "") -> bool:
     return True
 
 
+# B45: the form stopped (or refused Submit) before anything was sent; there is no question to answer, and the owner
+# may retry at once. No Q&A hold, no "Answer needed" push.
+NOT_SENT_CODES = ("submit_rejected", "resume_upload_failed", "resume_upload_pending", "required_unfilled")
+
+
 def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
     rows = c.execute(
         "SELECT t.*,j.title,j.company FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.run_id=? ORDER BY t.id",
@@ -1216,7 +1221,7 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
             code in ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
             or data.get("missing_questions")
             or (r["state"] == "requires_input" and data.get("status") == "unresolved"
-                and code not in ("step_stuck", "resume_not_selected", "mail_challenge_busy"))
+                and code not in ("step_stuck", "resume_not_selected", "mail_challenge_busy") + NOT_SENT_CODES)
         )
         out.append({
             **data,

@@ -209,7 +209,9 @@ def F(tmp_path):
 
 
 @pytest.fixture
-def browser():
+def browser(monkeypatch):
+    _orig_refusal = cb._navigation_url_refusal
+    monkeypatch.setattr(cb, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     from conftest import launch_chromium
     yield from launch_chromium()
 

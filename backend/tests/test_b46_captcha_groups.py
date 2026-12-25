@@ -130,7 +130,10 @@ def browser():
 
 
 @pytest.fixture
-def local_site():
+def local_site(monkeypatch):
+    import career_apply_browser as _cab
+    _orig_refusal = _cab._navigation_url_refusal
+    monkeypatch.setattr(_cab, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     pages: dict[str, str] = {}
     received: list[dict] = []
 

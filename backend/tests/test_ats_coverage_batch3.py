@@ -22,7 +22,9 @@ SR_HTML = (f'<html><body><h1>DevOps Engineer</h1><a class="js-oneclick" data-sr-
 
 
 @pytest.fixture
-def fx_site():
+def fx_site(monkeypatch):
+    _orig_refusal = cb._navigation_url_refusal
+    monkeypatch.setattr(cb, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
     handler.log_message = lambda *a, **k: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)

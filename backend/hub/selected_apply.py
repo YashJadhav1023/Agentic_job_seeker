@@ -99,18 +99,20 @@ def _ats_tenant_owned(url: str, company: str, career_resolve) -> bool:
     else:
         sub = (m.group("sub1") or "").lower()
         tokens = [t for t in re.split(r"[.\-]+", sub) if t and t not in _GENERIC_ATS_SUBS]
-    # A numbered duplicate tenant ("SopraSteria1") names the same company.
-    tokens = [re.sub(r"(?<=[a-z])\d{1,2}$", "", t) for t in tokens]
+    # Keep unstripped tokens ("Level3") alongside stripped numbered duplicate tokens ("SopraSteria1").
+    raw_tokens = tokens
+    tokens = list(dict.fromkeys([*raw_tokens, *(re.sub(r"(?<=[a-z])\d{1,2}$", "", t) for t in raw_tokens)]))
     if not tokens:
         return False
     joined_company = re.sub(r"[^a-z0-9]", "", "".join(sorted(non_generic)))
     # The whole name in order, generic words included ("thewarehousegroup").
     whole_name = "".join(re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", company.lower())))
-    return any(
-        _tenant_label_matches_word(tok, w)
-        for tok in tokens
-        for w in non_generic
-    ) or (bool(joined_company) and joined_company in tokens) or (len(whole_name) >= 5 and whole_name in tokens)
+    all_words_match = all(any(_tenant_label_matches_word(tok, w) for tok in tokens) for w in non_generic)
+    return (
+        all_words_match
+        or (bool(joined_company) and joined_company in tokens)
+        or (len(whole_name) >= 5 and whole_name in tokens)
+    )
 
 
 def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
@@ -121,8 +123,21 @@ def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
         return False
     m = _NO_ENDPOINT_ATS_RX.match((parsed.hostname or "").lower().rstrip("."))
     if m and m.group("base").lower() in _PATH_TENANT_ATS_BASES:
-        # /<tenant>/<posting> (SmartRecruiters) or /<tenant>/jobs/<posting> (Rippling).
-        return any(s.lower() not in career_resolve._GENERIC_PATH_WORDS for s in segs[1:])
+        base = m.group("base").lower()
+        rest = [s for s in segs[1:] if not career_resolve._LOCALE_RX.fullmatch(s)]
+        if base == "rippling.com":
+            # /<tenant>/[locale/]jobs/<posting-id>
+            return (
+                len(rest) >= 2
+                and rest[0].lower() == "jobs"
+                and rest[1].lower() not in career_resolve._GENERIC_PATH_WORDS
+            )
+        # SmartRecruiters: /<tenant>/[locale/]<posting-id-or-slug>, never /departments/... or /locations/...
+        index_prefixes = career_resolve._GENERIC_PATH_WORDS | {
+            "departments", "department", "locations", "location", "teams", "team",
+            "categories", "category", "filters",
+        }
+        return bool(rest) and rest[0].lower() not in index_prefixes
     return career_resolve.names_one_posting(url)
 
 
@@ -1325,7 +1340,10 @@ def decorate(jobs: list[dict]) -> list[dict]:
                 job["application_method"] = None
                 job["route_issue"] = str(error)
         outcome = job.get("application_outcome")
-        job["display"] = core.application_display(job.get("application_state") or job.get("status") or "",
+        raw_state = job.get("application_state") or job.get("status") or ""
+        # Without an application_tasks row, jobs.status='queued' means waiting for the send window, not Applying.
+        display_state = "ready" if raw_state == "queued" else raw_state
+        job["display"] = core.application_display(display_state,
                                                   outcome if isinstance(outcome, dict) else {},
                                                   url=job.get("apply_url") or job.get("url") or "")
     return jobs

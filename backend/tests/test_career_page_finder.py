@@ -462,8 +462,8 @@ def test_apply_to_jobs_enforces_stop_cap_duplicate_and_profile_guards(monkeypatc
     cap_res = server.apply_to_jobs({"job_ids": [jid2], "dry_run": False})
     assert cap_res.get("skipped") and "daily application limit" in cap_res["skipped"][0]["reason"].lower()
 
-    # 4. Captcha / human check maps to needs-review state (requires_input)
-    assert selected_apply.result_state({"status": "captcha", "reason_code": "human_verification"}) == "requires_input"
+    # 4. Captcha / human check maps to human_check state
+    assert selected_apply.result_state({"status": "captcha", "reason_code": "human_verification"}) == "human_check"
     assert selected_apply.result_state({"status": "login", "reason_code": "login_required"}) == "login_required"
 
     # 5. Cooldown skips a job on route cooldown

@@ -252,10 +252,20 @@ def _group_salary_intent(group: str) -> bool:
     return bool(group) and intent({"kind": "radio", "label": group}) in SALARY_INTENTS
 
 
+_AMBIGUOUS_OPTION_KEYS = frozenset({
+    "other", "others", "none", "none of the above", "all", "all of the above",
+    "yes", "no", "na", "n a", "not applicable", "prefer not to say",
+    "decline", "decline to answer", "unknown",
+})
+
+
 def _saved_option_bool(opt_text: str, F: dict):
     """Per-option saved Yes/No answer (pre-Build-46 checkbox card format) in F['qa']."""
     import form_qa
-    ans = (F.get("qa") or {}).get(form_qa.answer_key(opt_text))
+    k = form_qa.answer_key(opt_text)
+    if k in _AMBIGUOUS_OPTION_KEYS:
+        return None
+    ans = (F.get("qa") or {}).get(k)
     return explicit_bool(ans) if ans is not None else None
 
 
@@ -264,15 +274,29 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
     groups = _group_checkbox_members(descs)
     if not groups:
         return F
+    import form_qa
+    option_groups: dict[str, set[str]] = {}
+    for grp, members in groups.items():
+        for m in members:
+            opt = _checkbox_option_text(m)
+            if opt:
+                option_groups.setdefault(form_qa.answer_key(opt), set()).add(grp)
+    shared = {k for k, gs in option_groups.items() if len(gs) > 1} | set(_AMBIGUOUS_OPTION_KEYS)
     saved_yes = {}
     for grp, members in groups.items():
-        yes_opts = [opt for m in members if (opt := _checkbox_option_text(m)) and _saved_option_bool(opt, F) is True]
+        yes_opts = [
+            opt for m in members
+            if (opt := _checkbox_option_text(m))
+            and form_qa.answer_key(opt) not in shared
+            and _saved_option_bool(opt, F) is True
+        ]
         if yes_opts:
             saved_yes[grp] = {o.casefold() for o in yes_opts}
-    if not saved_yes:
-        return F
     out = dict(F)
-    out["_group_saved_yes"] = saved_yes
+    if shared:
+        out["_shared_group_options"] = shared
+    if saved_yes:
+        out["_group_saved_yes"] = saved_yes
     return out
 
 
@@ -311,8 +335,9 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             elif chosen is not None:
                 return ("check", None, "saved group answer")
         # Pre-Build-46 per-option saved answers (keyed by option text + company/scope).
-        # Tick saved "Yes" options directly; only when no option has a saved "Yes" do we ask the grouped question.
-        opt_saved = _saved_option_bool(opt_text, F)
+        # Skip ambiguous/shared labels so two groups with e.g. "Other" never share an answer.
+        shared_opts = F.get("_shared_group_options") or _AMBIGUOUS_OPTION_KEYS
+        opt_saved = None if form_qa.answer_key(opt_text) in shared_opts else _saved_option_bool(opt_text, F)
         grp_yes = (F.get("_group_saved_yes") or {}).get(grp)
         if opt_saved is True:
             return ("check", None, "saved option answer")
@@ -321,6 +346,10 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         # Never auto-pick a salary range checkbox via semantic match or LLM.
         if _group_salary_intent(grp):
             return ("unresolved", None, "salary range requires owner choice")
+        # Apply single-checkbox rules (marketing opt-in, required privacy consent, profile screening booleans).
+        single = _decide(d, F, job)
+        if it == "marketing" or single[0] in ("check", "uncheck"):
+            return single
         if d.get("checked"):
             return ("skip", None, "prefilled")
         if d.get("required"):

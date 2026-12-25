@@ -43,6 +43,8 @@ DEFAULT_MAX_PAGES = 5
 MAX_PAGES_CAP = 10
 DEFAULT_MAX_JOBS_PER_TARGET = 150
 MAX_JOBS_PER_TARGET_CAP = 250
+MAX_TARGETS_CAP = 20
+MAX_ATS_JSON_BYTES = 10 * 1024 * 1024
 WORKDAY_PAGE_SIZE = 20
 
 _BOT_CHECK_RX = re.compile(
@@ -51,7 +53,7 @@ _BOT_CHECK_RX = re.compile(
     re.I,
 )
 _CAPTCHA_RX = re.compile(
-    r"g-recaptcha|h-captcha|cf-turnstile|recaptcha/api|verify you are human|are you a robot|"
+    r"g-recaptcha|h-captcha|cf-turnstile|verify you are human|are you a robot|"
     r"security verification|complete the captcha",
     re.I,
 )
@@ -93,6 +95,8 @@ def parse_targets(raw: str | list | None) -> list[str]:
         if key not in seen:
             seen.add(key)
             out.append(candidate)
+            if len(out) >= MAX_TARGETS_CAP:
+                break
     return out
 
 
@@ -115,39 +119,55 @@ def _ip_refusal(addr: str) -> str:
     return ""
 
 
+def _url_refusal(url: str) -> tuple[str | None, int, str]:
+    """Validate URL syntax and literal host/IP safety without DNS. Returns (host, port, '') or (None, 0, reason)."""
+    raw = str(url or "").strip()
+    if not raw or "\\" in raw or any(ord(c) <= 32 or ord(c) == 127 for c in raw):
+        return None, 0, "Refused: invalid URL."
+    try:
+        parsed = urlparse(raw)
+        port = parsed.port
+    except ValueError:
+        return None, 0, "Refused: malformed URL."
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None, 0, "Refused: only public http:// or https:// links are allowed."
+    if parsed.username is not None or parsed.password is not None:
+        return None, 0, "Refused: links with embedded credentials are not allowed."
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return None, 0, "Refused: missing host name."
+    if port == 0:
+        return None, 0, "Refused: invalid port."
+    if host in BLOCKED_HOSTS or host.endswith(BLOCKED_HOST_SUFFIXES):
+        return None, 0, "Refused: localhost, internal, or metadata addresses are not allowed."
+    try:
+        ipaddress.ip_address(host)
+        bad = _ip_refusal(host)
+        if bad:
+            return None, 0, bad
+    except ValueError:
+        if "." not in host:
+            return None, 0, "Refused: hostname must be a public domain name."
+        if all(re.fullmatch(r"(?:0x[0-9a-f]+|\d+)", part, re.I) for part in host.split(".")):
+            try:
+                packed = socket.inet_aton(host)
+                bad = _ip_refusal(socket.inet_ntoa(packed))
+            except OSError:
+                bad = "Refused: invalid numeric IP address."
+            if bad:
+                return None, 0, bad
+    target_port = port or (443 if parsed.scheme.lower() == "https" else 80)
+    return host, target_port, ""
+
+
 def validate_public_url(url: str) -> tuple[str | None, str]:
     """Validate that `url` is a public http(s) URL whose DNS results are ALL public IPs.
 
     Returns (pinned_ip, "") when safe, or (None, plain_reason) when refused.
     """
-    raw = str(url or "").strip()
-    if not raw or "\\" in raw or any(ord(c) <= 32 or ord(c) == 127 for c in raw):
-        return None, "Refused: invalid URL."
-    try:
-        parsed = urlparse(raw)
-        port = parsed.port
-    except ValueError:
-        return None, "Refused: malformed URL."
-    if parsed.scheme.lower() not in ("http", "https"):
-        return None, "Refused: only public http:// or https:// links are allowed."
-    if parsed.username is not None or parsed.password is not None:
-        return None, "Refused: links with embedded credentials are not allowed."
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
-        return None, "Refused: missing host name."
-    if port == 0:
-        return None, "Refused: invalid port."
-    if host in BLOCKED_HOSTS or host.endswith(BLOCKED_HOST_SUFFIXES):
-        return None, "Refused: localhost, internal, or metadata addresses are not allowed."
-    try:
-        ipaddress.ip_address(host)
-        bad = _ip_refusal(host)
-        if bad:
-            return None, bad
-    except ValueError:
-        if "." not in host:
-            return None, "Refused: hostname must be a public domain name."
-    target_port = port or (443 if parsed.scheme.lower() == "https" else 80)
+    host, target_port, err = _url_refusal(url)
+    if err or not host:
+        return None, err
     try:
         addresses = socket.getaddrinfo(host, target_port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
@@ -222,6 +242,7 @@ def safe_fetch_json(
     json_body: dict | None = None,
     timeout: int = 20,
     max_redirects: int = career_scan.MAX_DIRECT_REDIRECTS,
+    max_bytes: int = MAX_ATS_JSON_BYTES,
 ) -> tuple[bool, object, int, str]:
     """Fetch a public JSON endpoint safely with DNS pinning and redirect re-validation."""
     headers = {"User-Agent": career_resolve.UA["User-Agent"], "Accept": "application/json"}
@@ -254,7 +275,7 @@ def safe_fetch_json(
                         continue
                     body = bytearray()
                     for chunk in response.iter_content(chunk_size=65536):
-                        if len(body) + len(chunk) > career_scan.MAX_DIRECT_BYTES:
+                        if len(body) + len(chunk) > max_bytes:
                             return False, None, status, "Response is too large to read safely."
                         body.extend(chunk)
                     if status == 404:
@@ -662,7 +683,7 @@ def read_career_page(
             if not title or not raw_link:
                 continue
             full_link = urljoin(final_url, raw_link)
-            if not full_link.startswith(("http://", "https://")):
+            if _url_refusal(full_link)[2]:
                 continue
             canon = canonical_posting_url(full_link)
             if canon in seen_urls:
@@ -764,9 +785,62 @@ def _existing_job(url: str) -> dict | None:
     return None
 
 
-def _save_job_record(j: dict, score: float, matched: list[str], matches_profile: bool, match_reason: str) -> tuple[int, bool, str]:
+def _is_auto_eligible_job_url(target_url: str, job_url: str, target_kind: str = "page", target_info: dict | None = None) -> bool:
+    """True only when a found job URL is on the scanned site's own domain or a known ATS posting for that company."""
+    if _url_refusal(job_url)[2]:
+        return False
+    job_ats = detect_ats_board(job_url)
+    if target_kind != "page" and target_info:
+        want_slug = str(target_info.get("slug") or target_info.get("tenant") or "").strip().lower()
+        if job_ats and job_ats[0] == target_kind:
+            got_slug = str(job_ats[1].get("slug") or job_ats[1].get("tenant") or "").strip().lower()
+            if want_slug and got_slug == want_slug:
+                return True
+        target_company = _slug_company(want_slug)
+    else:
+        if career_scan._on_target_host(target_url, job_url):
+            return True
+        target_company = _company_from_url(target_url)
+    if not target_company:
+        return False
+    if job_ats:
+        got_slug = str(job_ats[1].get("slug") or job_ats[1].get("tenant") or "").strip().lower()
+        target_words = career_resolve._company_words(target_company) - career_resolve.WORKDAY_GENERIC_COMPANY_WORDS
+        slug_tokens = {t for t in re.split(r"[^a-z0-9]+", got_slug) if t}
+        if target_words and target_words.issubset(slug_tokens):
+            return True
+        joined = "".join(re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", target_company.lower())))
+        if len(joined) >= 3 and re.sub(r"[^a-z0-9]", "", got_slug) == joined:
+            return True
+    import selected_apply
+    return (
+        selected_apply._ats_tenant_owned(job_url, target_company, career_resolve)
+        and selected_apply._is_single_no_endpoint_posting(job_url, career_resolve)
+    )
+
+
+def _title_excluded_by_profile(profile: dict, title: str) -> bool:
+    pat = str((profile.get("search") or {}).get("title_exclude") or "").strip()
+    if not pat:
+        return False
+    try:
+        return bool(re.search(pat, str(title or ""), re.I))
+    except re.error:
+        return False
+
+
+def _save_job_record(
+    j: dict,
+    score: float,
+    matched: list[str],
+    matches_profile: bool,
+    match_reason: str,
+    auto_eligible: bool = True,
+) -> tuple[int, bool, str]:
     """Save job without duplicates. Never overwrite an existing job's status. Returns (id, is_new, status)."""
     url = j["url"]
+    if _url_refusal(url)[2]:
+        return 0, False, "refused"
     inserted = autopilot.save_job({
         "source": j.get("source") or "career",
         "ext_id": str(j.get("ext_id") or ""),
@@ -781,13 +855,13 @@ def _save_job_record(j: dict, score: float, matched: list[str], matches_profile:
     })
     if inserted:
         jid = autopilot._job_id(url)
-        status = "scored" if matches_profile else "skip"
+        status = "scored" if (matches_profile and auto_eligible) else "skip"
         autopilot.set_job(
             jid,
             score=score,
             matched=json.dumps(matched),
             status=status,
-            reason="" if matches_profile else match_reason,
+            reason="" if (matches_profile and auto_eligible) else match_reason,
         )
         return jid, True, status
     existing = _existing_job(url)
@@ -850,11 +924,14 @@ def scan_pages(opts: dict, run_id: str | None = None, log=print) -> dict:
             log(f"[career-page] REFUSED {target}: {refusal}")
             continue
 
+        effective_target = target
+        target_info: dict | None = None
         detected = detect_ats_board(target)
         if detected:
             found, err = read_ats_board(detected[0], detected[1], max_pages=max_pages, max_jobs=max_jobs)
             pages_read = 1 if (found or not err) else 0
             kind = detected[0]
+            target_info = detected[1]
         else:
             parsed = urlparse(target)
             if parsed.path in ("", "/"):
@@ -862,11 +939,14 @@ def scan_pages(opts: dict, run_id: str | None = None, log=print) -> dict:
                 if kind == "ats":
                     found, err = read_ats_board(resolved, info, max_pages=max_pages, max_jobs=max_jobs)
                     pages_read = 1 if (found or not err) else 0
+                    kind = resolved
+                    target_info = info
                 else:
                     r_ip, r_err = validate_public_url(resolved)
                     if not r_ip:
                         found, pages_read, err = [], 0, r_err
                     else:
+                        effective_target = resolved
                         found, pages_read, err = read_career_page(
                             resolved, max_pages=max_pages, max_jobs=max_jobs, fallback_events=fallback_events
                         )
@@ -885,12 +965,25 @@ def scan_pages(opts: dict, run_id: str | None = None, log=print) -> dict:
         ok_pages += 1
         target_count = 0
         for j in found:
+            if _url_refusal(j["url"])[2]:
+                continue
             canon = canonical_posting_url(j["url"])
             if canon in seen_canon:
                 continue
             seen_canon.add(canon)
             score, matched, matches_profile, match_reason = _evaluate_match(profile, cfg, rp, j, role_override, loc_override)
-            jid, is_new, db_status = _save_job_record(j, score, matched, matches_profile, match_reason)
+            auto_eligible = _is_auto_eligible_job_url(effective_target, j["url"], target_kind=kind, target_info=target_info)
+            save_reason = match_reason
+            if matches_profile and not auto_eligible:
+                save_reason = "Link is outside the scanned site's domain; apply manually."
+            elif matches_profile and role_override and _title_excluded_by_profile(profile, j["title"]):
+                auto_eligible = False
+                save_reason = "Excluded by profile title filter (matched via scan role override)."
+            jid, is_new, db_status = _save_job_record(
+                j, score, matched, matches_profile, save_reason, auto_eligible=auto_eligible
+            )
+            if db_status == "refused":
+                continue
             if is_new:
                 saved_new += 1
             target_count += 1
@@ -906,7 +999,8 @@ def scan_pages(opts: dict, run_id: str | None = None, log=print) -> dict:
                 "score": score,
                 "matched": matched,
                 "matches_profile": matches_profile,
-                "match_reason": match_reason,
+                "auto_eligible": bool(matches_profile and auto_eligible),
+                "match_reason": match_reason if not matches_profile else save_reason,
                 "status": db_status,
                 "already_saved": not is_new,
                 "from_target": target,

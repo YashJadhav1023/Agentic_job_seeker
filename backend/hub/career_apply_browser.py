@@ -979,8 +979,35 @@ def _fallback_greenhouse_from_403(url: str, job: dict | None) -> str:
     return ""
 
 
+def _navigation_url_refusal(url: str) -> str:
+    """Refuse non-http(s), credentials, blocked hosts, non-public IPs, and DNS answers to non-public IPs."""
+    import career_page_finder
+    host, port, err = career_page_finder._url_refusal(url)
+    if err:
+        return err
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        pass
+    import socket
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return ""
+    for entry in addresses:
+        bad = career_page_finder._ip_refusal(entry[4][0])
+        if bad:
+            return bad
+    return ""
+
+
 def _navigate_initial(page, url, res):
     """One bounded retry of initial GET navigation only; never retry an application action."""
+    refusal = _navigation_url_refusal(url)
+    if refusal:
+        res.update(status="error", reason_code="unsafe_url", reason=refusal)
+        return False
     for attempt in range(NAVIGATION_RETRIES + 1):
         if (ROOT / "data" / "STOP").exists():
             res.update(status="stopped", reason="kill switch requested before opening posting")
@@ -1050,6 +1077,20 @@ _CAPTCHA_CLIP_JS = r"""(id) => {
       const lr = lab.getBoundingClientRect();
       if (lr.width > 0 && lr.height > 0) badRects.push(lr);
     }
+  }
+  const piiRx = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|(?:\+\d|\b\d{3}[-.\s])\d[\d\s().-]{5,}\d|\b(?:full\s*name|first\s*name|last\s*name|your\s*name|name|e-?mail|phone|mobile|telephone|address)\s*:/i;
+  const isPiiNode = n => {
+    if (!vis(n) || n.contains(el) || el.contains(n)) return false;
+    if (n.closest('label') && n.closest('label').contains(el)) return false;
+    const t = (n.innerText || n.textContent || '').trim();
+    return !!t && piiRx.test(t);
+  };
+  for (const n of document.querySelectorAll('div,span,p,li,td,th,dd,dt,strong,em,b,small,h1,h2,h3,h4')) {
+    if (!isPiiNode(n)) continue;
+    const hasPiiChild = [...n.children].some(isPiiNode);
+    if (hasPiiChild) continue;
+    const nr = n.getBoundingClientRect();
+    if (nr.width > 0 && nr.height > 0) badRects.push(nr);
   }
   const overlapsBad = rect => badRects.some(b =>
     rect.left < b.right && rect.right > b.left && rect.top < b.bottom && rect.bottom > b.top
@@ -2190,6 +2231,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if _stop_requested():
                     res.pop("reason_code", None)
                     res.update(status="stopped", reason="kill switch requested before opening posting")
+                    return res
+                gh_refusal = _navigation_url_refusal(gh_url)
+                if gh_refusal:
+                    res.update(status="error", reason_code="unsafe_url", reason=gh_refusal)
                     return res
                 try:
                     response = page.goto(gh_url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)

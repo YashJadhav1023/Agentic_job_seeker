@@ -201,7 +201,10 @@ def pages(**over):
 
 
 @pytest.fixture
-def site(tmp_path):
+def site(tmp_path, monkeypatch):
+    import career_apply_browser as _cab
+    _orig_refusal = _cab._navigation_url_refusal
+    monkeypatch.setattr(_cab, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     served = tmp_path / "www"
     served.mkdir()
     for path, html in pages().items():
@@ -390,7 +393,10 @@ LOGIN_THEN_FORM = """<title>DevOps Engineer</title><h1>DevOps Engineer</h1><div 
 
 
 @pytest.fixture
-def site2(tmp_path):
+def site2(tmp_path, monkeypatch):
+    import career_apply_browser as _cab
+    _orig_refusal = _cab._navigation_url_refusal
+    monkeypatch.setattr(_cab, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     served = tmp_path / "www2"
     served.mkdir()
     for path, html in {**pages(), "/spa.html": SPA, "/login2.html": LOGIN_THEN_FORM}.items():

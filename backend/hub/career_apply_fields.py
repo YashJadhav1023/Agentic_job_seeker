@@ -210,18 +210,27 @@ SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (?:do you have )?(with|in|using|
 SALARY_INTENTS = {"expected_ctc", "current_ctc", "min_ctc"}
 CAPTCHA_RX = re.compile(
     r"captcha|\banti[- ]?bot\b|\bspam\s+check\b|\bhuman\s+(?:verification|check)\b|"
-    r"\bsecurity\s+check\b|\bprove\s+you(?:'re|\s+are)\s+human\b|"
+    r"\bprove\s+you(?:'re|\s+are)\s+human\b|"
     r"\b(?:type|enter|re-?enter)\s+(?:the\s+)?(?:characters|text|code|letters|numbers|digits|words)\s+(?:shown|above|below|in\s+the\s+image)\b|"
     r"\bimage\s+verification\b|"
     r"\bwhat\s+is\s+\d+\s*[+\-*/x×]\s*\d+\s*\?|"
     r"^\s*\d+\s*[+\-*/x×]\s*\d+\s*=\s*\??\s*$",
     re.I,
 )
+_SECURITY_CHECK_RX = re.compile(r"\bsecurity\s+check\b", re.I)
+_SECURITY_CHECK_CONTEXT_RX = re.compile(
+    r"\b(?:background|pre[- ]?employment|employment|criminal|reference|security\s+clearance|"
+    r"vetting|screening|undergo|consent|willing\s+to|agree\s+to|authori[sz]e)\b",
+    re.I,
+)
 
 
 def is_captcha_text(text) -> bool:
     """True when a field label/name/id clearly names a captcha or arithmetic puzzle box."""
-    return bool(CAPTCHA_RX.search(str(text or "")))
+    s = str(text or "")
+    if CAPTCHA_RX.search(s):
+        return True
+    return bool(_SECURITY_CHECK_RX.search(s) and not _SECURITY_CHECK_CONTEXT_RX.search(s))
 
 
 NO_LLM = {"captcha", "first", "last", "name", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",

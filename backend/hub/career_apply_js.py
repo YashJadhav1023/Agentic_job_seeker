@@ -245,7 +245,12 @@ BLOCKERS_JS = r"""
       && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden';
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
   const frames = [...document.querySelectorAll('iframe')].filter(f => vis(f) && big(f)).map(f => f.src || '');
-  const challenge = frames.some(s => /hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)/i.test(s))
+  const isChallengeFrame = s => {
+    if (/hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|recaptcha\/(?:api2|enterprise)\/bframe/i.test(s)) return true;
+    if (/recaptcha\/(?:api2|enterprise)\/anchor/i.test(s)) return !/[?&]size=invisible(?:[&#]|$)/i.test(s);
+    return false;
+  };
+  const challenge = frames.some(isChallengeFrame)
       || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,.geetest_widget,.geetest_panel,.nc_wrapper')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
   const body = (document.body && document.body.innerText || '').slice(0, 20000);

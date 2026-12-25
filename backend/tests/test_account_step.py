@@ -82,6 +82,9 @@ def site(tmp_path):
 
 @pytest.fixture(autouse=True)
 def secrets_dir(tmp_path, monkeypatch):
+    import career_apply_browser as _cab
+    _orig_refusal = _cab._navigation_url_refusal
+    monkeypatch.setattr(_cab, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     d = tmp_path / "secrets"
     d.mkdir()
     monkeypatch.setattr(core, "SECRETS", d)

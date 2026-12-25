@@ -321,7 +321,7 @@ DROPZONE_REPLAN = """<!doctype html><title>Apply - DevOps Engineer</title><body>
 def test_dropzone_that_clears_itself_then_shows_a_new_field_still_submits(browser, site, F, tmp_path):
     url = fixture_url(tmp_path, site, "dz-replan.html", DROPZONE_REPLAN)
     r = platform_run(browser, F, tmp_path, url, "career")
-    assert r["status"] == "applied", (r["status"], r.get("reason"), r.get("field_failures"))
+    assert r["status"] == "applied" and r["field_failures"] == [], (r["status"], r.get("reason"), r.get("field_failures"))
 
 
 # 5. Only the resume box counts as busy: "Uploading 100%" there, "Analyzing ..." in the job text and aria-busy on the
@@ -339,3 +339,58 @@ def test_finished_upload_job_text_and_busy_body_do_not_hold_submit(browser, site
     took = time.monotonic() - t0
     assert r["status"] == "applied", r
     assert took < 15, took
+
+
+# ---- B45 fix 5 (review 5, blocker 1): resume_slots skipped a fresh empty resume input on a later page/step.
+TWO_PAGE_S1 = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=f onsubmit="event.preventDefault()">
+ <div><label for=nm>Name *</label><input id=nm name=name required></div>
+ <div><label for=em>Email *</label><input id=em type=email name=email required></div>
+ <div><label for=resume>Resume</label><input id=resume type=file name=resume></div>
+ <button type=button onclick="location.href='two-page-s2.html?s1='+(window.s1||0)">Next</button>
+</form>
+<script>
+ document.getElementById('resume').addEventListener('change', e => { window.s1 = e.target.files.length; });
+</script></body>"""
+
+TWO_PAGE_S2 = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=f onsubmit="event.preventDefault();
+  const s1 = new URLSearchParams(location.search).get('s1') || '0';
+  const s2 = document.getElementById('resume').files.length;
+  document.body.innerHTML='<h2>Thank you! Your application has been submitted. step1_files='+s1+' step2_files='+s2+'</h2>'">
+ <div><label for=ph>Phone *</label><input id=ph type=tel name=phone required></div>
+ <div><label for=resume>Resume</label><input id=resume type=file name=resume></div>
+ <button type=submit>Submit application</button>
+</form></body>"""
+
+
+def test_two_page_form_same_id_name_uploads_resume_on_both_pages(browser, site, F, tmp_path):
+    fixture_url(tmp_path, site, "two-page-s2.html", TWO_PAGE_S2)
+    url = fixture_url(tmp_path, site, "two-page-s1.html", TWO_PAGE_S1)
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "applied", r
+    assert "step1_files=1" in r["evidence"] and "step2_files=1" in r["evidence"], r["evidence"]
+
+
+# ---- B45 fix 5 (review 5, blocker 2): pre-existing filename in helper text must not fail the upload.
+EXAMPLE_DROPZONE = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=f onsubmit="event.preventDefault();
+  document.body.innerHTML='<h2>Thank you! Your application has been submitted. uploaded='+(!!window.dz)+'</h2>'">
+ <div><label for=nm>Name *</label><input id=nm name=name required></div>
+ <div><label for=em>Email *</label><input id=em type=email name=email required></div>
+ <div class=dz><label for=rs>Resume *</label><input id=rs type=file name=resume aria-required="true">
+  <p>Example: resume.pdf</p><span class=fn></span></div>
+ <button type=submit>Submit application</button>
+</form>
+<script>
+ const rs = document.getElementById('rs');
+ rs.addEventListener('change', () => { const f = rs.files[0]; if (!f) return; window.dz = f.name;
+   document.querySelector('.fn').textContent = 'Attached: ' + f.name; rs.value = ''; });
+</script></body>"""
+
+
+def test_dropzone_with_example_filename_that_appends_attached_submits(browser, site, F, tmp_path):
+    url = fixture_url(tmp_path, site, "dz-example.html", EXAMPLE_DROPZONE)
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "applied", r
+    assert "uploaded=true" in r["evidence"], r["evidence"]

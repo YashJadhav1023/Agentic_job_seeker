@@ -175,6 +175,7 @@ COLLECT_JS = r"""() => {
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
       if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume');
+        d.resume_done = el.hasAttribute('data-ajs-resume-done');
         if (fileGroup(el)?.getAttribute('aria-required') === 'true') d.required = true; }
     }
     out.push(d);

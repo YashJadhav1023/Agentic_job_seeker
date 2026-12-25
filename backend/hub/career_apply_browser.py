@@ -1144,17 +1144,23 @@ _MARK_UPLOAD_BOX_JS = """e => {
 }"""
 
 
-def _upload_shown(scope, loc, fname: str) -> bool:
+def _box_shows(scope, fname: str) -> bool:
+    if not fname:
+        return False
+    box = scope.locator("[data-ajs-upbox]")
+    return bool(box.count() and box.first.evaluate(
+        "(b, n) => b.querySelectorAll('input[type=file]').length <= 1 && (b.innerText || '').toLowerCase().includes(n)",
+        fname, timeout=UPLOAD_EVAL_MS))
+
+
+def _upload_shown(scope, loc, fname: str, allow_box: bool = True) -> bool:
     if loc.count() and loc.evaluate("e => e.files.length > 0", timeout=UPLOAD_EVAL_MS):
         return True
     if not fname:
         return False
-    box = scope.locator("[data-ajs-upbox]")
-    if box.count() and box.first.evaluate(
-            "(b, n) => b.querySelectorAll('input[type=file]').length <= 1 && (b.innerText || '').toLowerCase().includes(n)",
-            fname, timeout=UPLOAD_EVAL_MS):
+    if loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=UPLOAD_EVAL_MS):
         return True
-    return bool(loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=UPLOAD_EVAL_MS))
+    return allow_box and _box_shows(scope, fname)
 
 
 def _iti_phone_ok(loc, actual, val) -> bool:
@@ -1335,14 +1341,11 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             # the file name shown in this input's own widget (never one holding another file input) is the proof.
             fname = Path(str(val)).name.strip().lower()
             loc.evaluate(_MARK_UPLOAD_BOX_JS, timeout=UPLOAD_EVAL_MS)
-            if fname and _upload_shown(scope, loc, fname):
-                fname = ""  # the name was on screen before the upload: it proves nothing
+            allow_box = not _box_shows(scope, fname)
             loc.set_input_files(val, timeout=8000)
             for _ in range(20):
-                if _upload_shown(scope, loc, fname):
+                if _upload_shown(scope, loc, fname, allow_box=allow_box):
                     return True
-                if loc.count() and not fname:
-                    return False
                 loc.page.wait_for_timeout(150)
             return False
         return True
@@ -2114,7 +2117,6 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         step = 0
         replans = 0
         resume_states = {}
-        resume_slots = set()  # B45 review 4 (H5): resume slots verified in this run are never uploaded into again
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
@@ -2181,7 +2183,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if resume_step and d.get("linkedin_resume"):
                     continue
                 act, val, note = decide(d, F, job_ctx, ask)
-                if act == "upload" and intent(d) == "resume" and _slot_key(d) in resume_slots:
+                if act == "upload" and intent(d) == "resume" and d.get("resume_done") and _resume_still_held(scope, d, val):
                     continue  # a dropzone that read the file and cleared itself: a second upload would be judged failed
                 if platform == "linkedin" and act == "upload":
                     if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
@@ -2220,7 +2222,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if _apply_action(scope, d, act, val, F, why=why):
                     res["filled"] += 1
                     if act == "upload" and intent(d) == "resume":
-                        resume_slots.add(_slot_key(d))
+                        _mark_resume_done(scope, d)
                         _tag_resume_box(scope)
                 else:
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
@@ -2634,8 +2636,26 @@ def _wait_resume_settle(page, scope) -> None:
         page.wait_for_timeout(250)
 
 
-def _slot_key(d: dict) -> tuple:
-    return (d.get("name", ""), d.get("id", ""), norm(d.get("label")))
+def _mark_resume_done(scope, d: dict) -> None:
+    try:
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        if loc.count():
+            loc.evaluate("e => e.setAttribute('data-ajs-resume-done', '1')", timeout=UPLOAD_EVAL_MS)
+    except Exception:  # noqa: BLE001 - a swapped-out input is gone and cannot be uploaded into again
+        pass
+
+
+def _resume_still_held(scope, d: dict, val: str) -> bool:
+    if d.get("uploaded"):
+        return True
+    fname = Path(str(val)).name.strip().lower()
+    if not fname:
+        return False
+    try:
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        return bool(loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=UPLOAD_EVAL_MS))
+    except Exception:  # noqa: BLE001 - unreadable input: do not assume it still holds the resume
+        return False
 
 
 def _tag_resume_box(scope) -> None:

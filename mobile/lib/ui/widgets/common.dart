@@ -337,6 +337,10 @@ class StatusChip extends StatelessWidget {
       'form_unconfirmed' ||
       'form_submitted' ||
       'requires_input' ||
+      'human_check' ||
+      'company_site' ||
+      'check_sent' ||
+      'sign_in' ||
       'needs_review' ||
       'pending_review' ||
       'send_uncertain' ||
@@ -453,15 +457,19 @@ String statusLabel(String status) => switch (status.toLowerCase()) {
   'reviewed_not_submitted' => 'Verified not submitted',
   'emailed' || 'sent' => 'Email sent',
   'replied' => 'Reply received',
-  'form_unconfirmed' || 'form_submitted' => 'Submission unconfirmed',
-  'requires_input' => 'Needs an answer',
+  // B46: the same words as the backend display table (Jobs, Review and Runs).
+  'form_unconfirmed' || 'form_submitted' || 'check_sent' => 'Check if sent',
+  'requires_input' => 'Needs your answers',
+  'human_check' => 'Human check on site',
+  'company_site' => 'Apply on company site',
+  'ready' => 'Ready to apply',
   'needs_review' || 'pending_review' => 'Needs review',
   'retryable' => 'Technical error · retry later',
-  'closed' => 'Posting closed',
+  'closed' => 'Job closed',
   'previewed' => 'Preview completed',
   'send_uncertain' => 'Send needs verification',
   'sending' => 'Sending',
-  'login_required' => 'Sign-in needed',
+  'login_required' || 'sign_in' => 'Sign in needed',
   'dry_run' || 'dry-run' => 'Preview',
   'no_contact' => 'Contact unavailable',
   'skip' || 'skipped' => 'Skipped',

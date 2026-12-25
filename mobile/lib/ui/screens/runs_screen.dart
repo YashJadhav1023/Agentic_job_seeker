@@ -10,7 +10,8 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
-import '../widgets/job_widgets.dart' show jobSource, openJobPosting;
+import '../widgets/job_widgets.dart'
+    show jobDisplay, jobPrimaryAction, jobSource, openJobPosting;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -139,7 +140,9 @@ String runOutcomeText(Map<String, dynamic> run) {
     'email_failures': ('email failure', 'email failures'),
   };
   return labels.entries
-      .where((entry) => summary[entry.key] is num && (summary[entry.key] as num) > 0)
+      .where(
+        (entry) => summary[entry.key] is num && (summary[entry.key] as num) > 0,
+      )
       .map((entry) {
         final count = summary[entry.key] as num;
         final label = count == 1 ? entry.value.$1 : entry.value.$2;
@@ -176,7 +179,12 @@ bool _isLoginRun(Map<String, dynamic> run) {
 String? _runModeLabel(Map<String, dynamic> run) {
   if (_isLoginRun(run)) return null;
   if (_isContactLookup(run) ||
-      const {'career', 'multi-board-search', 'search-global', 'global-search'}.contains(run['kind'])) {
+      const {
+        'career',
+        'multi-board-search',
+        'search-global',
+        'global-search',
+      }.contains(run['kind'])) {
     return 'Lookup only';
   }
   return run['dry_run'] == true ? 'Preview' : null;
@@ -405,8 +413,7 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
         children: [
           ...header,
           const NotConnectedCard(
-            message:
-                'Connect your server to view live tasks, run history, and weekly progress.',
+            message: 'Connect your server to view live tasks, run history, and weekly progress.',
           ),
         ],
       );
@@ -544,8 +551,7 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                 Center(
                   child: TextButton(
                     key: const ValueKey('runs-show-more'),
-                    onPressed: () =>
-                        setState(() => _visibleCount += _pageStep),
+                    onPressed: () => setState(() => _visibleCount += _pageStep),
                     child: const Text('Show more'),
                   ),
                 ),
@@ -633,7 +639,9 @@ String formatRunProgressLine(String raw) {
             ? 'Working on application'
             : 'Updating application progress',
     };
-    final method = '${decoded['application_method'] ?? ''}'.trim().toLowerCase();
+    final method = '${decoded['application_method'] ?? ''}'
+        .trim()
+        .toLowerCase();
     final platform = switch (method) {
       'linkedin' => 'LinkedIn',
       'naukri' => 'Naukri',
@@ -931,11 +939,7 @@ class _QueuedRunRow extends StatelessWidget {
                   ),
                   child: Text(
                     stopping ? 'Stopping…' : 'Stop',
-                    style: nrText(
-                      context,
-                      size: 10.5,
-                      weight: FontWeight.w700,
-                    ),
+                    style: nrText(context, size: 10.5, weight: FontWeight.w700),
                   ),
                 ),
               ),
@@ -1630,7 +1634,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                     _RunBreakdownCard(
                       notes: _detailStrings(details['phase_notes']),
                       lookup: details['email_lookup'] is Map
-                          ? (details['email_lookup'] as Map).cast<String, dynamic>()
+                          ? (details['email_lookup'] as Map)
+                                .cast<String, dynamic>()
                           : null,
                     ),
                     const SizedBox(height: 16),
@@ -1705,7 +1710,10 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                       spacing: 8,
                                       runSpacing: 8,
                                       children: [
-                                        StatusChip(chipState),
+                                        // B46: the backend's state, the same words as Jobs.
+                                        StatusChip(
+                                          '${jobDisplay(outcome)?['state'] ?? chipState}',
+                                        ),
                                         if (!needsAnswer &&
                                             outcome['state'] == 'error')
                                           const StatusChip('error'),
@@ -1729,7 +1737,13 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                             .bodySmall,
                                       ),
                                     ],
-                                    if (reviewTarget != null &&
+                                    if (jobDisplay(outcome) != null) ...[
+                                      const SizedBox(height: 12),
+                                      _RunPrimaryButton(
+                                        item: outcome,
+                                        reviewTarget: reviewTarget,
+                                      ),
+                                    ] else if (reviewTarget != null &&
                                         (needsAnswer ||
                                             chipState == 'needs_review' ||
                                             chipState == 'login_required' ||
@@ -1796,8 +1810,12 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                       '${job['company']}',
                                     if ('${job['location'] ?? ''}'.isNotEmpty)
                                       '${job['location']}',
-                                    if ('${job['source'] ?? ''}'.trim().isNotEmpty ||
-                                        '${job['platform'] ?? ''}'.trim().isNotEmpty)
+                                    if ('${job['source'] ?? ''}'
+                                            .trim()
+                                            .isNotEmpty ||
+                                        '${job['platform'] ?? ''}'
+                                            .trim()
+                                            .isNotEmpty)
                                       jobSource(job),
                                   ].join(' · '),
                                 ),
@@ -1806,13 +1824,16 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                   Wrap(
                                     spacing: 8,
                                     runSpacing: 4,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
                                     children: [
                                       const StatusChip('skip'),
                                       if ('${job['reason'] ?? ''}'.isNotEmpty)
                                         Text(
                                           '${job['reason']}',
-                                          style: Theme.of(context).textTheme.bodySmall,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
                                         ),
                                     ],
                                   ),
@@ -2111,14 +2132,12 @@ class _SentEmailsCard extends StatelessWidget {
                     Text(
                       [
                         if ('${e['title'] ?? ''}'.isNotEmpty) '${e['title']}',
-                        if ('${e['company'] ?? ''}'.isNotEmpty) '${e['company']}',
+                        if ('${e['company'] ?? ''}'.isNotEmpty)
+                          '${e['company']}',
                       ].join(' · '),
                     ),
                     if ('${e['subject'] ?? ''}'.isNotEmpty)
-                      Text(
-                        '${e['subject']}',
-                        style: theme.textTheme.bodySmall,
-                      ),
+                      Text('${e['subject']}', style: theme.textTheme.bodySmall),
                   ],
                 ),
               ),
@@ -2142,6 +2161,45 @@ const _reviewableStates = {
 bool _isReviewable(Map<String, dynamic> item) =>
     _reviewableStates.contains('${item['state'] ?? ''}') ||
     _reviewableStates.contains('${item['status'] ?? ''}');
+
+/// B46: the one main button for a run's application, the same as the job card's.
+class _RunPrimaryButton extends StatelessWidget {
+  const _RunPrimaryButton({required this.item, required this.reviewTarget});
+
+  final Map<String, dynamic> item;
+  final String? reviewTarget;
+
+  @override
+  Widget build(BuildContext context) {
+    final action = jobPrimaryAction(item);
+    final target = reviewTarget;
+    final VoidCallback? onPressed = switch (action.action) {
+      'open_site' when action.url.isNotEmpty => () => openJobPosting(
+        context,
+        action.url,
+      ),
+      _
+          when const {
+            'view',
+            'archive',
+          }.contains('${jobDisplay(item)?['action'] ?? ''}') =>
+        null,
+      _ when target != null => () => context.go(target),
+      _ => null,
+    };
+    if (onPressed == null) return const SizedBox.shrink();
+    return FilledButton.tonalIcon(
+      onPressed: onPressed,
+      icon: Icon(
+        action.action == 'open_site'
+            ? Icons.open_in_new
+            : Icons.fact_check_outlined,
+        size: 18,
+      ),
+      label: Text(action.label),
+    );
+  }
+}
 
 class _RunApplicationItem extends StatelessWidget {
   const _RunApplicationItem({required this.item});
@@ -2173,8 +2231,7 @@ class _RunApplicationItem extends StatelessWidget {
                     : '${item['title']}',
                 style: theme.textTheme.titleMedium,
               ),
-              if ('${item['company'] ?? ''}'.isNotEmpty ||
-                  platform.isNotEmpty)
+              if ('${item['company'] ?? ''}'.isNotEmpty || platform.isNotEmpty)
                 Text(
                   [
                     if ('${item['company'] ?? ''}'.isNotEmpty)
@@ -2184,7 +2241,13 @@ class _RunApplicationItem extends StatelessWidget {
                 ),
               if (chip.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 8, children: [StatusChip(chip)]),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    StatusChip('${jobDisplay(item)?['state'] ?? chip}'),
+                  ],
+                ),
               ],
               if (reason.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -2192,9 +2255,20 @@ class _RunApplicationItem extends StatelessWidget {
               ],
               if (evidence.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text('Confirmation: $evidence', style: theme.textTheme.bodySmall),
+                Text(
+                  'Confirmation: $evidence',
+                  style: theme.textTheme.bodySmall,
+                ),
               ],
-              if (jobId is int && _isReviewable(item)) ...[
+              if (jobDisplay(item) != null) ...[
+                const SizedBox(height: 12),
+                _RunPrimaryButton(
+                  item: item,
+                  reviewTarget: jobId is int
+                      ? '/jobs?stage=review&job_id=$jobId'
+                      : null,
+                ),
+              ] else if (jobId is int && _isReviewable(item)) ...[
                 const SizedBox(height: 12),
                 FilledButton.tonalIcon(
                   onPressed: () =>
@@ -2242,7 +2316,8 @@ class _HeldJobsTile extends StatelessWidget {
                   Text(
                     [
                       if ('${j['company'] ?? ''}'.isNotEmpty) '${j['company']}',
-                      if ('${j['platform'] ?? ''}'.isNotEmpty) '${j['platform']}',
+                      if ('${j['platform'] ?? ''}'.isNotEmpty)
+                        '${j['platform']}',
                     ].join(' · '),
                   ),
                   if ('${j['reason'] ?? ''}'.isNotEmpty)

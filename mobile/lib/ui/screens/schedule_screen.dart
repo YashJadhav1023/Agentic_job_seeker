@@ -222,6 +222,7 @@ class ScheduleScreen extends ConsumerStatefulWidget {
 class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   final _confirmedAlarms = <String, Map<String, dynamic>>{};
   final _scrollController = ScrollController();
+  bool _runningNow = false;
 
   @override
   void dispose() {
@@ -235,6 +236,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     Map<String, dynamic> args,
     String what,
   ) async {
+    if (_runningNow) return;
     final preview = args['dry_run'] == true;
     final ok =
         preview ||
@@ -259,7 +261,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
               ),
             ) ==
             true;
-    if (!ok || !context.mounted) return;
+    if (!ok || !context.mounted || _runningNow) return;
+    _runningNow = true;
     try {
       final r = await requireClientFrom(ref).call('alarm_run_now', args);
       if (!context.mounted) return;
@@ -267,17 +270,23 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
       ref.invalidate(runsProvider);
       final entries = r.result is Map ? r.result['started'] : null;
       final started = entries is List ? entries : const [];
+      final duplicates = started
+          .where(
+            (e) => e is Map && e['error'] == null && e['duplicate'] == true,
+          )
+          .length;
       final accepted = started
           .where(
             (e) =>
                 e is Map &&
                 e['error'] == null &&
+                e['duplicate'] != true &&
                 e['run_id'] is String &&
                 (e['run_id'] as String).trim().isNotEmpty,
           )
           .toList();
       final queued = accepted.where((e) => (e as Map)['queued'] == true).length;
-      final failed = started.length - accepted.length;
+      final failed = started.length - accepted.length - duplicates;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -285,7 +294,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 ? (r.error ?? 'failed')
                 : entries is! List
                 ? 'Invalid schedule response; no tasks confirmed.'
-                : 'Started ${accepted.length} task(s)${queued > 0 ? ', $queued waiting in the queue' : ''}${failed > 0 ? ', $failed failed' : ''}',
+                : accepted.isEmpty && duplicates > 0
+                ? 'Nothing new: these tasks are already running or waiting.${failed > 0 ? ' ($failed failed)' : ''}'
+                : 'Started ${accepted.length} task(s)${queued > 0 ? ', $queued waiting in the queue' : ''}${duplicates > 0 ? ', $duplicates already running or waiting' : ''}${failed > 0 ? ', $failed failed' : ''}',
           ),
         ),
       );
@@ -294,6 +305,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('$e')));
       }
+    } finally {
+      _runningNow = false;
     }
   }
 

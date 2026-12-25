@@ -14,7 +14,6 @@ import '../widgets/job_widgets.dart' show jobSource, openJobPosting;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
-import '../widgets/queue_banner.dart';
 import 'home_screen.dart' show homePlatforms;
 import 'schedule_screen.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
@@ -296,6 +295,10 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
   bool _foreground = true;
   bool _visible = true;
   final _stopping = <String>{};
+  static const _initialVisible = 10;
+  static const _pageStep = 20;
+  bool _queuedExpanded = false;
+  int _visibleCount = _initialVisible;
 
   @override
   void initState() {
@@ -442,21 +445,27 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
         data: (all) {
           bool active(Map<String, dynamic> run) =>
               runIsRunning(run) || runIsQueued(run);
-          final live = all.where(active).toList();
+          final running = all
+              .where((run) => runIsRunning(run) && !runIsQueued(run))
+              .toList();
+          final queued = all.where(runIsQueued).toList();
+          final live = [...running, ...queued];
           final review = all.where(runNeedsReview).length;
           final failed = all.where(runIsFailed).length;
           final list = switch (_filter) {
-            _RunFilter.all => all,
+            _RunFilter.all => all.where((run) => !active(run)).toList(),
             _RunFilter.active => live,
             _RunFilter.review => all.where(runNeedsReview).toList(),
             _RunFilter.failed => all.where(runIsFailed).toList(),
           };
+          final shown = list.take(_visibleCount).toList();
+          final remaining = list.length - shown.length;
           return ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: nrScreenPadding,
             children: [
               ...header,
-              for (final run in live) ...[
+              for (final run in running) ...[
                 _LiveRunCard(
                   run: run,
                   stopping: _stopping.contains('${run['run_id']}'),
@@ -464,7 +473,17 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                 ),
                 const SizedBox(height: 12),
               ],
-              const QueueBanner(),
+              if (queued.isNotEmpty) ...[
+                _QueuedRunsCard(
+                  runs: queued,
+                  expanded: _queuedExpanded,
+                  onToggle: () =>
+                      setState(() => _queuedExpanded = !_queuedExpanded),
+                  stopping: _stopping,
+                  onStop: _stop,
+                ),
+                const SizedBox(height: 12),
+              ],
               SingleChildScrollView(
                 key: const ValueKey('runs-filter-pills'),
                 scrollDirection: Axis.horizontal,
@@ -481,7 +500,10 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                         key: ValueKey('runs-filter:${item.$1.name}'),
                         label: item.$2,
                         selected: _filter == item.$1,
-                        onTap: () => setState(() => _filter = item.$1),
+                        onTap: () => setState(() {
+                          _filter = item.$1;
+                          _visibleCount = _initialVisible;
+                        }),
                       ),
                     ],
                   ],
@@ -512,8 +534,19 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                           ),
                         ),
                       ),
-              for (final run in list) ...[
+              for (final run in shown) ...[
                 _RunCard(run),
+                const SizedBox(height: 8),
+              ],
+              if (remaining > 0) ...[
+                Center(
+                  child: TextButton(
+                    key: const ValueKey('runs-show-more'),
+                    onPressed: () =>
+                        setState(() => _visibleCount += _pageStep),
+                    child: const Text('Show more'),
+                  ),
+                ),
                 const SizedBox(height: 8),
               ],
               const SizedBox(height: 4),
@@ -770,6 +803,143 @@ class _LiveRunCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _QueuedRunsCard extends StatelessWidget {
+  const _QueuedRunsCard({
+    required this.runs,
+    required this.expanded,
+    required this.onToggle,
+    required this.stopping,
+    required this.onStop,
+  });
+
+  final List<Map<String, dynamic>> runs;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Set<String> stopping;
+  final void Function(String runId) onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final primaryText = AppTheme.primaryTextOf(context);
+    return NrCard(
+      key: const ValueKey('runs-queued-card'),
+      color: AppTheme.primarySoftOf(context),
+      leftAccent: AppTheme.primarySkyOf(context),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              LucideIcon('clock', size: 15, color: primaryText),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${runs.length} waiting to start',
+                  style: nrText(context, size: 13, weight: FontWeight.w800),
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('runs-queued-toggle'),
+                onPressed: onToggle,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  expanded ? 'Hide' : 'Show',
+                  style: nrText(
+                    context,
+                    size: 11.5,
+                    weight: FontWeight.w700,
+                    color: primaryText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 6),
+            const Divider(height: 1),
+            for (var i = 0; i < runs.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              _QueuedRunRow(
+                run: runs[i],
+                stopping: stopping.contains('${runs[i]['run_id']}'),
+                onStop: () => onStop('${runs[i]['run_id']}'),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _QueuedRunRow extends StatelessWidget {
+  const _QueuedRunRow({
+    required this.run,
+    required this.stopping,
+    required this.onStop,
+  });
+
+  final Map<String, dynamic> run;
+  final bool stopping;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final runId = '${run['run_id']}';
+    return InkWell(
+      onTap: () => context.push('/runs/${Uri.encodeComponent(runId)}'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                runTitle('${run['kind'] ?? ''}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: nrText(context, size: 12, weight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Material(
+              color: AppTheme.surfaceOf(context),
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                key: ValueKey('runs-stop:$runId'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: stopping ? null : onStop,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    stopping ? 'Stopping…' : 'Stop',
+                    style: nrText(
+                      context,
+                      size: 10.5,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

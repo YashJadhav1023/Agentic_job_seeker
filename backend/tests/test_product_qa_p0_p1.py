@@ -76,18 +76,18 @@ def test_send_approved_reply_allows_human_recruiter_on_board_domain(tmp_path, mo
 @pytest.mark.parametrize(
     "location,expected_reason",
     [
-        ("Argentina - Remote", ""),
-        ("Mexico - Remote", ""),
-        ("Brazil - Remote", ""),
-        ("US Only - Remote", ""),
-        ("Remote - US", ""),
-        ("Remote - U.S.", ""),
-        ("Remote (UK)", ""),
-        ("Remote (U.K.)", ""),
-        ("US, Remote", ""),
-        ("EMEA - Remote", ""),
-        ("AMER - Remote", ""),
-        ("EU - Remote", ""),
+        ("Argentina - Remote", "Only for people in Argentina"),  # B46: Remote is not another country's remote
+        ("Mexico - Remote", "Only for people in Mexico"),
+        ("Brazil - Remote", "Only for people in Brazil"),
+        ("US Only - Remote", "Not open to people in India"),
+        ("Remote - US", "Not open to people in India"),
+        ("Remote - U.S.", "Not open to people in India"),
+        ("Remote (UK)", "Not open to people in India"),
+        ("Remote (U.K.)", "Not open to people in India"),
+        ("US, Remote", "Not open to people in India"),
+        ("EMEA - Remote", "Not open to people in India"),
+        ("AMER - Remote", "Not open to people in India"),
+        ("EU - Remote", "Not open to people in India"),
         ("APAC Only - Remote", ""),
         ("India / US - Remote", ""),
         ("India - Remote", ""),
@@ -131,10 +131,10 @@ def test_score_job_filters_foreign_country_remote(location, expected_reason):
 @pytest.mark.parametrize(
     "location,expected_reason",
     [
-        ("Argentina - Remote", "remote restricted to Argentina"),
-        ("Mexico - Remote", "remote restricted to Mexico"),
-        ("US Only - Remote", "remote restricted outside India"),
-        ("EMEA - Remote", "remote restricted outside India"),
+        ("Argentina - Remote", "Only for people in Argentina"),
+        ("Mexico - Remote", "Only for people in Mexico"),
+        ("US Only - Remote", "Not open to people in India"),
+        ("EMEA - Remote", "Not open to people in India"),
     ],
 )
 def test_score_job_filters_foreign_remote_without_remote_opt_in(location, expected_reason):

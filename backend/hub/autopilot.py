@@ -323,9 +323,10 @@ _NOT_REMOTE_RX = re.compile(
 
 def _foreign_remote_mismatch(profile: dict, location: str) -> str:
     """Return a skip reason when a remote posting is scoped strictly to another country.
-    Never when the owner chose Remote (or Global / nothing) in search.locations: remote is fine worldwide then."""
+    Never when the owner chose Global / nothing in search.locations. "Remote" means remote work the owner can take
+    from home (home country or worldwide), not a remote job only open to people in another country (owner, B46)."""
     want = _search_locations(profile)
-    if _is_open_search(want) or "remote" in want:
+    if _is_open_search(want):
         return ""
     loc = (location or "").strip().lower()
     if not loc or "remote" not in loc:
@@ -349,9 +350,9 @@ def _foreign_remote_mismatch(profile: dict, location: str) -> str:
     if home == "india":
         for country in FOREIGN_REMOTE_COUNTRIES["india"]:
             if re.search(rf"\b{re.escape(country)}\b", loc):
-                return f"remote restricted to {country.title()}"
+                return f"Only for people in {country.title()}"
         if _FOREIGN_REMOTE_PREFIX_RX.search(loc) or _FOREIGN_REMOTE_SUFFIX_RX.search(loc) or _FOREIGN_ONLY_RX.search(loc):
-            return "remote restricted outside India"
+            return "Not open to people in India"
     return ""
 
 
@@ -369,13 +370,13 @@ def location_mismatch(profile: dict, job: dict) -> str:
         mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"}
         and bool(_REMOTE_RX.search(text_no_neg))
     )
+    foreign = _foreign_remote_mismatch(profile, text) if remote and text else ""
+    if foreign:
+        return foreign
     if remote and "remote" in want:
         return ""
     if not text:
         return ""
-    foreign = _foreign_remote_mismatch(profile, text) if remote else ""
-    if foreign:
-        return foreign
     import careerops
     import form_qa
     from career_apply_decide import fold
@@ -442,7 +443,21 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     return round(score, 1), matched, ""
 
 
+def skip_foreign_remote(profile: dict) -> int:
+    """Ready (scored) jobs that are remote only for another country stop being Ready; the job is kept with the reason."""
+    with core.db() as db:
+        rows = [dict(r) for r in db.execute("SELECT id,location FROM jobs WHERE status='scored'")]
+    n = 0
+    for j in rows:
+        reason = _foreign_remote_mismatch(profile, str(j.get("location") or ""))
+        if reason:
+            set_job(j["id"], status="skip", reason=reason)
+            n += 1
+    return n
+
+
 def score_new(profile: dict, c: dict) -> dict:
+    skip_foreign_remote(profile)
     rp = composer.resume_profile(profile)
     out = {"scored": 0, "skipped": 0}
     with core.db() as db:
@@ -451,7 +466,8 @@ def score_new(profile: dict, c: dict) -> dict:
         # skips, closed listings or duplicate holds when preferences change.
         excluded = db.execute(
             "SELECT * FROM jobs WHERE status='skip' AND "
-            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %')")
+            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %' "
+            "OR reason LIKE 'Only for people in %' OR reason='Not open to people in India')")
         rows.extend(job for row in excluded if not location_mismatch(profile, job := dict(row)))
         active = [dict(r) for r in db.execute(
             "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted', 'form_unconfirmed')"
@@ -1442,7 +1458,7 @@ def _phase_notes(summary: dict, dry: bool) -> list:
         if retried_n:
             cparts.append(f"{retried_n} retried")
         if cparts:
-            notes.append("Queue cleanup: " + " · ".join(cparts) + ".")
+            notes.append("Queue cleanup: " + " Â· ".join(cparts) + ".")
     if "career_apply" in summary:
         ca = summary["career_apply"] if isinstance(summary["career_apply"], dict) else {}
         if ca.get("skipped"):
@@ -1481,7 +1497,7 @@ def _phase_notes(summary: dict, dry: bool) -> list:
                 parts.append(f"{other} deferred")
             if m.get("skipped_dupe"):
                 parts.append(f"{int(m['skipped_dupe'])} skipped as recent duplicates")
-            notes.append("Email: " + (" · ".join(parts) if parts else "no eligible jobs to email") + ".")
+            notes.append("Email: " + (" Â· ".join(parts) if parts else "no eligible jobs to email") + ".")
     return [_s(n) for n in notes][:10]
 
 

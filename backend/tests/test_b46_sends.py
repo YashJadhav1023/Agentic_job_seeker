@@ -153,3 +153,96 @@ def test_other_site_login_http2_error_still_raises(monkeypatch):
     monkeypatch.setattr(attention, "pause_platform", lambda *a: pytest.fail("only Naukri is paused here"))
     with pytest.raises(RuntimeError, match="ERR_HTTP2_PROTOCOL_ERROR"):
         asyncio.run(g.wait_for_login(_http2_page([]), "https://www.linkedin.com/feed/", lambda u: "feed" in u))
+
+
+# ---------------------------------------------------------------- remote jobs limited to another country (Particle41)
+OWNER = {"applicant": {"location": {"country": "India", "city": "Pune"}},
+         "search": {"locations": ["Pune", "Bangalore", "Hyderabad", "Remote"]}}
+
+
+@pytest.mark.parametrize("location,reason", [
+    ("Argentina - Remote", "Only for people in Argentina"),
+    ("Mexico - Remote", "Only for people in Mexico"),
+    ("US Only - Remote", "Not open to people in India"),
+])
+def test_remote_job_for_another_country_does_not_match_even_with_remote_chosen(location, reason):
+    import autopilot
+    assert autopilot.location_mismatch(OWNER, {"location": location}) == reason
+
+
+@pytest.mark.parametrize("location", ["India - Remote", "Remote", "Worldwide - Remote", "Remote - Anywhere",
+                                      "India - Hybrid; Pune, Maharashtra, India"])
+def test_india_and_worldwide_remote_still_match(location):
+    import autopilot
+    assert autopilot.location_mismatch(OWNER, {"location": location}) == ""
+
+
+def test_scored_foreign_remote_job_is_kept_but_no_longer_ready():
+    import autopilot
+    import core
+    with core.db() as db:
+        bad = db.execute("INSERT INTO jobs(source,url,title,company,location,status,score,matched,found_at) VALUES"
+                         "('linkedin','https://www.linkedin.com/jobs/view/543','DevOps Engineer','Particle41',"
+                         "'Argentina - Remote','scored',100,'[]','2026-12-25T00:00:00')").lastrowid
+        ok = db.execute("INSERT INTO jobs(source,url,title,company,location,status,score,matched,found_at) VALUES"
+                        "('linkedin','https://www.linkedin.com/jobs/view/544','DevOps Engineer','Particle41',"
+                        "'India - Remote','scored',97,'[]','2026-12-25T00:00:00')").lastrowid
+    autopilot.skip_foreign_remote(OWNER)
+    with core.db() as db:
+        rows = {r["id"]: dict(r) for r in db.execute("SELECT id,status,reason FROM jobs")}
+    assert rows[bad]["status"] == "skip" and rows[bad]["reason"] == "Only for people in Argentina"
+    assert rows[ok]["status"] == "scored"
+
+
+# ---------------------------------------------------------------- LinkedIn bulk bot on the new /jobs/search-results/ page
+NEW_LAYOUT = """<html><body><main>
+<div componentkey="job-card-component-ref-4494407780" role="button"><div componentkey="job-card-component-ref-4494407780">
+<p>Platform Engineer</p><p>Propel</p><p>Pune, Maharashtra, India (Remote)</p></div></div>
+<div componentkey="job-card-component-ref-4494407781" role="button"><div componentkey="job-card-component-ref-4494407781">
+<p>DevOps Engineer</p><p>Arival Bank</p><p>Cyprus (Remote)</p></div></div>
+<div componentkey="job-card-component-ref-4494407782" role="button"><div componentkey="job-card-component-ref-4494407782">
+<p>Site Reliability Engineer</p><p>Axual</p><p>Utrecht, Netherlands (Hybrid)</p></div></div>
+</main></body></html>"""
+
+
+class _El:
+    def __init__(self, node):
+        self.node = node
+
+    @property
+    def text(self):
+        return "\n".join(t.strip() for t in self.node.itertext() if t.strip())
+
+
+class _PageDriver:
+    def __init__(self, html):
+        import lxml.html
+        self.tree = lxml.html.fromstring(html)
+
+    def find_elements(self, by, sel):
+        if by != "xpath":
+            return []
+        return [_El(n) for n in self.tree.xpath(sel)]
+
+
+@pytest.fixture
+def li_bot(monkeypatch, tmp_path):
+    from test_r9b_legacy3 import _load_bot
+    return _load_bot(monkeypatch)
+
+
+def test_linkedin_bot_finds_one_card_per_job_on_the_new_search_page(li_bot):
+    cards = li_bot.get_job_cards(_PageDriver(NEW_LAYOUT))
+    assert len(cards) == 3
+
+
+def test_linkedin_card_facts_and_location_guard(li_bot, monkeypatch):
+    import core
+    monkeypatch.setattr(core, "load_profile", lambda: OWNER)
+    cards = li_bot.find_job_cards(_PageDriver(NEW_LAYOUT))
+    facts = [li_bot.card_facts(c) for c in cards]
+    assert facts[0] == ("Platform Engineer", "Propel", "Pune, Maharashtra, India (Remote)")
+    assert li_bot.location_skip(facts[0][2]) == ""
+    assert li_bot.location_skip(facts[1][2])          # Cyprus remote: not for India
+    assert li_bot.location_skip(facts[2][2])          # Netherlands hybrid
+    assert li_bot.location_skip("")                   # unknown location: never applied blind

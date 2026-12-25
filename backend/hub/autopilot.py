@@ -1567,7 +1567,7 @@ def outcome_summary(summary: dict) -> dict:
             x.get("status") == "applied" and x.get("submission_confirmed") is True
             and x.get("dry_run") is False for x in outcomes),
         "applications_needing_review": int(career.get("failed", 0)) + sum(
-            x.get("state") in ("requires_input", "login_required", "needs_review",
+            x.get("state") in ("requires_input", "human_check", "login_required", "needs_review",
                                "form_unconfirmed", "failed", "blocked")
             for x in outcomes),
         "applications_retryable": int(career.get("retryable", 0)) + sum(

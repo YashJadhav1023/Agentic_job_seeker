@@ -28,8 +28,8 @@ import naukri_routes
 from posting_identity import canonical_posting_url, same_vacancy
 
 ACTIVE = ("queued", "running")
-REVIEW_STATES = ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed")
-OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
+REVIEW_STATES = ("requires_input", "human_check", "login_required", "needs_review", "form_unconfirmed", "failed")
+OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "human_check",
             "no_form": "needs_review", "unconfirmed": "form_unconfirmed", "error": "failed",
             "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled",
             "manual": "needs_review"}
@@ -445,7 +445,7 @@ def active_retry_cooldown(db, method: str, target: str, dry: bool = False, *, jo
     """Share the current route, canonical URL and legacy fallback across Review, enqueue and execution."""
     now = datetime.now(timezone.utc)
     last = db.execute("SELECT result, updated_at FROM application_tasks WHERE target_url=? AND method=? AND dry_run=? "
-                      "AND state IN ('previewed','requires_input','login_required','needs_review','failed','closed','retryable') "
+                      "AND state IN ('previewed','requires_input','human_check','login_required','needs_review','failed','closed','retryable') "
                       "ORDER BY id DESC LIMIT 1", (canonical_posting_url(target), method, int(dry))).fetchone()
     result = _parse_task_result(last["result"]) if last else {}
     row = db.execute("SELECT value FROM kv WHERE key=?", (_retry_key(method, target, dry),)).fetchone()
@@ -691,6 +691,11 @@ def review_reason(result, method, url):
         # A Workday candidate account belongs to the owner; it is never created or signed in to here.
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": "The employer's Workday site needs a candidate account or sign-in. Apply there yourself: " + url}
+    elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"
+            and result.get("submission_attempted") is not True):
+        # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); the owner applies on the site.
+        result = {**result, "reason_code": "company_site_manual",
+                  "reason": "Workday did not open an application form for the bot. Apply on the company site: " + url}
     state = result_state(result)
     if state in REVIEW_STATES:
         code = "account_required" if method == "career" and result["status"] == "login" else REVIEW_CODES.get(result["status"], "manual_review")
@@ -1306,12 +1311,19 @@ def decorate(jobs: list[dict]) -> list[dict]:
             job.update(application_task_id=task["id"], application_method=task["method"], application_state=task["state"],
                        active_run_id=task["run_id"] if task["state"] in ACTIVE else None,
                        application_outcome=json.loads(task["result"] or "{}"), application_dry_run=bool(task["dry_run"]))
+            # B46: the same state, label and next action Review and Runs show for this task.
+            job["display"] = core.application_display(task["state"], job["application_outcome"], url=task["target_url"] or "")
+            continue
         else:
             try:
                 job["application_method"] = route(job)["application_method"]
             except ValueError as error:
                 job["application_method"] = None
                 job["route_issue"] = str(error)
+        outcome = job.get("application_outcome")
+        job["display"] = core.application_display(job.get("application_state") or job.get("status") or "",
+                                                  outcome if isinstance(outcome, dict) else {},
+                                                  url=job.get("apply_url") or job.get("url") or "")
     return jobs
 
 

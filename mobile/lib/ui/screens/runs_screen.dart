@@ -465,24 +465,26 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
             padding: nrScreenPadding,
             children: [
               ...header,
-              for (final run in running) ...[
-                _LiveRunCard(
-                  run: run,
-                  stopping: _stopping.contains('${run['run_id']}'),
-                  onStop: () => _stop('${run['run_id']}'),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (queued.isNotEmpty) ...[
-                _QueuedRunsCard(
-                  runs: queued,
-                  expanded: _queuedExpanded,
-                  onToggle: () =>
-                      setState(() => _queuedExpanded = !_queuedExpanded),
-                  stopping: _stopping,
-                  onStop: _stop,
-                ),
-                const SizedBox(height: 12),
+              if (_filter != _RunFilter.active) ...[
+                for (final run in running) ...[
+                  _LiveRunCard(
+                    run: run,
+                    stopping: _stopping.contains('${run['run_id']}'),
+                    onStop: () => _stop('${run['run_id']}'),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (queued.isNotEmpty) ...[
+                  _QueuedRunsCard(
+                    runs: queued,
+                    expanded: _queuedExpanded,
+                    onToggle: () =>
+                        setState(() => _queuedExpanded = !_queuedExpanded),
+                    stopping: _stopping,
+                    onStop: _stop,
+                  ),
+                  const SizedBox(height: 12),
+                ],
               ],
               SingleChildScrollView(
                 key: const ValueKey('runs-filter-pills'),

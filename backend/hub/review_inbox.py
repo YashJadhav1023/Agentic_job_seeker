@@ -271,7 +271,11 @@ def items() -> list[dict]:
                 else _plain_reason(row["state"], result, questions, detail),
                 "detail": detail,
                 "questions": questions,
-                "screenshot": result.get("screenshot") or None,
+                "screenshot": (
+                    (result.get("after_submit_screenshot") or result.get("screenshot"))
+                    if (need == "check_sent" or row["state"] == "form_unconfirmed" or result.get("status") == "unconfirmed")
+                    else result.get("screenshot")
+                ) or None,
                 "updated_at": row["updated_at"],
             })
     out.sort(key=lambda item: (item["updated_at"], item["task_id"]), reverse=True)

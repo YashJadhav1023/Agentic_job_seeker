@@ -905,13 +905,15 @@ def _active_duplicate(kind: str, dry_run: bool) -> dict | None:
     want_dry = bool(dry_run)
     with db() as c:
         run_rows = c.execute("SELECT id, kind, dry_run, log, pid FROM runs ORDER BY started DESC").fetchall()
-        queued_rows = c.execute("SELECT id, kind, dry_run FROM run_queue ORDER BY n").fetchall()
+        queued_rows = c.execute("SELECT id, kind, dry_run, queued_at FROM run_queue ORDER BY n").fetchall()
     for r in run_rows:
         if _kind_family(r["kind"]) == fam and bool(r["dry_run"]) == want_dry and not _skip_exited_row(r):
             if run_status(r["id"], 1).get("running"):
                 return {"run_id": r["id"], "queued": False, "duplicate": True, "dry_run": want_dry}
     for q in queued_rows:
         if _kind_family(q["kind"]) == fam and bool(q["dry_run"]) == want_dry:
+            if _paused_run_reason(q["kind"], q["queued_at"]):
+                continue
             return {"run_id": q["id"], "queued": True, "duplicate": True, "dry_run": want_dry}
     return None
 

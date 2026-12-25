@@ -1203,9 +1203,9 @@ def _alive(pid: int, log_path: str = "") -> bool:
     return True
 
 
-# B45: the form stopped (or refused Submit) before anything was sent; there is no question to answer, and the owner
-# may retry at once. No Q&A hold, no "Answer needed" push.
-NOT_SENT_CODES = ("submit_rejected", "resume_upload_failed", "resume_upload_pending", "required_unfilled")
+# B45: the bot stopped BEFORE pressing Submit (resume not attached / still being read); there is no question to
+# answer, and the owner may retry at once. No Q&A hold, no "Answer needed" push.
+NOT_SENT_CODES = ("resume_upload_failed", "resume_upload_pending")
 
 
 def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:

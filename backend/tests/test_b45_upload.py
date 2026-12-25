@@ -3,8 +3,6 @@
 Live jobs (25 Dec 2026): Greenhouse job 729 pressed Submit with its Resume/CV "Attach" slot empty (the collector read the
 upload as an optional field called "Attach"); Lever job 868 pressed Submit while the page still said "Analyzing resume...".
 These synthetic pages copy the markup of the live forms (no personal data, loopback only)."""
-import pytest
-
 import career_apply_browser as cb
 from test_career_apply import (F, browser, fixture_url, isolated_form_environment,  # noqa: F401
                                platform_run, site)
@@ -145,23 +143,92 @@ def test_lever_analysis_that_never_ends_stops_before_submit(browser, site, F, tm
     assert "not sent" in r["reason"].lower(), r
 
 
-# Lever custom question: the required mark is a star in the label box, the radios carry no `required` attribute.
-# The page clears the answer after the bot picked it (as a re-render would), so it is empty at Submit time.
-HEAR = """<li class="application-question custom-question">
- <div class="application-label full-width multiple-choice"><div class="text">How did you hear about this job?
-   <span class="required">&#x2731;</span></div></div>
- <div class="application-field full-width"><ul data-qa="multiple-choice">
-  <li><label><input type="radio" name="cards[q][field0]" value="LinkedIn"><span class="application-answer-alternative">LinkedIn</span></label></li>
-  <li><label><input type="radio" name="cards[q][field0]" value="Naukri"><span class="application-answer-alternative">Naukri</span></label></li>
-  <li><label><input type="radio" name="cards[q][field0]" value="Company website"><span class="application-answer-alternative">Company website</span></label></li>
-  <li><label><input type="radio" name="cards[q][field0]" value="Others"><span class="application-answer-alternative">Others</span></label></li>
- </ul></div></li>"""
-HEAR_RESET = """document.querySelectorAll('input[type=radio]').forEach(r => r.addEventListener('change', () =>
-   setTimeout(() => document.querySelectorAll('input[type=radio]').forEach(x => { x.checked = false; }), 50)));"""
+# Review 3: the general required re-check before Submit is gone. A required yes/no checkbox answered No stays
+# unchecked and the form still submits. (value="": decide() leaves a native box with the default value 'on'
+# unresolved, a separate gap noted in the report.)
+JOIN_NO = """<li class="application-question"><label><input type="checkbox" name="join" value="" aria-required="true">
+  Can you join immediately? <span class="required">&#x2731;</span></label></li>"""
 
 
-def test_required_radio_empty_at_submit_time_stops_before_submit(browser, site, F, tmp_path):
-    r = _lever(browser, F, tmp_path, site, "lever-radio.html", 0, extra=HEAR, script=HEAR_RESET)
-    assert r["status"] == "unresolved" and r["reason_code"] == "required_unfilled", r
-    assert r["submission_attempted"] is False and r["submission_confirmed"] is False, r
-    assert "How did you hear about this job?" in r["reason"] and "Company website" not in r["reason"], r
+def test_required_yes_no_checkbox_answered_no_still_submits(browser, site, F, tmp_path):
+    F = dict(F, can_join_immediately=False)
+    r = _lever(browser, F, tmp_path, site, "lever-join-no.html", 0, extra=JOIN_NO)
+    assert r["status"] == "applied", r
+
+
+# Review 3, finding 6: an enclosing role=group around several controls does not name or require the file slot.
+SECTION = """<!doctype html><body><form>
+<div role="group" aria-labelledby="sec-h" aria-required="true"><h3 id="sec-h">Additional Application Info</h3>
+ <label for=nt>Notes</label><input id=nt name=notes>
+ <label for=opt>Cover Letter (optional)</label><input id=opt type=file name=cover_letter>
+</div></form></body>"""
+TWO_IDS = GH_UPLOAD.format(id="resume", req="true", title="Resume/CV", star="*").replace(
+    'aria-labelledby="upload-label-resume"', 'aria-labelledby="upload-label-resume upload-help"').replace(
+    '<div class="file-upload__wrapper">', '<div id="upload-help">PDF only</div><div class="file-upload__wrapper">')
+
+
+def test_enclosing_section_group_does_not_name_or_require_the_upload(browser, site, tmp_path):
+    d = next(x for x in _collect(browser, tmp_path, site, "section.html", SECTION) if x["kind"] == "file")
+    assert d["required"] is False and "Additional Application Info" not in d["label"], d
+
+
+def test_group_label_ids_keep_their_order(browser, site, tmp_path):
+    d = next(x for x in _collect(browser, tmp_path, site, "two-ids.html", "<form>" + TWO_IDS + "</form>")
+             if x["kind"] == "file")
+    assert d["label"].startswith("Resume/CV"), d
+
+# ---- B45 round 2. A: only a real in-progress status (or a busy resume area) holds Submit.
+STATIC_HELP = """<li><p>By uploading your resume, you agree to our privacy policy.</p></li>
+ <li><p>Uploading files over 5 MB is not supported.</p></li>
+ <li><p>Parsing your resume fills the form for you</p></li>
+ <li><div aria-busy="true" style="width:100px;height:20px">Chat</div></li>"""
+
+
+def test_static_upload_help_text_and_unrelated_busy_box_do_not_hold_submit(browser, site, F, tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "UPLOAD_SETTLE_MS", 1500)
+    r = _lever(browser, F, tmp_path, site, "lever-static.html", 0, extra=STATIC_HELP)
+    assert r["status"] == "applied", r
+
+
+RESUME_BUSY = """inp.addEventListener('change', () => document.querySelector('li.resume').setAttribute('aria-busy', 'true'));"""
+
+
+def test_busy_resume_area_that_never_settles_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "UPLOAD_SETTLE_MS", 1500)
+    r = _lever(browser, F, tmp_path, site, "lever-busy.html", 0, script=RESUME_BUSY)
+    assert r["status"] == "unresolved" and r["reason_code"] == "resume_upload_pending", r
+    assert r["submission_attempted"] is False, r
+
+
+# ---- B: an optional resume slot (Ashby "Autofill from resume") that clears itself does not stop the bot when the
+# real Resume field holds the file; with no slot holding it, the bot stops before Submit.
+ASHBY = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=f onsubmit="event.preventDefault(); window.pressed=1;
+  document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+ <div class=autofill><label for=af>Autofill from resume</label><input id=af type=file name=autofill></div>
+ <div><label for=nm>Name *</label><input id=nm name=name required></div>
+ <div><label for=em>Email *</label><input id=em type=email name=email required></div>
+ {resume}
+ <button type=submit>Submit application</button>
+</form>
+<script>
+ const af = document.getElementById('af');
+ af.addEventListener('change', () => { af.value = ''; });   // reads the file, then clears itself
+</script></body>"""
+ASHBY_RESUME = '<div><label for=rs>Resume *</label><input id=rs type=file name=resume required></div>'
+
+
+def _ashby(browser, F, tmp_path, site, name, resume):
+    url = fixture_url(tmp_path, site, name, ASHBY.replace("{resume}", resume))
+    return platform_run(browser, F, tmp_path, url, "career")
+
+
+def test_optional_autofill_slot_failure_does_not_stop_when_the_resume_field_holds_it(browser, site, F, tmp_path):
+    r = _ashby(browser, F, tmp_path, site, "ashby-two.html", ASHBY_RESUME)
+    assert r["status"] == "applied", r
+
+
+def test_optional_resume_slot_failure_with_no_slot_holding_it_stops_before_submit(browser, site, F, tmp_path):
+    r = _ashby(browser, F, tmp_path, site, "ashby-one.html", "")
+    assert r["status"] == "unresolved" and r["reason_code"] == "resume_upload_failed", r
+    assert r["submission_attempted"] is False, r

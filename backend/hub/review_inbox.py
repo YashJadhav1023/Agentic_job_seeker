@@ -28,14 +28,10 @@ _PLAIN_REASONS = {
     "unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "submission_unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "form_unconfirmed": "The bot pressed Submit but saw no confirmation.",
-    "submit_rejected": "The employer's form refused Submit because a field was missing or wrong, so nothing was sent. "
-                       "See the detail, fix it, then retry.",
     "resume_upload_failed": "Your resume did not attach to the employer's form, so the bot did not press Submit and "
                             "nothing was sent. You can retry.",
     "resume_upload_pending": "The employer's form was still reading your resume, so the bot did not press Submit and "
                              "nothing was sent. You can retry.",
-    "required_unfilled": "A required answer was empty when the bot was about to press Submit, so it did not press it "
-                         "and nothing was sent. You can retry.",
     "resume_not_selected": "The bot could not confirm your resume on LinkedIn. Check the resume saved in your LinkedIn account, then retry.",
     "apply_yourself": "Naukri did not open this job for the bot. Open it and apply yourself.",
     "account_required": "This company's site asks you to create an account or sign in.",

@@ -1,35 +1,13 @@
-"""B45: how the review screen and retry treat a refused Submit and an uncertain one."""
+"""B45: how retry treats an uncertain Submit (plain wording; the owner's Not sent step opens a new attempt)."""
 import core
 import review_inbox
 import selected_apply
 from test_review_inbox import _add_job, _add_task, client, tmp_profile  # noqa: F401
 
-REFUSED = {"status": "unresolved", "reason_code": "submit_rejected", "submission_attempted": False,
-           "submission_confirmed": False,
-           "reason": "The employer's form refused Submit and stayed open, so nothing was sent: Portfolio is required."}
-
 
 def _fake_enqueue(called):
     return lambda p, ids, dry, fresh_preview=False: called.append(ids) or {
         "run_id": "applications-selected-1", "routes": [{"job_id": i} for i in ids], "skipped": []}
-
-
-def test_refused_submit_is_not_shown_as_check_sent_or_missing_answers(tmp_profile):
-    jid = _add_job(70)
-    _add_task(jid, state="requires_input", result=REFUSED)
-    item = next(i for i in review_inbox.items() if i["job_id"] == jid)
-    assert item["need"] == "error", item
-    assert "nothing was sent" in item["reason"] and "answer" not in item["reason"], item
-    assert "Portfolio is required" in item["detail"], item
-
-
-def test_refused_submit_can_be_retried_without_not_sent(monkeypatch, tmp_profile):
-    jid = _add_job(71)
-    _add_task(jid, state="requires_input", result=REFUSED)
-    called = []
-    monkeypatch.setattr(selected_apply, "enqueue", _fake_enqueue(called))
-    r = review_inbox.act("retry", [jid], dry_run=True)
-    assert r["done"] == [jid] and called == [[jid]], r
 
 
 def test_retry_of_uncertain_job_explains_the_not_sent_step_in_plain_words(monkeypatch, tmp_profile):

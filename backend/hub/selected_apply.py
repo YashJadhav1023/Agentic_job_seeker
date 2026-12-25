@@ -1985,6 +1985,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     # The hold stays on the URL the task was queued with (job["url"]), where the next enqueue looks.
                     remember_route(task["method"], job["url"], dry, result, profile=profile,
                                    company=job.get("company", ""), job_id=task["job_id"])
+                if (not dry and result.get("status") in ("unresolved", "requires_input")
+                        and result.get("submission_attempted") is not True
+                        and result.get("reason_code") not in core.NOT_SENT_CODES):  # review 3: no hold was written
                     summary["held_jobs"].append({
                         "job_id": task["job_id"],
                         "title": job.get("title") or "",

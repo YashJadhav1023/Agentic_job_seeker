@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
-from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, FORM_STATE_JS, SURFACE_JS, UPLOAD_BUSY_JS
+from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS, UPLOAD_BUSY_JS
 
 CONFIRMATION_WAIT_MS = 12000
 UPLOAD_SETTLE_MS = 30000  # B45: the longest wait for a resume the form is still uploading / reading before Submit
@@ -2104,6 +2104,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         step = 0
         replans = 0
         resume_states = {}
+        optional_resume_failed = False
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
@@ -2212,7 +2213,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     why["required"] = bool(d.get("required"))
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
-                    if act == "upload" and (d.get("required") or intent(d) == "resume"):
+                    if act == "upload" and not d.get("required") and intent(d) == "resume":
+                        # Ashby's optional "Autofill from resume" may clear itself after reading the file: decide at
+                        # Submit time whether any resume slot holds the resume (_pre_submit_stop).
+                        optional_resume_failed = True
+                    elif act == "upload" and d.get("required"):
                         # B45 (job 729): never press Submit without the resume; nothing was sent, so Retry stays open.
                         res.update(status="unresolved", reason_code="resume_upload_failed",
                                    reason="Not sent: the resume did not attach to the form "
@@ -2312,7 +2317,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             stop = None
             if final and not dry:
                 # B45 (jobs 729, 868): the resume must be attached and read, and every required answer still set.
-                stop, gated = _pre_submit_stop(page, scope, F)
+                stop, gated = _pre_submit_stop(page, scope, F, optional_resume_failed)
                 descs = gated or descs
             if final or nxt is None:
                 shot_dir.mkdir(parents=True, exist_ok=True)
@@ -2343,7 +2348,6 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
                 before = _body_text(page)
-                before_form = _form_state(scope)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
                 mark("apply_click")
@@ -2368,12 +2372,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         break
                     res["security_code"] = "entered"
                 errs = _new_text(before, after)
-                refused = _submit_refused(scope, descs, platform, kind, before_form, res)
-                if refused:  # the same form is still open with field errors: the employer did not take it
-                    res.update(status="unresolved", reason_code="submit_rejected", submission_attempted=False,
-                               reason="The employer's form refused Submit and stayed open, so nothing was sent: "
-                                      + "; ".join(refused)[:400])
-                    return res
+                # B45 review 3: an error after Submit never proves "not sent"; it stays unconfirmed (owner's Not sent).
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 after_shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}-after-submit.png"
                 try:  # evidence for the owner: what the page showed when no confirmation came
@@ -2608,70 +2607,33 @@ def submission_evidence(before: str, after: str) -> str:
     return ""
 
 
-FIELD_ERROR_LINE_RX = re.compile(r"\b(?:is required|required field|field is required|is invalid|"
-                                 r"can(?:no|['’])t be (?:blank|empty))\b", re.I)
-# Wording that names a requirement without refusing the form (review 2, finding 2).
-_NOT_A_FIELD_ERROR_RX = re.compile(r"no (?:further|more|other) action|nothing (?:else|more|further)|verif|security code|"
-                                   r"(?:verification|access|confirmation|one[- ]time) code|one[- ]time|\botp\b|check your (?:e-?mail|inbox)", re.I)
-
-
 def _field_name(d: dict) -> str:
     """The form's own name for a control (first label part), without a required mark. Never an answer."""
     name = str(d.get("label") or d.get("name") or d.get("kind") or "").split(" | ")[0]
     return re.sub(r"[\s*:\u2731]+$", "", re.sub(r"\(optional\)", "", name, flags=re.I)).strip()[:120]
 
 
-def _form_state(scope) -> dict:
-    try:
-        return scope.evaluate(FORM_STATE_JS) or {}
-    except Exception:  # noqa: BLE001 - an unreadable form proves nothing
-        return {}
-
-
-def _unfilled(d: dict, values: dict) -> bool:
-    tags = [o.get("i") for o in d.get("options") or []] if d.get("kind") == "radio" else [d.get("i")]
-    return all(not values.get(t) for t in tags if t)
-
-
-def _submit_refused(scope, descs, platform, kind, before: dict, res: dict) -> list[str]:
-    """Errors that PROVE the employer refused Submit, so nothing was sent; [] when anything is uncertain (review 2):
-    no security-code step ran, every value filled before Submit is still there (no reset), the same form is open with
-    an ENABLED Submit, and each error, read from the form's own root (never another frame), names a field the bot
-    left empty or is that field's own invalid mark."""
-    if res.get("security_code") or not before.get("values"):
-        return []
-    after = _form_state(scope)
-    bv, av = before["values"], after.get("values") or {}
-    if any(v and av.get(k) != v for k, v in bv.items()):
-        return []  # a value the bot set is gone or changed: a reset after an accepted Submit looks like this
-    try:
-        if _field_structure(_collect(scope)) != _field_structure(descs):
-            return []
-        if not any(_nav_kind(x, platform, kind) == "submit" and not x.get("disabled") for x in _buttons(scope)):
-            return []
-    except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
-        return []
-    empty = [d for d in descs if _unfilled(d, bv)]
-    names = [n for n in (norm(_field_name(d)) for d in empty) if len(n) >= 3]
-    lines = [ln.strip()[:180] for ln in _new_text(before.get("text") or "", after.get("text") or "").splitlines()
-             if len(ln) <= 200 and FIELD_ERROR_LINE_RX.search(ln) and not SUCCESS_RX.search(ln)
-             and not _NOT_A_FIELD_ERROR_RX.search(ln) and any(n in norm(ln) for n in names)]
-    bad = set(after.get("invalid") or []) - set(before.get("invalid") or [])
-    marks = [f"{_field_name(d)}: marked invalid" for d in empty
-             if any(t in bad for t in ([o.get("i") for o in d.get("options") or []] + [d.get("i")]))]
-    return list(dict.fromkeys(lines + marks))[:5]
-
-
 def _upload_busy(scope) -> str:
     try:
         return scope.evaluate(UPLOAD_BUSY_JS) or ""
-    except Exception:  # noqa: BLE001 - an unreadable page is checked by the required-field pass below
+    except Exception:  # noqa: BLE001 - an unreadable page shows no busy status
         return ""
 
 
-def _pre_submit_stop(page, scope, F: dict):
+def _slot_holds(scope, d: dict, fname: str) -> bool:
+    if d.get("uploaded"):
+        return True
+    loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+    try:
+        return bool(fname and loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=2000))
+    except Exception:  # noqa: BLE001 - a swapped-out input proves nothing either way
+        return False
+
+
+def _pre_submit_stop(page, scope, F: dict, optional_resume_failed: bool = False):
     """-> (stop, descs). stop is None when Submit may be pressed, else the not-sent result fields (B45). Waits up to
-    UPLOAD_SETTLE_MS for an upload the form is still reading, then checks every required control on the form now."""
+    UPLOAD_SETTLE_MS for an upload the form is still reading. When only an optional resume slot failed (Ashby's
+    "Autofill from resume"), Submit needs another resume slot holding the file."""
     deadline = time.monotonic() + UPLOAD_SETTLE_MS / 1000
     busy = _upload_busy(scope)
     while busy and time.monotonic() < deadline:
@@ -2681,34 +2643,15 @@ def _pre_submit_stop(page, scope, F: dict):
         return {"reason_code": "resume_upload_pending",
                 "reason": f"Not sent: the form still showed '{busy[:80]}' after {UPLOAD_SETTLE_MS // 1000} s, so the bot "
                           "did not press Submit. Retry later, or apply yourself."}, None
+    if not optional_resume_failed:
+        return None, None
     now = _collect(scope)
     fname = Path(str((F or {}).get("resume_path") or "")).name.strip().lower()
-    for d in now:
-        if not d.get("required"):
-            continue
-        k = d.get("kind")
-        if k == "file":
-            loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
-            if d.get("uploaded") or (fname and loc.evaluate(_DROPZONE_SHOWS_JS, fname)):
-                continue
-            return {"reason_code": "resume_upload_failed",
-                    "reason": f"Not sent: the required upload '{_field_name(d)}' was empty when the bot was about to "
-                              "press Submit, so it did not press it. Retry, or apply yourself."}, now
-        if k == "radio" or (k == "checkbox" and not d.get("group")):
-            empty = not d.get("checked")
-        elif k == "select":
-            v = d.get("value") or ""
-            empty = not v or any(o.get("placeholder") and o.get("value") == v for o in d.get("options") or [])
-        elif k in ("text", "textarea") and d.get("role") != "combobox":
-            empty = not str(d.get("value") or "").strip()
-        else:
-            continue
-        if empty:
-            return {"reason_code": "required_unfilled",
-                    "reason": f"Not sent: the required question '{_field_name(d)}' was empty when the bot was about to "
-                              "press Submit, so it did not press it. Retry."}, now
+    if not any(d.get("kind") == "file" and intent(d) == "resume" and _slot_holds(scope, d, fname) for d in now):
+        return {"reason_code": "resume_upload_failed",
+                "reason": "Not sent: the resume did not attach to any resume field on the form, so the bot did "
+                          "not press Submit. Retry, or apply yourself."}, now
     return None, now
-
 
 def _field_errors(scope) -> list[str]:
     try:

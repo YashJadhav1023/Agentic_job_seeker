@@ -86,7 +86,8 @@ def test_retry_still_skips_form_unconfirmed(tmp_db, monkeypatch):
     res = review_inbox.act("retry", [103], dry_run=True)
     assert res["done"] == []
     assert len(res["skipped"]) == 1
-    assert "uncertain submission" in res["skipped"][0]["reason"].lower()
+    reason = res["skipped"][0]["reason"]
+    assert "may already have sent" in reason.lower() and "Not sent" in reason, reason  # B45 plain wording
 
 
 @pytest.mark.parametrize(

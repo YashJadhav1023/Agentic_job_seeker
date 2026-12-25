@@ -1,6 +1,7 @@
 """job-hub core: profile, tracker DB, background runner, Gmail mailer. Stdlib + PyYAML only."""
 import json, math, os, random, re, smtplib, sqlite3, ssl, subprocess, sys, threading, time, uuid
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -812,12 +813,15 @@ def _defer_dispatch() -> bool:
     return os.environ.get("JOBHUB_DEFER_DISPATCH") == "1"
 
 
-def _record_unstarted(r: dict, message: str) -> None:
-    """Finish queued run `r` as a failed run that never started (status readers see `message`)."""
+def _record_unstarted(r: dict, message: str, *, cancelled: bool = False) -> None:
+    """Finish queued run `r` as a run that never started: failed, or stopped when `cancelled` (status readers see
+    `message`)."""
     RUNS.mkdir(parents=True, exist_ok=True)
     log = RUNS / f"{r['id']}.log"
     log.write_text(message + "\n")
-    Path(str(log) + ".exit").write_text("1\n")
+    if cancelled:
+        Path(str(log) + ".cancel").write_text(now_iso())
+    Path(str(log) + ".exit").write_text("130\n" if cancelled else "1\n")
     with db() as c:
         c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                   (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
@@ -847,6 +851,69 @@ def _legacy_live_allowance(env_extra: dict) -> tuple:
 
 _LAUNCH_FAILURES: dict = {}  # run id -> OSError of a process the OS could not start (read by spawn() under the lock)
 _NOT_STARTED: dict = {}  # run id -> (state, reason) of a run the dispatcher cancelled or refused (read by spawn())
+dedupe_active_spawn = ContextVar("dedupe_active_spawn", default=False)
+# Kinds an alarm may skip when one is already waiting. Never "applications-selected": its caller reserves
+# application_tasks for the new run before it spawns, so returning another run's id would strand those jobs.
+_DEDUPE_FAMILIES = {"apply-linkedin", "apply-naukri", "posts", "autopilot", "autopilot-email", "search-global",
+                    "indeed-search", "task-send_hr_emails", "task-whatsapp_send", "hr"}
+_PAUSED_RUN_PLATFORM = {
+    "apply-naukri": ("naukri", "Naukri"),
+    "naukri-resume": ("naukri", "Naukri"),
+    "apply-linkedin": ("linkedin", "LinkedIn"),
+}
+
+
+def _kind_family(kind: str) -> str:
+    k = (kind or "").strip().lower()
+    return "hr" if k.startswith("hr-") else k
+
+
+def _local_dt(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value)).astimezone()
+    except (TypeError, ValueError):
+        return None
+
+
+def _paused_run_reason(kind: str, queued_at: str) -> str:
+    """Return refusal message when a queued platform run is covered by a pause set at or after queuing."""
+    entry = _PAUSED_RUN_PLATFORM.get((kind or "").strip().lower())
+    if not entry:
+        return ""
+    platform, label = entry
+    with db() as c:
+        row = c.execute("SELECT blocked_until, at FROM platform_state WHERE platform=?", (platform,)).fetchone()
+    if not row:
+        return ""
+    until = _local_dt(row["blocked_until"])
+    paused_at = _local_dt(row["at"])
+    queued = _local_dt(queued_at)
+    if not until or not paused_at or not queued:
+        return ""
+    if until <= datetime.now().astimezone() or paused_at < queued:
+        return ""
+    return f"{label} is paused until {until.strftime('%H:%M')}; this run did not start"
+
+
+def _active_duplicate(kind: str, dry_run: bool) -> dict | None:
+    """Return existing running/queued run info for the same kind family and dry_run flag."""
+    fam = _kind_family(kind)
+    if fam not in _DEDUPE_FAMILIES:
+        return None
+    want_dry = bool(dry_run)
+    with db() as c:
+        run_rows = c.execute("SELECT id, kind, dry_run, log, pid FROM runs ORDER BY started DESC").fetchall()
+        queued_rows = c.execute("SELECT id, kind, dry_run FROM run_queue ORDER BY n").fetchall()
+    for r in run_rows:
+        if _kind_family(r["kind"]) == fam and bool(r["dry_run"]) == want_dry and not _skip_exited_row(r):
+            if run_status(r["id"], 1).get("running"):
+                return {"run_id": r["id"], "queued": False, "duplicate": True, "dry_run": want_dry}
+    for q in queued_rows:
+        if _kind_family(q["kind"]) == fam and bool(q["dry_run"]) == want_dry:
+            return {"run_id": q["id"], "queued": True, "duplicate": True, "dry_run": want_dry}
+    return None
 
 
 def _dispatch_queue_locked() -> list:
@@ -891,6 +958,11 @@ def _dispatch_queue_locked() -> list:
                           (r["id"], r["kind"], r["args"], now_iso(), str(log), 0, r["dry_run"]))
                 c.execute("DELETE FROM run_queue WHERE id=?", (r["id"],))
             _NOT_STARTED[r["id"]] = ("cancelled", "Applications were paused before this run started; nothing was sent.")
+            continue
+        paused_reason = _paused_run_reason(r["kind"], r["queued_at"])
+        if paused_reason:
+            _record_unstarted(r, paused_reason, cancelled=True)
+            _NOT_STARTED[r["id"]] = ("cancelled", paused_reason)
             continue
         parent = r["parent"] or ""
         # A waiting coordinator is not another working slot while its child
@@ -1021,6 +1093,10 @@ def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args
     run that cannot start yet is put in a FIFO queue (state "queued") and starts by itself as soon as it can."""
     rid = f"{kind}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
     with _dispatcher_guard():
+        if dedupe_active_spawn.get():
+            dup = _active_duplicate(kind, dry_run)
+            if dup is not None:
+                return dup
         with db() as c:
             c.execute("INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,?,?,?,?,?,?,?,?)",
                       (rid, kind, json.dumps([str(x) for x in argv]), str(cwd),

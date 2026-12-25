@@ -226,24 +226,27 @@ def _ready_rows(rows: list[dict]) -> list[dict]:
     linked = {m: login_helper.has_cookie(core.ROOT / ".profiles" / m, login_helper.SIGNED_IN[m])
               for m in ("linkedin", "naukri")}
     suppressed: set[str] = set()
-    if any(r.get("jd_emails") not in (None, "", "[]") for r in rows):
-        with core.db() as db:
-            suppressed = {str(r[0]).strip().lower() for r in db.execute("SELECT key FROM suppression")}
     domain_cache: dict[str, bool] = {}
     usable = []
-    for row in rows:
-        try:
-            method = selected_apply.route(row)["application_method"]
-        except ValueError:
-            if _can_email_from_jd(row, email_days, suppressed, domain_cache):
-                usable.append((True, row))
-            continue
-        # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
-        # The email check reads the database, so it runs only when the form route is not usable.
-        if (linked.get(method, True)
-                or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
-                or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
-            usable.append((method != "career", row))
+    with core.db() as db:
+        if any(r.get("jd_emails") not in (None, "", "[]") for r in rows):
+            suppressed = {str(r[0]).strip().lower() for r in db.execute("SELECT key FROM suppression")}
+        for row in rows:
+            try:
+                chosen = selected_apply.route(row)
+                method = chosen["application_method"]
+            except ValueError:
+                if _can_email_from_jd(row, email_days, suppressed, domain_cache):
+                    usable.append((True, row))
+                continue
+            if isinstance(selected_apply._submission_guard(db, row, chosen["target_url"]), dict):
+                continue
+            # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
+            # The email check reads the database, so it runs only when the form route is not usable.
+            if (linked.get(method, True)
+                    or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
+                    or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
+                usable.append((method != "career", row))
     groups = {}
     ids = set()
     for _, row in sorted(usable, key=lambda item: item[0]):  # stable; the employer's own link wins over a board copy

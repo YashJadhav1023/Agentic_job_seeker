@@ -9,7 +9,7 @@ Backends (vendored in ./tools, pinned SHAs in tools.lock):
 Everything real (submitting applications, sending mail) defaults to DRY-RUN.
 """
 import json, os, random, re, sys, threading, time, traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -119,6 +119,33 @@ def login_platform(a):
     return r
 
 
+def _cooldown_display(name: str, reason: str) -> str:
+    if reason.endswith("human_check not answered"):
+        prefix = "'Are you human?' check was not solved."
+    elif reason.endswith("login not answered"):
+        prefix = "Sign-in was not finished."
+    else:
+        return reason
+    try:
+        with core.db() as c:
+            row = c.execute("SELECT blocked_until FROM platform_state WHERE platform=?", (name,)).fetchone()
+        if not row or not row["blocked_until"]:
+            return reason
+        until = datetime.fromisoformat(row["blocked_until"])
+        if until.tzinfo is not None:
+            until = until.astimezone()
+        now = datetime.now(until.tzinfo) if until.tzinfo is not None else datetime.now()
+        if until.date() == now.date():
+            day = "today"
+        elif until.date() == (now + timedelta(days=1)).date():
+            day = "tomorrow"
+        else:
+            day = until.strftime("%d %b")
+        return f"{prefix} Resumes {until.strftime('%H:%M')} {day}"  # the app prints "Paused for <site>:" first
+    except (TypeError, ValueError):
+        return reason
+
+
 def hub_status(_):
     p = core.load_profile()
     ok, why = core.real_actions_allowed(p)
@@ -159,8 +186,9 @@ def hub_status(_):
         "login_sessions_saved": {pl: _has_session(pl) for pl in ("naukri", "indeed", "linkedin")},
         "chromium_installed": chrome,
         "chromium_error": chrome_error,
-        "autopilot": {"stopped": autopilot.stopped(), "cooldowns": {k: autopilot.platform_blocked(k) for k in
-                      ("linkedin", "naukri", "linkedin_search", "naukri_search", "indeed_search") if autopilot.platform_blocked(k)},
+        "autopilot": {"stopped": autopilot.stopped(), "cooldowns": {k: _cooldown_display(k, b) for k in
+                      ("linkedin", "naukri", "linkedin_search", "naukri_search", "indeed_search")
+                      if (b := autopilot.platform_blocked(k))},
                       "reacher_configured": bool(contacts._reacher_url())},
         "today": {"applications": core.applied_today(), "emails_sent": core.sent_today(),
                   "caps": {"applications": p["limits"]["max_applies_per_day_total"],

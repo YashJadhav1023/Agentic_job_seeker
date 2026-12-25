@@ -343,3 +343,53 @@ def test_ready_only_does_not_count_an_address_autopilot_would_reject(candidate, 
 
     out, ids = listed(ready_only=True)
     assert junk not in ids
+
+
+def test_ready_only_drops_jobs_refused_by_same_vacancy_guard(candidate, monkeypatch):
+    """B1: a scored copy of an already-applied or uncertain vacancy is dropped from ready_only."""
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: True)
+    applied_desc = "Manage Kubernetes clusters and Terraform pipelines in Pune."
+    applied_copy = add_job("https://www.naukri.com/job-listings-devops-9001", source="naukri",
+                           title="DevOps Engineer", company="AcmeLabs", status="applied", score=96.0)
+    dup_scored = add_job("https://www.linkedin.com/jobs/view/9002", source="linkedin",
+                         title="DevOps Engineer", company="AcmeLabs", status="scored", score=95.0)
+    describe(applied_copy, "Pune", applied_desc)
+    describe(dup_scored, "Pune", applied_desc)
+
+    uncertain_desc = "Own monitoring, alerts and incident response for payments in Bengaluru."
+    uncertain_copy = add_job("https://boards.greenhouse.io/betaops/jobs/9003", source="career",
+                             title="Site Reliability Engineer", company="BetaOps", status="form_unconfirmed", score=91.0)
+    uncertain_dup = add_job("https://www.linkedin.com/jobs/view/9004", source="linkedin",
+                            title="Site Reliability Engineer", company="BetaOps", status="scored", score=90.0)
+    describe(uncertain_copy, "Bengaluru", uncertain_desc)
+    describe(uncertain_dup, "Bengaluru", uncertain_desc)
+
+    good = add_job("https://www.linkedin.com/jobs/view/9005", source="linkedin",
+                   title="Platform Engineer", company="GammaCloud", status="scored", score=80.0)
+    describe(good, "Pune", "Build CI/CD workflows and observability for cloud teams.")
+
+    out, ids = listed(ready_only=True)
+    assert ids == [good]
+    assert out["total"] == out["counts"]["scored"] == 1
+
+
+def test_ready_only_keeps_emailable_row_when_route_raises_value_error(candidate, monkeypatch):
+    """B1: rows without a form route still follow the JD-email rule."""
+    monkeypatch.setattr("login_helper.has_cookie", lambda *a: False)
+    candidate["hr_outreach"] = {"one_email_per_company_days": 60}
+    applied_desc = "Manage Kubernetes clusters and Terraform pipelines in Pune."
+    applied_copy = add_job("https://www.naukri.com/job-listings-devops-9101", source="naukri",
+                           title="DevOps Engineer", company="AcmeLabs", status="applied", score=96.0)
+    dup_direct = add_job("https://boards.greenhouse.io/acmelabs/jobs/9102", source="career",
+                         title="DevOps Engineer", company="AcmeLabs", status="scored", score=95.0)
+    describe(applied_copy, "Pune", applied_desc)
+    describe(dup_direct, "Pune", applied_desc)
+
+    indeed_email = add_job("https://in.indeed.com/viewjob?jk=em9103", source="indeed",
+                           title="Cloud Engineer", company="EmailOnlyCo", status="scored", score=82.0)
+    with core.db() as db:
+        db.execute("UPDATE jobs SET jd_emails=? WHERE id=?", (json.dumps(["hr@emailonly.example"]), indeed_email))
+
+    out, ids = listed(ready_only=True)
+    assert ids == [indeed_email]
+    assert out["total"] == out["counts"]["scored"] == 1

@@ -28,6 +28,8 @@ _PLAIN_REASONS = {
     "unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "submission_unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "form_unconfirmed": "The bot pressed Submit but saw no confirmation.",
+    "resume_upload_failed": "Your resume did not attach to the employer's form, so the bot did not press Submit and "
+                            "nothing was sent. You can retry.",
     "resume_not_selected": "The bot could not confirm your resume on LinkedIn. Check the resume saved in your LinkedIn account, then retry.",
     "apply_yourself": "Naukri did not open this job for the bot. Open it and apply yourself.",
     "account_required": "This company's site asks you to create an account or sign in.",
@@ -70,7 +72,7 @@ def _need_for(state: str, result: dict) -> str:
     code = result.get("reason_code")
     if code == "apply_yourself":  # Naukri preview: the owner applies on the job page himself
         return "company_site"
-    if code in ("step_stuck", "resume_not_selected"):  # R-24: nothing to answer; the reason says what to check
+    if code in ("step_stuck", "resume_not_selected") + core.NOT_SENT_CODES:  # R-24: nothing to answer; the reason says what to check
         return "error"
     if result.get("status") == "unresolved" or code in ("ats_unanswered", "input_required"):
         return "answer"
@@ -269,7 +271,11 @@ def items() -> list[dict]:
                 else _plain_reason(row["state"], result, questions, detail),
                 "detail": detail,
                 "questions": questions,
-                "screenshot": result.get("screenshot") or None,
+                "screenshot": (
+                    (result.get("after_submit_screenshot") or result.get("screenshot"))
+                    if (need == "check_sent" or row["state"] == "form_unconfirmed" or result.get("status") == "unconfirmed")
+                    else result.get("screenshot")
+                ) or None,
                 "updated_at": row["updated_at"],
             })
     out.sort(key=lambda item: (item["updated_at"], item["task_id"]), reverse=True)
@@ -404,7 +410,8 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
         task = tasks.get(jid)
         is_check_sent = bool(task and _need_for(task["state"], _parse_result(task["result"])) == "check_sent")
         if is_check_sent or jobs[jid].get("status") == "form_unconfirmed":
-            skipped.append({"job_id": jid, "reason": "uncertain submission; confirm not_applied before retrying"})
+            skipped.append({"job_id": jid, "reason": "The bot may already have sent this application. Check the "
+                            "employer site or your email; if nothing arrived, tap Not sent, then retry."})
             continue
         retry_ids.append(jid)
     if not retry_ids:

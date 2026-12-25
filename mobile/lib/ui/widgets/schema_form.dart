@@ -11,12 +11,16 @@ class SchemaForm extends StatefulWidget {
     required this.required,
     required this.onChanged,
     this.initial = const {},
+    this.optionLabel,
+    this.onUserChanged,
   });
 
   final Map<String, Map<String, dynamic>> properties;
   final List<String> required;
   final Map<String, dynamic> initial;
   final ValueChanged<Map<String, dynamic>> onChanged;
+  final String Function(String field, String value)? optionLabel;
+  final ValueChanged<String>? onUserChanged;
 
   @override
   State<SchemaForm> createState() => SchemaFormState();
@@ -103,6 +107,14 @@ class SchemaFormState extends State<SchemaForm> {
 
   void _set(String name, dynamic v) {
     setState(() => _values[name] = v);
+    widget.onUserChanged?.call(name);
+    widget.onChanged(values);
+  }
+
+  /// Sets a field programmatically (e.g. async defaults) without marking it edited by the user.
+  void setDefaultValue(String name, dynamic v) {
+    if (!mounted) return;
+    setState(() => _values[name] = v);
     widget.onChanged(values);
   }
 
@@ -177,10 +189,12 @@ class SchemaFormState extends State<SchemaForm> {
           children: options
               .map(
                 (o) => FilterChip(
-                  label: Text(o),
+                  label: Text(widget.optionLabel?.call(name, o) ?? o),
                   selected: selected.contains(o),
                   onSelected: (on) {
-                    final next = {...selected};
+                    final next = ((_values[name] as List?) ?? const [])
+                        .map((e) => '$e')
+                        .toSet();
                     on ? next.add(o) : next.remove(o);
                     _set(name, next.toList());
                   },

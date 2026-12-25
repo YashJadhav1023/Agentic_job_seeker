@@ -15,9 +15,11 @@ from urllib.parse import urlparse
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
-from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS
+from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS, UPLOAD_BUSY_JS
 
 CONFIRMATION_WAIT_MS = 12000
+UPLOAD_EVAL_MS = 2000  # B45 review 4 (L8): a detached upload input must not hang 30 s
+RESUME_SETTLE_MS = 20000  # B45: the longest wait before Submit for a resume box that still shows work; never blocks Submit
 STEP_WAIT_MS = 3000
 STEP_RECHECK_MS = 5000  # LinkedIn only: one more wait for a slow step before step_stuck; Next is never pressed again
 RESUME_UPLOAD_WAIT_MS = 20000  # LinkedIn can take several seconds to list a new upload; a refusal toast ends it early
@@ -1120,6 +1122,46 @@ _DROPZONE_SHOWS_JS = """(e, name) => {
   return false;
 }"""
 
+# B45: tag the widget box that holds this file input alone (up to the form), before the upload. Greenhouse swaps the
+# button row, input included, for the file name after a good upload, so the proof is read from the box.
+_MARK_UPLOAD_BOX_JS = """e => {
+  document.querySelectorAll('[data-ajs-upbox]').forEach(x => x.removeAttribute('data-ajs-upbox'));
+  let box = null;
+  for (let w = e.parentElement, i = 0; i < 6 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+    if (w.querySelectorAll('input[type=file]').length !== 1) break;
+    box = w;
+  }
+  if (box) box.setAttribute('data-ajs-upbox', '1');
+  // The narrower box with no other visible control: the resume busy check looks only there (UPLOAD_BUSY_JS).
+  document.querySelectorAll('[data-ajs-ctrlbox]').forEach(x => x.removeAttribute('data-ajs-ctrlbox'));
+  const shown = x => x !== e && x.type !== 'hidden' && !!(x.offsetWidth || x.offsetHeight || x.getClientRects().length);
+  let cbox = null;
+  for (let w = e.parentElement, i = 0; i < 6 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+    if ([...w.querySelectorAll('input,select,textarea')].some(shown)) break;
+    cbox = w;
+  }
+  if (cbox) cbox.setAttribute('data-ajs-ctrlbox', '1');
+}"""
+
+
+def _box_shows(scope, fname: str) -> bool:
+    if not fname:
+        return False
+    box = scope.locator("[data-ajs-upbox]")
+    return bool(box.count() and box.first.evaluate(
+        "(b, n) => b.querySelectorAll('input[type=file]').length <= 1 && (b.innerText || '').toLowerCase().includes(n)",
+        fname, timeout=UPLOAD_EVAL_MS))
+
+
+def _upload_shown(scope, loc, fname: str, allow_box: bool = True) -> bool:
+    if loc.count() and loc.evaluate("e => e.files.length > 0", timeout=UPLOAD_EVAL_MS):
+        return True
+    if not fname:
+        return False
+    if loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=UPLOAD_EVAL_MS):
+        return True
+    return allow_box and _box_shows(scope, fname)
+
 
 def _iti_phone_ok(loc, actual, val) -> bool:
     """intl-tel-input moves the dial code into its country selector and keeps the national digits in the input.
@@ -1172,7 +1214,51 @@ def _pick_listbox(loc, want: str) -> bool:
     return norm(loc.evaluate(_LISTBOX_SELECTED_JS)) == norm(want)
 
 
-def _apply_action(scope, d, act, val, F=None) -> bool:
+# The first visible <label> of a native input, tagged for a click; 'link' when it holds a link or button a click could follow.
+_INPUT_LABEL_JS = """e => {
+  const l = [...(e.labels || [])].find(x => { const r = x.getBoundingClientRect(), s = getComputedStyle(x);
+    return r.width >= 2 && r.height >= 2 && s.visibility !== 'hidden' && s.display !== 'none'; });
+  if (!l) return '';
+  if (l.querySelector('a,button')) return 'link';
+  document.querySelectorAll('[data-ajs-label]').forEach(x => x.removeAttribute('data-ajs-label'));  // a stale tag would take the click
+  l.setAttribute('data-ajs-label', '1');
+  return 'label';
+}"""
+
+
+def _set_native_checked(scope, loc, checked: bool, why: dict | None = None) -> bool:
+    """Set a native radio / checkbox and verify it. LinkedIn keeps the input visually hidden (clipped, zero-size or
+    display:none) and draws it on its <label>, so check(force=True) hits nothing; a person clicks the label instead.
+    A label that holds a link (a privacy notice) gets a click event on the input itself, so the link is never followed."""
+    try:
+        loc.set_checked(checked, timeout=3000, force=True)
+    except Exception as e:  # noqa: BLE001 - hidden input: fall back to the label below
+        if why is not None:
+            why["first_error"] = type(e).__name__
+    if loc.is_checked() == checked:
+        return True
+    how = loc.evaluate(_INPUT_LABEL_JS)
+    if why is not None:
+        why["fallback"] = how or "none"
+    if how == "label":
+        label = scope.locator("[data-ajs-label]").first
+        try:
+            label.click(timeout=3000)
+        finally:
+            try:
+                label.evaluate("e => e.removeAttribute('data-ajs-label')")
+            except Exception:  # noqa: BLE001 - the label re-rendered; the tag went with it
+                pass
+    elif how == "link":
+        loc.dispatch_event("click")
+    return loc.is_checked() == checked
+
+
+def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
+    """Fill one control and verify it. On failure `why` (when given) gets the control kind/role/tag, the action and the
+    exception type, never the answer, so a live "could not fill required field" explains itself."""
+    if why is not None:
+        why.update(kind=d.get("kind", ""), role=d.get("role", ""), tag=d.get("tag", ""), act=act)
     loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
     try:
         if act == "fill":
@@ -1242,32 +1328,30 @@ def _apply_action(scope, d, act, val, F=None) -> bool:
             if target.get_attribute("role") == "radio" and target.evaluate("e => e.tagName") != "INPUT":
                 target.click(timeout=6000)
                 return target.get_attribute("aria-checked") == "true"
-            target.check(timeout=6000, force=True)
-            return target.is_checked()
+            return _set_native_checked(scope, target, True, why)
         elif act in ("check", "uncheck"):
             checked = act == "check"
             if loc.get_attribute("role") == "checkbox" and loc.evaluate("e => e.tagName") != "INPUT":
                 if (loc.get_attribute("aria-checked") == "true") != checked:
                     loc.click(timeout=6000)
                 return (loc.get_attribute("aria-checked") == "true") == checked
-            loc.set_checked(checked, timeout=6000, force=True)
-            return loc.is_checked() == checked
+            return _set_native_checked(scope, loc, checked, why)
         elif act == "upload":
-            loc.set_input_files(val, timeout=8000)
-            if loc.evaluate("e => e.files.length > 0"):
-                return True
-            # Dropzone widgets read the file on change and clear the input; the file name shown in this input's own
-            # widget (never one holding another file input) is the proof.
+            # Dropzone widgets read the file on change and clear the input, or swap the input out for the file name;
+            # the file name shown in this input's own widget (never one holding another file input) is the proof.
             fname = Path(str(val)).name.strip().lower()
-            if not fname:
-                return False
-            for _ in range(10):
-                if loc.evaluate(_DROPZONE_SHOWS_JS, fname):
+            loc.evaluate(_MARK_UPLOAD_BOX_JS, timeout=UPLOAD_EVAL_MS)
+            allow_box = not _box_shows(scope, fname)
+            loc.set_input_files(val, timeout=8000)
+            for _ in range(20):
+                if _upload_shown(scope, loc, fname, allow_box=allow_box):
                     return True
                 loc.page.wait_for_timeout(150)
             return False
         return True
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        if why is not None:
+            why["error"] = type(e).__name__
         return False
 
 
@@ -2099,6 +2183,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if resume_step and d.get("linkedin_resume"):
                     continue
                 act, val, note = decide(d, F, job_ctx, ask)
+                if act == "upload" and intent(d) == "resume" and d.get("resume_done") and _resume_still_held(scope, d, val):
+                    continue  # a dropzone that read the file and cleared itself: a second upload would be judged failed
                 if platform == "linkedin" and act == "upload":
                     if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
                         res.update(status="unresolved", reason_code="resume_not_selected",
@@ -2132,10 +2218,24 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                            " (answer in the app under form_questions; employer-specific answers stay with this company)")
                 return res
             for d, act, val in plan:
-                if _apply_action(scope, d, act, val, F):
+                why: dict = {}
+                if _apply_action(scope, d, act, val, F, why=why):
                     res["filled"] += 1
+                    if act == "upload" and intent(d) == "resume":
+                        _mark_resume_done(scope, d)
+                        _tag_resume_box(scope)
                 else:
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
+                    why["error"] = why.get("error") or why.get("first_error") or "not_verified"
+                    why["required"] = bool(d.get("required"))
+                    res.setdefault("field_failure_detail", []).append(why)
+                    print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
+                    if act == "upload" and d.get("required") and intent(d) == "resume":
+                        # B45 (job 729): never press Submit without the resume; nothing was sent, so Retry stays open.
+                        res.update(status="unresolved", reason_code="resume_upload_failed",
+                                   reason="Not sent: the resume did not attach to the form "
+                                          f"({_field_name(d)}), so the bot did not press Submit. Retry, or apply yourself.")
+                        return res
                     if d.get("required"):
                         res.update(status="unresolved", reason=f"could not fill required field {(d.get('label') or d['kind'])[:300]}")
                         return res
@@ -2227,6 +2327,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
+            if final and not dry:
+                _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
             if final or nxt is None:
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}.png"
@@ -2235,6 +2337,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["screenshot"] = str(shot)
                 except Exception:  # noqa: BLE001
                     pass
+
             if dry and final:
                 res.update(status="dry_filled", reason="DRY-RUN: reached final review, form filled, not submitted")
                 return res
@@ -2277,6 +2380,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         break
                     res["security_code"] = "entered"
                 errs = _new_text(before, after)
+                # B45 review 3: an error after Submit never proves "not sent"; it stays unconfirmed (owner's Not sent).
+                shot_dir.mkdir(parents=True, exist_ok=True)
+                after_shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}-after-submit.png"
+                try:  # evidence for the owner: what the page showed when no confirmation came
+                    page.screenshot(path=str(after_shot), full_page=True)
+                    res["after_submit_screenshot"] = str(after_shot)
+                except Exception:  # noqa: BLE001
+                    pass
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 res.update(status="unconfirmed", reason="no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else ""))
                 if (ROOT / "data" / "STOP").exists():
@@ -2503,6 +2614,55 @@ def submission_evidence(before: str, after: str) -> str:
             return line[:300]
     return ""
 
+
+def _field_name(d: dict) -> str:
+    """The form's own name for a control (first label part), without a required mark. Never an answer."""
+    name = str(d.get("label") or d.get("name") or d.get("kind") or "").split(" | ")[0]
+    return re.sub(r"[\s*:\u2731]+$", "", re.sub(r"\(optional\)", "", name, flags=re.I)).strip()[:120]
+
+
+def _upload_busy(scope) -> str:
+    try:
+        return scope.evaluate(UPLOAD_BUSY_JS) or ""
+    except Exception:  # noqa: BLE001 - an unreadable page shows no busy status
+        return ""
+
+
+def _wait_resume_settle(page, scope) -> None:
+    """Wait at most RESUME_SETTLE_MS while the resume upload box shows work in progress, ending early on STOP.
+    It never blocks or fails the application: Submit follows whatever the box shows (final B45 shape)."""
+    deadline = time.monotonic() + RESUME_SETTLE_MS / 1000
+    while _upload_busy(scope) and time.monotonic() < deadline and not (ROOT / "data" / "STOP").exists():
+        page.wait_for_timeout(250)
+
+
+def _mark_resume_done(scope, d: dict) -> None:
+    try:
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        if loc.count():
+            loc.evaluate("e => e.setAttribute('data-ajs-resume-done', '1')", timeout=UPLOAD_EVAL_MS)
+    except Exception:  # noqa: BLE001 - a swapped-out input is gone and cannot be uploaded into again
+        pass
+
+
+def _resume_still_held(scope, d: dict, val: str) -> bool:
+    if d.get("uploaded"):
+        return True
+    fname = Path(str(val)).name.strip().lower()
+    if not fname:
+        return False
+    try:
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        return bool(loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=UPLOAD_EVAL_MS))
+    except Exception:  # noqa: BLE001 - unreadable input: do not assume it still holds the resume
+        return False
+
+
+def _tag_resume_box(scope) -> None:
+    try:
+        scope.evaluate("() => document.querySelector('[data-ajs-ctrlbox]')?.setAttribute('data-ajs-resumebox', '1')")
+    except Exception:  # noqa: BLE001 - the tag only helps the busy check
+        pass
 
 def _field_errors(scope) -> list[str]:
     try:

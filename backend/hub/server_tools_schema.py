@@ -100,12 +100,13 @@ TOOLS = {
                       attach_resume={"type": "boolean", "default": True}, dry_run={"type": "boolean", "default": True})),
     "run_status": ("Status + log tail for a background run.", _s("", run_id={"type": "string"}, tail={"type": "integer"})),
     "tracker_report": ("Counts of applications, HR contacts, emails sent; recent activity. Use to write brain notes.", _s("")),
-    "autopilot_run": ("END-TO-END: discover jobs on LinkedIn + Naukri (with full JD) -> score vs resume -> optional Easy-Apply bots -> "
+    "autopilot_run": ("END-TO-END: discover jobs on LinkedIn, Naukri and (when chosen or linked) Indeed -> score vs resume -> "
+                      "optional LinkedIn/Naukri apply bots (Indeed has no auto-apply: company-site jobs are applied there and the rest go to your phone) -> "
                       "for good jobs find the poster's/company's email (JD, company site, verified role inbox) and send a JD-tailored "
                       "professional email with the resume attached. If a platform shows a restriction it goes on cooldown and email "
                       "takes over. Automated guards instead of prompts (caps, dedupe, suppression, send window, data/STOP). "
                       "Explicit Dry Run selection overrides the profile default; live execution requires confirmed profile. Background; poll run_status.",
-                      _s("", platforms={"type": "array", "items": {"type": "string", "enum": ["linkedin", "naukri"]}},
+                      _s("", platforms={"type": "array", "items": {"type": "string", "enum": ["linkedin", "naukri", "indeed"]}},
                          dry_run={"type": "boolean", "description": "true = preview; false = live (requires confirmed profile)"}, discover={"type": "boolean", "default": True},
                          apply={"type": "boolean", "default": True, "description": "also run the Easy-Apply/Naukri bots"},
                          email={"type": "boolean", "default": True}, max_discover={"type": "integer", "minimum": 1, "maximum": 80})),

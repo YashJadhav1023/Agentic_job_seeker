@@ -36,6 +36,12 @@ COLLECT_JS = r"""() => {
   document.querySelectorAll('[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
   const out = [], seenGroup = new Set();
   let n = 0;
+  // Only a group that holds this one file input and no other VISIBLE input/select/textarea names it (a hidden or
+  // collapsed "enter manually" box does not count).
+  const shown = x => x.type !== 'hidden' && x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden';
+  const fileGroup = el => { const g = el.closest('[role=group][aria-labelledby]');
+    return g && g.querySelectorAll('input[type=file]').length === 1
+      && ![...g.querySelectorAll('input,select,textarea')].some(x => x.type !== 'file' && shown(x)) ? g : null; };
   const labelOf = el => {
     const p = [];
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) p.push(txt(l)); }
@@ -53,6 +59,11 @@ COLLECT_JS = r"""() => {
         if (q && !q.contains(el) && txt(q)) { p.push(txt(q)); break; }
       }
     }
+    // Greenhouse job boards (live, 25 Dec 2026): the hidden input's own label says "Attach"; the field name sits on the
+    // role=group wrapper's aria-labelledby. Use it only when that group holds this one file input.
+    const fg = el.type === 'file' ? fileGroup(el) : null;
+    if (fg) p.unshift(...(fg.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => txt(document.getElementById(id))).filter(Boolean));   // document order of the ids
     if (el.type === 'file' && !/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(p.join(' '))) {
       // Custom upload widgets often put "Curriculum" in a sibling heading or
       // text node instead of a real label. Inspect only the nearby widget.
@@ -163,7 +174,9 @@ COLLECT_JS = r"""() => {
       d.required = el.required || el.getAttribute('aria-required') === 'true' || ((/[*\u2731]/.test(d.label) || reqLabel(el)) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
-      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume'); }
+      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume');
+        d.resume_done = el.hasAttribute('data-ajs-resume-done');
+        if (fileGroup(el)?.getAttribute('aria-required') === 'true') d.required = true; }
     }
     out.push(d);
   }
@@ -290,6 +303,39 @@ FIELD_ERRORS_JS = r"""() => {
       return ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
         + (e.validationMessage || 'invalid value')).slice(0,180); })
     .filter((m, i, a) => a.indexOf(m) === i).slice(0,5);
+}
+"""
+
+# B45: a resume the site is still reading ("Analyzing resume..." on Lever, live job 868), looked for ONLY inside the
+# resume upload box: the largest box around a resume file input that holds no other visible control (up to 6
+# levels), or the box the bot tagged at a verified resume upload (data-ajs-resumebox; the input may be swapped out).
+# Returns the short status line, 'busy' for aria-busy inside that box, or ''. "Uploading 100%" is finished.
+UPLOAD_BUSY_JS = r"""() => {
+  const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const txt = e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+  const rx = /^(?:analy[sz]ing|uploading|parsing|processing|reading|scanning)\b[^.!?…]{0,40}?(?:\.{3}|…|(?<!\d)(\d{1,3})\s*%)$/i;
+  const resumeInput = f => /resume|résumé|\bcv\b|curriculum/i.test([f.id, f.name, f.getAttribute('aria-label'),
+    ...[...(f.labels || [])].map(txt)].join(' '));
+  const boxes = [...document.querySelectorAll('[data-ajs-resumebox]')];
+  for (const f of document.querySelectorAll('input[type=file]')) {
+    if (!resumeInput(f)) continue;
+    let box = null;
+    for (let w = f.parentElement, i = 0; i < 6 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+      if ([...w.querySelectorAll('input,select,textarea')].filter(x => x !== f && x.type !== 'hidden' && vis(x)).length) break;
+      box = w;
+    }
+    if (box) boxes.push(box);
+  }
+  for (const box of boxes) {
+    for (const e of [box, ...box.querySelectorAll('*')]) {
+      if (e.children.length > 3 || !vis(e)) continue;
+      const t = txt(e), m = t.length <= 60 && rx.exec(t);
+      if (m && !(m[1] && Number(m[1]) >= 100)) return t;
+    }
+    if ((box.getAttribute('aria-busy') === 'true' && vis(box)) || [...box.querySelectorAll('[aria-busy=true]')].some(vis))
+      return 'busy';
+  }
+  return '';
 }
 """
 

@@ -246,6 +246,14 @@ def test_global_search_partial_and_true_zero(prof):
     assert out["search_status"] == "no_results" and not out["errors"]
 
 
+def test_default_sites_exclude_google_and_glassdoor(prof):
+    assert globalsearch.DEFAULT_SITES == ["linkedin", "indeed", "naukri"]
+    seen = []
+    globalsearch.collect(prof, {"query": "DevOps", "locations": ["Pune"]},
+                         lambda a: seen.append(a["sites"]) or {"jobs": []}, log=lambda _: None)
+    assert seen == [["linkedin", "indeed", "naukri"]]
+
+
 def _fake_score():
     with core.db() as c:
         c.execute("UPDATE jobs SET status='scored', score=88, matched='[\"Kubernetes\"]' WHERE status='new'")

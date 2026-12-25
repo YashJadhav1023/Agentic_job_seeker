@@ -214,6 +214,135 @@ def _can_email_from_jd(row: dict, days: int, suppressed: set[str], domain_cache:
     return False
 
 
+def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
+    """Load submission-guard evidence once for a batch of _ready_rows checks."""
+    from posting_identity import canonical_posting_url
+
+    posting_urls = selected_apply._posting_urls
+    parse_result = selected_apply._parse_task_result
+
+    history_statuses: dict[str, set[str]] = {}
+    for url, status in db.execute(
+        "SELECT url, status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')"
+    ):
+        canon = canonical_posting_url(url)
+        if canon:
+            history_statuses.setdefault(canon, set()).add(status)
+
+    observed_by_job: dict[object, list[dict]] = {}
+    observed_by_url: dict[str, list[dict]] = {}
+    for row in db.execute(
+        "SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,j.url,j.apply_url FROM application_tasks t "
+        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>0 "
+        "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC"
+    ):
+        item = dict(row)
+        item["_parsed_result"] = parse_result(item["result"])
+        observed_by_job.setdefault(item["job_id"], []).append(item)
+        for u in posting_urls(item, item["target_url"]):
+            observed_by_url.setdefault(u, []).append(item)
+
+    vacancy_by_key: dict[tuple[str, str], list[dict]] = {}
+    for row in db.execute(
+        "SELECT j.id, j.company, j.title, j.location, j.description, j.status, "
+        "t.id AS task_id, t.state AS task_state, t.dry_run AS task_dry_run, t.result AS task_result "
+        "FROM jobs j "
+        "LEFT JOIN application_tasks t ON t.job_id = j.id "
+        "AND t.id <> 0 AND t.state NOT IN ('queued','running','reviewed_not_submitted') "
+        "AND (t.dry_run = 0 OR t.state = 'form_unconfirmed') "
+        "WHERE COALESCE(j.company, '') <> '' AND COALESCE(j.title, '') <> '' "
+        "AND (j.status IN ('applied','form_unconfirmed','form_submitted') OR t.id IS NOT NULL) "
+        "ORDER BY t.id DESC, j.id DESC"
+    ):
+        copy = dict(row)
+        company, title, _, _ = vacancy_parts(copy)
+        if not (company and title):
+            continue
+        copy["_parsed_result"] = parse_result(copy.get("task_result"))
+        vacancy_by_key.setdefault((company, title), []).append(copy)
+
+    return {
+        "history_statuses": history_statuses,
+        "observed_by_job": observed_by_job,
+        "observed_by_url": observed_by_url,
+        "vacancy_by_key": vacancy_by_key,
+        "posting_urls": posting_urls,
+    }
+
+
+def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy_parts) -> dict | None:
+    """Evaluate selected_apply._submission_guard semantics (task_id=0) against a preloaded snapshot."""
+    if job.get("status") == "closed":
+        return {"status": "closed", "reason": "This posting has closed.", "submission_attempted": False,
+                "submission_confirmed": False, "filled": 0}
+    urls = snapshot["posting_urls"](job, target)
+    h_statuses: set[str] = set()
+    for u in urls:
+        h_statuses.update(snapshot["history_statuses"].get(u, ()))
+
+    seen_ids: set[int] = set()
+    observed: list[dict] = []
+    for item in snapshot["observed_by_job"].get(job.get("id"), ()):
+        if item["id"] not in seen_ids:
+            seen_ids.add(item["id"])
+            observed.append(item)
+    for u in urls:
+        for item in snapshot["observed_by_url"].get(u, ()):
+            if item["id"] not in seen_ids:
+                seen_ids.add(item["id"])
+                observed.append(item)
+    observed.sort(key=lambda item: item["id"], reverse=True)
+
+    base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
+    if (job.get("status") == "applied"
+            or "applied" in h_statuses or "already_applied" in h_statuses
+            or any(row["state"] in ("applied", "already_applied") for row in observed)):
+        return {**base, "status": "already_applied",
+                "reason": "An existing application is already recorded for this posting. No new form was opened."}
+    for row in observed:
+        if row["dry_run"] and row["state"] != "form_unconfirmed":
+            continue
+        result = row["_parsed_result"]
+        if (row["state"] == "form_unconfirmed" or result.get("submission_attempted") is True
+                or (row["state"] == "needs_review" and result.get("submission_attempted") is not False)):
+            return {**base, "status": "unresolved", "blocking_job_id": row["job_id"], "blocking_task_id": row["id"],
+                    "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
+    if job.get("status") in ("form_unconfirmed", "form_submitted") or "unconfirmed" in h_statuses:
+        return {**base, "status": "unresolved",
+                "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
+
+    if not job.get("company") or not job.get("title"):
+        return None
+    if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
+        return None
+    company, title, _, _ = vacancy_parts(job)
+    job_id = job.get("id") or 0
+    for copy in snapshot["vacancy_by_key"].get((company, title), ()):
+        if copy["id"] == job_id:
+            continue
+        if not same_vacancy(job, copy):
+            continue
+        result = copy["_parsed_result"]
+        confirmed = copy["status"] == "applied" or copy["task_state"] in ("applied", "already_applied")
+        uncertain = (
+            copy["status"] in ("form_unconfirmed", "form_submitted")
+            or copy["task_state"] == "form_unconfirmed"
+            or result.get("submission_attempted") is True
+            or (copy["task_state"] == "needs_review" and result.get("submission_attempted") is not False)
+        )
+        if confirmed or uncertain:
+            extra = {"blocking_job_id": copy["id"]}
+            if copy.get("task_id"):
+                extra["blocking_task_id"] = copy["task_id"]
+            return {
+                **base,
+                **extra,
+                "status": "unresolved" if uncertain and not confirmed else "already_applied",
+                "reason": f"Another copy of this posting (job {copy['id']}) already has an application or an uncertain attempt.",
+            }
+    return None
+
+
 def _ready_rows(rows: list[dict]) -> list[dict]:
     """Rows the owner can apply to now, one per vacancy, in the given order. Reads saved state only."""
     import login_helper
@@ -226,24 +355,30 @@ def _ready_rows(rows: list[dict]) -> list[dict]:
     linked = {m: login_helper.has_cookie(core.ROOT / ".profiles" / m, login_helper.SIGNED_IN[m])
               for m in ("linkedin", "naukri")}
     suppressed: set[str] = set()
-    if any(r.get("jd_emails") not in (None, "", "[]") for r in rows):
-        with core.db() as db:
-            suppressed = {str(r[0]).strip().lower() for r in db.execute("SELECT key FROM suppression")}
     domain_cache: dict[str, bool] = {}
+    guard_snapshot: dict | None = None
     usable = []
-    for row in rows:
-        try:
-            method = selected_apply.route(row)["application_method"]
-        except ValueError:
-            if _can_email_from_jd(row, email_days, suppressed, domain_cache):
-                usable.append((True, row))
-            continue
-        # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
-        # The email check reads the database, so it runs only when the form route is not usable.
-        if (linked.get(method, True)
-                or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
-                or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
-            usable.append((method != "career", row))
+    with core.db() as db:
+        if any(r.get("jd_emails") not in (None, "", "[]") for r in rows):
+            suppressed = {str(r[0]).strip().lower() for r in db.execute("SELECT key FROM suppression")}
+        for row in rows:
+            try:
+                chosen = selected_apply.route(row)
+                method = chosen["application_method"]
+            except ValueError:
+                if _can_email_from_jd(row, email_days, suppressed, domain_cache):
+                    usable.append((True, row))
+                continue
+            if guard_snapshot is None:
+                guard_snapshot = _submission_guard_snapshot(db, selected_apply, vacancy_parts)
+            if isinstance(_guard_blocked(guard_snapshot, row, chosen["target_url"], same_vacancy, vacancy_parts), dict):
+                continue
+            # A Naukri posting that advertises its employer ATS link needs no Naukri sign-in.
+            # The email check reads the database, so it runs only when the form route is not usable.
+            if (linked.get(method, True)
+                    or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
+                    or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
+                usable.append((method != "career", row))
     groups = {}
     ids = set()
     for _, row in sorted(usable, key=lambda item: item[0]):  # stable; the employer's own link wins over a board copy

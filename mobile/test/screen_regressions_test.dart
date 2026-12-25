@@ -177,13 +177,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Google Jobs']) {
+      for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
         final chip = find.widgetWithText(FilterChip, name);
         await reveal(tester, chip);
         expect(tester.widget<FilterChip>(chip).selected, isTrue);
         await tester.tap(chip);
         await tester.pumpAndSettle();
       }
+      final google = find.widgetWithText(FilterChip, 'Google Jobs');
+      expect(tester.widget<FilterChip>(google).selected, isFalse);
       final glassdoor = find.widgetWithText(FilterChip, 'Glassdoor');
       expect(tester.widget<FilterChip>(glassdoor).selected, isFalse);
       final submit = find.text('Find matching jobs');

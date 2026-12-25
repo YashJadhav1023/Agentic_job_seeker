@@ -224,7 +224,7 @@ def test_timeout_after_submit_never_auto_retried_until_owner_marks_not_applied(s
     assert "error" in selected_apply.enqueue(safety_env.profile, [jid], False)
     refused_retry = review_inbox.act("retry", [jid], dry_run=False)
     assert refused_retry["done"] == []
-    assert "not_applied" in refused_retry["skipped"][0]["reason"]
+    assert "Not sent" in refused_retry["skipped"][0]["reason"]  # the app's name for not_applied
 
     # Only after the owner marks not_applied can a retry be enqueued.
     marked = review_inbox.act("not_applied", [jid], task_ids={str(jid): task["id"]})

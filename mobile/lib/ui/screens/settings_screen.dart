@@ -455,6 +455,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         Uri.tryParse(s.value?.baseUrl ?? '')?.host.trim() ?? '';
     final savedFailed =
         connected && !verified && statusSnapshot.hasError && savedHost.isNotEmpty;
+    // A rejected token means the server answered, so it is not unreachable.
+    final statusError = statusSnapshot.error;
+    final tokenRejected = statusError is ApiException && statusError.unauthorized;
     final router = GoRouter.maybeOf(context);
     final canPop = widget.resumeOnly || router == null || router.canPop();
     return PopScope(
@@ -648,7 +651,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                       child: Text(
-                        'Could not connect to $savedHost. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
+                        tokenRejected
+                            ? '$savedHost did not accept this API token. Enter the current token and tap Test & Connect.'
+                            : 'Could not connect to $savedHost. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppTheme.warnOf(context),

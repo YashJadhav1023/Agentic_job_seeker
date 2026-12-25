@@ -163,8 +163,10 @@ void main() {
       expect(find.textContaining('148200 bytes'), findsNothing);
       expect(find.textContaining('null'), findsNothing);
       expect(find.text('synthetic'), findsOneWidget);
-      expect(find.textContaining('max 0'), findsNothing);
+      expect(find.textContaining('(max'), findsNothing);
       expect(find.text('Running now'), findsOneWidget);
+      // "cap 15" must stay on one line: a narrow column wrapped it apart.
+      expect(find.text('Applications (cap\u00a015)'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
     },
@@ -388,6 +390,9 @@ void main() {
         .hasFocus;
     expect(focused('API Token'), isTrue);
     expect(focused('Server URL'), isFalse);
+    // The server answered, so Settings must not call it unreachable.
+    expect(find.textContaining('Could not connect'), findsNothing);
+    expect(find.textContaining('did not accept this API token'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

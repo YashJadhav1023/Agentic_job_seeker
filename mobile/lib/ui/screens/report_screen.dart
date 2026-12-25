@@ -373,11 +373,11 @@ class StatusScreen extends ConsumerWidget {
                 _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _title('Today'),
                   Row(children: [
-                    _Stat('Applications (cap ${_n(caps['applications'])})', _n(today['applications']), AppTheme.successOf(context)),
-                    _Stat('Emails (cap ${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.textSecondaryOf(context)),
+                    _Stat('Applications (cap\u00a0${_n(caps['applications'])})', _n(today['applications']), AppTheme.successOf(context)),
+                    _Stat('Emails (cap\u00a0${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.textSecondaryOf(context)),
                     _Stat(
                       _n(runs['max_parallel']) > 0
-                          ? 'Running now (max ${_n(runs['max_parallel'])})'
+                          ? 'Running now (max\u00a0${_n(runs['max_parallel'])})'
                           : 'Running now',
                       ((runs['running'] as List?) ?? const []).length,
                       AppTheme.primaryOf(context),

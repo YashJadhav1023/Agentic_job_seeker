@@ -566,7 +566,7 @@ class _CareerPageFinderSectionState
               Row(
                 children: [
                   NrIconTile(
-                    'link-2',
+                    'link',
                     size: 36,
                     iconSize: 18,
                     background: AppTheme.primarySoftOf(context),

@@ -499,7 +499,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ref.invalidate(runsProvider);
       ref.invalidate(queueProvider);
       ref.invalidate(jobsProvider);
-      showReviewActionFeedback(context, result);
+      showReviewActionFeedback(context, result, action: action);
     } catch (error) {
       if (mounted) showLaunchError(context, error);
     } finally {

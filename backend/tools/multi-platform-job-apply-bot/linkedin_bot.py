@@ -129,6 +129,9 @@ def search_jobs(driver, keyword):
         f"&f_TPR=r604800" # Past Week (7 Days)
         f"&sortBy=DD"    # Latest first
     )
+    # job-hub patch (B46): /jobs/search-results/ drops location=; LinkedIn's India geoId keeps the search in India.
+    if "india" in str(config.SEARCH.get("location", "")).lower():
+        url += "&geoId=102713980"
     if config.SEARCH.get("remote_only"):
         url += "&f_WT=2"
 
@@ -192,17 +195,47 @@ def location_skip(location):
         import core
         profile = core.load_profile()
         reason = autopilot.location_mismatch(profile, {"location": loc})
+        # Same place rule as the hub (home country, its cities and their other names, APAC, worldwide).
+        home_place = autopilot.names_home_place(profile, loc)
     except Exception:  # noqa: BLE001 - without the owner's rules nothing is applied
         return "location rules unavailable"
     if reason:
         return reason
-    ap = (profile.get("applicant") or {}).get("location")
-    home = str(ap.get("country") or "").lower() if isinstance(ap, dict) else ""
-    places = [str(p).lower() for p in (profile.get("search") or {}).get("locations") or [] if str(p).lower() != "remote"]
-    low = loc.lower()
-    if any(w and re.search(rf"\b{re.escape(w)}\b", low) for w in [home, "worldwide", "anywhere", "global", *places]):
-        return ""
-    return "location outside search preferences"
+    return "" if home_place else "location outside search preferences"
+
+
+# The detail pane must show the card that passed the checks before anything is clicked (B46 review M2).
+PANE_WAIT_SEC = 6
+_CARD_ID_RX = __import__("re").compile(r"(\d{6,})")
+
+
+def card_job_id(card):
+    """LinkedIn job id of a result card (new layout componentkey, old layout data-job-id), or ''."""
+    for attr in ("componentkey", "data-job-id", "data-occludable-job-id"):
+        try:
+            value = card.get_attribute(attr) or ""
+        except Exception:  # noqa: BLE001 - a stale card has no id
+            value = ""
+        m = _CARD_ID_RX.search(value)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def pane_shows(driver, job_id):
+    """True once the page URL names this job (currentJobId=<id> or /jobs/view/<id>)."""
+    import re as _re
+    deadline = time.time() + PANE_WAIT_SEC
+    rx = _re.compile(rf"(?:[?&]currentJobId={job_id}(?!\d)|/jobs/view/{job_id}(?!\d))")
+    while True:
+        try:
+            if job_id and rx.search(driver.current_url or ""):
+                return True
+        except Exception:  # noqa: BLE001 - the page is navigating
+            pass
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.25)
 
 
 def get_job_cards(driver):
@@ -707,9 +740,16 @@ def apply_to_job(driver, job_card, applied_titles):
             log.info(f"Skip ({_why}): {card_title or 'job'} @ {card_location or '?'}")
             return False
         # job-hub patch: JS click - overlays (toasts, messaging bubble) intercept native clicks in headless mode
+        card_id = card_job_id(job_card)
+        if not card_id:
+            log.info(f"Skip (card has no job id): {card_title or 'job'}")
+            return False
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'}); arguments[0].click();", job_card)
         sleep(2, 3)
         close_extra_tabs(driver)
+        if not pane_shows(driver, card_id):
+            log.info(f"Skip (the open job is not the card that was checked): {card_title or 'job'}")
+            return False
 
         wait = WebDriverWait(driver, 10)
 

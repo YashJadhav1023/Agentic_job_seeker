@@ -36,9 +36,12 @@ COLLECT_JS = r"""() => {
   document.querySelectorAll('[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
   const out = [], seenGroup = new Set();
   let n = 0;
-  // Only a group that holds this one control (no other non-hidden input/select/textarea) names it.
+  // Only a group that holds this one file input and no other VISIBLE input/select/textarea names it (a hidden or
+  // collapsed "enter manually" box does not count).
+  const shown = x => x.type !== 'hidden' && x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden';
   const fileGroup = el => { const g = el.closest('[role=group][aria-labelledby]');
-    return g && [...g.querySelectorAll('input,select,textarea')].filter(x => x.type !== 'hidden').length === 1 ? g : null; };
+    return g && g.querySelectorAll('input[type=file]').length === 1
+      && ![...g.querySelectorAll('input,select,textarea')].some(x => x.type !== 'file' && shown(x)) ? g : null; };
   const labelOf = el => {
     const p = [];
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) p.push(txt(l)); }
@@ -302,33 +305,34 @@ FIELD_ERRORS_JS = r"""() => {
 }
 """
 
-# B45: a resume the site is still reading ("Analyzing resume..." on Lever, live job 868). Returns the short visible
-# line, 'busy' for an aria-busy box, or ''.
+# B45: a resume the site is still reading ("Analyzing resume..." on Lever, live job 868), looked for ONLY inside the
+# resume upload box: the largest box around a resume file input that holds no other visible control (up to 6
+# levels), or the box the bot tagged at a verified resume upload (data-ajs-resumebox; the input may be swapped out).
+# Returns the short status line, 'busy' for aria-busy inside that box, or ''. "Uploading 100%" is finished.
 UPLOAD_BUSY_JS = r"""() => {
-""" + _SURFACE_HELPERS + r"""
-  // A status line, not help text: it starts with the verb, is short, and ends in "..." / "…" or a percentage
-  // ("Analyzing resume...", "Uploading...", "Uploading 40%"). "By uploading your resume, you agree ..." never matches.
-  const rx = /^(?:analy[sz]ing|uploading|parsing|processing|reading|scanning)\b[^.!?…]{0,40}(?:\.{3}|…|\d{1,3}\s*%)$/i;
-  let best = '';
-  for (const e of root.querySelectorAll('*')) {
-    if (e.children.length > 3 || !vis(e)) continue;
-    const t = txt(e);
-    if (t && t.length <= 60 && rx.test(t) && (!best || t.length < best.length)) best = t;   // the line itself, not its box
-  }
-  if (best) return best;
-  // aria-busy counts only on the resume upload area: the largest box around the resume file input that holds no
-  // other control (up to 6 levels), or a busy box that contains that input.
+  const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const txt = e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+  const rx = /^(?:analy[sz]ing|uploading|parsing|processing|reading|scanning)\b[^.!?…]{0,40}?(?:\.{3}|…|(?<!\d)(\d{1,3})\s*%)$/i;
   const resumeInput = f => /resume|résumé|\bcv\b|curriculum/i.test([f.id, f.name, f.getAttribute('aria-label'),
     ...[...(f.labels || [])].map(txt)].join(' '));
-  const busy = [...root.querySelectorAll('[aria-busy=true]')].filter(vis);
-  for (const f of root.querySelectorAll('input[type=file]')) {
+  const boxes = [...document.querySelectorAll('[data-ajs-resumebox]')];
+  for (const f of document.querySelectorAll('input[type=file]')) {
     if (!resumeInput(f)) continue;
-    let box = f.parentElement;
-    for (let w = f.parentElement, i = 0; i < 6 && w && w !== root && w.tagName !== 'FORM'; i++, w = w.parentElement) {
-      if ([...w.querySelectorAll('input,select,textarea')].filter(x => x.type !== 'hidden').length !== 1) break;
+    let box = null;
+    for (let w = f.parentElement, i = 0; i < 6 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+      if ([...w.querySelectorAll('input,select,textarea')].filter(x => x !== f && x.type !== 'hidden' && vis(x)).length) break;
       box = w;
     }
-    if (busy.some(b => b.contains(f) && b !== root && b.tagName !== 'FORM' || (box && box.contains(b)))) return 'busy';
+    if (box) boxes.push(box);
+  }
+  for (const box of boxes) {
+    for (const e of [box, ...box.querySelectorAll('*')]) {
+      if (e.children.length > 3 || !vis(e)) continue;
+      const t = txt(e), m = t.length <= 60 && rx.exec(t);
+      if (m && !(m[1] && Number(m[1]) >= 100)) return t;
+    }
+    if ((box.getAttribute('aria-busy') === 'true' && vis(box)) || [...box.querySelectorAll('[aria-busy=true]')].some(vis))
+      return 'busy';
   }
   return '';
 }

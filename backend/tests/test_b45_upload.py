@@ -4,6 +4,7 @@ Live jobs (25 Dec 2026): Greenhouse job 729 pressed Submit with its Resume/CV "A
 upload as an optional field called "Attach"); Lever job 868 pressed Submit while the page still said "Analyzing resume...".
 These synthetic pages copy the markup of the live forms (no personal data, loopback only)."""
 import career_apply_browser as cb
+import pytest
 from test_career_apply import (F, browser, fixture_url, isolated_form_environment,  # noqa: F401
                                platform_run, site)
 
@@ -135,12 +136,11 @@ def test_lever_waits_for_resume_analysis_before_submit(browser, site, F, tmp_pat
     assert r["status"] == "applied", r
 
 
-def test_lever_analysis_that_never_ends_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
-    monkeypatch.setattr(cb, "UPLOAD_SETTLE_MS", 1500)
+def test_lever_analysis_that_never_ends_still_submits_after_the_limit(browser, site, F, tmp_path, monkeypatch):
+    # Final B45 shape: the wait never blocks an application; Submit is pressed once the limit is reached.
+    monkeypatch.setattr(cb, "RESUME_SETTLE_MS", 1500)
     r = _lever(browser, F, tmp_path, site, "lever-stuck.html", -1)
-    assert r["status"] == "unresolved" and r["reason_code"] == "resume_upload_pending", r
-    assert r["submission_attempted"] is False and r["submission_confirmed"] is False, r
-    assert "not sent" in r["reason"].lower(), r
+    assert r["submission_attempted"] is True and r.get("reason_code") != "resume_upload_pending", r
 
 
 # Review 3: the general required re-check before Submit is gone. A required yes/no checkbox answered No stays
@@ -185,7 +185,7 @@ STATIC_HELP = """<li><p>By uploading your resume, you agree to our privacy polic
 
 
 def test_static_upload_help_text_and_unrelated_busy_box_do_not_hold_submit(browser, site, F, tmp_path, monkeypatch):
-    monkeypatch.setattr(cb, "UPLOAD_SETTLE_MS", 1500)
+    monkeypatch.setattr(cb, "RESUME_SETTLE_MS", 1500)
     r = _lever(browser, F, tmp_path, site, "lever-static.html", 0, extra=STATIC_HELP)
     assert r["status"] == "applied", r
 
@@ -193,11 +193,10 @@ def test_static_upload_help_text_and_unrelated_busy_box_do_not_hold_submit(brows
 RESUME_BUSY = """inp.addEventListener('change', () => document.querySelector('li.resume').setAttribute('aria-busy', 'true'));"""
 
 
-def test_busy_resume_area_that_never_settles_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
-    monkeypatch.setattr(cb, "UPLOAD_SETTLE_MS", 1500)
+def test_busy_resume_area_that_never_settles_still_submits_after_the_limit(browser, site, F, tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "RESUME_SETTLE_MS", 1500)
     r = _lever(browser, F, tmp_path, site, "lever-busy.html", 0, script=RESUME_BUSY)
-    assert r["status"] == "unresolved" and r["reason_code"] == "resume_upload_pending", r
-    assert r["submission_attempted"] is False, r
+    assert r["status"] == "applied", r
 
 
 # ---- B: an optional resume slot (Ashby "Autofill from resume") that clears itself does not stop the bot when the
@@ -228,7 +227,115 @@ def test_optional_autofill_slot_failure_does_not_stop_when_the_resume_field_hold
     assert r["status"] == "applied", r
 
 
-def test_optional_resume_slot_failure_with_no_slot_holding_it_stops_before_submit(browser, site, F, tmp_path):
-    r = _ashby(browser, F, tmp_path, site, "ashby-one.html", "")
+
+# ---- B45 round 3. A failed REQUIRED upload names the resume only when the slot is the resume.
+GH_REQ_COVER = gh_form(GH_TAKES, GH_DROPS).replace(
+    'aria-labelledby="upload-label-cover_letter" aria-required="false"',
+    'aria-labelledby="upload-label-cover_letter" aria-required="true"')
+
+
+def test_failed_required_cover_letter_upload_is_not_reported_as_the_resume(browser, site, F, tmp_path, monkeypatch):
+    real = cb.decide
+
+    def decide(d, F_, job, ask=None):  # force an upload attempt into the required cover letter slot
+        if d.get("kind") == "file" and d.get("id") == "cover_letter":
+            return "upload", F_["resume_path"], "cover letter"
+        return real(d, F_, job, ask)
+
+    monkeypatch.setattr(cb, "decide", decide)
+    url = fixture_url(tmp_path, site, "gh-req-cover.html", GH_REQ_COVER)
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "unresolved" and r.get("reason_code") != "resume_upload_failed", r
+    assert r["reason"].startswith("could not fill required field"), r
+    assert r["submission_attempted"] is False, r
+
+
+# ---- A resume that attached on one step lets Submit go ahead past a failed optional resume slot on another step,
+# even when the final step has no file input.
+AUTOFILL = '<div class=autofill><label for=af>Autofill from resume</label><input id=af type=file name=autofill></div>'
+TWO_STEP = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1><form onsubmit="event.preventDefault()">
+<div id=s1>{s1}<label for=nm>Name *</label><input id=nm name=name required>
+ <button type=button onclick="s1.hidden=true;s2.hidden=false">Next</button></div>
+<div id=s2 hidden>{s2}<label for=em>Email *</label><input id=em type=email name=email required>
+ <label for=ph>Phone *</label><input id=ph type=tel name=phone required>
+ <button type=button onclick="window.pressed=1;document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">Submit application</button></div></form>
+<script>
+ document.querySelectorAll('#af').forEach(af => af.addEventListener('change', () => { af.value = ''; }));
+ const rs = document.getElementById('rs');
+ if (rs) rs.addEventListener('change', () => { const f = rs.files[0]; if (!f) return;
+   rs.closest('.rs').innerHTML = '<span class=filename>' + f.name + '</span>'; });
+</script></body>"""
+RESUME_TAKES = '<div class=rs><label for=rs>Resume *</label><input id=rs type=file name=resume required></div>'
+
+
+@pytest.mark.parametrize("s1, s2", [(RESUME_TAKES, AUTOFILL), (AUTOFILL + RESUME_TAKES, "")],
+                         ids=["optional_slot_fails_after", "optional_slot_fails_before"])
+def test_resume_attached_on_another_step_lets_submit_go_ahead(browser, site, F, tmp_path, s1, s2):
+    url = fixture_url(tmp_path, site, "two-step.html", TWO_STEP.replace("{s1}", s1).replace("{s2}", s2))
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "applied", (r["status"], r.get("reason"), r.get("field_failures"), r.get("steps"), r.get("submission_attempted"))
+
+
+
+# ---- Final B45 shape (brief b45-upload-final.md).
+# 1. A hidden / collapsed "enter manually" box inside the Greenhouse group does not hide the group's name.
+GH_MANUAL = gh_form(GH_DROPS).replace(
+    '<p class="file-upload__filetypes">',
+    '<div class="manual" style="display:none"><textarea name="resume_text"></textarea></div>'
+    '<p class="file-upload__filetypes">', 1)
+
+
+def test_hidden_enter_manually_box_keeps_the_group_name_and_required_mark(browser, site, tmp_path):
+    d = next(x for x in _collect(browser, tmp_path, site, "gh-manual-c.html", GH_MANUAL)
+             if x["kind"] == "file" and x["id"] == "resume")
+    assert d["label"].startswith("Resume/CV") and d["required"] is True, d
+
+
+def test_hidden_enter_manually_box_failed_resume_stops_before_submit(browser, site, F, tmp_path):
+    url = fixture_url(tmp_path, site, "gh-manual.html", GH_MANUAL)
+    r = platform_run(browser, F, tmp_path, url, "career")
     assert r["status"] == "unresolved" and r["reason_code"] == "resume_upload_failed", r
     assert r["submission_attempted"] is False, r
+
+
+# 4. A dropzone that reads the file and clears itself, then shows a conditional field (replan): the verified resume
+# slot is not uploaded into again, and the application goes through.
+DROPZONE_REPLAN = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+<form id=f onsubmit="event.preventDefault(); if (!window.dz) return;
+  document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+ <div><label for=nm>Name *</label><input id=nm name=name required></div>
+ <div><label for=em>Email *</label><input id=em type=email name=email required></div>
+ <div class=dz><label for=rs>Resume *</label><input id=rs type=file name=resume><span class=fn></span></div>
+ <div id=more></div>
+ <button type=submit>Submit application</button>
+</form>
+<script>
+ const rs = document.getElementById('rs');
+ rs.addEventListener('change', () => { const f = rs.files[0]; if (!f) return; window.dz = f.name;
+   document.querySelector('.fn').textContent = f.name; rs.value = '';
+   if (!document.getElementById('ph')) document.getElementById('more').innerHTML =
+     '<label for=ph>Phone *</label><input id=ph type=tel name=phone required>'; });
+</script></body>"""
+
+
+def test_dropzone_that_clears_itself_then_shows_a_new_field_still_submits(browser, site, F, tmp_path):
+    url = fixture_url(tmp_path, site, "dz-replan.html", DROPZONE_REPLAN)
+    r = platform_run(browser, F, tmp_path, url, "career")
+    assert r["status"] == "applied", (r["status"], r.get("reason"), r.get("field_failures"))
+
+
+# 5. Only the resume box counts as busy: "Uploading 100%" there, "Analyzing ..." in the job text and aria-busy on the
+# body do not hold Submit.
+NOT_BUSY = ("document.querySelector('li.resume .application-field').insertAdjacentHTML('beforeend',"
+            "'<span>Uploading 100%</span>');"
+            "document.querySelector('h1').insertAdjacentHTML('afterend','<p>Analyzing petabytes of data...</p>');"
+            "document.body.setAttribute('aria-busy','true');")
+
+
+def test_finished_upload_job_text_and_busy_body_do_not_hold_submit(browser, site, F, tmp_path):
+    import time
+    t0 = time.monotonic()
+    r = _lever(browser, F, tmp_path, site, "lever-not-busy.html", 0, script=NOT_BUSY)
+    took = time.monotonic() - t0
+    assert r["status"] == "applied", r
+    assert took < 15, took

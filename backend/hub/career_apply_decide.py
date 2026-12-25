@@ -455,8 +455,9 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return unresolved("cover letter file" if it == "cover_file" else "unidentified attachment (manual review required)")
     if kind == "checkbox":
         if it in SCREENING_BOOLEAN_INTENTS:
-            # Reuse the normal boolean decision path for a single checkbox.
-            act, val, note = _decide(dict(d, kind="text"), F, job)
+            # Reuse the normal boolean decision path for a single checkbox. A native checkbox's value ("on")
+            # is not an answer, so it must not read as a prefilled text field.
+            act, val, note = _decide(dict(d, kind="text", value=""), F, job)
             answer = explicit_bool(val) if act == "fill" else None
             if answer is not None:
                 return ("check" if answer else "uncheck", None, note)

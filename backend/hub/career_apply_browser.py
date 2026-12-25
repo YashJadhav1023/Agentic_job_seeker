@@ -18,7 +18,8 @@ from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, 
 from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS, UPLOAD_BUSY_JS
 
 CONFIRMATION_WAIT_MS = 12000
-UPLOAD_SETTLE_MS = 30000  # B45: the longest wait for a resume the form is still uploading / reading before Submit
+UPLOAD_EVAL_MS = 2000  # B45 review 4 (L8): a detached upload input must not hang 30 s
+RESUME_SETTLE_MS = 20000  # B45: the longest wait before Submit for a resume box that still shows work; never blocks Submit
 STEP_WAIT_MS = 3000
 STEP_RECHECK_MS = 5000  # LinkedIn only: one more wait for a slow step before step_stuck; Next is never pressed again
 RESUME_UPLOAD_WAIT_MS = 20000  # LinkedIn can take several seconds to list a new upload; a refusal toast ends it early
@@ -1131,20 +1132,29 @@ _MARK_UPLOAD_BOX_JS = """e => {
     box = w;
   }
   if (box) box.setAttribute('data-ajs-upbox', '1');
+  // The narrower box with no other visible control: the resume busy check looks only there (UPLOAD_BUSY_JS).
+  document.querySelectorAll('[data-ajs-ctrlbox]').forEach(x => x.removeAttribute('data-ajs-ctrlbox'));
+  const shown = x => x !== e && x.type !== 'hidden' && !!(x.offsetWidth || x.offsetHeight || x.getClientRects().length);
+  let cbox = null;
+  for (let w = e.parentElement, i = 0; i < 6 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+    if ([...w.querySelectorAll('input,select,textarea')].some(shown)) break;
+    cbox = w;
+  }
+  if (cbox) cbox.setAttribute('data-ajs-ctrlbox', '1');
 }"""
 
 
 def _upload_shown(scope, loc, fname: str) -> bool:
-    if loc.count() and loc.evaluate("e => e.files.length > 0"):
+    if loc.count() and loc.evaluate("e => e.files.length > 0", timeout=UPLOAD_EVAL_MS):
         return True
     if not fname:
         return False
     box = scope.locator("[data-ajs-upbox]")
     if box.count() and box.first.evaluate(
             "(b, n) => b.querySelectorAll('input[type=file]').length <= 1 && (b.innerText || '').toLowerCase().includes(n)",
-            fname):
+            fname, timeout=UPLOAD_EVAL_MS):
         return True
-    return bool(loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname))
+    return bool(loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=UPLOAD_EVAL_MS))
 
 
 def _iti_phone_ok(loc, actual, val) -> bool:
@@ -1324,7 +1334,7 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             # Dropzone widgets read the file on change and clear the input, or swap the input out for the file name;
             # the file name shown in this input's own widget (never one holding another file input) is the proof.
             fname = Path(str(val)).name.strip().lower()
-            loc.evaluate(_MARK_UPLOAD_BOX_JS)
+            loc.evaluate(_MARK_UPLOAD_BOX_JS, timeout=UPLOAD_EVAL_MS)
             if fname and _upload_shown(scope, loc, fname):
                 fname = ""  # the name was on screen before the upload: it proves nothing
             loc.set_input_files(val, timeout=8000)
@@ -2104,7 +2114,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         step = 0
         replans = 0
         resume_states = {}
-        optional_resume_failed = False
+        resume_slots = set()  # B45 review 4 (H5): resume slots verified in this run are never uploaded into again
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
@@ -2171,6 +2181,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if resume_step and d.get("linkedin_resume"):
                     continue
                 act, val, note = decide(d, F, job_ctx, ask)
+                if act == "upload" and intent(d) == "resume" and _slot_key(d) in resume_slots:
+                    continue  # a dropzone that read the file and cleared itself: a second upload would be judged failed
                 if platform == "linkedin" and act == "upload":
                     if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
                         res.update(status="unresolved", reason_code="resume_not_selected",
@@ -2207,17 +2219,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 why: dict = {}
                 if _apply_action(scope, d, act, val, F, why=why):
                     res["filled"] += 1
+                    if act == "upload" and intent(d) == "resume":
+                        resume_slots.add(_slot_key(d))
+                        _tag_resume_box(scope)
                 else:
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
                     why["error"] = why.get("error") or why.get("first_error") or "not_verified"
                     why["required"] = bool(d.get("required"))
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
-                    if act == "upload" and not d.get("required") and intent(d) == "resume":
-                        # Ashby's optional "Autofill from resume" may clear itself after reading the file: decide at
-                        # Submit time whether any resume slot holds the resume (_pre_submit_stop).
-                        optional_resume_failed = True
-                    elif act == "upload" and d.get("required"):
+                    if act == "upload" and d.get("required") and intent(d) == "resume":
                         # B45 (job 729): never press Submit without the resume; nothing was sent, so Retry stays open.
                         res.update(status="unresolved", reason_code="resume_upload_failed",
                                    reason="Not sent: the resume did not attach to the form "
@@ -2314,11 +2325,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
-            stop = None
             if final and not dry:
-                # B45 (jobs 729, 868): the resume must be attached and read, and every required answer still set.
-                stop, gated = _pre_submit_stop(page, scope, F, optional_resume_failed)
-                descs = gated or descs
+                _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
             if final or nxt is None:
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}.png"
@@ -2327,9 +2335,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["screenshot"] = str(shot)
                 except Exception:  # noqa: BLE001
                     pass
-            if stop:
-                res.update(status="unresolved", submission_attempted=False, **stop)
-                return res
+
             if dry and final:
                 res.update(status="dry_filled", reason="DRY-RUN: reached final review, form filled, not submitted")
                 return res
@@ -2620,38 +2626,23 @@ def _upload_busy(scope) -> str:
         return ""
 
 
-def _slot_holds(scope, d: dict, fname: str) -> bool:
-    if d.get("uploaded"):
-        return True
-    loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
-    try:
-        return bool(fname and loc.count() and loc.evaluate(_DROPZONE_SHOWS_JS, fname, timeout=2000))
-    except Exception:  # noqa: BLE001 - a swapped-out input proves nothing either way
-        return False
-
-
-def _pre_submit_stop(page, scope, F: dict, optional_resume_failed: bool = False):
-    """-> (stop, descs). stop is None when Submit may be pressed, else the not-sent result fields (B45). Waits up to
-    UPLOAD_SETTLE_MS for an upload the form is still reading. When only an optional resume slot failed (Ashby's
-    "Autofill from resume"), Submit needs another resume slot holding the file."""
-    deadline = time.monotonic() + UPLOAD_SETTLE_MS / 1000
-    busy = _upload_busy(scope)
-    while busy and time.monotonic() < deadline:
+def _wait_resume_settle(page, scope) -> None:
+    """Wait at most RESUME_SETTLE_MS while the resume upload box shows work in progress, ending early on STOP.
+    It never blocks or fails the application: Submit follows whatever the box shows (final B45 shape)."""
+    deadline = time.monotonic() + RESUME_SETTLE_MS / 1000
+    while _upload_busy(scope) and time.monotonic() < deadline and not (ROOT / "data" / "STOP").exists():
         page.wait_for_timeout(250)
-        busy = _upload_busy(scope)
-    if busy:
-        return {"reason_code": "resume_upload_pending",
-                "reason": f"Not sent: the form still showed '{busy[:80]}' after {UPLOAD_SETTLE_MS // 1000} s, so the bot "
-                          "did not press Submit. Retry later, or apply yourself."}, None
-    if not optional_resume_failed:
-        return None, None
-    now = _collect(scope)
-    fname = Path(str((F or {}).get("resume_path") or "")).name.strip().lower()
-    if not any(d.get("kind") == "file" and intent(d) == "resume" and _slot_holds(scope, d, fname) for d in now):
-        return {"reason_code": "resume_upload_failed",
-                "reason": "Not sent: the resume did not attach to any resume field on the form, so the bot did "
-                          "not press Submit. Retry, or apply yourself."}, now
-    return None, now
+
+
+def _slot_key(d: dict) -> tuple:
+    return (d.get("name", ""), d.get("id", ""), norm(d.get("label")))
+
+
+def _tag_resume_box(scope) -> None:
+    try:
+        scope.evaluate("() => document.querySelector('[data-ajs-ctrlbox]')?.setAttribute('data-ajs-resumebox', '1')")
+    except Exception:  # noqa: BLE001 - the tag only helps the busy check
+        pass
 
 def _field_errors(scope) -> list[str]:
     try:

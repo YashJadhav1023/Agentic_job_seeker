@@ -7,7 +7,7 @@ from test_career_apply import browser, fixture_url, site  # noqa: F401
 from test_review_inbox import _add_job, _add_task, client, tmp_profile  # noqa: F401
 
 # Finding 5: a not-sent stop leaves nothing to answer: no 7-day hold and no "Answer needed" push.
-NOT_SENT = ("resume_upload_failed", "resume_upload_pending")
+NOT_SENT = ("resume_upload_failed",)  # resume_upload_pending is gone (final B45 shape: the wait never stops)
 
 
 def test_f5_not_sent_codes_set_no_answer_hold(tmp_profile):

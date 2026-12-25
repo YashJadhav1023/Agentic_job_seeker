@@ -311,7 +311,8 @@ def test_wait_for_login_http2_error_exhausted_raises_clean_runtime_error(monkeyp
         async def wait_for_timeout(self, ms):
             pass
 
-    with pytest.raises(RuntimeError, match="navigation failed.*ERR_HTTP2_PROTOCOL_ERROR"):
+    # B46: an exhausted HTTP/2 failure at the Naukri sign-in is a site block, a clean stop (exit 3).
+    with pytest.raises(SystemExit):
         asyncio.run(g.wait_for_login(P(), "https://www.naukri.com/mnjuser/homepage", lambda u: "mnjuser" in u))
     assert len(attempts) == 2
 

@@ -93,3 +93,63 @@ def test_greenhouse_short_link_to_anything_else_is_refused(location):
     detail = {}
     assert career_resolve.verify_explicit_route(job, "https://grnh.se/u0fgeex21us", http=http, detail=detail) == ""
     assert detail["why"] != "ok"
+
+
+# ---------------------------------------------------------------- Naukri login blocked with ERR_HTTP2_PROTOCOL_ERROR
+def _http2_page(attempts):
+    class P:
+        url = "about:blank"
+
+        async def goto(self, u, wait_until=None, timeout=None):
+            if u == "about:blank":
+                return
+            attempts.append(u)
+            self.url = "chrome-error://chromewebdata/"
+            raise RuntimeError(f"Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at {u}")
+
+        async def wait_for_timeout(self, ms):
+            pass
+    return P()
+
+
+def test_naukri_login_http2_block_stops_cleanly_and_pauses_naukri(monkeypatch, capsys):
+    import asyncio
+    import attention
+    import naukri_routes
+    from test_naukri_bot import _guard
+    g = _guard(monkeypatch)
+    monkeypatch.setattr(g, "DRY_RUN", False)
+    paused, attempts = [], []
+    monkeypatch.setattr(attention, "pause_platform", lambda platform, reason: paused.append((platform, reason)) or True)
+    monkeypatch.setattr(attention, "request", lambda *a: pytest.fail("a site block is not a user-solvable check"))
+    with pytest.raises(SystemExit) as stop:
+        asyncio.run(g.wait_for_login(_http2_page(attempts), "https://www.naukri.com/mnjuser/homepage",
+                                     lambda u: "mnjuser" in u))
+    assert stop.value.code == 3
+    assert len(attempts) == 2                      # the existing single retry, nothing more
+    assert paused == [("naukri", naukri_routes.LOGIN_BLOCKED)]
+    assert naukri_routes.LOGIN_BLOCKED in capsys.readouterr().out
+    assert naukri_routes.denial_pause(naukri_routes.LOGIN_BLOCKED)
+
+
+def test_naukri_login_http2_block_in_preview_does_not_pause(monkeypatch):
+    import asyncio
+    import attention
+    from test_naukri_bot import _guard
+    g = _guard(monkeypatch)
+    monkeypatch.setattr(g, "DRY_RUN", True)
+    monkeypatch.setattr(attention, "pause_platform", lambda *a: pytest.fail("preview cannot pause live runs"))
+    with pytest.raises(SystemExit):
+        asyncio.run(g.wait_for_login(_http2_page([]), "https://www.naukri.com/mnjuser/homepage",
+                                     lambda u: "mnjuser" in u))
+
+
+def test_other_site_login_http2_error_still_raises(monkeypatch):
+    import asyncio
+    import attention
+    from test_naukri_bot import _guard
+    g = _guard(monkeypatch)
+    monkeypatch.setattr(g, "DRY_RUN", False)
+    monkeypatch.setattr(attention, "pause_platform", lambda *a: pytest.fail("only Naukri is paused here"))
+    with pytest.raises(RuntimeError, match="ERR_HTTP2_PROTOCOL_ERROR"):
+        asyncio.run(g.wait_for_login(_http2_page([]), "https://www.linkedin.com/feed/", lambda u: "feed" in u))

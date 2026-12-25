@@ -1172,7 +1172,50 @@ def _pick_listbox(loc, want: str) -> bool:
     return norm(loc.evaluate(_LISTBOX_SELECTED_JS)) == norm(want)
 
 
-def _apply_action(scope, d, act, val, F=None) -> bool:
+# The first visible <label> of a native input, tagged for a click; 'link' when it holds a link or button a click could follow.
+_INPUT_LABEL_JS = """e => {
+  const l = [...(e.labels || [])].find(x => { const r = x.getBoundingClientRect(), s = getComputedStyle(x);
+    return r.width >= 2 && r.height >= 2 && s.visibility !== 'hidden' && s.display !== 'none'; });
+  if (!l) return '';
+  if (l.querySelector('a,button')) return 'link';
+  l.setAttribute('data-ajs-label', '1');
+  return 'label';
+}"""
+
+
+def _set_native_checked(scope, loc, checked: bool, why: dict | None = None) -> bool:
+    """Set a native radio / checkbox and verify it. LinkedIn keeps the input visually hidden (clipped, zero-size or
+    display:none) and draws it on its <label>, so check(force=True) hits nothing; a person clicks the label instead.
+    A label that holds a link (a privacy notice) gets a click event on the input itself, so the link is never followed."""
+    try:
+        loc.set_checked(checked, timeout=3000, force=True)
+    except Exception as e:  # noqa: BLE001 - hidden input: fall back to the label below
+        if why is not None:
+            why["first_error"] = type(e).__name__
+    if loc.is_checked() == checked:
+        return True
+    how = loc.evaluate(_INPUT_LABEL_JS)
+    if why is not None:
+        why["fallback"] = how or "none"
+    if how == "label":
+        label = scope.locator("[data-ajs-label]").first
+        try:
+            label.click(timeout=3000)
+        finally:
+            try:
+                label.evaluate("e => e.removeAttribute('data-ajs-label')")
+            except Exception:  # noqa: BLE001 - the label re-rendered; the tag went with it
+                pass
+    elif how == "link":
+        loc.dispatch_event("click")
+    return loc.is_checked() == checked
+
+
+def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
+    """Fill one control and verify it. On failure `why` (when given) gets the control kind/role/tag, the action and the
+    exception type, never the answer, so a live "could not fill required field" explains itself."""
+    if why is not None:
+        why.update(kind=d.get("kind", ""), role=d.get("role", ""), tag=d.get("tag", ""), act=act)
     loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
     try:
         if act == "fill":
@@ -1242,16 +1285,14 @@ def _apply_action(scope, d, act, val, F=None) -> bool:
             if target.get_attribute("role") == "radio" and target.evaluate("e => e.tagName") != "INPUT":
                 target.click(timeout=6000)
                 return target.get_attribute("aria-checked") == "true"
-            target.check(timeout=6000, force=True)
-            return target.is_checked()
+            return _set_native_checked(scope, target, True, why)
         elif act in ("check", "uncheck"):
             checked = act == "check"
             if loc.get_attribute("role") == "checkbox" and loc.evaluate("e => e.tagName") != "INPUT":
                 if (loc.get_attribute("aria-checked") == "true") != checked:
                     loc.click(timeout=6000)
                 return (loc.get_attribute("aria-checked") == "true") == checked
-            loc.set_checked(checked, timeout=6000, force=True)
-            return loc.is_checked() == checked
+            return _set_native_checked(scope, loc, checked, why)
         elif act == "upload":
             loc.set_input_files(val, timeout=8000)
             if loc.evaluate("e => e.files.length > 0"):
@@ -1267,7 +1308,9 @@ def _apply_action(scope, d, act, val, F=None) -> bool:
                 loc.page.wait_for_timeout(150)
             return False
         return True
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        if why is not None:
+            why["error"] = type(e).__name__
         return False
 
 
@@ -2132,10 +2175,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                            " (answer in the app under form_questions; employer-specific answers stay with this company)")
                 return res
             for d, act, val in plan:
-                if _apply_action(scope, d, act, val, F):
+                why: dict = {}
+                if _apply_action(scope, d, act, val, F, why=why):
                     res["filled"] += 1
                 else:
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
+                    why["error"] = why.get("error") or why.get("first_error") or "not_verified"
+                    why["required"] = bool(d.get("required"))
+                    res.setdefault("field_failure_detail", []).append(why)
+                    print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
                     if d.get("required"):
                         res.update(status="unresolved", reason=f"could not fill required field {(d.get('label') or d['kind'])[:300]}")
                         return res

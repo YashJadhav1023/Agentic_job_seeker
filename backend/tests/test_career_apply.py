@@ -766,7 +766,7 @@ def test_native_validation_failure_stops_before_submit(browser, site, F, tmp_pat
 
 def test_required_control_failure_stops_before_submit(browser, site, F, tmp_path, monkeypatch):
     original = cb._apply_action
-    monkeypatch.setattr(cb, "_apply_action", lambda sc, d, act, val, F=None: False if d.get("name") == "email" else original(sc, d, act, val, F))
+    monkeypatch.setattr(cb, "_apply_action", lambda sc, d, act, val, F=None, **kw: False if d.get("name") == "email" else original(sc, d, act, val, F, **kw))
     r = platform_run(browser, F, tmp_path, site + "/ok.html", "career")
     assert r["status"] == "unresolved" and r["field_failures"] and not r["submission_attempted"], r
 
@@ -1028,3 +1028,100 @@ def test_multiple_submit_controls_are_not_clicked(browser, site, F, tmp_path):
     r = platform_run(browser, F, tmp_path, url, "linkedin")
     assert r["status"] == "unresolved" and "Multiple active" in r["reason"], r
     assert not r["submission_attempted"]
+
+
+# ---------------------------------------------------------------- LinkedIn hidden native inputs (Build 45, 25 Dec 2026)
+# Live tasks 1797-1824 (jobs 408, 412, 413, 193) ended "could not fill required field" after the owner answered every
+# question: LinkedIn keeps the native radio / checkbox visually hidden and draws it on an (empty) <label>, with the option
+# text in a sibling box. Playwright's check(force=True) clicks the hidden input's own box and the state never changes.
+LI_HIDDEN = {
+    "clip": "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);margin:-1px;border:0;padding:0",
+    "zero-size": "position:absolute;opacity:0;width:0;height:0;margin:0",
+    "off-screen": "position:absolute;left:-9999px",
+    "display-none": "display:none",
+}
+
+
+def _li_radio_html(style, question="Are you legally authorized to work in India?*", extra_attr=""):
+    opt = lambda i, v: (f'<div style="position:relative;display:flex;padding:8px"><input type=radio name=q id={i} value={v} '
+                        f'required style="{style}" {extra_attr}><label for={i} style="display:inline-block;width:24px;height:24px;'
+                        f'border:1px solid #000;border-radius:50%"></label><div>{v}</div></div>')
+    return f"<fieldset><legend>{question}</legend>{opt('qa', 'Yes')}{opt('qb', 'No')}</fieldset>"
+
+
+def _li_consent_html(style):
+    return (f'<div style="position:relative;padding:8px"><input type=checkbox id=pc required style="{style}">'
+            f'<label for=pc style="display:block;padding-left:28px">I agree to the '
+            f'<a href="#privacy" onclick="window.__nav=1">privacy policy</a>.*</label></div>')
+
+
+@pytest.mark.parametrize("style", list(LI_HIDDEN), ids=list(LI_HIDDEN))
+def test_linkedin_hidden_radio_is_chosen_through_its_label(browser, F, style):
+    page = browser.new_page()
+    try:
+        page.set_content("<form>" + _li_radio_html(LI_HIDDEN[style]) + "</form>")
+        d = next(x for x in cb._collect(page) if x["kind"] == "radio")
+        assert d["required"] and [o["text"] for o in d["options"]] == ["Yes", "No"], d
+        act, val, _ = ca.decide(d, F, {})
+        assert (act, val) == ("choose", 0)
+        assert cb._apply_action(page, d, act, val, F) is True
+        assert page.locator("#qa").is_checked()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("style", list(LI_HIDDEN), ids=list(LI_HIDDEN))
+def test_linkedin_hidden_consent_checkbox_is_checked_without_following_its_link(browser, F, style):
+    page = browser.new_page()
+    try:
+        page.set_content("<form>" + _li_consent_html(LI_HIDDEN[style]) + "</form>")
+        d = next(x for x in cb._collect(page) if x["kind"] == "checkbox")
+        act, val, _ = ca.decide(d, F, {})
+        assert act == "check", d
+        assert cb._apply_action(page, d, act, val, F) is True
+        assert page.locator("#pc").is_checked()
+        assert page.evaluate("() => window.__nav") is None  # the privacy link inside the label was not clicked
+    finally:
+        page.close()
+
+
+def test_unfillable_required_field_reports_control_and_error_but_not_the_answer(browser, F, tmp_path, site):
+    # The page refuses the toggle (onclick returns false): the result must say what kind of control failed and how.
+    html = ('<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">'
+            + _li_radio_html(LI_HIDDEN["clip"], extra_attr='onclick="return false"')
+            + '<button type=button onclick="document.body.innerHTML=\'<h2>Your application was sent</h2>\'">Submit application</button></div>')
+    url = fixture_url(tmp_path, site, "li-refuse.html", html)
+    r = platform_run(browser, F, tmp_path, url, "linkedin")
+    assert r["status"] == "unresolved" and r["reason"].startswith("could not fill required field"), r
+    detail = r["field_failure_detail"]
+    assert detail and detail[0]["kind"] == "radio" and detail[0]["act"] == "choose" and detail[0]["error"], detail
+    assert "Yes" not in str(detail) and "value" not in detail[0] and "val" not in detail[0]  # never the answer
+    assert not r["submission_attempted"]
+
+
+def test_linkedin_hidden_radio_question_end_to_end_is_submitted(browser, F, tmp_path, site):
+    html = ('<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">'
+            + _li_radio_html(LI_HIDDEN["clip"])
+            + '<button type=button onclick="if(document.querySelector(\'input[name=q]:checked\'))'
+              'document.body.innerHTML=\'<h2>Your application was sent</h2>\'">Submit application</button></div>')
+    url = fixture_url(tmp_path, site, "li-hidden-radio.html", html)
+    r = platform_run(browser, F, tmp_path, url, "linkedin")
+    assert r["status"] == "applied" and r["submission_confirmed"], r
+
+
+def test_linkedin_hidden_radio_uses_the_saved_employer_answer(browser, F):
+    # Job 408 (ORMAE): the profile cannot answer, the owner saved Yes/No in the app; the retry must plan and fill it.
+    import form_qa
+    q = "Do you have hands-on experience developing backend applications using Python frameworks such as FastAPI, Django, or Flask?*"
+    page = browser.new_page()
+    try:
+        page.set_content("<form>" + _li_radio_html(LI_HIDDEN["zero-size"], question=q) + "</form>")
+        d = next(x for x in cb._collect(page) if x["kind"] == "radio")
+        assert ca.decide(d, F, {"company": "ORMAE"})[0] == "unresolved"
+        F2 = dict(F, qa={form_qa.answer_key(d["label"]): "No"})
+        act, val, note = ca.decide(d, F2, {"company": "ORMAE"})
+        assert (act, val) == ("choose", 1) and "saved answer" in note
+        assert cb._apply_action(page, d, act, val, F2) is True
+        assert page.locator("#qb").is_checked() and not page.locator("#qa").is_checked()
+    finally:
+        page.close()

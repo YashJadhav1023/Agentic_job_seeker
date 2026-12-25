@@ -57,9 +57,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   final _postKeywords = TextEditingController();
   final _postLocations = TextEditingController();
   _SearchMode _mode = _SearchMode.boards;
-  bool _prefsOpen = false;
   final _cities = <String>[];
-  final _sites = <String>{'linkedin', 'indeed', 'naukri', 'google'};
+  final _sites = <String>{'linkedin', 'indeed', 'naukri'};
   bool _autoApply = false;
   bool _preview = true;
   bool _applying = false;
@@ -751,6 +750,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 for (final (id, name) in _boards) _boardChip(id, name),
               ],
             ),
+            const SizedBox(height: 6),
+            _helper('Google Jobs and Glassdoor often block the server.'),
           ],
         ),
       ),
@@ -976,11 +977,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   }
 
   Widget _preferences() {
-    final summary = _autoApply
-        ? (_preview
-              ? 'Prepare matching applications in preview'
-              : 'Apply to matching jobs live')
-        : 'Review matches before applying';
     Widget row(
       String title,
       String subtitle,
@@ -1020,66 +1016,26 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            button: true,
-            expanded: _prefsOpen,
-            child: InkWell(
-              onTap: () => setState(() => _prefsOpen = !_prefsOpen),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Application preferences',
-                          style: nrText(
-                            context,
-                            size: 13,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          summary,
-                          style: nrText(
-                            context,
-                            size: 11,
-                            color: AppTheme.textMutedOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  LucideIcon(
-                    _prefsOpen ? 'chevron-up' : 'chevron-down',
-                    size: 16,
-                    color: AppTheme.textMutedOf(context),
-                  ),
-                ],
-              ),
-            ),
+          row(
+            'Apply to matching jobs automatically',
+            _autoApply
+                ? (_preview
+                      ? 'On: matching previews are prepared after search.'
+                      : 'On: live applications require confirmation before search.')
+                : 'Off: you pick the jobs, then tap Review selected.',
+            _autoApply,
+            (value) => setState(() => _autoApply = value),
           ),
-          if (_prefsOpen) ...[
-            const SizedBox(height: 10),
-            Divider(height: 1, color: AppTheme.borderOf(context)),
+          if (_autoApply) ...[
             const SizedBox(height: 12),
             row(
-              'Prepare matching applications automatically',
-              'Optional. The default search lets you choose jobs first.',
-              _autoApply,
-              (value) => setState(() => _autoApply = value),
+              'Preview only',
+              _preview
+                  ? 'Nothing is sent or submitted.'
+                  : 'Live applications require confirmation before search.',
+              _preview,
+              (value) => setState(() => _preview = value),
             ),
-            if (_autoApply) ...[
-              const SizedBox(height: 12),
-              row(
-                'Preview only',
-                _preview
-                    ? 'Nothing is sent or submitted.'
-                    : 'Live applications require confirmation before search.',
-                _preview,
-                (value) => setState(() => _preview = value),
-              ),
-            ],
           ],
         ],
       ),
@@ -1636,6 +1592,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             ),
           ],
           const SizedBox(height: 20),
+          if (_jobs.isNotEmpty && _picked.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Tick jobs, then tap Review selected to apply.',
+                style: nrText(
+                  context,
+                  size: 12,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+            ),
           if (_jobs.isEmpty)
             const EmptyState(
               icon: Icons.search_off_rounded,

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autopilot  # noqa: E402
 import core  # noqa: E402
 
-DEFAULT_SITES = ["linkedin", "indeed", "naukri", "google"]
+DEFAULT_SITES = ["linkedin", "indeed", "naukri"]
 RESULTS = core.ROOT / "data" / "search_results"
 MAX_PAIRS = 6
 

@@ -134,11 +134,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final prefs = find.text('Application preferences');
-    await reveal(tester, prefs);
-    await tester.tap(prefs);
-    await tester.pumpAndSettle();
-    final auto = find.text('Prepare matching applications automatically');
+    final auto = find.text('Apply to matching jobs automatically');
     await reveal(tester, auto);
     await tester.tap(auto);
     await tester.pumpAndSettle();
@@ -187,11 +183,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final prefs = find.text('Application preferences');
-    await reveal(tester, prefs);
-    await tester.tap(prefs);
-    await tester.pumpAndSettle();
-    final auto = find.text('Prepare matching applications automatically');
+    final auto = find.text('Apply to matching jobs automatically');
     await reveal(tester, auto);
     await tester.tap(auto);
     await tester.pumpAndSettle();
@@ -229,7 +221,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Google Jobs']) {
+    for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
       final chip = find.widgetWithText(FilterChip, name);
       await reveal(tester, chip);
       await tester.tap(chip);
@@ -312,7 +304,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final board in ['Indeed', 'Naukri', 'Google Jobs']) {
+    for (final board in ['Indeed', 'Naukri']) {
       await toggleBoard(board);
     }
     await startSearch();
@@ -410,7 +402,7 @@ void main() {
 
         await tester.tap(find.text('New search'));
         await tester.pumpAndSettle();
-        for (final board in ['Indeed', 'Naukri', 'Google Jobs']) {
+        for (final board in ['Indeed', 'Naukri']) {
           final chip = find.widgetWithText(FilterChip, board);
           await reveal(tester, chip);
           await tester.tap(chip);

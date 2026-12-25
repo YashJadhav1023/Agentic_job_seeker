@@ -97,7 +97,7 @@ void main() {
       expect(find.widgetWithText(FilledButton, 'Retry'), findsNothing);
       expect(find.widgetWithText(TextButton, 'Retry'), findsNothing);
       expect(find.widgetWithText(OutlinedButton, 'Retry'), findsNothing);
-      expect(find.text('Apply myself'), findsOneWidget);
+      expect(find.text('Open company site'), findsOneWidget);
     },
   );
 
@@ -130,7 +130,7 @@ void main() {
     expect(find.textContaining('coditude.keka.com'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(find.textContaining('cooldown'), findsNothing);
-    expect(find.widgetWithText(FilledButton, 'Apply myself'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Open company site'), findsOneWidget);
     expect(canRetryReviewSelection([job]), isFalse);
   });
 
@@ -213,12 +213,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(calls.any((b) => b['active_only'] == true), isTrue);
-    expect(find.text('Active (314)'), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:archived')), findsOneWidget);
-    expect(find.text('Skipped / Closed (519)'), findsOneWidget);
+    expect(calls.any((b) => b['statuses'] is List && (b['statuses'] as List).contains('previewed')), isTrue);
+    expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
+    expect(find.text('Skipped (519)'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('jobs-stage:archived')));
+    await tester.tap(find.byKey(const ValueKey('jobs-stage:skipped')));
     await tester.pumpAndSettle();
     expect(
       calls.any(
@@ -249,8 +248,8 @@ void main() {
     expect(calls.any((b) => b['active_only'] == true), isFalse);
   });
 
-  test('statusLabel formats archived_group as Skipped / Closed', () {
-    expect(statusLabel('archived_group'), 'Skipped / Closed');
+  test('statusLabel formats archived_group as Skipped', () {
+    expect(statusLabel('archived_group'), 'Skipped');
   });
 
   testWidgets('Review sheet offers Save answers without retry during cooldown', (

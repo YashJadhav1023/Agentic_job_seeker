@@ -43,12 +43,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final review = find.text('Review application');
+    final review = find.text('Apply');
     await reveal(tester, review);
     await tester.tap(review);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    final confirm = find.byKey(const ValueKey('confirm-application'));
+    final confirm = find.byKey(const ValueKey('test-first-button'));
     if (confirm.evaluate().isEmpty) {
       await tester.scrollUntilVisible(
         confirm,

@@ -223,16 +223,16 @@ void main() {
       await tester.tap(reviewBtn);
       await tester.pumpAndSettle();
 
-      // Reuses Boards confirm bottom sheet with preview default -> "Start preview"
-      expect(find.text('Review your next move'), findsOneWidget);
-      final confirmBtn = find.byKey(const ValueKey('confirm-application'));
+      // Reuses Boards confirm bottom sheet with explicit Test first / Apply now buttons
+      expect(find.text('Apply to this job'), findsOneWidget);
+      final confirmBtn = find.byKey(const ValueKey('test-first-button'));
       await tester.dragUntilVisible(
         confirmBtn,
         find.byType(ListView).last,
         const Offset(0, -200),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Start preview'), findsOneWidget);
+      expect(find.text('Test first (sends nothing)'), findsOneWidget);
       await tester.tap(confirmBtn);
       await tester.pumpAndSettle();
 

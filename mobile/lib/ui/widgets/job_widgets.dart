@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/application_launch.dart';
+import '../../state/providers.dart';
 import '../theme.dart';
 import 'application_outcome_review.dart';
 import 'common.dart';
@@ -201,14 +202,14 @@ JobAction jobPrimaryAction(Map<String, dynamic> job) {
   const none = '';
   return switch ('${d?['action'] ?? ''}') {
     'open_site' => (
-      label: 'Apply on company site',
+      label: 'Open company site',
       action: 'open_site',
       url: url,
     ),
     // Nothing to edit in the app (an unreadable or site-only field): finish on the company site.
     'answer' =>
       editableQuestions(job).isEmpty
-          ? (label: 'Apply on company site', action: 'open_site', url: url)
+          ? (label: 'Open company site', action: 'open_site', url: url)
           : (label: 'Answer Once & Remember', action: 'answer', url: none),
     'solve_on_site' => (
       label: 'Solve human check',
@@ -647,6 +648,13 @@ String readableReason(String reason) {
     // B46: the backend's label, the same words Runs and Review use.
     return (applicationLabel(job), warn.$1, warn.$2);
   }
+  if (shown == 'previewed') {
+    return (
+      'Tested, not sent',
+      AppTheme.lavenderOf(context),
+      AppTheme.lavenderSoftOf(context),
+    );
+  }
   if (shown == 'failed') {
     return (
       applicationLabel(job),
@@ -691,7 +699,7 @@ String readableReason(String reason) {
   }
   return switch (state) {
     'previewed' => (
-      'Autofilled · not sent',
+      'Tested, not sent',
       AppTheme.lavenderOf(context),
       AppTheme.lavenderSoftOf(context),
     ),
@@ -807,7 +815,7 @@ class NrFilledGradientButton extends StatelessWidget {
   }
 }
 
-class JobCard extends StatelessWidget {
+class JobCard extends StatefulWidget {
   const JobCard({
     super.key,
     required this.job,
@@ -823,7 +831,53 @@ class JobCard extends StatelessWidget {
   final bool busy;
 
   @override
+  State<JobCard> createState() => _JobCardState();
+}
+
+class _JobCardState extends State<JobCard> {
+  bool _openedCompanySite = false;
+  bool _markingApplied = false;
+
+  Future<void> _openSite(String url) async {
+    final opened = await openJobPosting(context, url);
+    if (mounted && opened) setState(() => _openedCompanySite = true);
+  }
+
+  Future<void> _markApplied(Map<String, dynamic> job) async {
+    final id = jobId(job);
+    if (_markingApplied || id == null) return;
+    setState(() => _markingApplied = true);
+    try {
+      final container = ProviderScope.containerOf(context, listen: false);
+      final client = container.read(clientProvider);
+      if (client != null) {
+        final res = await client.reviewAction('mark_applied', [id]);
+        container.invalidate(reviewProvider);
+        container.invalidate(jobsProvider);
+        container.invalidate(attentionProvider);
+        container.invalidate(runsProvider);
+        container.invalidate(queueProvider);
+        if (mounted) showReviewActionFeedback(context, res);
+      }
+    } catch (error) {
+      if (mounted) showLaunchError(context, error);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _markingApplied = false;
+          _openedCompanySite = false;
+        });
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final job = widget.job;
+    final selected = widget.selected;
+    final onSelect = widget.onSelect;
+    final onReview = widget.onReview;
+    final busy = widget.busy || _markingApplied;
     final title = jobText(job, 'title', 'Untitled role');
     final company = jobText(job, 'company', 'Company not provided');
     final score = job['score'] as num?;
@@ -858,7 +912,7 @@ class JobCard extends StatelessWidget {
             busy
                 ? null
                 : switch (primary.action) {
-                    'open_site' => () => openJobPosting(context, primary.url),
+                    'open_site' => () => _openSite(primary.url),
                     'progress' when activeRun.isNotEmpty => () => context.push(
                       '/runs/${Uri.encodeComponent(activeRun)}',
                     ),
@@ -871,7 +925,7 @@ class JobCard extends StatelessWidget {
         ? (
             jobText(job, 'need') == 'answer' || state == 'requires_input'
                 ? editableQuestions(job).isEmpty
-                      ? 'Review form'
+                      ? 'Open company site'
                       : 'Answer Once & Remember'
                 : 'Review application',
             busy ? null : details,
@@ -879,9 +933,8 @@ class JobCard extends StatelessWidget {
           )
         : onReview != null && eligible
         ? (
-            // Opens the review sheet, which starts in preview; failed jobs
-            // already take the review branch above.
-            'Review application',
+            // Opens the apply box (Apply now / Test first).
+            'Apply',
             busy ? null : onReview,
             failed,
           )
@@ -949,7 +1002,7 @@ class JobCard extends StatelessWidget {
                   value: selected,
                   visualDensity: VisualDensity.compact,
                   onChanged: canSelect && !busy
-                      ? (value) => onSelect!(value ?? false)
+                      ? (value) => onSelect(value ?? false)
                       : null,
                 ),
             ],
@@ -972,11 +1025,32 @@ class JobCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          NrFilledGradientButton(
-            label: ctaLabel,
-            onPressed: ctaAction,
-            soft: ctaSoft || done,
-          ),
+          if (_openedCompanySite && primary?.action == 'open_site')
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    onPressed: busy ? null : () => _markApplied(job),
+                    child: const Text('I applied'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () => setState(() => _openedCompanySite = false),
+                    child: const Text('Not yet'),
+                  ),
+                ),
+              ],
+            )
+          else
+            NrFilledGradientButton(
+              label: ctaLabel,
+              onPressed: ctaAction,
+              soft: ctaSoft || done,
+            ),
         ],
       ),
     );
@@ -1230,6 +1304,7 @@ Future<void> showJobDetails(
               const SizedBox(height: 20),
             ],
             if (!isReviewJob &&
+                !jobNeedsReview(job) &&
                 jobPrimaryAction(job).action == 'open_site' &&
                 jobPrimaryAction(job).url.isNotEmpty) ...[
               // B46: one main button, the same as the card's.
@@ -1237,27 +1312,28 @@ Future<void> showJobDetails(
                 onPressed: () =>
                     openJobPosting(context, jobPrimaryAction(job).url),
                 icon: const Icon(Icons.open_in_new_rounded),
-                label: const Text('Apply on company site'),
+                label: const Text('Open company site'),
               ),
               const SizedBox(height: 10),
-            ] else if (!isReviewJob && onReview != null) ...[
+            ] else if (!isReviewJob && !jobNeedsReview(job) && onReview != null) ...[
               FilledButton.icon(
                 onPressed: () {
                   Navigator.pop(sheetContext);
                   onReview();
                 },
-                icon: const Icon(Icons.fact_check_outlined),
-                label: const Text('Review application'),
+                icon: const Icon(Icons.send_outlined),
+                label: const Text('Apply'),
               ),
               const SizedBox(height: 10),
             ],
             if (!isReviewJob &&
-                !(jobPrimaryAction(job).action == 'open_site' &&
-                    jobPrimaryAction(job).url == jobText(job, 'url')))
+                !jobNeedsReview(job) &&
+                jobPrimaryAction(job).action != 'open_site' &&
+                jobText(job, 'url').isNotEmpty)
               OutlinedButton.icon(
                 onPressed: () => openJobPosting(context, jobText(job, 'url')),
                 icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: const Text('Open original posting'),
+                label: const Text('Open company site'),
               ),
             const SizedBox(height: 20),
             ExpansionTile(
@@ -1326,7 +1402,8 @@ String applicationRouteSummary(List<Map<String, dynamic>> jobs) {
   ].join(' · ');
 }
 
-/// Returns the explicit dry-run choice, or null when the review is dismissed.
+/// Returns `false` for "Apply now", `true` for "Test first (sends nothing)",
+/// or `null` when dismissed.
 Future<bool?> reviewApplications(
   BuildContext context,
   List<Map<String, dynamic>> jobs, {
@@ -1336,97 +1413,85 @@ Future<bool?> reviewApplications(
   isScrollControlled: true,
   showDragHandle: true,
   useSafeArea: true,
-  builder: (sheetContext) => StatefulBuilder(
-    builder: (context, setSheetState) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.8,
-      maxChildSize: 0.95,
-      minChildSize: 0.4,
-      builder: (_, controller) => ListView(
-        controller: controller,
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-        children: [
-          Text(
-            'Review your next move',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
+  builder: (sheetContext) => DraggableScrollableSheet(
+    expand: false,
+    initialChildSize: 0.8,
+    maxChildSize: 0.95,
+    minChildSize: 0.4,
+    builder: (_, controller) => ListView(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+      children: [
+        Text(
+          'Apply to ${jobs.length == 1 ? 'this job' : '${jobs.length} jobs'}',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '${jobs.length} selected application${jobs.length == 1 ? '' : 's'}. Your saved resume and profile will be used.',
+        ),
+        if (jobs.length > 1) ...[
           const SizedBox(height: 8),
-          Text(
-            '${jobs.length} selected application${jobs.length == 1 ? '' : 's'}. Your saved resume and profile will be used.',
-          ),
-          if (jobs.length > 1) ...[
-            const SizedBox(height: 8),
-            Text(applicationRouteSummary(jobs)),
-          ],
-          const SizedBox(height: 20),
-          for (final job in jobs) ...[
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                Icons.work_outline_rounded,
-                color: AppTheme.primaryOf(context),
-              ),
-              title: Text(jobText(job, 'title', 'Untitled role')),
-              subtitle: Text(
-                [
-                  [
-                    jobText(job, 'company', 'Company not provided'),
-                    if (jobText(job, 'location').isNotEmpty)
-                      jobText(job, 'location'),
-                  ].join(' · '),
-                  if (phoneHandoffUrl(job) != null)
-                    'Finish on your phone'
-                  else if (jobText(job, 'route_issue').isNotEmpty)
-                    jobText(job, 'route_issue')
-                  else
-                    jobMethod(job),
-                  if (const {
-                        'failed',
-                        'error',
-                        'retryable',
-                      }.contains(jobState(job)) &&
-                      jobUsefulReason(job, detailFirst: true).isNotEmpty)
-                    'Last failure: ${jobUsefulReason(job, detailFirst: true)}',
-                ].join('\n'),
-              ),
-              isThreeLine: true,
-            ),
-            const Divider(),
-          ],
-          const SizedBox(height: 16),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Preview before submitting'),
-            subtitle: Text(
-              preview
-                  ? 'Prepare drafts and inspect forms. Nothing is sent or submitted.'
-                  : 'Live mode can submit forms and send application emails from your accounts.',
-            ),
-            value: preview,
-            onChanged: (value) => setSheetState(() => preview = value),
-          ),
-          const SizedBox(height: 12),
-          InfoNotice(
-            attention: !preview,
-            message: preview
-                ? 'If a form needs an answer, you can review it before continuing. Unknown personal facts should stay unanswered.'
-                : 'Confirm that your resume and saved answers are accurate. The server checks each application route and reports its actual outcome.',
-          ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            key: const ValueKey('confirm-application'),
-            onPressed: () => Navigator.pop(sheetContext, preview),
-            icon: Icon(
-              preview ? Icons.visibility_outlined : Icons.send_outlined,
-            ),
-            label: Text(preview ? 'Start preview' : 'Confirm and apply'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(sheetContext),
-            child: const Text('Keep reviewing'),
-          ),
+          Text(applicationRouteSummary(jobs)),
         ],
-      ),
+        const SizedBox(height: 20),
+        for (final job in jobs) ...[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              Icons.work_outline_rounded,
+              color: AppTheme.primaryOf(context),
+            ),
+            title: Text(jobText(job, 'title', 'Untitled role')),
+            subtitle: Text(
+              [
+                [
+                  jobText(job, 'company', 'Company not provided'),
+                  if (jobText(job, 'location').isNotEmpty)
+                    jobText(job, 'location'),
+                ].join(' · '),
+                if (phoneHandoffUrl(job) != null)
+                  'Finish on your phone'
+                else if (jobText(job, 'route_issue').isNotEmpty)
+                  jobText(job, 'route_issue')
+                else
+                  jobMethod(job),
+                if (const {
+                      'failed',
+                      'error',
+                      'retryable',
+                    }.contains(jobState(job)) &&
+                    jobUsefulReason(job, detailFirst: true).isNotEmpty)
+                  'Last failure: ${jobUsefulReason(job, detailFirst: true)}',
+              ].join('\n'),
+            ),
+            isThreeLine: true,
+          ),
+          const Divider(),
+        ],
+        const SizedBox(height: 16),
+        const InfoNotice(
+          message: 'Apply now submits using your saved resume and answers. Test first fills the form without sending anything.',
+        ),
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          key: const ValueKey('apply-now-button'),
+          onPressed: () => Navigator.pop(sheetContext, false),
+          icon: const Icon(Icons.send_outlined),
+          label: const Text('Apply now'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          key: const ValueKey('test-first-button'),
+          onPressed: () => Navigator.pop(sheetContext, true),
+          icon: const Icon(Icons.visibility_outlined),
+          label: const Text('Test first (sends nothing)'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(sheetContext),
+          child: const Text('Cancel'),
+        ),
+      ],
     ),
   ),
 );

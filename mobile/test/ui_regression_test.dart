@@ -128,8 +128,8 @@ void main() {
       },
     };
     expect(runNeedsReview(run), isFalse);
-    expect(runOutcomeText(run), contains('1 technical error'));
-    expect(runOutcomeText(run), contains('1 closed posting'));
+    expect(runOutcomeText(run), contains('1 retry later'));
+    expect(runOutcomeText(run), contains('1 closed'));
     expect(
       runNeedsReview({
         'application_outcomes': [
@@ -203,15 +203,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Review application'));
-      await tester.tap(find.text('Review application'));
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
       await tester.ensureVisible(
-        find.byKey(const ValueKey('confirm-application')),
+        find.byKey(const ValueKey('test-first-button')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('confirm-application')));
+      await tester.tap(find.byKey(const ValueKey('test-first-button')));
       await tester.pumpAndSettle();
       expect(requests.single.url.path, '/api/v1/tools/apply_to_jobs');
       expect(jsonDecode(requests.single.body), {
@@ -244,18 +244,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Review application'));
-      await tester.tap(find.text('Review application'));
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byType(SwitchListTile).last);
-      await tester.tap(find.byType(SwitchListTile).last);
-      await tester.pumpAndSettle();
+      expect(find.byType(SwitchListTile), findsNothing);
       expect(requests, isEmpty);
-      expect(find.text('Confirm and apply'), findsOneWidget);
+      expect(find.text('Apply now'), findsOneWidget);
       await tester.ensureVisible(
-        find.byKey(const ValueKey('confirm-application')),
+        find.byKey(const ValueKey('apply-now-button')),
       );
-      await tester.tap(find.byKey(const ValueKey('confirm-application')));
+      await tester.tap(find.byKey(const ValueKey('apply-now-button')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(requests, hasLength(1));
       expect(jsonDecode(requests.single.body), {
@@ -263,7 +261,7 @@ void main() {
         'dry_run': false,
       });
       final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Review application'),
+        find.widgetWithText(FilledButton, 'Apply'),
       );
       expect(
         button.onPressed,
@@ -314,15 +312,15 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('Queued'), findsOneWidget);
+      expect(find.text('Waiting'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       expect(requests, 2);
-      expect(find.text('In progress'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       expect(requests, 3);
-      expect(find.text('Finished'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       expect(requests, 3);
       await tester.pumpWidget(const SizedBox());
@@ -337,8 +335,8 @@ void main() {
         testApp(
           const JobsScreen(),
           jobs: (filter) async {
-            // Stage count pills ask for per-stage totals; record the list pages.
-            if (filter.status == null && !filter.needsReview) {
+            // Stage count pills ask for per-stage totals; record the To apply list pages.
+            if (filter.status == jobsToApplyGroup && !filter.needsReview) {
               offsets.add(filter.offset);
             }
             return {

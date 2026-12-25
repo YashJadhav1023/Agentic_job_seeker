@@ -53,8 +53,10 @@ void main() {
         testApp(
           const JobsScreen(),
           jobs: (f) async {
-            final rows = f.status == null
+            final rows = f.status == null || f.status == jobsToApplyGroup
                 ? all
+                : f.status == jobsAppliedGroup
+                ? all.where((j) => jobsAppliedStatuses.contains(j['status'])).toList()
                 : all.where((j) => j['status'] == f.status).toList();
             return {
               'jobs': rows.skip(f.offset).take(30).toList(),

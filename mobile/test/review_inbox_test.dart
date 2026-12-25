@@ -413,9 +413,9 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Save and retry'), findsOneWidget);
-      expect(find.text('Apply myself'), findsOneWidget);
-      expect(find.text('Mark applied'), findsOneWidget);
+      expect(find.text('Save and apply'), findsOneWidget);
+      expect(find.text('Apply myself'), findsNothing);
+      expect(find.text('Mark applied'), findsNothing);
       expect(find.text('Skip job'), findsOneWidget);
       expect(find.text('Details'), findsOneWidget);
 
@@ -437,8 +437,8 @@ void main() {
       await tester.tap(find.widgetWithText(ChoiceChip, 'Yes'));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Save and retry'));
-      await tester.tap(find.text('Save and retry'));
+      await tester.ensureVisible(find.text('Save and apply'));
+      await tester.tap(find.text('Save and apply'));
       await tester.pumpAndSettle();
       // Like the list's Retry, the sheet asks Preview or Live before anything is saved or sent.
       await confirmPreview(tester);
@@ -781,7 +781,7 @@ void main() {
       expect(find.text("What's needed"), findsOneWidget);
       expect(find.text(qText), findsOneWidget);
       expect(find.text('15 days notice period'), findsOneWidget);
-      expect(find.text('Save and retry'), findsOneWidget);
+      expect(find.text('Save and apply'), findsOneWidget);
     },
   );
 }

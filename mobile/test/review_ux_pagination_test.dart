@@ -55,15 +55,9 @@ void main() {
     expect(find.byKey(const ValueKey('review-more:company_site')), findsOneWidget);
     expect(find.text('Captcha Role'), findsOneWidget);
 
-    // Filter chip jumps straight to Human check (1).
-    await tester.tap(find.byKey(const ValueKey('review-chip:human_check')));
-    await tester.pumpAndSettle();
+    // Need chips are removed; pagination & group collapse stay.
+    expect(find.byKey(const ValueKey('review-category-chips')), findsNothing);
     expect(find.text('Captcha Role'), findsOneWidget);
-    expect(find.text('Company Role 1'), findsNothing);
-
-    // Switch back to All, expand more, then collapse group header.
-    await tester.tap(find.byKey(const ValueKey('review-chip:all')));
-    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const ValueKey('review-more:company_site')));
     await tester.tap(find.byKey(const ValueKey('review-more:company_site')));
     await tester.pumpAndSettle();
@@ -120,9 +114,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('review-chip:company_site')));
-    await tester.tap(find.byKey(const ValueKey('review-chip:company_site')));
-    await tester.pumpAndSettle();
+    // Need chips are removed; split company_site count stays accurate.
+    expect(find.byKey(const ValueKey('review-category-chips')), findsNothing);
     expect(
       find.descendant(
         of: find.byType(SectionHeader),
@@ -132,7 +125,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
 
-    // Search matching only Naukri clears stale company_site filter so visible card can be selected.
+    // Search matching only Naukri keeps its card selectable.
     await tester.drag(find.byType(NestedScrollView), const Offset(0, 300));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'NkCo');

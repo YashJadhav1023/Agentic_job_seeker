@@ -11,7 +11,7 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart'
-    show jobDisplay, jobPrimaryAction, jobSource, openJobPosting;
+    show jobDisplay, jobSource, openJobPosting, showJobDetails;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -116,28 +116,16 @@ String runOutcomeText(Map<String, dynamic> run) {
   final summary = run['outcome_summary'];
   if (summary is! Map) return '';
   const labels = <String, (String, String)>{
-    'contacts_found': ('new contact', 'new contacts'),
+    'contacts_found': ('contact', 'contacts'),
     'emails_sent': ('email sent', 'emails sent'),
-    'applications_submitted': (
-      'confirmed application',
-      'confirmed applications',
-    ),
+    'applications_submitted': ('applied', 'applied'),
     'drafts': ('email draft', 'email drafts'),
-    'previewed': ('application preview', 'application previews'),
-    'applications_needing_review': (
-      'needs review / failed',
-      'need review / failed',
-    ),
-    'applications_retryable': (
-      'technical error (retry later)',
-      'technical errors (retry later)',
-    ),
-    'applications_closed': ('closed posting', 'closed postings'),
-    'applications_cancelled': (
-      'cancelled application',
-      'cancelled applications',
-    ),
-    'email_failures': ('email failure', 'email failures'),
+    'previewed': ('tested', 'tested'),
+    'applications_needing_review': ('needs review', 'need review'),
+    'applications_retryable': ('retry later', 'retry later'),
+    'applications_closed': ('closed', 'closed'),
+    'applications_cancelled': ('stopped', 'stopped'),
+    'email_failures': ('email failed', 'emails failed'),
   };
   return labels.entries
       .where(
@@ -148,7 +136,7 @@ String runOutcomeText(Map<String, dynamic> run) {
         final label = count == 1 ? entry.value.$1 : entry.value.$2;
         return '$count $label';
       })
-      .join(' · ');
+      .join(' - ');
 }
 
 String runNotice(Map<String, dynamic> run) {
@@ -256,17 +244,57 @@ Future<bool> _cancelTask(
   return true;
 }
 
-/// Phase of a run for every Runs surface (list, live card and detail), so the
-/// list can never say finished while the detail says in progress.
+/// Phase of a run for every Runs surface: Waiting, Running, Done, Stopped or Failed (never Needs review).
 String runPhase(Map<String, dynamic> run) {
   if (runIsQueued(run)) return 'queued';
   if (runIsRunning(run)) return 'running';
-  if (runNeedsReview(run)) return 'review';
   if (runIsFailed(run)) return 'failed';
   if (const {'cancelled', 'canceled', 'aborted'}.contains(run['state'])) {
     return 'stopped';
   }
   return 'finished';
+}
+
+String runPhaseLabel(String phase) => switch (phase) {
+  'queued' => 'Waiting',
+  'running' => 'Running',
+  'failed' => 'Failed',
+  'stopped' => 'Stopped',
+  _ => 'Done',
+};
+
+Map<String, dynamic> _runJobMap(Map<String, dynamic> raw) {
+  final display = jobDisplay(raw);
+  final id = raw['id'] ?? raw['job_id'];
+  final taskId = raw['task_id'] ?? raw['application_task_id'];
+  final state = '${raw['state'] ?? raw['application_state'] ?? ''}'.trim();
+  final status = '${raw['status'] ?? ''}'.trim();
+  final reason = '${raw['reason'] ?? raw['message'] ?? ''}'.trim();
+  final evidence = '${raw['evidence'] ?? ''}'.trim();
+  final dUrl = '${display?['url'] ?? ''}'.trim();
+  final rawUrl = '${raw['url'] ?? ''}'.trim();
+  final rawApplyUrl = '${raw['apply_url'] ?? ''}'.trim();
+  final effectiveUrl = dUrl.isNotEmpty
+      ? dUrl
+      : (rawApplyUrl.isNotEmpty ? rawApplyUrl : rawUrl);
+  return {
+    ...raw,
+    'id': ?id,
+    'job_id': ?id,
+    'task_id': ?taskId,
+    'application_task_id': ?taskId,
+    if (state.isNotEmpty) 'application_state': state,
+    if (status.isNotEmpty && raw['application_outcome'] is! Map)
+      'application_outcome': {
+        'status': status,
+        if (state.isNotEmpty) 'state': state,
+        if (reason.isNotEmpty) 'reason': reason,
+        if (evidence.isNotEmpty) 'evidence': evidence,
+      },
+    if (effectiveUrl.isNotEmpty && rawApplyUrl.isEmpty)
+      'apply_url': effectiveUrl,
+    if (rawUrl.isEmpty && effectiveUrl.isNotEmpty) 'url': effectiveUrl,
+  };
 }
 
 /// Fraction of this run's applications that have an outcome, or null when
@@ -289,7 +317,7 @@ class RunsScreen extends ConsumerStatefulWidget {
   ConsumerState<RunsScreen> createState() => _RunsScreenState();
 }
 
-enum _RunFilter { all, active, review, failed }
+enum _RunFilter { all, active, failed }
 
 enum _RunsMode { timeline, schedule }
 
@@ -457,12 +485,10 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
               .toList();
           final queued = all.where(runIsQueued).toList();
           final live = [...running, ...queued];
-          final review = all.where(runNeedsReview).length;
           final failed = all.where(runIsFailed).length;
           final list = switch (_filter) {
             _RunFilter.all => all.where((run) => !active(run)).toList(),
             _RunFilter.active => live,
-            _RunFilter.review => all.where(runNeedsReview).toList(),
             _RunFilter.failed => all.where(runIsFailed).toList(),
           };
           final shown = list.take(_visibleCount).toList();
@@ -501,7 +527,6 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
                     for (final item in [
                       (_RunFilter.all, 'All ${all.length}'),
                       (_RunFilter.active, 'Running ${live.length}'),
-                      (_RunFilter.review, 'Needs review $review'),
                       (_RunFilter.failed, 'Failed $failed'),
                     ]) ...[
                       if (item.$1 != _RunFilter.all) const SizedBox(width: 6),
@@ -993,13 +1018,7 @@ List<Widget> runReceiptPills(BuildContext context, Map<String, dynamic> run) {
     AppTheme.successSoftOf(context),
   );
   addPill(
-    'Needs review',
-    summary['applications_needing_review'],
-    AppTheme.warnOf(context),
-    AppTheme.warnSoftOf(context),
-  );
-  addPill(
-    'Retryable',
+    'Retry later',
     summary['applications_retryable'],
     AppTheme.textSecondaryOf(context),
     AppTheme.softOf(context),
@@ -1032,16 +1051,9 @@ class _RunCard extends StatelessWidget {
       'queued' => (
         'clock',
         AppTheme.nextRoleSky,
-        'Queued',
+        'Waiting',
         AppTheme.primaryTextOf(context),
         AppTheme.primarySoftOf(context),
-      ),
-      'review' => (
-        'circle-alert',
-        AppTheme.warnAccentOf(context),
-        'Needs review',
-        AppTheme.warnAccentOf(context),
-        AppTheme.warnSoftOf(context),
       ),
       'failed' => (
         'octagon-alert',
@@ -1060,7 +1072,7 @@ class _RunCard extends StatelessWidget {
       _ => (
         'circle-check',
         AppTheme.successOf(context),
-        'Finished',
+        'Done',
         AppTheme.successOf(context),
         AppTheme.successSoftOf(context),
       ),
@@ -1574,11 +1586,9 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              StatusChip('${run['state'] ?? 'unknown'}'),
+                              StatusChip(runPhaseLabel(runPhase(run))),
                               if (_runModeLabel(run) case final mode?)
                                 StatusChip(mode),
-                              if (runNeedsReview(run))
-                                const StatusChip('needs_review'),
                             ],
                           ),
                           const SizedBox(height: 16),
@@ -1684,11 +1694,6 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                               : (rawStatus == 'unresolved'
                                     ? 'needs_review'
                                     : rawStatus);
-                          final oJobId = outcome['job_id'];
-                          final oTaskId = outcome['task_id'];
-                          final reviewTarget = oJobId != null
-                              ? '/jobs?stage=review&job_id=$oJobId${oTaskId != null ? '&task_id=$oTaskId' : ''}'
-                              : null;
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Card(
@@ -1737,35 +1742,18 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                             .bodySmall,
                                       ),
                                     ],
-                                    if (jobDisplay(outcome) != null) ...[
-                                      const SizedBox(height: 12),
-                                      _RunPrimaryButton(
-                                        item: outcome,
-                                        reviewTarget: reviewTarget,
+                                    const SizedBox(height: 12),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => showJobDetails(
+                                        context,
+                                        _runJobMap(outcome),
                                       ),
-                                    ] else if (reviewTarget != null &&
-                                        (needsAnswer ||
-                                            chipState == 'needs_review' ||
-                                            chipState == 'login_required' ||
-                                            chipState ==
-                                                'form_unconfirmed')) ...[
-                                      const SizedBox(height: 12),
-                                      FilledButton.tonalIcon(
-                                        onPressed: () =>
-                                            context.go(reviewTarget),
-                                        icon: Icon(
-                                          needsAnswer
-                                              ? Icons.question_answer_outlined
-                                              : Icons.fact_check_outlined,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          needsAnswer
-                                              ? 'Answer now'
-                                              : 'Review application',
-                                        ),
+                                      icon: const Icon(
+                                        Icons.open_in_new_rounded,
+                                        size: 18,
                                       ),
-                                    ],
+                                      label: const Text('Open job'),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1800,6 +1788,10 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Card(
                           child: ListTile(
+                            onTap: () => showJobDetails(
+                              context,
+                              _runJobMap(job),
+                            ),
                             title: Text('${job['title'] ?? 'Untitled role'}'),
                             subtitle: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1840,14 +1832,19 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                 ],
                               ],
                             ),
-                            trailing: job['score'] is num
-                                ? Chip(
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (job['score'] is num)
+                                  Chip(
                                     label: Text(
                                       '${(job['score'] as num).round()}',
                                     ),
                                     visualDensity: VisualDensity.compact,
-                                  )
-                                : null,
+                                  ),
+                                const Icon(Icons.chevron_right_rounded),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1874,12 +1871,6 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                 ? 'View jobs from this run'
                                 : 'View applications',
                           ),
-                        ),
-                      if (runNeedsReview(run))
-                        OutlinedButton.icon(
-                          onPressed: () => context.go('/jobs?stage=review'),
-                          icon: const Icon(Icons.fact_check_outlined),
-                          label: const Text('Review pending actions'),
                         ),
                     ],
                   ),
@@ -2148,59 +2139,6 @@ class _SentEmailsCard extends StatelessWidget {
   }
 }
 
-const _reviewableStates = {
-  'needs_review',
-  'unresolved',
-  'requires_input',
-  'login_required',
-  'form_unconfirmed',
-  'failed',
-  'blocked',
-};
-
-bool _isReviewable(Map<String, dynamic> item) =>
-    _reviewableStates.contains('${item['state'] ?? ''}') ||
-    _reviewableStates.contains('${item['status'] ?? ''}');
-
-/// B46: the one main button for a run's application, the same as the job card's.
-class _RunPrimaryButton extends StatelessWidget {
-  const _RunPrimaryButton({required this.item, required this.reviewTarget});
-
-  final Map<String, dynamic> item;
-  final String? reviewTarget;
-
-  @override
-  Widget build(BuildContext context) {
-    final action = jobPrimaryAction(item);
-    final target = reviewTarget;
-    final VoidCallback? onPressed = switch (action.action) {
-      'open_site' when action.url.isNotEmpty => () => openJobPosting(
-        context,
-        action.url,
-      ),
-      _
-          when const {
-            'view',
-            'archive',
-          }.contains('${jobDisplay(item)?['action'] ?? ''}') =>
-        null,
-      _ when target != null => () => context.go(target),
-      _ => null,
-    };
-    if (onPressed == null) return const SizedBox.shrink();
-    return FilledButton.tonalIcon(
-      onPressed: onPressed,
-      icon: Icon(
-        action.action == 'open_site'
-            ? Icons.open_in_new
-            : Icons.fact_check_outlined,
-        size: 18,
-      ),
-      label: Text(action.label),
-    );
-  }
-}
-
 class _RunApplicationItem extends StatelessWidget {
   const _RunApplicationItem({required this.item});
 
@@ -2260,23 +2198,12 @@ class _RunApplicationItem extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
               ],
-              if (jobDisplay(item) != null) ...[
-                const SizedBox(height: 12),
-                _RunPrimaryButton(
-                  item: item,
-                  reviewTarget: jobId is int
-                      ? '/jobs?stage=review&job_id=$jobId'
-                      : null,
-                ),
-              ] else if (jobId is int && _isReviewable(item)) ...[
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: () =>
-                      context.go('/jobs?stage=review&job_id=$jobId'),
-                  icon: const Icon(Icons.fact_check_outlined, size: 18),
-                  label: const Text('Review application'),
-                ),
-              ],
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: () => showJobDetails(context, _runJobMap(item)),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open job'),
+              ),
             ],
           ),
         ),
@@ -2302,27 +2229,42 @@ class _HeldJobsTile extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final j in jobs)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${j['title'] ?? ''}'.isEmpty
-                        ? 'Job ${j['job_id'] ?? ''}'
-                        : '${j['title']}',
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  Text(
-                    [
-                      if ('${j['company'] ?? ''}'.isNotEmpty) '${j['company']}',
-                      if ('${j['platform'] ?? ''}'.isNotEmpty)
-                        '${j['platform']}',
-                    ].join(' · '),
-                  ),
-                  if ('${j['reason'] ?? ''}'.isNotEmpty)
-                    Text('${j['reason']}', style: theme.textTheme.bodySmall),
-                ],
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => showJobDetails(context, _runJobMap(j)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${j['title'] ?? ''}'.isEmpty
+                                ? 'Job ${j['job_id'] ?? ''}'
+                                : '${j['title']}',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          Text(
+                            [
+                              if ('${j['company'] ?? ''}'.isNotEmpty)
+                                '${j['company']}',
+                              if ('${j['platform'] ?? ''}'.isNotEmpty)
+                                '${j['platform']}',
+                            ].join(' · '),
+                          ),
+                          if ('${j['reason'] ?? ''}'.isNotEmpty)
+                            Text(
+                              '${j['reason']}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded),
+                  ],
+                ),
               ),
             ),
           if (jobs.isEmpty && count > 0)

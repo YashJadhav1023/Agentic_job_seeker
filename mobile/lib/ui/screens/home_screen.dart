@@ -146,18 +146,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // The run just ended: bring the status counts up to date once.
       WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
     }
-    final qCount = ref.watch(pendingQuestionsProvider).value?.length ?? 0;
-    final reviewCounts =
-        (ref.watch(reviewProvider).value?['counts'] as Map? ?? const {});
-    final reviewCount = reviewCounts.values
-        .whereType<num>()
-        .fold<int>(0, (a, b) => a + b.toInt());
-    final pending = qCount > 0 ? qCount : reviewCount;
+    final reviewCount = reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0;
     final data = status.value;
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _HomeHeader(greeting: _greeting(data), pending: pending),
+        _HomeHeader(greeting: _greeting(data), pending: reviewCount),
         const DirectUpdatePanel(),
       ],
     );
@@ -201,13 +195,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       children: [
                         header,
                         const SizedBox(height: nrBlockGap),
-                        _AutopilotHero(data, pending: pending, questions: qCount),
+                        _AutopilotHero(data),
                         const SizedBox(height: nrBlockGap),
                         const AttentionBanner(),
                         const QueueBanner(),
                         _Cooldowns(data),
                         _DailyCaps(data),
-                        const _BacklogQueueCard(),
                         const SizedBox(height: nrBlockGap),
                         _SetupCard(data),
                         const SizedBox(height: nrBlockGap),
@@ -305,14 +298,8 @@ class _HomeHeader extends StatelessWidget {
 }
 
 class _AutopilotHero extends ConsumerStatefulWidget {
-  const _AutopilotHero(
-    this.data, {
-    required this.pending,
-    required this.questions,
-  });
+  const _AutopilotHero(this.data);
   final Map<String, dynamic> data;
-  final int pending;
-  final int questions;
   @override
   ConsumerState<_AutopilotHero> createState() => _AutopilotHeroState();
 }
@@ -433,20 +420,10 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
               const SizedBox(width: 8),
               Expanded(
                 child: _HeroButton(
-                  key: ValueKey(
-                    widget.pending > 0 ? 'home-hero-review' : 'home-hero-search',
-                  ),
-                  label: widget.questions > 0
-                      ? 'Answer ${widget.questions} question${widget.questions == 1 ? '' : 's'}'
-                      : widget.pending > 0
-                      ? 'Review ${widget.pending} application${widget.pending == 1 ? '' : 's'}'
-                      : 'Search Jobs',
-                  icon: widget.pending > 0 ? 'bell-ring' : 'search',
-                  onTap: () => widget.questions > 0
-                      ? context.push('/questions')
-                      : widget.pending > 0
-                      ? context.go('/jobs?stage=review')
-                      : context.go('/search'),
+                  key: const ValueKey('home-hero-search'),
+                  label: 'Search Jobs',
+                  icon: 'search',
+                  onTap: () => context.go('/search'),
                 ),
               ),
             ],
@@ -703,89 +680,6 @@ class _CapCard extends StatelessWidget {
   }
 }
 
-/// Backlog-first queue card showing real unapplied `scored` and safe
-/// `retryable` totals from the server so users work existing jobs before
-/// starting more searches.
-class _BacklogQueueCard extends ConsumerWidget {
-  const _BacklogQueueCard();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final readyRaw = ref
-        .watch(jobsProvider(const JobFilter(status: 'scored')))
-        .value?['total'];
-    final retryRaw = ref
-        .watch(jobsProvider(const JobFilter(status: 'retryable')))
-        .value?['total'];
-    final ready = readyRaw is num ? readyRaw.toInt() : 0;
-    final retryable = retryRaw is num ? retryRaw.toInt() : 0;
-    if (ready <= 0 && retryable <= 0) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: nrBlockGap),
-      child: NrCard(
-        key: const ValueKey('home-backlog-card'),
-        padding: const EdgeInsets.all(14),
-        onTap: () => context.go(ready > 0 ? '/jobs?stage=ready' : '/jobs?stage=failed'),
-        child: Row(
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: AppTheme.primarySoftOf(context),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              alignment: Alignment.center,
-              child: LucideIcon(
-                'list-checks',
-                size: 18,
-                color: AppTheme.primaryOf(context),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    ready > 0
-                        ? 'Work backlog · $ready ready'
-                        : '$retryable safe to retry',
-                    style: nrText(
-                      context,
-                      size: 13.5,
-                      weight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    retryable > 0 && ready > 0
-                        ? 'Review ready jobs and $retryable retryable before searching more.'
-                        : 'Open Jobs to review and apply in batches.',
-                    style: nrText(
-                      context,
-                      size: 11,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            NrBadge(
-              'Open',
-              background: AppTheme.primarySoftOf(context),
-              foreground: AppTheme.primaryTextOf(context),
-              fontSize: 11,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _SetupCard extends ConsumerWidget {
   const _SetupCard(this.data);
   final Map<String, dynamic> data;
@@ -921,40 +815,30 @@ class _SetupCard extends ConsumerWidget {
   }
 }
 
-/// Questions waiting for a one-time answer, else review-inbox items, else
-/// an all-clear card.
+/// One card "N jobs need review" opening Needs review (same N as Jobs tab and nav dot),
+/// else an all-clear card when loaded with 0.
 class _PendingCard extends ConsumerWidget {
   const _PendingCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final questions = ref.watch(pendingQuestionsProvider);
     final review = ref.watch(reviewProvider);
-    if (questions.isLoading && !questions.hasValue) {
+    if (review.isLoading && !review.hasValue) {
       return const SizedBox.shrink();
     }
-    final loadFailed = InfoNotice(
-      message: 'Pending answers could not be loaded.',
-      action: TextButton(
-        onPressed: () {
-          ref.invalidate(pendingQuestionsProvider);
-          ref.invalidate(reviewProvider);
-        },
-        child: const Text('Try again'),
-      ),
-    );
-    if (questions.hasError && review.hasError) return loadFailed;
-    final q = questions.value?.length ?? 0;
-    final counts = (review.value?['counts'] as Map? ?? const {})
-        .cast<String, dynamic>();
-    final reviewTotal = counts.values.whereType<num>().fold<num>(
-      0,
-      (a, b) => a + b,
-    );
-    if (q == 0 && reviewTotal == 0) {
-      // Only say "caught up" when both lists actually loaded.
-      if (questions.hasError || review.hasError) return loadFailed;
-      if (!review.hasValue) return const SizedBox.shrink();
+    if (review.hasError) {
+      return InfoNotice(
+        message: 'Pending review items could not be loaded.',
+        action: TextButton(
+          onPressed: () {
+            ref.invalidate(reviewProvider);
+          },
+          child: const Text('Try again'),
+        ),
+      );
+    }
+    final reviewTotal = reviewNeedsCount(review.value) ?? 0;
+    if (reviewTotal == 0) {
       return NrCard(
         key: const ValueKey('home-caught-up'),
         color: AppTheme.successSoftOf(context),
@@ -981,7 +865,7 @@ class _PendingCard extends ConsumerWidget {
                     ),
                   ),
                   Text(
-                    'No question or application needs you right now.',
+                    'No job needs review right now.',
                     style: nrText(
                       context,
                       size: 11.5,
@@ -995,23 +879,12 @@ class _PendingCard extends ConsumerWidget {
         ),
       );
     }
-    final needs = [
-      for (final need in reviewNeedOrder)
-        if ((counts[need] as num? ?? 0) > 0)
-          '${reviewNeedLabel(need)} ${counts[need]}',
-    ].join(' · ');
-    final title = q > 0
-        ? '$q question${q == 1 ? '' : 's'} need${q == 1 ? 's' : ''} 1-time answer'
-        : '$reviewTotal application${reviewTotal == 1 ? '' : 's'} need${reviewTotal == 1 ? 's' : ''} your review';
-    final subtitle = q > 0
-        ? 'Saved answers are used only for matching questions and employers.'
-        : needs;
+    final title =
+        '$reviewTotal job${reviewTotal == 1 ? '' : 's'} need${reviewTotal == 1 ? 's' : ''} review';
     return NrCard(
       key: const ValueKey('home-pending'),
       leftAccent: AppTheme.warnAccentOf(context),
-      onTap: () => q > 0
-          ? context.push('/questions')
-          : context.go('/jobs?stage=review'),
+      onTap: () => context.go('/jobs?stage=review'),
       child: Row(
         children: [
           NrIconTile(
@@ -1030,25 +903,22 @@ class _PendingCard extends ConsumerWidget {
                   title,
                   style: nrText(context, size: 13.5, weight: FontWeight.w800),
                 ),
-                if (subtitle.isNotEmpty)
-                  Text(
-                    subtitle,
-                    style: nrText(
-                      context,
-                      size: 11.5,
-                      color: AppTheme.textMutedOf(context),
-                    ),
+                Text(
+                  'Open Needs review to finish these applications.',
+                  style: nrText(
+                    context,
+                    size: 11.5,
+                    color: AppTheme.textMutedOf(context),
                   ),
+                ),
               ],
             ),
           ),
           const SizedBox(width: 12),
           NrSoftButton(
             key: const ValueKey('home-review'),
-            label: 'Review',
-            onPressed: () => q > 0
-                ? context.push('/questions')
-                : context.go('/jobs?stage=review'),
+            label: 'Open',
+            onPressed: () => context.go('/jobs?stage=review'),
           ),
         ],
       ),

@@ -130,7 +130,14 @@ Widget _app(
       ),
       runsProvider.overrideWith((ref) async => []),
       reviewProvider.overrideWith(
-        (ref) async => {'counts': reviewCounts, 'items': []},
+        (ref) async => {
+          'counts': reviewCounts,
+          'items': [
+            for (final entry in reviewCounts.entries)
+              for (var i = 0; i < entry.value.toInt(); i++)
+                {'job_id': 100 + i, 'need': entry.key},
+          ],
+        },
       ),
       jobsProvider.overrideWith((ref, filter) async {
         final total = switch (filter.status) {
@@ -278,7 +285,7 @@ void main() {
       expect(server.answers.single, {'id': 7, 'answer': 'No', 'country': 'India'});
     });
 
-    testWidgets('hero Answer 11 questions opens /questions with exactly 11 questions', (
+    testWidgets('hero stays Search Jobs while pending card shows review count', (
       tester,
     ) async {
       _size(tester);
@@ -286,36 +293,24 @@ void main() {
         _app(_Server(pending: _questions(11)), reviewCounts: {'answer': 4}),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Answer 11 questions'), findsOneWidget);
-      expect(find.text('11 questions need 1-time answer'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byKey(const ValueKey('home-hero-review')));
-      await tester.pumpAndSettle();
-      expect(find.text('11 pending questions'), findsOneWidget);
+      expect(find.text('Search Jobs'), findsOneWidget);
+      expect(find.text('4 jobs need review'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('pending card and its Review button open /questions when questions wait', (
+    testWidgets('pending card and its Open button open Needs review', (
       tester,
     ) async {
       _size(tester);
-      await tester.pumpWidget(_app(_Server(pending: _questions(11))));
+      await tester.pumpWidget(
+        _app(_Server(pending: _questions(11)), reviewCounts: {'answer': 4}),
+      );
       await tester.pumpAndSettle();
       await _tapKey(tester, 'home-review');
-      expect(find.text('11 pending questions'), findsOneWidget);
-
-      // Back on Home, tapping the card body does the same.
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const ValueKey('home-pending')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('11 questions need 1-time answer'));
-      await tester.pumpAndSettle();
-      expect(find.text('11 pending questions'), findsOneWidget);
+      expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
     });
 
-    testWidgets('with no questions, hero and pending card keep opening the review inbox', (
+    testWidgets('with no questions, pending card opens Needs review', (
       tester,
     ) async {
       _size(tester);
@@ -323,16 +318,7 @@ void main() {
         _app(_Server(), reviewCounts: {'answer': 4}),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Review 4 applications'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('home-hero-review')));
-      await tester.pumpAndSettle();
-      expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
-
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        _app(_Server(), reviewCounts: {'answer': 4}),
-      );
-      await tester.pumpAndSettle();
+      expect(find.text('Search Jobs'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-review')), 160,
         scrollable: find.byType(Scrollable).first,
@@ -341,23 +327,16 @@ void main() {
       expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
     });
 
-    testWidgets('backlog card opens Ready when jobs are ready, else Failed', (
+    testWidgets('Home no longer shows a separate backlog card', (
       tester,
     ) async {
       _size(tester);
       await tester.pumpWidget(_app(_Server(), ready: 231, retryable: 28));
       await tester.pumpAndSettle();
-      await _tapKey(tester, 'home-backlog-card');
-      expect(find.text('jobs-page /jobs?stage=ready'), findsOneWidget);
-
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(_app(_Server(), ready: 0, retryable: 28));
-      await tester.pumpAndSettle();
-      await _tapKey(tester, 'home-backlog-card');
-      expect(find.text('jobs-page /jobs?stage=failed'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-backlog-card')), findsNothing);
     });
 
-    testWidgets('JobsScreen honours the ready and failed stages', (tester) async {
+    testWidgets('JobsScreen maps ready to To apply and failed to Needs review', (tester) async {
       _size(tester);
       Future<void> pump(String stage) async {
         await tester.pumpWidget(const SizedBox());
@@ -365,6 +344,9 @@ void main() {
           ProviderScope(
             overrides: [
               clientProvider.overrideWithValue(_Server().client()),
+              reviewProvider.overrideWith(
+                (ref) async => {'items': const [], 'counts': const {}},
+              ),
               jobsProvider.overrideWith(
                 (ref, filter) async => {'jobs': const [], 'total': 5},
               ),
@@ -379,10 +361,9 @@ void main() {
       }
 
       await pump('ready');
-      expect(find.text('Ready (5)'), findsOneWidget);
+      expect(find.text('To apply (5)'), findsOneWidget);
       await pump('failed');
-      expect(find.text('Failed (5)'), findsOneWidget);
-      expect(find.text('Ready (5)'), findsNothing);
+      expect(find.text('Needs review (0)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

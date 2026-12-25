@@ -418,7 +418,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Test Alert'), findsNothing);
         expect(find.text('Run Cycle'), findsOneWidget);
-        expect(find.text('Answer 2 questions'), findsOneWidget);
+        expect(find.text('Search Jobs'), findsOneWidget);
         expect(find.text('Naukri · Phone apply'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
@@ -632,19 +632,20 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('jobs-stage-selector')));
       await tester.pumpAndSettle();
-      expect(find.text('Active (3)'), findsWidgets);
       for (final label in const [
-        'Ready (3)',
-        'Needs Review (0)',
-        'Drafts (3)',
-        'Emailed (3)',
+        'To apply (3)',
+        'Needs review (0)',
         'Applied (3)',
-        'Failed (3)',
+        'Skipped (3)',
       ]) {
-        await tester.scrollUntilVisible(
-          find.text(label), 60, scrollable: find.byType(Scrollable).last,
+        final item = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text(label),
         );
-        expect(find.text(label), findsOneWidget);
+        await tester.scrollUntilVisible(
+          item, 60, scrollable: find.byType(Scrollable).last,
+        );
+        expect(item, findsOneWidget);
       }
       expect(find.textContaining('Autofilled'), findsNothing);
       expect(find.textContaining('Auto-Applied'), findsNothing);
@@ -689,7 +690,7 @@ void main() {
       expect(uri.queryParameters['stage'], 'review');
       expect(uri.queryParameters['job_id'], '42');
       expect(uri.queryParameters['task_id'], '9');
-      expect(find.text('Needs Review (0)'), findsOneWidget);
+      expect(find.text('Needs review (0)'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

@@ -168,7 +168,7 @@ void main() {
     expect(find.text('score 10 < 60'), findsOneWidget);
     expect(find.text('Applications (1)'), findsOneWidget);
     expect(find.text('Backend Dev'), findsOneWidget);
-    expect(find.text('Review application'), findsOneWidget);
+    expect(find.text('Open job'), findsOneWidget);
     expect(find.text('Recipient details are not available for this run.'), findsNothing);
     expect(find.textContaining('Held jobs'), findsNothing);
   });

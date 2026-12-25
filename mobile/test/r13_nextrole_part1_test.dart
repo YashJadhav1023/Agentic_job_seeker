@@ -64,6 +64,10 @@ ApiClient _client(
   token: 'x' * 40,
   httpClient: MockClient((req) async {
     calls.add('${req.method} ${req.url.path}');
+    if (req.url.path == '/api/v1/review') {
+      if (failQuestions) return http.Response('{"detail":"boom"}', 500);
+      return http.Response(jsonEncode({'items': [], 'counts': {}}), 200);
+    }
     if (req.url.path == '/api/v1/form-questions') {
       if (failQuestions) return http.Response('{"detail":"boom"}', 500);
       final all = req.url.queryParameters['all'] == 'true';
@@ -109,6 +113,7 @@ Widget _app(
   ThemeMode mode = ThemeMode.light,
   Map<String, dynamic> status = _status,
   bool noRetry = false,
+  bool failReview = false,
 }) => ProviderScope(
   retry: noRetry ? (_, _) => null : null,
   overrides: [
@@ -120,7 +125,9 @@ Widget _app(
     ),
     runsProvider.overrideWith((ref) async => []),
     reviewProvider.overrideWith(
-      (ref) async => {'counts': <String, int>{}, 'items': []},
+      (ref) async => failReview
+          ? throw Exception('boom')
+          : {'counts': <String, int>{}, 'items': []},
     ),
   ],
   child: MaterialApp(
@@ -273,9 +280,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('3. Saved form answers (2 saved)'), findsOneWidget);
-    // One pending question.
-    expect(find.text('1 question needs 1-time answer'), findsOneWidget);
-    expect(find.byKey(const ValueKey('home-review')), findsOneWidget);
+    // Pending card shows review count; hero stays Search Jobs.
+    expect(find.text('Search Jobs'), findsOneWidget);
+    expect(find.text('All caught up'), findsOneWidget);
     // Legacy quick links moved to Menu.
     expect(find.text('Quick actions'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -588,7 +595,7 @@ void main() {
       expect(selected, 2);
     });
 
-    testWidgets('Home is not "caught up" when pending answers fail to load', (
+    testWidgets('Home is not "caught up" when review items fail to load', (
       tester,
     ) async {
       _phone(tester);
@@ -597,11 +604,12 @@ void main() {
           const HomeScreen(),
           client: _client([], failQuestions: true),
           noRetry: true,
+          failReview: true,
         ),
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-caught-up')), findsNothing);
-      expect(find.text('Pending answers could not be loaded.'), findsOneWidget);
+      expect(find.text('Pending review items could not be loaded.'), findsOneWidget);
     });
   });
 }

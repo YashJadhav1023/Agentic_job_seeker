@@ -24,11 +24,11 @@ void main() {
     expect(jobSource({'source': 'jobspy-naukri'}), 'Naukri');
   });
 
-  test('runOutcomeText separates retry later in parentheses', () {
+  test('runOutcomeText uses plain short label for retry later', () {
     final text = runOutcomeText({
       'outcome_summary': {'applications_retryable': 2},
     });
-    expect(text, '2 technical errors (retry later)');
+    expect(text, '2 retry later');
   });
 
   testWidgets('Retryable job card shows actual failure reason instead of skills', (
@@ -57,7 +57,7 @@ void main() {
     expect(find.textContaining('Matching skills:'), findsNothing);
   });
 
-  testWidgets('Jobs Drafts empty state uses stage-specific copy', (
+  testWidgets('Jobs To apply empty state uses stage-specific copy', (
     tester,
   ) async {
     final client = testClient(
@@ -93,9 +93,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('jobs-stage:previewed')));
-    await tester.pumpAndSettle();
-    expect(find.text('No draft previews yet'), findsOneWidget);
+    expect(find.text('No jobs to apply to right now'), findsOneWidget);
     expect(find.text('Your next opportunity starts here'), findsNothing);
   });
 

@@ -65,7 +65,7 @@ void main() {
       });
       expect(canApplyToJob(job), isFalse);
       final a = jobPrimaryAction(job);
-      expect(a.label, 'Apply on company site');
+      expect(a.label, 'Open company site');
       expect(a.action, 'open_site');
       expect(a.url, _workday);
     },

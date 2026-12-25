@@ -16,6 +16,18 @@ final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).review(),
 );
 
+/// Single source of truth for "N jobs need review" on Home, Jobs tab and nav dot.
+int? reviewNeedsCount(Map<String, dynamic>? reviewData) {
+  if (reviewData == null) return null;
+  final items = reviewData['items'];
+  if (items is List) return items.whereType<Map>().length;
+  final counts = reviewData['counts'];
+  if (counts is Map) {
+    return counts.values.whereType<num>().fold<int>(0, (a, b) => a + b.toInt());
+  }
+  return 0;
+}
+
 Future<Map<String, int>?> confirmNotSent(
   BuildContext context,
   List<Map<String, dynamic>> jobs,
@@ -248,6 +260,7 @@ class _ReviewWhatsNeededSectionState
   final Map<int, String> _chipAnswers = {};
   bool _busy = false;
   bool _confirmingNaukri = false;
+  bool _confirmingCompanySite = false;
   Timer? _retryTimer;
 
   List<Map<String, dynamic>> get _questions => editableQuestions(widget.job);
@@ -413,6 +426,15 @@ class _ReviewWhatsNeededSectionState
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openCompanySite(String url) async {
+    if (_busy) return;
+    final opened = await openJobPosting(context, url);
+    if (!mounted) return;
+    if (opened) {
+      setState(() => _confirmingCompanySite = true);
     }
   }
 
@@ -629,11 +651,14 @@ class _ReviewWhatsNeededSectionState
     final manualEmployer = widget.job['manual_employer_link'] == true;
     final canRetry = !manualEmployer && reviewCanRetry(widget.job);
     final screenshot = widget.job['screenshot']?.toString() ?? '';
-    final applyUrl = jobText(
-      widget.job,
-      'apply_url',
-      jobText(widget.job, 'url'),
-    );
+    final primary = jobPrimaryAction(widget.job);
+    final applyUrl = primary.url.isNotEmpty
+        ? primary.url
+        : jobText(widget.job, 'apply_url', jobText(widget.job, 'url'));
+    final isCompanySite =
+        !canRetry &&
+        need != 'check_sent' &&
+        !(need == 'answer' && _questions.isNotEmpty);
     final questions = _questions;
     final location = jobText(widget.job, 'location');
     final parsedApplyUri = Uri.tryParse(applyUrl);
@@ -650,47 +675,31 @@ class _ReviewWhatsNeededSectionState
         Text("What's needed", style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         if (need == 'answer') ...[
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
+          Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.location_on_outlined,
-                    size: 16,
+              Icon(
+                Icons.location_on_outlined,
+                size: 16,
+                color: location.isEmpty
+                    ? Theme.of(context).colorScheme.error
+                    : null,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  location.isNotEmpty
+                      ? location
+                      : (hasApplyUrl
+                            ? 'Location not listed — open company site to confirm'
+                            : 'Location not listed — verify before answering'),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: location.isEmpty
                         ? Theme.of(context).colorScheme.error
                         : null,
                   ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: Text(
-                        location.isNotEmpty
-                            ? location
-                            : (hasApplyUrl
-                                  ? 'Location not listed — open posting to confirm'
-                                  : 'Location not listed — verify before answering'),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: location.isEmpty
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (hasApplyUrl)
-                TextButton.icon(
-                  onPressed: () => openJobPosting(context, applyUrl),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: const Text('Open posting'),
                 ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -808,7 +817,7 @@ class _ReviewWhatsNeededSectionState
                   ? null
                   : () => _runAction('retry', saveAnswers: true),
               icon: const Icon(Icons.save_outlined),
-              label: const Text('Save and retry'),
+              label: const Text('Save and apply'),
             )
           else
             FilledButton.tonalIcon(
@@ -822,53 +831,60 @@ class _ReviewWhatsNeededSectionState
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (need == 'check_sent') ...[
+            if (isCompanySite) ...[
+              if (_confirmingCompanySite) ...[
+                FilledButton(
+                  onPressed: _busy ? null : () => _runAction('mark_applied'),
+                  child: const Text('I applied'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _confirmingCompanySite = false),
+                  child: const Text('Not yet'),
+                ),
+              ] else ...[
+                FilledButton.icon(
+                  onPressed: _busy ? null : () => _openCompanySite(applyUrl),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: const Text('Open company site'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : () => _runAction('skip'),
+                  child: const Text('Skip job'),
+                ),
+              ],
+            ] else if (need == 'check_sent') ...[
               FilledButton.icon(
                 onPressed: _busy ? null : _checkEmails,
                 icon: const Icon(Icons.mark_email_read_outlined, size: 18),
                 label: const Text('Check email'),
               ),
-            ] else if (canRetry && (need != 'answer' || questions.isEmpty))
-              FilledButton.tonal(
-                onPressed: _busy ? null : () => _runAction('retry'),
-                child: const Text('Retry'),
-              ),
-            if (need == 'check_sent') ...[
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => openJobPosting(context, applyUrl),
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: const Text('Open posting'),
-              ),
               OutlinedButton(
                 onPressed: _busy ? null : () => _runAction('not_applied'),
                 child: const Text('Not sent'),
               ),
-            ] else if (!canRetry)
-              FilledButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => openJobPosting(context, applyUrl),
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: const Text('Apply myself'),
-              )
-            else
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => openJobPosting(context, applyUrl),
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: const Text('Apply myself'),
+            ] else if (need == 'answer' && questions.isNotEmpty) ...[
+              OutlinedButton(
+                onPressed: _busy ? null : () => _runAction('skip'),
+                child: const Text('Skip job'),
               ),
-            OutlinedButton(
-              onPressed: _busy ? null : () => _runAction('mark_applied'),
-              child: const Text('Mark applied'),
-            ),
-            OutlinedButton(
-              onPressed: _busy ? null : () => _runAction('skip'),
-              child: const Text('Skip job'),
-            ),
+            ] else if (canRetry) ...[
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _runAction('retry'),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _runAction('skip'),
+                child: const Text('Skip job'),
+              ),
+            ] else ...[
+              OutlinedButton(
+                onPressed: _busy ? null : () => _runAction('skip'),
+                child: const Text('Skip job'),
+              ),
+            ],
           ],
         ),
         if ((detail.isNotEmpty && !(need == 'answer' && questions.isEmpty)) ||

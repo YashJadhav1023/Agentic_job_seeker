@@ -913,7 +913,7 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                         weight: FontWeight.w700,
                       ),
                     ),
-                    child: const Text('Edit Features'),
+                    child: const Text('Edit'),
                   ),
                 ),
                 const SizedBox(width: 8),

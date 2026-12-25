@@ -101,12 +101,12 @@ void main() {
     );
   });
 
-  testWidgets('answer sheet shows location, Open posting and exact scope', (
+  testWidgets('answer sheet shows location and exact scope (one company link button)', (
     tester,
   ) async {
     await _pumpSection(tester, _job());
     expect(find.text('San Jose, Costa Rica'), findsOneWidget);
-    expect(find.text('Open posting'), findsOneWidget);
+    expect(find.text('Open posting'), findsNothing);
     expect(
       find.text('Saved only for Veeam Software · Costa Rica.'),
       findsOneWidget,
@@ -121,10 +121,10 @@ void main() {
   testWidgets('answer sheet flags a missing location', (tester) async {
     await _pumpSection(tester, _job(location: ''));
     expect(
-      find.text('Location not listed — open posting to confirm'),
+      find.text('Location not listed — open company site to confirm'),
       findsOneWidget,
     );
-    expect(find.text('Open posting'), findsOneWidget);
+    expect(find.text('Open posting'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

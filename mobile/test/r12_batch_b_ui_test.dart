@@ -66,7 +66,7 @@ void main() {
 
     expect(client.runCalls, greaterThanOrEqualTo(1));
     expect(find.byType(RefreshIndicator), findsOneWidget);
-    expect(find.text('Answer now'), findsOneWidget);
+    expect(find.text('Open job'), findsWidgets);
     expect(find.text('unresolved'), findsNothing);
     expect(find.text('Canonical'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Acme'), 200);
@@ -100,7 +100,7 @@ void main() {
 
     // There is no editable question in this payload.
     expect(find.text('Answer Once & Remember'), findsNothing);
-    await tester.tap(find.text('Review form'));
+    await tester.tap(find.text('Open company site'));
     await tester.pumpAndSettle();
     expect(applyTapped, isFalse);
     expect(find.text('DevOps Engineer'), findsAtLeastNWidgets(2));

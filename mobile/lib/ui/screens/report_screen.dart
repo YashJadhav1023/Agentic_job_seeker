@@ -332,7 +332,9 @@ class StatusScreen extends ConsumerWidget {
           final cool = ((ap['cooldowns'] as Map?) ?? const {}).cast<String, dynamic>();
           final rows = <_Check>[
             _Check('Resume', resume['exists'] == true,
-                resume['exists'] == true ? '${resume['original_filename'] ?? 'resume.pdf'} · ${_n(resume['bytes'])} bytes' : 'Upload it in Settings',
+                resume['exists'] == true
+                    ? '${resume['original_filename'] ?? 'resume.pdf'} · ${_n(resume['bytes']) >= 1024 ? '${(_n(resume['bytes']) / 1024).round()} KB' : '${_n(resume['bytes'])} B'}'
+                    : 'Upload it in Settings',
                 resume['exists'] == true ? null : () => context.go('/settings')),
             _Check('Profile', missing.isEmpty, missing.isEmpty ? 'Complete' : 'Missing: ${missing.join(', ')}', missing.isEmpty ? null : () => context.go('/settings')),
             _Check('Gmail (sending)', creds['gmail_app_password'] == true, '${creds['gmail_user'] ?? ''}',
@@ -344,8 +346,17 @@ class StatusScreen extends ConsumerWidget {
             _Check('Indeed session', sessions['indeed'] == true, sessions['indeed'] == true ? 'Linked' : 'Not linked (optional)',
                 () => context.push('/tools/login_platform', extra: {'platform': 'indeed'}),
                 optional: true),
-            _Check('AI post analysis', llm['ready'] == true, llm['ready'] == true ? '${llm['provider']} · ${llm['model']}' : '${llm['reason'] ?? 'off'}',
-                llm['ready'] == true ? null : () => context.go('/settings'), optional: true),
+            _Check(
+                'AI post analysis',
+                llm['ready'] == true,
+                llm['ready'] == true
+                    ? [
+                        '${llm['provider'] ?? ''}'.trim(),
+                        '${llm['model'] ?? ''}'.trim(),
+                      ].where((part) => part.isNotEmpty).join(' · ')
+                    : '${llm['reason'] ?? 'off'}',
+                llm['ready'] == true ? null : () => context.go('/settings'),
+                optional: true),
             _Check('Live actions', s['real_actions_allowed'] == true,
                 s['real_actions_allowed'] == true ? 'Allowed (emails and applications are real)' : '${s['real_actions_blocked_reason'] ?? 'blocked'}',
                 s['real_actions_allowed'] == true ? null : () => context.go('/settings'), optional: true),
@@ -362,9 +373,15 @@ class StatusScreen extends ConsumerWidget {
                 _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _title('Today'),
                   Row(children: [
-                    _Stat('Applications  (cap ${_n(caps['applications'])})', _n(today['applications']), AppTheme.successOf(context)),
-                    _Stat('Emails  (cap ${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.textSecondaryOf(context)),
-                    _Stat('Running now  (max ${_n(runs['max_parallel'])})', ((runs['running'] as List?) ?? const []).length, AppTheme.primaryOf(context)),
+                    _Stat('Applications (cap\u00a0${_n(caps['applications'])})', _n(today['applications']), AppTheme.successOf(context)),
+                    _Stat('Emails (cap\u00a0${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.textSecondaryOf(context)),
+                    _Stat(
+                      _n(runs['max_parallel']) > 0
+                          ? 'Running now (max\u00a0${_n(runs['max_parallel'])})'
+                          : 'Running now',
+                      ((runs['running'] as List?) ?? const []).length,
+                      AppTheme.primaryOf(context),
+                    ),
                   ]),
                 ])),
                 _card(Column(children: [for (final c in rows) c])),

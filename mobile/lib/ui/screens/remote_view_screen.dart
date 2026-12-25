@@ -514,7 +514,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (!_captureFailed) ...[
-                                const CircularProgressIndicator(),
+                                const CircularProgressIndicator(color: Colors.white),
                                 const SizedBox(height: 12),
                               ],
                               Text(
@@ -530,6 +530,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                                   label: const Text('Open in browser (noVNC)'),
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: Colors.white,
+                                    backgroundColor: Colors.transparent,
                                     side: const BorderSide(color: Colors.white38),
                                   ),
                                 ),

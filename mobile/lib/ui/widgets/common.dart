@@ -151,7 +151,12 @@ class ErrorPanel extends ConsumerWidget {
         error is ApiException && (error as ApiException).unauthorized;
     final notConfigured = lower.contains('not configured');
     final timedOut = lower.contains('timeout') || lower.contains('timed out');
-    final unreachable = !notConfigured && !unauth && isUnreachableError(error);
+    final serverError =
+        error is ApiException &&
+        (error as ApiException).status != null &&
+        (error as ApiException).status! >= 500;
+    final unreachable =
+        !notConfigured && !unauth && !serverError && isUnreachableError(error);
     // Show the host that was tried so a stale saved address is obvious. The
     // app never switches hosts on its own: the token only goes where the
     // owner points it.
@@ -164,6 +169,8 @@ class ErrorPanel extends ConsumerWidget {
         ? 'Your API token does not match the server. Check or update it in Settings, then try again.'
         : unreachable && host.isNotEmpty
         ? 'This phone could not reach the saved server. If your server moved to a new address, change it in Settings.'
+        : serverError
+        ? 'The server hit an unexpected error. Wait a moment and try again.'
         : timedOut
         ? 'The server took too long to respond. Make sure it is running and reachable on your network, then try again.'
         : 'Check that your server is running and this device can reach it, then try again.';
@@ -193,6 +200,8 @@ class ErrorPanel extends ConsumerWidget {
                   ? 'The API token was rejected'
                   : unreachable
                   ? 'Server not reachable'
+                  : serverError
+                  ? 'Server error'
                   : 'Connection error',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -246,11 +255,18 @@ class ErrorPanel extends ConsumerWidget {
             if ((unreachable || unauth || notConfigured) && router != null) ...[
               FilledButton.icon(
                 key: const ValueKey('change-server-address'),
-                onPressed: () => router.push('/settings?focus=server'),
-                icon: const Icon(Icons.dns_rounded, size: 18),
+                onPressed: () => router.push(
+                  '/settings?focus=${unauth ? 'token' : 'server'}',
+                ),
+                icon: Icon(
+                  unauth ? Icons.key_rounded : Icons.dns_rounded,
+                  size: 18,
+                ),
                 label: Text(
                   notConfigured
                       ? 'Open server settings'
+                      : unauth
+                      ? 'Update API token'
                       : 'Change server address',
                 ),
               ),

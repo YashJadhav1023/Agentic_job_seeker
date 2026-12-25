@@ -31,11 +31,15 @@ class SettingsScreen extends ConsumerStatefulWidget {
     super.key,
     this.resumeOnly = false,
     this.focusServer = false,
+    this.focusToken = false,
   });
   final bool resumeOnly;
 
   /// Opened from a connection error: focus the Server URL field.
   final bool focusServer;
+
+  /// Opened from a rejected token: focus the API Token field.
+  final bool focusToken;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -45,6 +49,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _url = TextEditingController();
   final _urlFocus = FocusNode();
   final _token = TextEditingController();
+  final _tokenFocus = FocusNode();
   bool _obscure = true;
   bool _testing = false;
   String? _testMsg;
@@ -60,13 +65,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.focusServer) {
+    if (widget.focusServer || widget.focusToken) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _urlFocus.requestFocus();
-        _url.selection = TextSelection(
+        final field = widget.focusToken ? _token : _url;
+        (widget.focusToken ? _tokenFocus : _urlFocus).requestFocus();
+        field.selection = TextSelection(
           baseOffset: 0,
-          extentOffset: _url.text.length,
+          extentOffset: field.text.length,
         );
       });
     }
@@ -76,6 +82,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void dispose() {
     _urlFocus.dispose();
     _url.dispose();
+    _tokenFocus.dispose();
     _token.dispose();
     super.dispose();
   }
@@ -448,6 +455,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         Uri.tryParse(s.value?.baseUrl ?? '')?.host.trim() ?? '';
     final savedFailed =
         connected && !verified && statusSnapshot.hasError && savedHost.isNotEmpty;
+    // A rejected token means the server answered, so it is not unreachable.
+    final statusError = statusSnapshot.error;
+    final tokenRejected = statusError is ApiException && statusError.unauthorized;
     final router = GoRouter.maybeOf(context);
     final canPop = widget.resumeOnly || router == null || router.canPop();
     return PopScope(
@@ -578,6 +588,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _token,
+                    focusNode: _tokenFocus,
                     obscureText: _obscure,
                     autocorrect: false,
                     enableSuggestions: false,
@@ -640,7 +651,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                       child: Text(
-                        'Could not connect to $savedHost. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
+                        tokenRejected
+                            ? '$savedHost did not accept this API token. Enter the current token and tap Test & Connect.'
+                            : 'Could not connect to $savedHost. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppTheme.warnOf(context),

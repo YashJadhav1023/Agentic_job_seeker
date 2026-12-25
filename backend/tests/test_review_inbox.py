@@ -125,7 +125,7 @@ def test_need_categories_priority_sorting_and_latest_task_only():
     assert by_job[j4]["detail"] == "required Greenhouse fields not answerable: School*"
     assert "ats_unanswered" not in by_job[j4]["reason"]
     assert by_job[j6]["reason"] == "This company's site needs you to apply yourself."
-    assert by_job[j3]["reason"] == "The site wants to check that you are human."
+    assert by_job[j3]["reason"] == "Human check: apply by hand"
     assert by_job[j5]["reason"] == "The bot pressed Submit but saw no confirmation."
 
 

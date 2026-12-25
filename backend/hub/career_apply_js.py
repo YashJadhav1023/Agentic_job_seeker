@@ -102,7 +102,12 @@ COLLECT_JS = r"""() => {
       const lg = g.querySelector('legend'); if (lg) return txt(lg);
       const a = g.getAttribute('aria-label'); if (a) return a;
       const ab = g.getAttribute('aria-labelledby');
-      if (ab) { const x = document.getElementById(ab.split(/\s+/)[0]); if (x) return txt(x); }
+      if (ab) {
+        const parts = ab.split(/\s+/).map(id => txt(document.getElementById(id))).filter(Boolean);
+        if (parts.length) return parts.join(' ').trim();
+      }
+      const iq = g.querySelector('label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
+      if (iq && !iq.contains(el) && txt(iq)) return txt(iq);
     }
     let w = el.closest('div,li'); 
     for (let i = 0; i < 3 && w; i++, w = w.parentElement) {
@@ -163,14 +168,20 @@ COLLECT_JS = r"""() => {
       el.setAttribute('data-ajs', 'e' + (++n)); d.i = el.getAttribute('data-ajs');
       d.label = type === 'checkbox' ? (labelOf(el) || groupQuestion(el)) : type === 'file' ? fileLabel : labelOf(el);
       // A checkbox that is one option of a "select all that apply" group: remember the group's prompt so the app can
-      // show it. The label (the option text) stays the match key.
+      // show ONE multi-select question instead of separate Yes/No cards. Single boxes (e.g. consent) stay standalone.
       if (type === 'checkbox') {
         const cg = el.closest('fieldset,[role=group]');
-        if (cg && cg.querySelectorAll('input[type=checkbox]').length > 1) {
+        const sameName = el.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === el.name && !x.disabled && (vis(x) || [...(x.labels || [])].some(vis))) : [];
+        const inFieldsetGroup = cg && cg.querySelectorAll('input[type=checkbox]').length > 1;
+        if (inFieldsetGroup || sameName.length > 1) {
           const gq = groupQuestion(el);
-          if (gq && gq !== d.label) d.group = gq;
+          if (gq && gq !== d.label) {
+            d.group = gq;
+            d.group_key = el.name || gq;
+          }
         }
       }
+      d.captcha_answered = el.hasAttribute('data-ajs-captcha-answered');
       d.required = el.required || el.getAttribute('aria-required') === 'true' || ((/[*\u2731]/.test(d.label) || reqLabel(el)) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
@@ -204,7 +215,7 @@ COLLECT_JS = r"""() => {
     const cg = el.closest('fieldset,[role=group]');
     if (cg && cg.querySelectorAll('input[type=checkbox],[role=checkbox]').length > 1) {
       const gq = groupQuestion(el);
-      if (gq && gq !== label) cd.group = gq;
+      if (gq && gq !== label) { cd.group = gq; cd.group_key = gq; }
     }
     out.push(cd);
   }
@@ -234,11 +245,11 @@ BLOCKERS_JS = r"""
       && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden';
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
   const frames = [...document.querySelectorAll('iframe')].filter(f => vis(f) && big(f)).map(f => f.src || '');
-  const challenge = frames.some(s => /hcaptcha|turnstile|arkoselabs|funcaptcha|recaptcha\/api2\/(anchor|bframe)/i.test(s))
-      || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile')].some(e => vis(e) && big(e));
+  const challenge = frames.some(s => /hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)/i.test(s))
+      || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,.geetest_widget,.geetest_panel,.nc_wrapper')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
   const body = (document.body && document.body.innerText || '').slice(0, 20000);
-  const humanPrompt = /(?:verify (?:that )?you(?: are|'re) (?:a )?human|confirm (?:that )?you are human|checking your browser|complete the captcha)/i.test(body.slice(0,1500))
+  const humanPrompt = /(?:verify (?:that )?you(?: are|'re) (?:a )?human|confirm (?:that )?you are human|checking your browser|complete the captcha|drag (?:the )?(?:slider|puzzle)|slide to (?:verify|unlock|complete)|complete the puzzle)/i.test(body.slice(0,1500))
     || /^(?:security verification|human verification|captcha challenge)$/i.test((document.title || '').trim());
   const denied = /^(?:access denied|403 forbidden|request blocked|forbidden)(?:\b|\s|$)/i.test(body.trim()) ||
     /^(?:access denied|403 forbidden|request blocked|forbidden)$/i.test((document.title || '').trim());

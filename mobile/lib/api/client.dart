@@ -519,6 +519,28 @@ class ApiClient {
 
   static const _remoteViewTimeout = Duration(seconds: 12);
 
+  /// Fetch the bearer-token-protected captcha PNG for an open attention request.
+  Future<Uint8List> attentionImage(int id) async {
+    final http.Response r;
+    try {
+      r = await _http
+          .get(
+            _u('/api/v1/attention/$id/image'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'image/png',
+            },
+          )
+          .timeout(_remoteViewTimeout);
+    } on Exception catch (e) {
+      throw ApiException('Cannot reach server: $e');
+    }
+    if (r.statusCode >= 400) {
+      throw ApiException(r.reasonPhrase ?? 'image unavailable', status: r.statusCode);
+    }
+    return r.bodyBytes;
+  }
+
   /// Fetch the latest JPEG frame (or 204/304) for an open browser attention request.
   Future<RemoteViewFrame> attentionViewFrame(int id, {String? etag}) async {
     final headers = <String, String>{

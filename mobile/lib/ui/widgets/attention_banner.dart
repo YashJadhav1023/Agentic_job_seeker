@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -428,22 +429,28 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
         uri.host.isNotEmpty;
   }
 
-  static List<String> _choices(Map<String, dynamic> r) {
+  static Map<String, dynamic> _expectMap(Map<String, dynamic> r) {
     var expect = r['expect'];
     if (expect is String && expect.trim().isNotEmpty) {
       try {
         expect = jsonDecode(expect);
       } on FormatException {
-        return const [];
+        return const {};
       }
     }
-    final raw = expect is Map ? expect['choices'] : null;
+    return expect is Map ? expect.cast<String, dynamic>() : const {};
+  }
+
+  static List<String> _choices(Map<String, dynamic> r) {
+    final raw = _expectMap(r)['choices'];
     if (raw is! List) return const [];
     return [
       for (final c in raw)
         if (c is String && c.trim().isNotEmpty) c,
     ];
   }
+
+  static bool _isMulti(Map<String, dynamic> r) => _expectMap(r)['multi'] == true;
 
   static String _title(Map<String, dynamic> r) {
     final site = '${r['site']}';
@@ -590,10 +597,19 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                       ),
                     ),
                   const SizedBox(height: 12),
+                  if (r['has_image'] == true) ...[
+                    _CaptchaImage(
+                      key: ValueKey('captcha-img-${r['id']}'),
+                      attentionId: r['id'] as int,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (r['needs_value'] == true)
                     _AnswerBox(
                       key: ValueKey('answer-${r['id']}'),
                       choices: _choices(r),
+                      multi: _isMulti(r),
+                      isCaptcha: r['qtype'] == 'captcha',
                       reason: '${r['reason'] ?? ''}',
                       numeric: r['kind'] == 'otp',
                       onSend: (v) => _sendValue(r['id'] as int, v),
@@ -654,6 +670,85 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
   }
 }
 
+/// Fetches a captcha crop PNG with the Bearer API token (never an unauthenticated Image.network).
+class _CaptchaImage extends ConsumerStatefulWidget {
+  const _CaptchaImage({super.key, required this.attentionId});
+  final int attentionId;
+
+  @override
+  ConsumerState<_CaptchaImage> createState() => _CaptchaImageState();
+}
+
+class _CaptchaImageState extends ConsumerState<_CaptchaImage> {
+  Future<List<int>>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<List<int>> _load() async {
+    return requireClientFrom(ref).attentionImage(widget.attentionId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<int>>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Container(
+            height: 72,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              border: Border.all(color: AppTheme.borderOf(context)),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          );
+        }
+        final bytes = snap.data;
+        if (snap.hasError || bytes == null || bytes.isEmpty) {
+          return Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              border: Border.all(color: AppTheme.borderOf(context)),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              'Captcha image could not be loaded (it may have expired).',
+              style: TextStyle(fontSize: 12, color: AppTheme.textMutedOf(context)),
+            ),
+          );
+        }
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: AppTheme.borderOf(context)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: Image.memory(
+              Uint8List.fromList(bytes),
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              semanticLabel: 'Captcha image',
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Text box for a request the bot is waiting on (an OTP or a form answer).
 class _AnswerBox extends StatefulWidget {
   const _AnswerBox({
@@ -661,6 +756,8 @@ class _AnswerBox extends StatefulWidget {
     required this.reason,
     required this.numeric,
     this.choices = const [],
+    this.multi = false,
+    this.isCaptcha = false,
     required this.onSend,
     required this.onSkip,
   });
@@ -668,6 +765,8 @@ class _AnswerBox extends StatefulWidget {
   final String reason;
   final bool numeric;
   final List<String> choices;
+  final bool multi;
+  final bool isCaptcha;
   final Future<void> Function(String value) onSend;
   final VoidCallback onSkip;
 
@@ -677,6 +776,7 @@ class _AnswerBox extends StatefulWidget {
 
 class _AnswerBoxState extends State<_AnswerBox> {
   final _c = TextEditingController();
+  final _selected = <String>{};
   bool _busy = false;
 
   @override
@@ -686,8 +786,16 @@ class _AnswerBoxState extends State<_AnswerBox> {
   }
 
   Future<void> _send() async {
-    final v = _c.text.trim();
-    if (v.isEmpty || _busy) return;
+    if (_busy) return;
+    final String v;
+    if (widget.multi && widget.choices.isNotEmpty) {
+      final ordered = [for (final o in widget.choices) if (_selected.contains(o)) o];
+      if (ordered.isEmpty) return;
+      v = jsonEncode(ordered);
+    } else {
+      v = _c.text.trim();
+      if (v.isEmpty) return;
+    }
     setState(() => _busy = true);
     try {
       await widget.onSend(v);
@@ -698,6 +806,7 @@ class _AnswerBoxState extends State<_AnswerBox> {
 
   @override
   Widget build(BuildContext context) {
+    final isMulti = widget.multi && widget.choices.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -711,45 +820,80 @@ class _AnswerBoxState extends State<_AnswerBox> {
           ),
           const SizedBox(height: 8),
         ],
-        if (widget.choices.isNotEmpty) ...[
+        if (isMulti) ...[
+          Text(
+            'Select one or more',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textMutedOf(context),
+            ),
+          ),
+          const SizedBox(height: 6),
           Wrap(
             spacing: 8,
             runSpacing: 4,
             children: [
               for (final c in widget.choices)
-                ChoiceChip(
+                FilterChip(
                   label: Text(c, overflow: TextOverflow.ellipsis),
-                  selected: _c.text == c,
-                  onSelected: (_) => setState(() {
-                    _c.text = c;
-                    _c.selection = TextSelection.collapsed(offset: c.length);
+                  selected: _selected.contains(c),
+                  onSelected: (on) => setState(() {
+                    if (on) {
+                      _selected.add(c);
+                    } else {
+                      _selected.remove(c);
+                    }
                   }),
                 ),
             ],
           ),
           const SizedBox(height: 8),
-        ],
-        TextField(
-          controller: _c,
-          maxLength: 1000,
-          maxLines: widget.numeric ? 1 : null,
-          buildCounter:
-              (_, {required currentLength, required isFocused, maxLength}) =>
-                  null,
-          keyboardType: widget.numeric
-              ? TextInputType.number
-              : TextInputType.text,
-          textInputAction: TextInputAction.send,
-          autofillHints: widget.numeric
-              ? const [AutofillHints.oneTimeCode]
-              : null,
-          decoration: InputDecoration(
-            labelText: widget.numeric ? 'Verification code' : 'Your answer',
-            border: const OutlineInputBorder(),
+        ] else ...[
+          if (widget.choices.isNotEmpty) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final c in widget.choices)
+                  ChoiceChip(
+                    label: Text(c, overflow: TextOverflow.ellipsis),
+                    selected: _c.text == c,
+                    onSelected: (_) => setState(() {
+                      _c.text = c;
+                      _c.selection = TextSelection.collapsed(offset: c.length);
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
+          TextField(
+            controller: _c,
+            maxLength: 1000,
+            maxLines: (widget.numeric || widget.isCaptcha) ? 1 : null,
+            buildCounter:
+                (_, {required currentLength, required isFocused, maxLength}) =>
+                    null,
+            keyboardType: widget.numeric
+                ? TextInputType.number
+                : TextInputType.text,
+            textInputAction: TextInputAction.send,
+            autofillHints: widget.numeric
+                ? const [AutofillHints.oneTimeCode]
+                : null,
+            decoration: InputDecoration(
+              labelText: widget.isCaptcha
+                  ? 'Enter captcha text'
+                  : widget.numeric
+                      ? 'Verification code'
+                      : 'Your answer',
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _send(),
           ),
-          onSubmitted: (_) => _send(),
-        ),
-        const SizedBox(height: 8),
+          const SizedBox(height: 8),
+        ],
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [

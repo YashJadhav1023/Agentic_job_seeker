@@ -47,6 +47,7 @@ def _blob(f: dict) -> str:
 
 
 def _role(f: dict) -> str:
+    from career_apply_fields import is_captcha_text
     b, t = _blob(f), f["type"]
     if t == "password":
         return "password"
@@ -54,6 +55,8 @@ def _role(f: dict) -> str:
         return "checkbox"
     if t == "radio":
         return "other"
+    if is_captcha_text(b):
+        return "captcha"
     if CODE_RX.search(b) and not NOT_CODE_RX.search(b) and t != "email":
         return "code"
     if t == "email" or re.search(r"e-?mail|user ?name", b):
@@ -276,6 +279,9 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     if dry or not host or ca.BOARD_RX.search(host):
         return "skipped"
     if _blockers(page)["challenge"]:
+        return "captcha"
+    sc, fields = _scope(page)
+    if sc is not None and any(_role(f) == "captcha" for f in fields):
         return "captcha"
     since = time.time()
     k = kind(page)

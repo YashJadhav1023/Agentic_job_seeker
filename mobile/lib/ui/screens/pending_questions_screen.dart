@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -133,7 +135,11 @@ class _QuestionCard extends ConsumerStatefulWidget {
 class _QuestionCardState extends ConsumerState<_QuestionCard> {
   final _controller = TextEditingController();
   final _country = TextEditingController();
+  final _selected = <String>{};
   bool get _needsCountry => widget.question['requires_country'] == true;
+  bool get _isMulti =>
+      widget.question['multi'] == true ||
+      widget.question['qtype'] == 'checkbox_group';
   bool _saving = false;
 
   @override
@@ -150,8 +156,21 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     super.dispose();
   }
 
+  List<String> get _options => [
+        for (final o in (widget.question['options'] as List? ?? const []))
+          if ('$o'.trim().isNotEmpty) '$o'.trim(),
+      ];
+
+  String get _effectiveAnswer {
+    if (_isMulti && _options.isNotEmpty) {
+      final ordered = [for (final o in _options) if (_selected.contains(o)) o];
+      return ordered.isEmpty ? '' : jsonEncode(ordered);
+    }
+    return _controller.text.trim();
+  }
+
   Future<void> _save() async {
-    final answer = _controller.text.trim();
+    final answer = _effectiveAnswer;
     final id = widget.question['id'];
     if (answer.isEmpty || id is! int || _saving || (_needsCountry && _country.text.trim().isEmpty)) return;
     setState(() => _saving = true);
@@ -163,6 +182,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
       if (!saved) throw StateError('The server did not save the answer.');
       if (!mounted) return;
       _controller.clear();
+      _selected.clear();
       ref.invalidate(pendingQuestionsProvider);
       ref.invalidate(memoryVaultProvider);
       ref.invalidate(reviewProvider);
@@ -335,8 +355,10 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               ),
             ),
           ],
-          if (options.isNotEmpty) ...[
+          if (options.isNotEmpty && _isMulti) ...[
             const SizedBox(height: 10),
+            Text('Select one or more', style: nrText(context, size: 11.5, color: muted)),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 8,
               runSpacing: 4,
@@ -344,36 +366,64 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
                 for (final o in options)
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 260),
-                    child: ChoiceChip(
+                    child: FilterChip(
                       key: ValueKey('pending-option-$id-$o'),
                       label: Text(o, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      selected: _controller.text.trim() == o,
-                      onSelected: _saving ? null : (_) => _controller.text = o,
+                      selected: _selected.contains(o),
+                      onSelected: _saving
+                          ? null
+                          : (on) => setState(() {
+                                if (on) {
+                                  _selected.add(o);
+                                } else {
+                                  _selected.remove(o);
+                                }
+                              }),
                     ),
                   ),
               ],
             ),
-          ],
-          const SizedBox(height: 10),
-          TextField(
-            key: ValueKey('pending-answer-$id'),
-            controller: _controller,
-            enabled: !_saving,
-            minLines: 1,
-            maxLines: 3,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _save(),
-            decoration: InputDecoration(
-              isDense: true,
-              labelText: options.isEmpty ? 'Your answer' : 'Or type your own answer',
+          ] else ...[
+            if (options.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final o in options)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: ChoiceChip(
+                        key: ValueKey('pending-option-$id-$o'),
+                        label: Text(o, maxLines: 2, overflow: TextOverflow.ellipsis),
+                        selected: _controller.text.trim() == o,
+                        onSelected: _saving ? null : (_) => _controller.text = o,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 10),
+            TextField(
+              key: ValueKey('pending-answer-$id'),
+              controller: _controller,
+              enabled: !_saving,
+              minLines: 1,
+              maxLines: 3,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _save(),
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: options.isEmpty ? 'Your answer' : 'Or type your own answer',
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
             child: FilledButton(
               key: ValueKey('pending-save-$id'),
-              onPressed: _controller.text.trim().isEmpty || _saving ||
+              onPressed: _effectiveAnswer.isEmpty || _saving ||
                   (_needsCountry && _country.text.trim().isEmpty) ? null : _save,
               child: _saving
                   ? const SizedBox(

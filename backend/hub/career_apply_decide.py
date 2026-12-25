@@ -244,12 +244,52 @@ def _decision_intent(d: dict) -> str | None:
     return it
 
 
+def _checkbox_option_text(d: dict) -> str:
+    return (d.get("label") or d.get("name") or "").split("|")[0].strip()
+
+
+def _group_salary_intent(group: str) -> bool:
+    return bool(group) and intent({"kind": "radio", "label": group}) in SALARY_INTENTS
+
+
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
-    Saved answers can fill gaps in the profile except for salary, which needs a validated profile amount."""
-    out = _decide(d, F, job)
+    Saved answers can fill gaps in the profile except for salary, which needs a validated profile amount.
+    Captchas are NEVER auto-answered by saved answers, profile, rules, or the LLM."""
     it = _decision_intent(d)
+    if it == "captcha":
+        if d.get("captcha_answered") and str(d.get("value") or "").strip():
+            return ("skip", None, "captcha answered by owner")
+        return ("unresolved", None, "captcha requires owner input")
+    # Checkbox belonging to a multi-select group: check this-run owner choices first, then saved group answer.
+    if d.get("kind") == "checkbox" and (d.get("group") or "").strip():
+        import form_qa
+        grp = d["group"].strip()
+        opt_text = _checkbox_option_text(d)
+        run_ans = (F.get("_group_answers") or {}).get((grp, opt_text))
+        if run_ans is not None:
+            yes = explicit_bool(run_ans)
+            if yes is not None:
+                return ("check" if yes else "uncheck", None, "owner group answer")
+        grp_saved = (F.get("qa") or {}).get(form_qa.answer_key(grp))
+        if grp_saved:
+            from attention import parse_multi_choices
+            chosen = parse_multi_choices(grp_saved, [opt_text]) if grp_saved.strip().casefold() == opt_text.casefold() else None
+            if chosen is None and str(grp_saved).strip().startswith("["):
+                try:
+                    parsed = json.loads(grp_saved)
+                    if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                        return ("check" if any(x.strip().casefold() == opt_text.casefold() for x in parsed) else "uncheck",
+                                None, "saved group answer")
+                except (ValueError, TypeError):
+                    pass
+            elif chosen is not None:
+                return ("check", None, "saved group answer")
+        # Never auto-pick a salary range checkbox via individual option saved answer, semantic match, or LLM.
+        if _group_salary_intent(grp):
+            return ("unresolved", None, "salary range requires owner choice")
+    out = _decide(d, F, job)
     if it in SALARY_INTENTS:
         # The validated profile amount wins. A gap is filled only by this employer's answer to this exact question
         # (asked in the app; form_qa.answers never loads a global salary row), never by meaning or by the model.
@@ -339,21 +379,66 @@ def _semantic(d: dict, job: dict, it):
 MAX_USER_QUESTIONS = 3  # per job: the user answers in the app while the form waits
 
 
-def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=None) -> int:
+def _group_checkbox_members(descs: list) -> dict[str, list[dict]]:
+    """Map group title -> list of checkbox descriptors when >= 2 checkboxes share a non-empty group."""
+    buckets: dict[str, list[dict]] = {}
+    for d in descs:
+        grp = (d.get("group") or "").strip()
+        if d.get("kind") == "checkbox" and grp:
+            buckets.setdefault(grp, []).append(d)
+    return {g: ms for g, ms in buckets.items() if len(ms) >= 2}
+
+
+def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=None, all_descs: list | None = None) -> int:
     """Required fields the profile, saved answers and the LLM cannot fill: ask the user (app), remember the answers
     (form_qa) and put them into F["qa"] so the next plan fills them. -> how many were answered.
-    ask_user(question, options) -> str | None. A reply to a choice must match one of its options."""
+    ask_user(question, options) -> str | None. A reply to a choice must match one of its options.
+    Checkbox groups (>=2 boxes sharing a group prompt) are asked ONCE with all options (multi-select).
+    Captcha fields are NEVER asked or saved here (apply_one handles them with a cropped image and no persistence)."""
+    import attention
     import form_qa
+    all_groups = _group_checkbox_members(all_descs if all_descs is not None else descs)
+    asked_groups: set[str] = set()
     n = 0
     for d in descs:
         if budget["left"] <= 0:
             break
-        if d["kind"] == "file" or intent(d) == "marketing" or not d.get("required") or decide(d, F, job, ask)[0] != "unresolved":
+        it = _decision_intent(d)
+        if it == "captcha":
+            continue  # handled separately by apply_one with a cropped image; never saved to form_qa
+        if d["kind"] == "file" or it == "marketing" or not d.get("required") or decide(d, F, job, ask)[0] != "unresolved":
+            continue
+        group = (d.get("group") or "").strip()
+        # Multi-checkbox group: ask ONE question with the group's real title and all its options.
+        if d["kind"] == "checkbox" and group and group in all_groups:
+            if group in asked_groups:
+                continue
+            asked_groups.add(group)
+            members = all_groups[group]
+            if len(form_qa.key(group)) < 3 or form_qa.is_raw_field_key(group):
+                continue
+            opts = [_checkbox_option_text(m) for m in members if _checkbox_option_text(m)]
+            if len(opts) < 2:
+                continue
+            budget["left"] -= 1
+            with attention.question_meta(key=group, choices=opts, multi=True, qtype="checkbox_group"):
+                raw_reply = ask_user(group, opts)
+            chosen = attention.parse_multi_choices(raw_reply if raw_reply is not None else "", opts)
+            if not chosen:
+                continue
+            chosen_cf = {c.casefold() for c in chosen}
+            ga = F.setdefault("_group_answers", {})
+            for m in members:
+                opt_text = _checkbox_option_text(m)
+                ga[(group, opt_text)] = "Yes" if opt_text.casefold() in chosen_cf else "No"
+            form_qa.remember(group, json.dumps(chosen), job.get("company", ""), location=job.get("location", ""),
+                             job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
+            F.setdefault("qa", {})[form_qa.answer_key(group)] = json.dumps(chosen)
+            n += 1
             continue
         label = (d.get("label") or d.get("name") or "").split("|")[0].strip()
         if len(form_qa.key(label)) < 3 or form_qa.is_raw_field_key(label):
             continue  # an unreadable form key (e.g. Lever cards[<uuid>][field0]) is never asked: manual review instead
-        group = (d.get("group") or "").strip()
         if group and form_qa.key(group) == form_qa.key(label):
             group = ""
         opts = (["Yes", "No"] if d["kind"] == "checkbox" else
@@ -371,11 +456,11 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         else:
             label_for_user = f"{group} — {label}" if group else label
         budget["left"] -= 1
-        import attention
         # The request keeps the real question and expected answer, so a late answer from the phone is checked and
         # saved against them, not against the display prompt.
         meta = ({"key": f"Skill experience years: {skill}", "max_value": 50} if skill else
-                {"key": label, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else []})
+                {"key": label, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else [],
+                 "qtype": "radio" if d["kind"] == "radio" else ""})
         with attention.question_meta(**meta):
             raw_reply = ask_user(label_for_user, opts)
         reply = str(raw_reply if raw_reply is not None else "").strip()

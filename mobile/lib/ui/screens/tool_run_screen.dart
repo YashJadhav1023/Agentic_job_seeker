@@ -30,6 +30,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   bool _busy = false;
   ToolResult? _result;
   Object? _error;
+  bool _platformsPreselected = false;
+  bool _platformsTouched = false;
+  List<String>? _initialPlatformsOverride;
+
+  bool get _hasInitialPlatforms => widget.initial['platforms'] != null;
 
   /// Apply to Jobs is the one screen for every board: the owner picks one or
   /// more boards here instead of opening a separate screen per board.
@@ -235,6 +240,43 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
             for (final r in t.required)
               if (!(_multiBoard && r == 'platform')) r,
           ];
+          final accountsAsync = widget.name == 'autopilot_run'
+              ? ref.watch(accountsProvider)
+              : null;
+          if (widget.name == 'autopilot_run' &&
+              !_platformsPreselected &&
+              !_platformsTouched &&
+              !_hasInitialPlatforms &&
+              accountsAsync != null &&
+              accountsAsync.asData != null) {
+            final platMap =
+                (accountsAsync.asData!.value['platforms'] as Map?) ?? const {};
+            final enumVals =
+                ((t.properties['platforms']?['items'] as Map?)?['enum']
+                        as List?)
+                    ?.map((e) => '$e')
+                    .toList();
+            if (enumVals != null && enumVals.isNotEmpty) {
+              final preselected = [
+                for (final id in orderedPlatformIds(platMap))
+                  if (platMap[id] == true && enumVals.contains(id)) id,
+              ];
+              _platformsPreselected = true;
+              if (preselected.isNotEmpty) {
+                if (_form.currentState == null) {
+                  _initialPlatformsOverride = preselected;
+                } else {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || _platformsTouched) return;
+                    _form.currentState?.setDefaultValue(
+                      'platforms',
+                      preselected,
+                    );
+                  });
+                }
+              }
+            }
+          }
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -286,7 +328,21 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                 key: _form,
                 properties: basic,
                 required: required,
-                initial: widget.initial,
+                initial: _initialPlatformsOverride == null
+                    ? widget.initial
+                    : {
+                        ...widget.initial,
+                        'platforms': _initialPlatformsOverride,
+                      },
+                optionLabel: widget.name == 'autopilot_run'
+                    ? (field, value) =>
+                          field == 'platforms' ? boardLabel(value) : value
+                    : null,
+                onUserChanged: widget.name == 'autopilot_run'
+                    ? (field) {
+                        if (field == 'platforms') _platformsTouched = true;
+                      }
+                    : null,
                 onChanged: (v) => _args = v,
               ),
               if (advanced.isNotEmpty)
@@ -342,9 +398,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                 ..._resultWidgets(e.value, platform: e.key),
               ],
               if (widget.name == 'autopilot_run')
-                _AutopilotAccountsCard(
-                  accountsAsync: ref.watch(accountsProvider),
-                ),
+                _AutopilotAccountsCard(accountsAsync: accountsAsync!),
               ],
             );
           },
@@ -485,6 +539,20 @@ List<String> _boardOptions(ToolSpec t) {
       : values;
 }
 
+const _platformOrder = ['linkedin', 'naukri', 'indeed'];
+
+List<String> orderedPlatformIds(Map platMap) {
+  final keys = platMap.keys.map((e) => '$e').toList();
+  final result = <String>[
+    for (final id in _platformOrder)
+      if (keys.contains(id)) id,
+  ];
+  for (final id in keys) {
+    if (!result.contains(id)) result.add(id);
+  }
+  return result;
+}
+
 String boardLabel(String id) => switch (id) {
   'linkedin' => 'LinkedIn',
   'naukri' => 'Naukri',
@@ -553,6 +621,7 @@ class _AutopilotAccountsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final platforms = (accountsAsync.asData?.value['platforms'] as Map?) ?? const {};
+    final ids = orderedPlatformIds(platforms);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Wrap(
@@ -564,13 +633,10 @@ class _AutopilotAccountsCard extends StatelessWidget {
             'Linked accounts',
             style: Theme.of(context).textTheme.labelMedium,
           ),
-          for (final entry in const [
-            ('linkedin', 'LinkedIn'),
-            ('naukri', 'Naukri'),
-          ]) ...[
+          for (final id in ids) ...[
             Builder(
               builder: (context) {
-                final linked = platforms[entry.$1] == true;
+                final linked = platforms[id] == true;
                 return ActionChip(
                   avatar: Icon(
                     linked
@@ -582,14 +648,14 @@ class _AutopilotAccountsCard extends StatelessWidget {
                         : AppTheme.warnOf(context),
                   ),
                   label: Text(
-                    '${entry.$2}: ${linked ? 'Linked' : 'Not linked'}',
+                    '${boardLabel(id)}: ${linked ? 'Linked' : 'Not linked'}',
                   ),
                   visualDensity: VisualDensity.compact,
                   onPressed: linked
                       ? null
                       : () => context.push(
                           '/tools/login_platform',
-                          extra: {'platform': entry.$1},
+                          extra: {'platform': id},
                         ),
                 );
               },

@@ -1227,13 +1227,47 @@ def cleanup_and_retry_phase(profile: dict, c: dict, dry: bool, *, max_check: int
     return queue
 
 
+def discover_indeed(profile: dict, c: dict, budget: int, dry: bool) -> int:
+    if platform_blocked("indeed_search"):
+        log("indeed discovery on cooldown, skipped")
+        return 0
+    if stopped():
+        return 0
+    import indeed_runner
+    try:
+        res = indeed_runner.run(
+            profile=profile,
+            limit=min(budget, 100),
+            dry_run=dry,
+            hours_old=24 * int(c["job_age_days"]),
+            emit=log,
+        )
+    except Exception as e:  # noqa: BLE001 - an Indeed failure must not stop the rest of the run
+        log(f"indeed discovery failed: {str(e)[:120]}")
+        return 0
+    if not isinstance(res, dict):
+        return 0
+    return int(res.get("saved_direct", 0)) + int(res.get("saved_phone", 0))
+
+
+def _default_platforms() -> list[str]:
+    import login_helper
+    platforms = ["linkedin", "naukri"]
+    if login_helper.has_cookie(core.ROOT / ".profiles" / "indeed", login_helper.SIGNED_IN["indeed"]):
+        platforms.append("indeed")
+    return platforms
+
+
+INDEED_APPLY_SKIP = "Indeed has no auto-apply: company-site jobs are applied there, the rest go to your phone."
+
+
 # ---------------------------------------------------------------- entry point
 def run(opts: dict) -> dict:
     import selected_apply
     p = core.load_profile()
     c = cfg(p)
     dry = selected_apply.dry_mode(opts.get("dry_run"), p)
-    platforms = opts.get("platforms") or ["linkedin", "naukri"]
+    platforms = list(opts.get("platforms") or _default_platforms())
     summary = {"dry_run": dry, "platforms": platforms}
     if stopped():
         return {"stopped": f"kill-switch file exists: {STOP_FILE}"}
@@ -1256,6 +1290,8 @@ def run(opts: dict) -> dict:
                                                    "rate limited" if "rate limited" in pause.lower() else
                                                    "timed out" if ("timed out" in pause.lower() or "timeout" in pause.lower())
                                                    else "unavailable")
+        if "indeed" in platforms and not stopped():
+            found["indeed"] = discover_indeed(p, c, budget, dry)
         if c.get("use_jobspy") and not stopped():
             found["jobspy"] = discover_jobspy(p, c, budget)
         summary["discovered"] = found
@@ -1286,8 +1322,13 @@ def run(opts: dict) -> dict:
     if opts.get("apply", True) and not stopped():
         log("phase: queue cleanup & retry")
         queue = cleanup_and_retry_phase(p, c, dry, platforms=platforms, form=opts.get("form", True))
-        summary["platform_apply"] = [apply_platform(p, c, pl, dry, queue=queue) for pl in dict.fromkeys(platforms)
-                                     if not stopped()]
+        summary["platform_apply"] = [
+            {"platform": "indeed", "skipped": INDEED_APPLY_SKIP}
+            if pl == "indeed"
+            else apply_platform(p, c, pl, dry, queue=queue)
+            for pl in dict.fromkeys(platforms)
+            if not stopped()
+        ]
     job_ids = [int(x) for x in opts.get("job_ids") or []]
     if job_ids:  # the user picked these jobs: give them another chance even if an earlier run skipped them
         with core.db() as db:

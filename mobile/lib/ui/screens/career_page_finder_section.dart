@@ -931,6 +931,7 @@ class _CareerFoundJobCard extends StatelessWidget {
         fg: AppTheme.primaryTextOf(context),
       ),
       'requires_input' ||
+      'human_check' ||
       'login_required' ||
       'needs_review' ||
       'form_unconfirmed' ||

@@ -72,6 +72,7 @@ bool runNeedsReview(Map<String, dynamic> run) {
   const reviewStates = {
     'form_unconfirmed',
     'requires_input',
+    'human_check',
     'login_required',
     'needs_review',
     'blocked',

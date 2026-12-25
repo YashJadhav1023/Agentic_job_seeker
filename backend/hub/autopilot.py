@@ -1458,7 +1458,7 @@ def _phase_notes(summary: dict, dry: bool) -> list:
         if retried_n:
             cparts.append(f"{retried_n} retried")
         if cparts:
-            notes.append("Queue cleanup: " + " Â· ".join(cparts) + ".")
+            notes.append("Queue cleanup: " + " · ".join(cparts) + ".")
     if "career_apply" in summary:
         ca = summary["career_apply"] if isinstance(summary["career_apply"], dict) else {}
         if ca.get("skipped"):
@@ -1497,7 +1497,7 @@ def _phase_notes(summary: dict, dry: bool) -> list:
                 parts.append(f"{other} deferred")
             if m.get("skipped_dupe"):
                 parts.append(f"{int(m['skipped_dupe'])} skipped as recent duplicates")
-            notes.append("Email: " + (" Â· ".join(parts) if parts else "no eligible jobs to email") + ".")
+            notes.append("Email: " + (" · ".join(parts) if parts else "no eligible jobs to email") + ".")
     return [_s(n) for n in notes][:10]
 
 

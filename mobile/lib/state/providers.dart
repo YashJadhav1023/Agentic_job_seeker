@@ -294,11 +294,26 @@ class JobFilter {
       Object.hash(status, minScore, offset, needsReview, excludeFailed, activeOnly, runId, sort);
 }
 
+/// Jobs Pipeline "To apply" tab: new, scored, previewed, running, and retryable jobs.
+const jobsToApplyGroup = 'to_apply_group';
+const jobsToApplyStatuses = [
+  'new',
+  'scored',
+  'previewed',
+  'queued',
+  'running',
+  'retryable',
+];
+
+/// Jobs Pipeline "Applied" tab: submitted and emailed applications.
+const jobsAppliedGroup = 'applied_group';
+const jobsAppliedStatuses = ['applied', 'already_applied', 'emailed', 'replied'];
+
 /// Jobs Pipeline "Failed" tab: every failed outcome, retryable or not.
 const jobsFailedGroup = 'failed_group';
 const jobsFailedStatuses = ['error', 'failed', 'retryable'];
 
-/// Jobs Pipeline "Skipped / Closed" tab: archived postings kept for deduplication.
+/// Jobs Pipeline "Skipped" tab: archived postings kept for deduplication.
 const jobsArchivedGroup = 'archived_group';
 const jobsArchivedStatuses = ['skip', 'closed'];
 
@@ -311,7 +326,11 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
     'offset': f.offset,
     if (f.needsReview) 'needs_review': true,
     if (f.needsReview && f.excludeFailed) 'exclude_failed': true,
-    if (f.status == jobsArchivedGroup)
+    if (f.status == jobsToApplyGroup)
+      'statuses': jobsToApplyStatuses
+    else if (f.status == jobsAppliedGroup)
+      'statuses': jobsAppliedStatuses
+    else if (f.status == jobsArchivedGroup)
       'statuses': jobsArchivedStatuses
     else if (f.status == jobsFailedGroup)
       'statuses': jobsFailedStatuses

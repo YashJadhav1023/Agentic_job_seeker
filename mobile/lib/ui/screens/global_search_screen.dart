@@ -12,6 +12,7 @@ import '../widgets/common.dart';
 import '../widgets/job_widgets.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
+import 'career_page_finder_section.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 import 'whatsapp_screen.dart' show whatsappGatewayMessage, whatsappProvider;
 
@@ -520,7 +521,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   Widget _modeBar() {
     const items = <(_SearchMode, String, String)>[
       (_SearchMode.boards, 'Boards', 'search'),
-      (_SearchMode.career, 'Career Sites', 'building-2'),
+      (_SearchMode.career, 'Career', 'building-2'),
       (_SearchMode.posts, 'Hiring Posts', 'newspaper'),
       (_SearchMode.hr, 'HR Emails', 'user-search'),
     ];
@@ -784,69 +785,134 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
 
   List<Widget> _careerView() {
     final fieldStyle = nrText(context, size: 13);
+    final subMode = ref.watch(careerPageFinderProvider).subMode;
+    final subNotifier = ref.read(careerPageFinderProvider.notifier);
     return [
-      NrCard(
-        key: const ValueKey('search-career-card'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: AppTheme.softOf(context),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Wrap(
+          spacing: 4,
+          runSpacing: 4,
           children: [
-            Row(
-              children: [
-                NrIconTile(
-                  'building-2',
-                  size: 36,
-                  iconSize: 18,
-                  background: AppTheme.primarySoftOf(context),
-                  foreground: AppTheme.primaryDeepOf(context),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Company Career Sites',
-                    style: nrText(context, size: 14.5, weight: FontWeight.w800),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Scan employer career pages for open roles and add matches to your Jobs pipeline. No applications are sent automatically.',
-              style: nrText(
-                context,
-                size: 12,
-                color: AppTheme.textSecondaryOf(context),
+            for (final (mode, keyName, label) in const [
+              (CareerSubMode.sites, 'career-submode:sites', 'Career sites'),
+              (
+                CareerSubMode.findOnPage,
+                'career-submode:find',
+                'Find jobs on career page',
               ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _careerCompanies,
-              style: fieldStyle,
-              textInputAction: TextInputAction.done,
-              decoration: nrInputDecoration(
-                context,
-                hintText: 'Companies or domains (e.g. acme.com, stripe.com)',
-                prefixIcon: _fieldIcon('building-2'),
-              ).copyWith(prefixIconConstraints: _iconBox),
-            ),
-            _helper(
-              'Separate multiple entries with commas, or leave empty to scan known companies.',
-            ),
+            ])
+              Builder(
+                builder: (context) {
+                  final on = subMode == mode;
+                  return Semantics(
+                    selected: on,
+                    button: true,
+                    child: Material(
+                      key: ValueKey(keyName),
+                      color: on
+                          ? AppTheme.surfaceOf(context)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => subNotifier.setSubMode(mode),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Text(
+                            label,
+                            style: nrText(
+                              context,
+                              size: 12,
+                              weight: FontWeight.w700,
+                              color: on
+                                  ? AppTheme.textOf(context)
+                                  : AppTheme.textMutedOf(context),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
           ],
         ),
       ),
-      const SizedBox(height: 14),
-      NrGradientButton(
-        key: const ValueKey('search-career:open'),
-        label: 'Scan career sites',
-        icon: 'building-2',
-        onPressed: () {
-          final companies = _splitCsv(_careerCompanies.text);
-          context.push(
-            '/tools/career_scan',
-            extra: {if (companies.isNotEmpty) 'companies': companies},
-          );
-        },
-      ),
+      const SizedBox(height: 12),
+      if (subMode == CareerSubMode.findOnPage)
+        const CareerPageFinderSection()
+      else ...[
+        NrCard(
+          key: const ValueKey('search-career-card'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  NrIconTile(
+                    'building-2',
+                    size: 36,
+                    iconSize: 18,
+                    background: AppTheme.primarySoftOf(context),
+                    foreground: AppTheme.primaryDeepOf(context),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Company Career Sites',
+                      style: nrText(context, size: 14.5, weight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Scan employer career pages for open roles and add matches to your Jobs pipeline. No applications are sent automatically.',
+                style: nrText(
+                  context,
+                  size: 12,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _careerCompanies,
+                style: fieldStyle,
+                textInputAction: TextInputAction.done,
+                decoration: nrInputDecoration(
+                  context,
+                  hintText: 'Companies or domains (e.g. acme.com, stripe.com)',
+                  prefixIcon: _fieldIcon('building-2'),
+                ).copyWith(prefixIconConstraints: _iconBox),
+              ),
+              _helper(
+                'Separate multiple entries with commas, or leave empty to scan known companies.',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        NrGradientButton(
+          key: const ValueKey('search-career:open'),
+          label: 'Scan career sites',
+          icon: 'building-2',
+          onPressed: () {
+            final companies = _splitCsv(_careerCompanies.text);
+            context.push(
+              '/tools/career_scan',
+              extra: {if (companies.isNotEmpty) 'companies': companies},
+            );
+          },
+        ),
+      ],
     ];
   }
 

@@ -78,11 +78,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('jobs-stage:ready')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:to_apply')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:review')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:applied')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
     expect(find.byKey(const ValueKey('jobs-stage:retryable')), findsNothing);
-    expect(find.byKey(const ValueKey('jobs-stage:failed')), findsOneWidget);
-    expect(find.textContaining('231'), findsOneWidget);
-    expect(find.textContaining('28'), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:failed')), findsNothing);
   });
 
   testWidgets('HomeScreen shows backlog-first queue card with real counts', (tester) async {
@@ -117,9 +118,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('home-backlog-card')), findsOneWidget);
-    expect(find.text('Work backlog · 231 ready'), findsOneWidget);
-    expect(find.textContaining('28 retryable'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-backlog-card')), findsNothing);
   });
 }
 

@@ -76,6 +76,8 @@ def _db():
         ("notify_channels", "TEXT DEFAULT ''"),  # channels that already accepted the alert, comma separated
         ("location", "TEXT NOT NULL DEFAULT ''"),  # question: job location, so a late answer keeps its country scope
         ("run_id", "TEXT DEFAULT ''"),  # worker run waiting on this request (used to expire abandoned waits)
+        ("has_image", "INTEGER DEFAULT 0"),  # 1 while a captcha block PNG is stored on disk for this open request
+        ("qtype", "TEXT DEFAULT ''"),  # '' | 'captcha' | 'checkbox_group' | 'radio'
     ):
         if col not in cols:
             try:
@@ -143,11 +145,116 @@ def get(rid: int):
     return dict(row) if row else None
 
 
+def _image_dir():
+    from pathlib import Path
+    return Path(core.RUNS) / "attention_images"
+
+
+def image_path(rid: int):
+    if type(rid) is not int or rid <= 0:
+        raise ValueError("rid must be a positive integer")
+    return _image_dir() / f"attn-{rid}.png"
+
+
+def save_image(rid: int, data: bytes) -> None:
+    """Persist a captcha crop PNG (0600 on POSIX) and mark has_image=1."""
+    if not data or not isinstance(data, (bytes, bytearray)) or not bytes(data).startswith(b"\x89PNG"):
+        return
+    d = _image_dir()
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        os.chmod(d, 0o700)
+    p = image_path(rid)
+    if p.is_symlink():
+        raise ValueError("unsafe symlink in attention image path")
+    tmp = p.with_suffix(".tmp")
+    tmp.write_bytes(bytes(data))
+    if os.name != "nt":
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+    with _db() as c:
+        c.execute("UPDATE attention SET has_image=1 WHERE id=?", (rid,))
+
+
+def read_image(rid: int) -> bytes | None:
+    """Return PNG bytes only while the request is open and not expired."""
+    r = get(rid)
+    if not r or r.get("status") != "open" or float(r.get("expires") or 0) < time.time() or not r.get("has_image"):
+        delete_image(rid)
+        return None
+    p = image_path(rid)
+    if p.is_symlink() or not p.exists():
+        return None
+    return p.read_bytes()
+
+
+def delete_image(rid: int) -> None:
+    """Best-effort delete of any stored image for `rid` and clear has_image."""
+    if type(rid) is not int or rid <= 0:
+        return
+    try:
+        p = image_path(rid)
+        if p.exists() or p.is_symlink():
+            p.unlink(missing_ok=True)
+    except OSError:
+        pass
+    try:
+        with _db() as c:
+            c.execute("UPDATE attention SET has_image=0 WHERE id=?", (rid,))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def parse_multi_choices(raw_value: str, options: list) -> list[str] | None:
+    """Parse one or more exact options from a JSON array (preferred) or newline/pipe-separated string.
+    Never splits on commas because options often contain commas (e.g. '$16,000 to $25,000 per year')."""
+    text = str(raw_value or "").strip()
+    if not text:
+        return None
+    valid = {str(o).strip().casefold(): str(o).strip() for o in (options or []) if str(o).strip()}
+    if not valid:
+        return None
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(parsed, list) or not parsed:
+            return None
+        items = parsed
+    elif text.casefold() in valid:
+        return [valid[text.casefold()]]
+    elif "\n" in text:
+        items = [line.strip() for line in text.splitlines() if line.strip()]
+    elif " || " in text:
+        items = [part.strip() for part in text.split(" || ") if part.strip()]
+    else:
+        return None
+    out: list[str] = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, str):
+            return None
+        canon = valid.get(item.strip().casefold())
+        if canon is None:
+            return None
+        if canon not in seen:
+            seen.add(canon)
+            out.append(canon)
+    return out or None
+
+
 def pending() -> list:
     now = time.time()
     with _db() as c:
+        expired_ids = [
+            r[0] for r in c.execute("SELECT id FROM attention WHERE status='open' AND expires<? AND COALESCE(has_image,0)=1", (now,))
+        ]
         c.execute("UPDATE attention SET status='expired' WHERE status='open' AND expires<?", (now,))
-        return [dict(r) for r in c.execute("SELECT * FROM attention WHERE status='open' ORDER BY id DESC")]
+        rows = [dict(r) for r in c.execute("SELECT * FROM attention WHERE status='open' ORDER BY id DESC")]
+    for rid in expired_ids:
+        delete_image(rid)
+    return rows
 
 
 def history(hours: float = 24) -> dict:
@@ -172,6 +279,8 @@ def resolve(rid: int, status: str = "done") -> bool:
     with _db() as c:
         n = c.execute("UPDATE attention SET status=?, resolved_at=? WHERE id=? AND status='open'",
                       (status, core.now_iso(), rid)).rowcount
+    if n:
+        delete_image(rid)
     return bool(n)
 
 
@@ -187,6 +296,8 @@ def answer(rid: int, value: str) -> bool:
     with _db() as c:
         n = c.execute("UPDATE attention SET status='done', value=?, resolved_at=? WHERE id=? AND status='open' AND expires>=?",
                       (value, core.now_iso(), rid, time.time())).rowcount
+    if n:
+        delete_image(rid)
     return bool(n)
 
 
@@ -211,6 +322,9 @@ def answer_or_remember(rid: int, value: str) -> dict:
                 return result
     elif r["status"] != "expired":
         return result
+    if (r.get("qtype") or "") == "captcha":
+        delete_image(rid)
+        return result  # captcha answers are NEVER saved or reused, even when late
 
     if time.time() - float(r["expires"] or 0) > LATE_ANSWER_GRACE_SEC:
         return result  # too late: the link no longer changes saved answers
@@ -227,10 +341,16 @@ def answer_or_remember(rid: int, value: str) -> dict:
         if number(value, float(expect["max"])) is None:
             return dict(result, invalid=True)
     if expect.get("choices"):
-        chosen = [c for c in expect["choices"] if str(c).strip().casefold() == value.casefold()]
-        if not chosen:
-            return dict(result, invalid=True)
-        value = str(chosen[0])
+        if expect.get("multi"):
+            chosen_list = parse_multi_choices(value, expect["choices"])
+            if not chosen_list:
+                return dict(result, invalid=True)
+            value = json.dumps(chosen_list)
+        else:
+            chosen = [c for c in expect["choices"] if str(c).strip().casefold() == value.casefold()]
+            if not chosen:
+                return dict(result, invalid=True)
+            value = str(chosen[0])
     # make_user_asker uses "title @ company" as the job label.
     _, separator, job_company = (r["job"] or "").rpartition(" @ ")
     company = (job_company.strip() if separator else "") or (r["site"] or "").strip()
@@ -253,8 +373,8 @@ def answer_or_remember(rid: int, value: str) -> dict:
 
 
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-            run_id: str = "", location: str = "") -> int:
-    """Open a request. kind: login | human_check. -> request id.
+            run_id: str = "", location: str = "", image: bytes | None = None, qtype: str = "") -> int:
+    """Open a request. kind: login | human_check | otp | question. -> request id.
 
     The notification goes out here when this process holds the API token (our own runs); vendored bots never get the
     token, so for them the server's queue loop sends it (notify_pending) within a few seconds."""
@@ -263,13 +383,19 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     minutes = float(15 if wm is None else wm)
     now = time.time()
     meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
+    effective_qtype = str(qtype or meta.get("qtype") or "")[:40]
+    effective_image = image if image is not None else (meta.get("image") if kind == "question" else None)
     expect = {k: meta[k] for k in ("max", "choices") if meta.get(k) not in (None, [], ())}
+    if meta.get("multi"):
+        expect["multi"] = True
     with _db() as c:
-        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
                          str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
-                         str(run_id or "")[:100], str(location or "").strip()[:120])).lastrowid
+                         str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype)).lastrowid
+    if effective_image:
+        save_image(rid, effective_image)
     try:
         if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
             _notify(rid, p)
@@ -280,10 +406,14 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
 
 
 @contextlib.contextmanager
-def question_meta(key: str, max_value: float | None = None, choices: list | None = None):
+def question_meta(key: str, max_value: float | None = None, choices: list | None = None,
+                  qtype: str = "", multi: bool = False, image: bytes | None = None):
     """Inside this block a "question" request also stores its canonical question key and expected answer (a number
-    0..max_value, or one of choices), so a late answer is checked and saved against the real question."""
-    token = _QUESTION_META.set({"key": key, "max": max_value, "choices": list(choices or [])})
+    0..max_value, or one/more of choices), plus optional qtype/multi/image for captchas and checkbox groups."""
+    token = _QUESTION_META.set({
+        "key": key, "max": max_value, "choices": list(choices or []),
+        "qtype": str(qtype or ""), "multi": bool(multi), "image": image,
+    })
     try:
         yield
     finally:
@@ -419,7 +549,8 @@ def _bind_run(rid: int) -> None:
 
 
 def _abandon(rid: int) -> None:
-    """The bot stopped waiting: close the request as expired and drop any value nobody will read."""
+    """The bot stopped waiting: close the request as expired and drop any value/image nobody will read."""
+    delete_image(rid)
     with _db() as c:
         c.execute("UPDATE attention SET status='expired', resolved_at=? "
                   "WHERE id=? AND (status='open' OR value IS NOT NULL)",
@@ -428,17 +559,24 @@ def _abandon(rid: int) -> None:
 
 
 def expire_run_requests(run_id: str) -> int:
-    """Expire open or unread waiting requests owned by `run_id` and drop any stored values."""
+    """Expire open or unread waiting requests owned by `run_id` and drop any stored values/images."""
     rid = str(run_id or "").strip()
     if not rid:
         return 0
     with _db() as c:
+        img_ids = [
+            r[0] for r in c.execute(
+                "SELECT id FROM attention WHERE run_id=? AND COALESCE(has_image,0)=1", (rid,)
+            )
+        ]
         n = c.execute(
             "UPDATE attention SET status='expired', resolved_at=? "
             "WHERE run_id=? AND (status='open' OR value IS NOT NULL)",
             (core.now_iso(), rid),
         ).rowcount
         c.execute("UPDATE attention SET value=NULL WHERE run_id=? AND value IS NOT NULL", (rid,))
+    for att_id in img_ids:
+        delete_image(att_id)
     return int(n or 0)
 
 
@@ -453,9 +591,11 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, sto
                 return None
             r = get(rid)
             if not r or r["status"] in ("skipped", "expired"):
+                delete_image(rid)
                 return None
             if r["status"] == "done":
                 v = r.get("value") or None
+                delete_image(rid)
                 if v:  # the bot has it now: do not keep OTPs / answers in the database
                     with _db() as c:
                         c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
@@ -470,12 +610,13 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, sto
 
 
 def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-              sleep=time.sleep, stop=None, run_id: str | None = None, location: str = "") -> str | None:
+              sleep=time.sleep, stop=None, run_id: str | None = None, location: str = "",
+              image: bytes | None = None, qtype: str = "") -> str | None:
     """Ask the user to type something in the app (kind otp | question). Works without the remote browser."""
     if not cfg(profile).get("enabled"):
         return None
     rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
-    rid = request(kind, site, url, reason, job, profile, run_id=rid_run, location=location)
+    rid = request(kind, site, url, reason, job, profile, run_id=rid_run, location=location, image=image, qtype=qtype)
     try:
         return wait_value(rid, sleep=sleep, stop=stop)
     except BaseException:

@@ -61,7 +61,7 @@ void main() {
       expect(find.text('LinkedIn applications'), findsOneWidget);
       expect(find.text('Company job discovery'), findsOneWidget);
       expect(find.text('Running'), findsOneWidget);
-      expect(find.text('Queued'), findsOneWidget);
+      expect(find.text('Waiting'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
     },

@@ -323,36 +323,76 @@ _NOT_REMOTE_RX = re.compile(
 
 def _foreign_remote_mismatch(profile: dict, location: str) -> str:
     """Return a skip reason when a remote posting is scoped strictly to another country.
-    Never when the owner chose Remote (or Global / nothing) in search.locations: remote is fine worldwide then."""
+    Never when the owner chose Global / nothing in search.locations. "Remote" means remote work the owner can take
+    from home (home country or worldwide), not a remote job only open to people in another country (owner, B46).
+    The caller decides that the job is remote (work_mode or the location text)."""
     want = _search_locations(profile)
-    if _is_open_search(want) or "remote" in want:
+    if _is_open_search(want):
         return ""
     loc = (location or "").strip().lower()
-    if not loc or "remote" not in loc:
+    if not loc:
         return ""
-    loc_no_neg = _NOT_REMOTE_RX.sub(" ", loc)
-    if "remote" not in loc_no_neg:
+    home = _home_country(profile)
+    if not home:
         return ""
+    if names_home_place(profile, loc):
+        return ""
+    if home == "india":
+        if _FOREIGN_REMOTE_PREFIX_RX.search(loc) or _FOREIGN_REMOTE_SUFFIX_RX.search(loc) or _FOREIGN_ONLY_RX.search(loc):
+            return "Not open to people in India"
+        for country in FOREIGN_REMOTE_COUNTRIES["india"]:
+            if re.search(rf"\b{re.escape(country)}\b", loc):
+                return f"Only for people in {country.title()}"
+    import form_qa
+    others = sorted(c for c in form_qa._extract_countries(loc, profile=True) if c != home)
+    if others:
+        return "Only for people in " + ", ".join(c.title() for c in others)
+    if _FOREIGN_REGION_RX.search(loc):
+        return f"Not open to people in {home.title()}"
+    if home != "united states" and _US_STATE_TAIL_RX.search(loc):
+        return "Only for people in United States"
+    return ""
+
+
+# Regions that include India: a remote job open to them is open to the owner (B46 review H2).
+_HOME_REGIONS = {"india": r"apac|asia(?:[- ]pacific)?|south asia|asia/pacific"}
+_OPEN_WORDS_RX = re.compile(r"\b(?:global|worldwide|anywhere)\b", re.I)
+_FOREIGN_REGION_RX = re.compile(r"\b(?:europe|european union|eu|emea|amer|americas|latam|north america|"
+                                r"middle east|gcc|nordics?|dach|benelux|africa|oceania)\b", re.I)
+_US_STATE_TAIL_RX = re.compile(
+    r",\s*(?:al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|"
+    r"oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc)\s*(?:\(|$)", re.I)
+
+
+def _home_country(profile: dict) -> str:
     applicant = profile.get("applicant")
     ap_loc = applicant.get("location") if isinstance(applicant, dict) else None
     home = ap_loc.get("country") if isinstance(ap_loc, dict) else ""
-    home = str(home or "").strip().lower()
-    if not home:
-        return ""
-    # Explicit home country, global, or anywhere listings always pass.
-    if re.search(rf"\b{re.escape(home)}\b", loc) or any(w in loc for w in ("global", "worldwide", "anywhere")):
-        return ""
+    return str(home or "").strip().lower()
+
+
+def names_home_place(profile: dict, location: str) -> bool:
+    """True when a location names the owner's country, a city in it or one they listed (with its other name),
+    a region that includes the home country (APAC for India), or says worldwide / anywhere / global."""
+    import careerops
+    import form_qa
+    loc = (location or "").strip().lower()
+    if not loc:
+        return False
+    home = _home_country(profile)
+    if _OPEN_WORDS_RX.search(loc):
+        return True
+    if home and re.search(rf"\b{re.escape(home)}\b", loc):
+        return True
+    if home in _HOME_REGIONS and re.search(rf"\b(?:{_HOME_REGIONS[home]})\b", loc):
+        return True
+    places = set()
     for pref in (profile.get("search") or {}).get("locations") or []:
         p = str(pref).strip().lower()
-        if p and p != "remote" and re.search(rf"\b{re.escape(p)}\b", loc):
-            return ""
-    if home == "india":
-        for country in FOREIGN_REMOTE_COUNTRIES["india"]:
-            if re.search(rf"\b{re.escape(country)}\b", loc):
-                return f"remote restricted to {country.title()}"
-        if _FOREIGN_REMOTE_PREFIX_RX.search(loc) or _FOREIGN_REMOTE_SUFFIX_RX.search(loc) or _FOREIGN_ONLY_RX.search(loc):
-            return "remote restricted outside India"
-    return ""
+        if p and p != "remote":
+            places |= {p, careerops.CITY_ALIASES.get(p, p)}
+    places |= {c for c, country in form_qa._CITY_COUNTRY.items() if country == home}
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", loc) for p in places)
 
 
 def location_mismatch(profile: dict, job: dict) -> str:
@@ -369,13 +409,13 @@ def location_mismatch(profile: dict, job: dict) -> str:
         mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"}
         and bool(_REMOTE_RX.search(text_no_neg))
     )
-    if remote and "remote" in want:
-        return ""
-    if not text:
-        return ""
-    foreign = _foreign_remote_mismatch(profile, text) if remote else ""
+    foreign = _foreign_remote_mismatch(profile, text) if remote and text else ""
     if foreign:
         return foreign
+    if remote and "remote" in want:
+        return ""
+    if not text or _OPEN_WORDS_RX.search(text):
+        return ""
     import careerops
     import form_qa
     from career_apply_decide import fold
@@ -442,7 +482,24 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     return round(score, 1), matched, ""
 
 
+def skip_foreign_remote(profile: dict) -> int:
+    """Ready (scored) jobs that are remote only for another country stop being Ready; the job is kept with the reason."""
+    with core.db() as db:
+        rows = [dict(r) for r in db.execute("SELECT id,location FROM jobs WHERE status='scored'")]
+    n = 0
+    for j in rows:
+        loc = str(j.get("location") or "")
+        if not _REMOTE_RX.search(_NOT_REMOTE_RX.sub(" ", loc)):
+            continue
+        reason = _foreign_remote_mismatch(profile, loc)
+        if reason:
+            set_job(j["id"], status="skip", reason=reason)
+            n += 1
+    return n
+
+
 def score_new(profile: dict, c: dict) -> dict:
+    skip_foreign_remote(profile)
     rp = composer.resume_profile(profile)
     out = {"scored": 0, "skipped": 0}
     with core.db() as db:
@@ -451,7 +508,8 @@ def score_new(profile: dict, c: dict) -> dict:
         # skips, closed listings or duplicate holds when preferences change.
         excluded = db.execute(
             "SELECT * FROM jobs WHERE status='skip' AND "
-            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %')")
+            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %' "
+            "OR reason LIKE 'Only for people in %' OR reason='Not open to people in India')")
         rows.extend(job for row in excluded if not location_mismatch(profile, job := dict(row)))
         active = [dict(r) for r in db.execute(
             "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted', 'form_unconfirmed')"
@@ -1567,7 +1625,7 @@ def outcome_summary(summary: dict) -> dict:
             x.get("status") == "applied" and x.get("submission_confirmed") is True
             and x.get("dry_run") is False for x in outcomes),
         "applications_needing_review": int(career.get("failed", 0)) + sum(
-            x.get("state") in ("requires_input", "login_required", "needs_review",
+            x.get("state") in ("requires_input", "human_check", "login_required", "needs_review",
                                "form_unconfirmed", "failed", "blocked")
             for x in outcomes),
         "applications_retryable": int(career.get("retryable", 0)) + sum(

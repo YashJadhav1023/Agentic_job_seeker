@@ -24,6 +24,8 @@ EMPLOYER_PAGE = "<h1>DevOps Engineer</h1><form><input name=email oninput=\"fetch
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(ca, "ROOT", tmp_path)
     monkeypatch.setattr(cb, "ROOT", tmp_path)
+    _orig_refusal = cb._navigation_url_refusal
+    monkeypatch.setattr(cb, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
 
 
 @pytest.fixture
@@ -32,7 +34,9 @@ def F(tmp_path):
 
 
 @pytest.fixture
-def site(tmp_path):
+def site(tmp_path, monkeypatch):
+    _orig_refusal = cb._navigation_url_refusal
+    monkeypatch.setattr(cb, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
     served = tmp_path / "www"
     served.mkdir()
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))

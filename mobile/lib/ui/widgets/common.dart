@@ -337,6 +337,10 @@ class StatusChip extends StatelessWidget {
       'form_unconfirmed' ||
       'form_submitted' ||
       'requires_input' ||
+      'human_check' ||
+      'company_site' ||
+      'check_sent' ||
+      'sign_in' ||
       'needs_review' ||
       'pending_review' ||
       'send_uncertain' ||
@@ -444,8 +448,10 @@ String questionLabel(Map<dynamic, dynamic> q) {
 }
 
 String statusLabel(String status) => switch (status.toLowerCase()) {
+  'to_apply_group' => 'To apply',
+  'applied_group' => 'Applied',
   'failed_group' => 'Failed or retryable',
-  'archived_group' => 'Skipped / Closed',
+  'archived_group' => 'Skipped',
   'new' => 'Discovered',
   'scored' => 'Ready to review',
   'applied' => 'Submitted',
@@ -453,21 +459,27 @@ String statusLabel(String status) => switch (status.toLowerCase()) {
   'reviewed_not_submitted' => 'Verified not submitted',
   'emailed' || 'sent' => 'Email sent',
   'replied' => 'Reply received',
-  'form_unconfirmed' || 'form_submitted' => 'Submission unconfirmed',
-  'requires_input' => 'Needs an answer',
+  // B46: the same words as the backend display table (Jobs, Review and Runs).
+  'form_unconfirmed' || 'form_submitted' || 'check_sent' => 'Check if sent',
+  'requires_input' => 'Needs your answers',
+  'human_check' => 'Human check on site',
+  'company_site' => 'Apply on company site',
+  'ready' => 'Ready to apply',
   'needs_review' || 'pending_review' => 'Needs review',
   'retryable' => 'Technical error · retry later',
-  'closed' => 'Posting closed',
-  'previewed' => 'Preview completed',
+  'closed' => 'Job closed',
+  'previewed' => 'Tested, not sent',
   'send_uncertain' => 'Send needs verification',
   'sending' => 'Sending',
-  'login_required' => 'Sign-in needed',
+  'login_required' || 'sign_in' => 'Sign in needed',
   'dry_run' || 'dry-run' => 'Preview',
   'no_contact' => 'Contact unavailable',
   'skip' || 'skipped' => 'Skipped',
-  'ok' => 'Finished',
+  'ok' || 'done' => 'Done',
+  'waiting' => 'Waiting',
   'queued' => 'Queued',
-  'running' || 'in_progress' => 'In progress',
+  'running' || 'in_progress' => 'Running',
+  'stopped' => 'Stopped',
   'failed' || 'error' => 'Failed',
   'cancelled' || 'canceled' => 'Cancelled',
   _ => status.replaceAll('_', ' '),

@@ -250,10 +250,10 @@ class _Shell extends ConsumerWidget {
       index,
       initialLocation: index == shell.currentIndex || index == 4,
     );
-    // Amber dot on Jobs while screening questions wait for an answer.
+    // Amber dot on Jobs matches Home's "N jobs need review" and the Needs review tab.
     final pending = ref.watch(clientProvider) == null
         ? 0
-        : ref.watch(pendingQuestionsProvider).value?.length ?? 0;
+        : reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0;
     if (width >= 840) {
       return Scaffold(
         body: Row(

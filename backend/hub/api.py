@@ -380,6 +380,23 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "This browser session has ended or expired.")
         return row
 
+    @app.get("/api/v1/attention/{rid}/image", dependencies=auth)
+    def attention_image(rid: int):
+        """Bearer-token-only captcha block PNG for an open attention request. Deleted as soon as the request closes."""
+        import attention
+        if rid <= 0:
+            raise HTTPException(404, "this request is finished or expired")
+        row = attention.get(rid)
+        if not row or row.get("status") != "open" or float(row.get("expires") or 0) < time.time():
+            attention.delete_image(rid)
+            raise HTTPException(404, "this request is finished or expired")
+        data = attention.read_image(rid)
+        if not data:
+            raise HTTPException(404, "no image for this request")
+        return Response(content=data, media_type="image/png",
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                 "X-Content-Type-Options": "nosniff"})
+
     @app.get("/api/v1/attention/{rid}/view/frame", dependencies=auth)
     async def attention_view_frame(rid: int, req: Request):
         import remote_view

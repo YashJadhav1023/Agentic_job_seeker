@@ -129,6 +129,9 @@ def search_jobs(driver, keyword):
         f"&f_TPR=r604800" # Past Week (7 Days)
         f"&sortBy=DD"    # Latest first
     )
+    # job-hub patch (B46): /jobs/search-results/ drops location=; LinkedIn's India geoId keeps the search in India.
+    if "india" in str(config.SEARCH.get("location", "")).lower():
+        url += "&geoId=102713980"
     if config.SEARCH.get("remote_only"):
         url += "&f_WT=2"
 
@@ -151,12 +154,94 @@ def search_jobs(driver, keyword):
 
 
 # ─── Get Job Cards ────────────────────────────────────────────
+# job-hub patch (B46): LinkedIn now redirects /jobs/search/ to /jobs/search-results/, whose cards have no CSS
+# classes; each card is a div[componentkey="job-card-component-ref-<id>"] (nested twice, the outer one counts).
+CARD_XPATH = ("//*[contains(concat(' ', normalize-space(@class), ' '), ' job-card-container ')"
+              " or contains(concat(' ', normalize-space(@class), ' '), ' jobs-search-results__list-item ')]"
+              " | //div[starts-with(@componentkey, 'job-card-component-ref-')"
+              " and not(ancestor::div[starts-with(@componentkey, 'job-card-component-ref-')])]")
+
+
+def find_job_cards(driver):
+    return driver.find_elements(By.XPATH, CARD_XPATH)
+
+
+def card_facts(card):
+    """(title, company, location) from a result card's text; '' when a part is missing."""
+    lines = []
+    for ln in (getattr(card, "text", "") or "").splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("Selected,"):
+            continue
+        ln = ln.replace("(Verified job)", "").strip()
+        if not lines or lines[-1] != ln:
+            lines.append(ln)
+    lines += ["", "", ""]
+    return lines[0], lines[1], lines[2]
+
+
+def location_skip(location):
+    """Skip reason for a card location the owner's search does not cover ('' = apply). The new search page drops
+    the location filter, so every card is checked; an unknown location is never applied to blind."""
+    import os, re, sys
+    loc = (location or "").strip()
+    if not loc:
+        return "location unknown"
+    try:
+        hub = os.environ.get("JOBHUB_HUB_DIR") or str(Path(__file__).resolve().parents[2] / "hub")
+        if hub not in sys.path:
+            sys.path.insert(0, hub)
+        import autopilot
+        import core
+        profile = core.load_profile()
+        reason = autopilot.location_mismatch(profile, {"location": loc})
+        # Same place rule as the hub (home country, its cities and their other names, APAC, worldwide).
+        home_place = autopilot.names_home_place(profile, loc)
+    except Exception:  # noqa: BLE001 - without the owner's rules nothing is applied
+        return "location rules unavailable"
+    if reason:
+        return reason
+    return "" if home_place else "location outside search preferences"
+
+
+# The detail pane must show the card that passed the checks before anything is clicked (B46 review M2).
+PANE_WAIT_SEC = 6
+_CARD_ID_RX = __import__("re").compile(r"(\d{6,})")
+
+
+def card_job_id(card):
+    """LinkedIn job id of a result card (new layout componentkey, old layout data-job-id), or ''."""
+    for attr in ("componentkey", "data-job-id", "data-occludable-job-id"):
+        try:
+            value = card.get_attribute(attr) or ""
+        except Exception:  # noqa: BLE001 - a stale card has no id
+            value = ""
+        m = _CARD_ID_RX.search(value)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def pane_shows(driver, job_id):
+    """True once the page URL names this job (currentJobId=<id> or /jobs/view/<id>)."""
+    import re as _re
+    deadline = time.time() + PANE_WAIT_SEC
+    rx = _re.compile(rf"(?:[?&]currentJobId={job_id}(?!\d)|/jobs/view/{job_id}(?!\d))")
+    while True:
+        try:
+            if job_id and rx.search(driver.current_url or ""):
+                return True
+        except Exception:  # noqa: BLE001 - the page is navigating
+            pass
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.25)
+
+
 def get_job_cards(driver):
     try:
         wait = WebDriverWait(driver, 10)
-        cards = wait.until(EC.presence_of_all_elements_located(
-            (By.CSS_SELECTOR, ".job-card-container, .jobs-search-results__list-item")
-        ))
+        cards = wait.until(lambda d: find_job_cards(d) or False)
         return cards
     except TimeoutException:
         log.warning("Job cards nahi mile.")
@@ -649,10 +734,22 @@ def handle_easy_apply_modal(driver, job_title):
 # ─── Apply to a Single Job ────────────────────────────────────
 def apply_to_job(driver, job_card, applied_titles):
     try:
+        card_title, card_company, card_location = card_facts(job_card)
+        _why = location_skip(card_location)
+        if _why:
+            log.info(f"Skip ({_why}): {card_title or 'job'} @ {card_location or '?'}")
+            return False
         # job-hub patch: JS click - overlays (toasts, messaging bubble) intercept native clicks in headless mode
+        card_id = card_job_id(job_card)
+        if not card_id:
+            log.info(f"Skip (card has no job id): {card_title or 'job'}")
+            return False
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'}); arguments[0].click();", job_card)
         sleep(2, 3)
         close_extra_tabs(driver)
+        if not pane_shows(driver, card_id):
+            log.info(f"Skip (the open job is not the card that was checked): {card_title or 'job'}")
+            return False
 
         wait = WebDriverWait(driver, 10)
 
@@ -663,7 +760,7 @@ def apply_to_job(driver, job_card, applied_titles):
             ))
             job_title = title_el.text.strip()
         except Exception:
-            job_title = "Unknown Role"
+            job_title = card_title or "Unknown Role"
 
         # Company name
         try:
@@ -674,7 +771,7 @@ def apply_to_job(driver, job_card, applied_titles):
             )
             company = company_el.text.strip()
         except Exception:
-            company = "Unknown Company"
+            company = card_company or "Unknown Company"
 
         full_title = f"{job_title} @ {company}"
 
@@ -702,7 +799,7 @@ def apply_to_job(driver, job_card, applied_titles):
             apply_btn = wait.until(EC.element_to_be_clickable(
                 (By.CSS_SELECTOR,
                  "button.jobs-apply-button[aria-label*='Easy Apply'], "
-                 ".jobs-s-apply button")
+                 ".jobs-s-apply button, button[aria-label='Easy Apply to this job']")
             ))
 
             if "Easy Apply" not in apply_btn.text:
@@ -796,7 +893,7 @@ def run_linkedin_bot():
                         break
                     try:
                         # job-hub patch: re-locate the card each time; LinkedIn re-renders the list after every click
-                        fresh = driver.find_elements(By.CSS_SELECTOR, ".job-card-container, .jobs-search-results__list-item")
+                        fresh = find_job_cards(driver)
                         if i >= len(fresh):
                             break
                         card = fresh[i]

@@ -194,9 +194,9 @@ const tabHomes = <TabHome>[
   ),
   (
     feature: 'Company career search',
-    label: 'Search > Career Sites',
+    label: 'Search > Career',
     route: '/search?mode=career',
-    keywords: 'company career search pages websites scan',
+    keywords: 'company career search pages websites scan find jobs career page',
   ),
   (
     feature: 'Hiring posts',

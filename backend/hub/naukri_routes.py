@@ -14,6 +14,8 @@ from posting_identity import PostingIndex
 DENIED = "Naukri refused the server's browser (HTTP 403). Open the posting on your phone. Nothing was sent."
 PAUSED = "Naukri blocked this batch. Open the posting on your phone. Nothing was sent."
 NETWORK_FAILURE = "Naukri's server-side browser could not open this posting. Open it on your phone. Nothing was sent."
+LOGIN_BLOCKED = ("Naukri is blocking the server's browser at sign-in (HTTP/2 error). "
+                 "Naukri is paused. Apply on Naukri yourself. Nothing was sent.")
 _TRANSIENT_NAVIGATION_ERRORS = {
     "NAVIGATION_TIMEOUT", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_ABORTED",
     "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_NETWORK_CHANGED", "ERR_INTERNET_DISCONNECTED",
@@ -24,7 +26,7 @@ _TRANSIENT_NAVIGATION_ERRORS = {
 
 def denial_pause(reason: str) -> bool:
     """Only a known pre-submit board refusal permits the phone flow during a pause."""
-    return reason in (DENIED, NETWORK_FAILURE, "Naukri HTTP 403 Access Denied", "HTTP 403 Access Denied")
+    return reason in (DENIED, NETWORK_FAILURE, LOGIN_BLOCKED, "Naukri HTTP 403 Access Denied", "HTTP 403 Access Denied")
 
 
 def navigation_failure(result: dict) -> bool:

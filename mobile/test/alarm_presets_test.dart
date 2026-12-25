@@ -333,7 +333,7 @@ void main() {
       'editing an alarm without changes does not conflict with itself',
       (tester) async {
         final saves = await pump(tester, [alarm('al-1')], openNew: false);
-        await tester.tap(find.text('Edit Features'));
+        await tester.tap(find.text('Edit'));
         await tester.pumpAndSettle();
         expect(find.text('Edit alarm'), findsOneWidget);
         await save(tester);

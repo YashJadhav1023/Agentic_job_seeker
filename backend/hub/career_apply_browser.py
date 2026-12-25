@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlparse
 
-from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, decide
+from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
 from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS, UPLOAD_BUSY_JS
@@ -979,8 +979,35 @@ def _fallback_greenhouse_from_403(url: str, job: dict | None) -> str:
     return ""
 
 
+def _navigation_url_refusal(url: str) -> str:
+    """Refuse non-http(s), credentials, blocked hosts, non-public IPs, and DNS answers to non-public IPs."""
+    import career_page_finder
+    host, port, err = career_page_finder._url_refusal(url)
+    if err:
+        return err
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        pass
+    import socket
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return ""
+    for entry in addresses:
+        bad = career_page_finder._ip_refusal(entry[4][0])
+        if bad:
+            return bad
+    return ""
+
+
 def _navigate_initial(page, url, res):
     """One bounded retry of initial GET navigation only; never retry an application action."""
+    refusal = _navigation_url_refusal(url)
+    if refusal:
+        res.update(status="error", reason_code="unsafe_url", reason=refusal)
+        return False
     for attempt in range(NAVIGATION_RETRIES + 1):
         if (ROOT / "data" / "STOP").exists():
             res.update(status="stopped", reason="kill switch requested before opening posting")
@@ -1031,10 +1058,131 @@ def _login_required(page, blockers):
             or (url.hostname or "").lower() == "login.naukri.com")
 
 
+_CAPTCHA_CLIP_JS = r"""(id) => {
+  const el = document.querySelector('[data-ajs="' + CSS.escape(id) + '"]');
+  if (!el) return null;
+  const vis = x => !!(x && (x.offsetWidth || x.offsetHeight || x.getClientRects().length));
+  const others = [...document.querySelectorAll('input,select,textarea')].filter(x => {
+    if (x === el) return false;
+    const t = (x.type || '').toLowerCase();
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(t)) return false;
+    return vis(x);
+  });
+  const badRects = [];
+  for (const x of others) {
+    const r = x.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) badRects.push(r);
+    const lab = x.closest('label');
+    if (lab && !lab.contains(el)) {
+      const lr = lab.getBoundingClientRect();
+      if (lr.width > 0 && lr.height > 0) badRects.push(lr);
+    }
+  }
+  const piiRx = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|(?:\+\d|\b\d{3}[-.\s])\d[\d\s().-]{5,}\d|\b(?:full\s*name|first\s*name|last\s*name|your\s*name|name|e-?mail|phone|mobile|telephone|address)\s*:/i;
+  const isPiiNode = n => {
+    if (!vis(n) || n.contains(el) || el.contains(n)) return false;
+    if (n.closest('label') && n.closest('label').contains(el)) return false;
+    const t = (n.innerText || n.textContent || '').trim();
+    return !!t && piiRx.test(t);
+  };
+  for (const n of document.querySelectorAll('div,span,p,li,td,th,dd,dt,strong,em,b,small,h1,h2,h3,h4')) {
+    if (!isPiiNode(n)) continue;
+    const hasPiiChild = [...n.children].some(isPiiNode);
+    if (hasPiiChild) continue;
+    const nr = n.getBoundingClientRect();
+    if (nr.width > 0 && nr.height > 0) badRects.push(nr);
+  }
+  const overlapsBad = rect => badRects.some(b =>
+    rect.left < b.right && rect.right > b.left && rect.top < b.bottom && rect.bottom > b.top
+  );
+  const toRect = r => ({left: r.left, top: r.top, right: r.right, bottom: r.bottom});
+  const unionRect = (a, b) => ({
+    left: Math.min(a.left, b.left), top: Math.min(a.top, b.top),
+    right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom),
+  });
+  const imgSig = node => [...node.querySelectorAll('img,canvas,svg')].map(n =>
+    (n.getAttribute && (n.getAttribute('src') || n.getAttribute('id'))) || n.tagName
+  ).join('|').slice(0, 300);
+
+  let box = el;
+  for (let w = el.parentElement, i = 0; i < 4 && w && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+    if (others.some(o => w.contains(o))) break;
+    const wr = toRect(w.getBoundingClientRect());
+    if (overlapsBad(wr)) break;
+    box = w;
+  }
+  let rect = toRect(box.getBoundingClientRect());
+  // Also include an adjacent sibling captcha image/puzzle block if it holds no other form controls.
+  for (const sib of [box.previousElementSibling, box.nextElementSibling]) {
+    if (!sib || !vis(sib)) continue;
+    if (others.some(o => sib.contains(o))) continue;
+    const hasMedia = !!sib.querySelector('img,canvas,svg') || ['IMG', 'CANVAS', 'SVG'].includes(sib.tagName);
+    const shortTxt = (sib.innerText || '').trim();
+    if (!hasMedia && !(shortTxt && shortTxt.length <= 160 && /captcha|security|verify|type|enter|what is|\d+\s*[+\-*/x×]\s*\d+/i.test(shortTxt))) continue;
+    const u = unionRect(rect, toRect(sib.getBoundingClientRect()));
+    if (!overlapsBad(u)) rect = u;
+  }
+  // Clamp the crop away from any non-captcha input/label (subpixel-safe: ceil top/left, floor bottom/right).
+  const elRect = toRect(el.getBoundingClientRect());
+  for (const b of badRects) {
+    if (rect.left >= b.right || rect.right <= b.left || rect.top >= b.bottom || rect.bottom <= b.top) continue;
+    const bMidY = (b.top + b.bottom) / 2;
+    const eMidY = (elRect.top + elRect.bottom) / 2;
+    if (bMidY < eMidY && b.bottom <= elRect.top + 1) rect.top = Math.max(rect.top, b.bottom);
+    else if (bMidY > eMidY && b.top >= elRect.bottom - 1) rect.bottom = Math.min(rect.bottom, b.top);
+  }
+  // Safe clamp to viewport (inward rounding guarantees 0px overlap with excluded rects).
+  const x = Math.max(0, Math.ceil(rect.left));
+  const y = Math.max(0, Math.ceil(rect.top));
+  const right = Math.min(window.innerWidth, Math.floor(rect.right));
+  const bottom = Math.min(window.innerHeight, Math.floor(rect.bottom));
+  const width = right - x, height = bottom - y;
+  if (width < 10 || height < 10 || overlapsBad({left: x, top: y, right, bottom})) {
+    // Last resort: capture only a safe media element inside the block if present.
+    const media = box.querySelector('img,canvas,svg');
+    if (media) {
+      const mr = toRect(media.getBoundingClientRect());
+      if (!overlapsBad(mr) && mr.right - mr.left >= 10 && mr.bottom - mr.top >= 10) {
+        return {x: Math.max(0, Math.floor(mr.left)), y: Math.max(0, Math.floor(mr.top)),
+                width: Math.min(window.innerWidth, Math.ceil(mr.right)) - Math.max(0, Math.floor(mr.left)),
+                height: Math.min(window.innerHeight, Math.ceil(mr.bottom)) - Math.max(0, Math.floor(mr.top)),
+                sig: imgSig(box)};
+      }
+    }
+    return null;
+  }
+  return {x, y, width, height, sig: imgSig(box)};
+}"""
+
+
+def _capture_captcha_image(page, scope, d: dict) -> tuple[bytes | None, str]:
+    """Capture ONLY the captcha block PNG (no filled name, email, or phone). -> (png_bytes | None, img_sig)."""
+    try:
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        loc.scroll_into_view_if_needed(timeout=3000)
+        info = scope.evaluate(_CAPTCHA_CLIP_JS, d["i"])
+        if not info:
+            return None, ""
+        clip = {k: info[k] for k in ("x", "y", "width", "height")}
+        if scope is not page:
+            fe = scope.frame_element().bounding_box()
+            if not fe:
+                return None, info.get("sig", "")
+            clip["x"] += fe["x"]
+            clip["y"] += fe["y"]
+        png = page.screenshot(clip=clip, type="png")
+        if not png or not bytes(png).startswith(b"\x89PNG") or len(png) > 2 * 1024 * 1024:
+            return None, info.get("sig", "")
+        return bytes(png), str(info.get("sig") or "")
+    except Exception:  # noqa: BLE001
+        return None, ""
+
+
 def _blocked(page, res) -> bool:
     b = _blockers(page)
     if b["challenge"]:
-        res.update(status="captcha", reason_code="human_verification", reason="CAPTCHA / human verification on the page")
+        res.update(status="captcha", reason_code="human_verification",
+                   reason=f"Human check: apply by hand ({page.url})")
         return True
     if b.get("denied"):
         res.update(status="error", reason_code="access_denied", reason="Site denied access; manual review required")
@@ -2014,6 +2162,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         def tracked(*args, **kwargs):
             res["owner_help"] = True
             return fn(*args, **kwargs)
+        tracked.accepts_image = bool(getattr(fn, "accepts_image", False))
         return tracked
 
     human, ask_user = track_help(human), track_help(ask_user)
@@ -2083,6 +2232,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.pop("reason_code", None)
                     res.update(status="stopped", reason="kill switch requested before opening posting")
                     return res
+                gh_refusal = _navigation_url_refusal(gh_url)
+                if gh_refusal:
+                    res.update(status="error", reason_code="unsafe_url", reason=gh_refusal)
+                    return res
                 try:
                     response = page.goto(gh_url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
                 except Exception:  # Keep the original access denial if the fallback fails.
@@ -2128,9 +2281,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
             if b["challenge"]:
-                if hand_over("human_check", "CAPTCHA on the form"):
+                if hand_over("human_check", "Human check on the form"):
                     continue
-                res.update(status="captcha", reason="CAPTCHA on the form")
+                res.update(status="captcha", reason_code="human_verification",
+                           reason=f"Human check: apply by hand ({page.url})")
                 return res
             if _login_required(page, b):
                 if res["submission_attempted"]:
@@ -2179,10 +2333,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             preview_upload = False
             if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
                 job_ctx = dict(job, page_text=_body_text(page))  # a salary question without a unit reads the page for an India/INR signal
+            F_plan = _with_group_saved_yes(F, descs)
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
                     continue
-                act, val, note = decide(d, F, job_ctx, ask)
+                act, val, note = decide(d, F_plan, job_ctx, ask)
                 if act == "upload" and intent(d) == "resume" and d.get("resume_done") and _resume_still_held(scope, d, val):
                     continue  # a dropzone that read the file and cleared itself: a second upload would be judged failed
                 if platform == "linkedin" and act == "upload":
@@ -2201,22 +2356,91 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 elif act != "skip":
                     plan.append((d, act, val))
             if bad:
-                if ask_user is not None and _ask_missing(missing, F, job_ctx, ask_user, budget):
-                    continue  # the user answered in the app: plan this step again with the answers
-                try:
-                    import form_qa
-                    for d in missing:
-                        if d["kind"] != "file" and intent(d) != "marketing":
+                captcha_missing = [d for d in missing if intent(d) == "captcha"]
+                other_missing = [d for d in missing if intent(d) != "captcha"]
+                if other_missing:
+                    if ask_user is not None and _ask_missing(other_missing, F, job_ctx, ask_user, budget, all_descs=descs):
+                        continue  # the user answered in the app: plan this step again with the answers
+                    try:
+                        import form_qa
+                        from career_apply_decide import _checkbox_option_text, _group_checkbox_members
+                        groups = _group_checkbox_members(descs)
+                        recorded_groups = set()
+                        for d in other_missing:
+                            if d["kind"] == "file" or intent(d) == "marketing":
+                                continue
+                            grp = (d.get("group") or "").strip()
+                            if d["kind"] == "checkbox" and grp and grp in groups:
+                                if grp in recorded_groups:
+                                    continue
+                                recorded_groups.add(grp)
+                                opts = [_checkbox_option_text(m) for m in groups[grp] if _checkbox_option_text(m)]
+                                form_qa.record_unanswered(grp, opts, job.get("company", ""),
+                                                          location=job.get("location", ""), job_url=job.get("url", ""),
+                                                          job_id=job.get("id"), job_title=job.get("title", ""),
+                                                          multi=True)
+                                continue
                             form_qa.record_unanswered(d.get("label") or d.get("name") or "",
                                                       [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")],
-                                                      job.get("company", ""), group=d.get("group") or "",
+                                                      job.get("company", ""), group=grp,
                                                       location=job.get("location", ""), job_url=job.get("url", ""),
                                                       job_id=job.get("id"), job_title=job.get("title", ""))
-                except Exception:  # noqa: BLE001 - bookkeeping must not change the result
-                    pass
-                res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +
-                           " (answer in the app under form_questions; employer-specific answers stay with this company)")
-                return res
+                    except Exception:  # noqa: BLE001 - bookkeeping must not change the result
+                        pass
+                    res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +
+                               " (answer in the app under form_questions; employer-specific answers stay with this company)")
+                    return res
+                if captcha_missing:
+                    import attention
+                    cd = captcha_missing[0]
+                    png, img_sig = _capture_captcha_image(page, scope, cd)
+                    if ask_user is None or not png:
+                        res.update(status="captcha", reason_code="human_verification",
+                                   reason=f"Human check: apply by hand ({page.url})")
+                        return res
+                    raw_label = (cd.get("label") or cd.get("name") or "Captcha").split("|")[0].strip()
+                    prompt = (f"Captcha: {raw_label}" if raw_label and raw_label.lower() != "captcha"
+                              else "Type the characters shown in the captcha image")
+                    reloaded = {"yes": False}
+                    start_url = page.url
+
+                    def _on_load(_p):
+                        reloaded["yes"] = True
+
+                    page.on("load", _on_load)
+                    try:
+                        with attention.question_meta(key="", qtype="captcha", image=png):
+                            if getattr(ask_user, "accepts_image", False):
+                                raw_reply = ask_user(prompt, [], image=png)
+                            else:
+                                raw_reply = ask_user(prompt, [])
+                    finally:
+                        try:
+                            page.remove_listener("load", _on_load)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    reply = str(raw_reply if raw_reply is not None else "").strip()
+                    if not reply or _stop_requested() or reloaded["yes"] or page.url != start_url:
+                        res.update(status="captcha", reason_code="captcha_timeout",
+                                   reason="Captcha not answered in time")
+                        return res
+                    cur_info = None
+                    try:
+                        cur_info = scope.evaluate(_CAPTCHA_CLIP_JS, cd["i"])
+                    except Exception:  # noqa: BLE001
+                        cur_info = None
+                    if not cur_info or (img_sig and str(cur_info.get("sig") or "") != img_sig):
+                        res.update(status="captcha", reason_code="captcha_timeout",
+                                   reason="Captcha not answered in time")
+                        return res
+                    loc = scope.locator(f'[data-ajs="{cd["i"]}"]').first
+                    loc.fill(reply, timeout=6000)
+                    if loc.input_value() != reply:
+                        res.update(status="captcha", reason_code="captcha_timeout",
+                                   reason="Captcha not answered in time")
+                        return res
+                    loc.evaluate("e => e.setAttribute('data-ajs-captcha-answered', '1')")
+                    continue
             for d, act, val in plan:
                 why: dict = {}
                 if _apply_action(scope, d, act, val, F, why=why):
@@ -2558,14 +2782,19 @@ def make_user_asker(profile: dict, job: dict):
     label = " @ ".join(x for x in (job.get("title", ""), job.get("company", "")) if x)
     site = job.get("company") or "A company"
 
-    def ask_user(question, options):
+    def ask_user(question, options, image: bytes | None = None):
+        meta = attention._QUESTION_META.get() or {}
+        qtype = str(meta.get("qtype") or "")
+        img = image if image is not None else meta.get("image")
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
         job["_awaiting_answer"] = question
         answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile,
-                                      stop=_stop_requested, location=str(job.get("location") or ""))
+                                      stop=_stop_requested, location=str(job.get("location") or ""),
+                                      image=img, qtype=qtype)
         job.pop("_awaiting_answer", None)
         return answer
+    ask_user.accepts_image = True
     return ask_user
 
 

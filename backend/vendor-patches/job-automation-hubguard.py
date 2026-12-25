@@ -58,6 +58,25 @@ def _naukri_denied(card):
     raise SystemExit(3)
 
 
+NAUKRI_LOGIN_BLOCKED = ("Naukri is blocking the server's browser at sign-in (HTTP/2 error). "
+                        "Naukri is paused. Apply on Naukri yourself. Nothing was sent.")
+
+
+def _naukri_login_blocked():
+    """Naukri drops the connection on every sign-in page load: treat it as the site blocking us and stop."""
+    att = _attention()
+    reason = NAUKRI_LOGIN_BLOCKED
+    try:
+        import naukri_routes
+        reason = naukri_routes.LOGIN_BLOCKED
+    except Exception:  # noqa: BLE001 - outside the hub the local text is used
+        pass
+    if not DRY_RUN and att is not None and hasattr(att, "pause_platform"):
+        att.pause_platform("naukri", reason)
+    print(reason, flush=True)
+    raise SystemExit(3)
+
+
 async def safe_goto(page, url: str, *, wait_until: str = "domcontentloaded", timeout: int | None = None, attempts: int = 2,
                     naukri_card: dict | None = None):
     """Navigate with bounded retries for transient transport errors (e.g. ERR_HTTP2_PROTOCOL_ERROR) and timeouts."""
@@ -182,7 +201,12 @@ async def fill_all(target, rules, cover=None, select_prefs=()):
 async def wait_for_login(page, url, is_logged_in, timeout=600):
     """Open url; if not logged in, ask the USER to log in in the visible window (phone notification with a link to the
     remote browser when the hub's human help is on) and wait. Headless runs cannot be logged into: they stop at once."""
-    await safe_goto(page, url, wait_until="domcontentloaded", timeout=FIRST_LOAD_MS, attempts=2)
+    try:
+        await safe_goto(page, url, wait_until="domcontentloaded", timeout=FIRST_LOAD_MS, attempts=2)
+    except RuntimeError as exc:
+        if "ERR_HTTP2_PROTOCOL_ERROR" not in str(exc) or not re.match(r"^https://(?:www\.)?naukri\.com/", url, re.I):
+            raise
+        _naukri_login_blocked()
     await page.wait_for_timeout(3000)
     if not is_logged_in(page.url):
         if HEADLESS:

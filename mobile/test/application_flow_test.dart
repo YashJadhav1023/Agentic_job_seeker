@@ -23,9 +23,9 @@ final secondJob = <String, dynamic>{
 };
 
 Future<void> confirmPreview(WidgetTester tester) async {
-  await tester.ensureVisible(find.byKey(const ValueKey('confirm-application')));
+  await tester.ensureVisible(find.byKey(const ValueKey('test-first-button')));
   await tester.pump(const Duration(milliseconds: 400));
-  await tester.tap(find.byKey(const ValueKey('confirm-application')));
+  await tester.tap(find.byKey(const ValueKey('test-first-button')));
   await tester.pumpAndSettle();
 }
 
@@ -192,8 +192,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Review application'));
-    await tester.tap(find.text('Review application'));
+    await tester.ensureVisible(find.text('Apply'));
+    await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
     await confirmPreview(tester);
     expect(find.textContaining('No application task started.'), findsOneWidget);

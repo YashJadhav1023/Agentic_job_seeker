@@ -28,18 +28,18 @@ import naukri_routes
 from posting_identity import canonical_posting_url, same_vacancy
 
 ACTIVE = ("queued", "running")
-REVIEW_STATES = ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed")
-OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
+REVIEW_STATES = ("requires_input", "human_check", "login_required", "needs_review", "form_unconfirmed", "failed")
+OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha": "human_check",
             "no_form": "needs_review", "unconfirmed": "form_unconfirmed", "error": "failed",
             "dry_filled": "previewed", "preview_ready": "previewed", "closed": "closed", "stopped": "cancelled",
             "manual": "needs_review"}
 NAUKRI_PREVIEW_REASON = "Naukri did not open this job for the bot. Open it and apply yourself."
 _NO_ENDPOINT_ATS_RX = re.compile(
     r"^(?:(?P<sub1>.+)\.)?(?P<base>keka\.com|zohorecruit\.(?:com|in)|smartrecruiters\.com|icims\.com|"
-    r"successfactors\.(?:com|eu)|bamboohr\.com|avature\.net)$",
+    r"successfactors\.(?:com|eu)|bamboohr\.com|avature\.net|contactrh\.com|rippling\.com)$",
     re.I,
 )
-_PATH_TENANT_ATS_BASES = frozenset({"smartrecruiters.com"})
+_PATH_TENANT_ATS_BASES = frozenset({"smartrecruiters.com", "rippling.com"})
 _GENERIC_ATS_SUBS = frozenset({
     "www", "jobs", "job", "careers", "career", "apply", "recruiting", "talent",
     "performancemanager", "performancemanager4", "performancemanager5", "performancemanager8",
@@ -99,14 +99,20 @@ def _ats_tenant_owned(url: str, company: str, career_resolve) -> bool:
     else:
         sub = (m.group("sub1") or "").lower()
         tokens = [t for t in re.split(r"[.\-]+", sub) if t and t not in _GENERIC_ATS_SUBS]
+    # Keep unstripped tokens ("Level3") alongside stripped numbered duplicate tokens ("SopraSteria1").
+    raw_tokens = tokens
+    tokens = list(dict.fromkeys([*raw_tokens, *(re.sub(r"(?<=[a-z])\d{1,2}$", "", t) for t in raw_tokens)]))
     if not tokens:
         return False
     joined_company = re.sub(r"[^a-z0-9]", "", "".join(sorted(non_generic)))
-    return any(
-        _tenant_label_matches_word(tok, w)
-        for tok in tokens
-        for w in non_generic
-    ) or (bool(joined_company) and joined_company in tokens)
+    # The whole name in order, generic words included ("thewarehousegroup").
+    whole_name = "".join(re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", company.lower())))
+    all_words_match = all(any(_tenant_label_matches_word(tok, w) for tok in tokens) for w in non_generic)
+    return (
+        all_words_match
+        or (bool(joined_company) and joined_company in tokens)
+        or (len(whole_name) >= 5 and whole_name in tokens)
+    )
 
 
 def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
@@ -117,10 +123,21 @@ def _is_single_no_endpoint_posting(url: str, career_resolve) -> bool:
         return False
     m = _NO_ENDPOINT_ATS_RX.match((parsed.hostname or "").lower().rstrip("."))
     if m and m.group("base").lower() in _PATH_TENANT_ATS_BASES:
-        if len(segs) < 2:
-            return False
-        posting_seg = segs[1].lower()
-        return posting_seg not in career_resolve._GENERIC_PATH_WORDS
+        base = m.group("base").lower()
+        rest = [s for s in segs[1:] if not career_resolve._LOCALE_RX.fullmatch(s)]
+        if base == "rippling.com":
+            # /<tenant>/[locale/]jobs/<posting-id>
+            return (
+                len(rest) >= 2
+                and rest[0].lower() == "jobs"
+                and rest[1].lower() not in career_resolve._GENERIC_PATH_WORDS
+            )
+        # SmartRecruiters: /<tenant>/[locale/]<posting-id-or-slug>, never /departments/... or /locations/...
+        index_prefixes = career_resolve._GENERIC_PATH_WORDS | {
+            "departments", "department", "locations", "location", "teams", "team",
+            "categories", "category", "filters",
+        }
+        return bool(rest) and rest[0].lower() not in index_prefixes
     return career_resolve.names_one_posting(url)
 
 
@@ -134,6 +151,8 @@ _VERIFY_DETAIL_MESSAGES = {
     "http_403": "The employer portal blocked verification (HTTP 403).",
     "http_429": "The employer portal rate-limited verification (HTTP 429).",
     "posting_not_found": "The posting was not found on the employer portal.",
+    "not_public_ats": "The employer link is not this company's own site or a known job portal.",
+    "short_link_unverified": "The short link did not lead to this company's job posting.",
 }
 
 
@@ -445,7 +464,7 @@ def active_retry_cooldown(db, method: str, target: str, dry: bool = False, *, jo
     """Share the current route, canonical URL and legacy fallback across Review, enqueue and execution."""
     now = datetime.now(timezone.utc)
     last = db.execute("SELECT result, updated_at FROM application_tasks WHERE target_url=? AND method=? AND dry_run=? "
-                      "AND state IN ('previewed','requires_input','login_required','needs_review','failed','closed','retryable') "
+                      "AND state IN ('previewed','requires_input','human_check','login_required','needs_review','failed','closed','retryable') "
                       "ORDER BY id DESC LIMIT 1", (canonical_posting_url(target), method, int(dry))).fetchone()
     result = _parse_task_result(last["result"]) if last else {}
     row = db.execute("SELECT value FROM kv WHERE key=?", (_retry_key(method, target, dry),)).fetchone()
@@ -691,6 +710,11 @@ def review_reason(result, method, url):
         # A Workday candidate account belongs to the owner; it is never created or signed in to here.
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": "The employer's Workday site needs a candidate account or sign-in. Apply there yourself: " + url}
+    elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"
+            and result.get("submission_attempted") is not True):
+        # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); the owner applies on the site.
+        result = {**result, "reason_code": "company_site_manual",
+                  "reason": "Workday did not open an application form for the bot. Apply on the company site: " + url}
     state = result_state(result)
     if state in REVIEW_STATES:
         code = "account_required" if method == "career" and result["status"] == "login" else REVIEW_CODES.get(result["status"], "manual_review")
@@ -1306,12 +1330,22 @@ def decorate(jobs: list[dict]) -> list[dict]:
             job.update(application_task_id=task["id"], application_method=task["method"], application_state=task["state"],
                        active_run_id=task["run_id"] if task["state"] in ACTIVE else None,
                        application_outcome=json.loads(task["result"] or "{}"), application_dry_run=bool(task["dry_run"]))
+            # B46: the same state, label and next action Review and Runs show for this task.
+            job["display"] = core.application_display(task["state"], job["application_outcome"], url=task["target_url"] or "")
+            continue
         else:
             try:
                 job["application_method"] = route(job)["application_method"]
             except ValueError as error:
                 job["application_method"] = None
                 job["route_issue"] = str(error)
+        outcome = job.get("application_outcome")
+        raw_state = job.get("application_state") or job.get("status") or ""
+        # Without an application_tasks row, jobs.status='queued' means waiting for the send window, not Applying.
+        display_state = "ready" if raw_state == "queued" else raw_state
+        job["display"] = core.application_display(display_state,
+                                                  outcome if isinstance(outcome, dict) else {},
+                                                  url=job.get("apply_url") or job.get("url") or "")
     return jobs
 
 

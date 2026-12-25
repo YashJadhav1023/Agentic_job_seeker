@@ -20,7 +20,8 @@ _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
   id INTEGER PRIMARY KEY, qkey TEXT UNIQUE, question TEXT, options TEXT, answer TEXT, company TEXT, seen INTEGER DEFAULT 1,
   asked_at TEXT, answered_at TEXT, scope TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '',
   location TEXT NOT NULL DEFAULT '',
-  source_job_id INTEGER, source_job_title TEXT NOT NULL DEFAULT '', source_job_url TEXT NOT NULL DEFAULT '')"""
+  source_job_id INTEGER, source_job_title TEXT NOT NULL DEFAULT '', source_job_url TEXT NOT NULL DEFAULT '',
+  multi INTEGER NOT NULL DEFAULT 0)"""
 
 _CONTEXTUAL = re.compile(r"company|employer|\bus\b|\bour\b|this (role|job|position)|why |consent|agree|privacy|terms|"
                          r"authori[sz]|eligible|permit|visa|sponsor|citizen|relocat|shift|travel|previously|ever worked|"
@@ -113,9 +114,10 @@ def is_location_dependent(question: str) -> bool:
 
 
 def is_sensitive(question: str, intent_name: str = "") -> bool:
-    from career_apply_fields import CONSENT_RX, DECLINE_RX, DEMOGRAPHIC_RX, GENDER_RX, intent
+    from career_apply_fields import CONSENT_RX, DECLINE_RX, DEMOGRAPHIC_RX, GENDER_RX, intent, is_captcha_text
     inferred = intent({"kind": "text", "label": question})
     return bool(intent_name in _SENSITIVE_INTENTS or inferred in _SENSITIVE_INTENTS or
+                is_captcha_text(question) or inferred == "captcha" or
                 _SENSITIVE.search(question) or CONSENT_RX.search(question) or GENDER_RX.search(question) or
                 DEMOGRAPHIC_RX.search(question) or DECLINE_RX.search(question))
 
@@ -284,7 +286,7 @@ def _db():
             c.execute("ALTER TABLE form_qa ADD COLUMN location TEXT NOT NULL DEFAULT ''")
         c.commit()
     for col, ddl in (("source_job_id", "INTEGER"), ("source_job_title", "TEXT NOT NULL DEFAULT ''"),
-                     ("source_job_url", "TEXT NOT NULL DEFAULT ''")):
+                     ("source_job_url", "TEXT NOT NULL DEFAULT ''"), ("multi", "INTEGER NOT NULL DEFAULT 0")):
         if col not in {r[1] for r in c.execute("PRAGMA table_info(form_qa)")}:
             # Additive: the exact job a question was first asked for. Concurrent workers migrate under the write lock.
             c.execute("BEGIN IMMEDIATE")
@@ -491,10 +493,11 @@ def _clean_provenance(job_id: int | None, job_title: str, job_url: str, *, is_sk
 
 
 def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "",
-                      job_url: str = "", job_id: int | None = None, job_title: str = "") -> None:
+                      job_url: str = "", job_id: int | None = None, job_title: str = "", multi: bool = False) -> None:
     """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
     (shown by the app); it never changes the saved key, so answers keep matching on the option text."""
-    if is_raw_field_key(question):
+    from career_apply_fields import is_captcha_text
+    if is_raw_field_key(question) or is_captcha_text(question):
         return
     company = canonical_company(company, job_url)
     skill = skill_question(question)
@@ -524,6 +527,8 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                 # ambiguous, so clear it and let the app show the bare option rather than the wrong prompt.
                 c.execute("UPDATE form_qa SET context=CASE WHEN context='' THEN ? WHEN context=? THEN context ELSE '' END "
                           "WHERE qkey=?", (group, group, k))
+            if multi:
+                c.execute("UPDATE form_qa SET multi=1 WHERE qkey=?", (k,))
             if options:
                 existing = c.execute("SELECT options FROM form_qa WHERE qkey=?", (k,)).fetchone()
                 cur_opts = []
@@ -537,9 +542,9 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                               (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
         c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context,location,"
-                  "source_job_id,source_job_title,source_job_url) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  "source_job_id,source_job_title,source_job_url,multi) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                   (k, str(question)[:300], json.dumps([str(o)[:120] for o in (options or [])][:30]), str(company)[:120],
-                   core.now_iso(), scope, group, location, src_id, src_title, src_url))
+                   core.now_iso(), scope, group, location, src_id, src_title, src_url, int(bool(multi))))
         inserted = True
     if inserted:
         try:
@@ -563,7 +568,7 @@ def _needs_country(row) -> bool:
 
 
 def _public_question(row) -> dict:
-    item = dict(row, options=json.loads(row["options"] or "[]"))
+    item = dict(row, options=json.loads(row["options"] or "[]"), multi=bool(row["multi"] if "multi" in row.keys() else 0))
     if _needs_country(row):
         item["requires_country"] = True
     return item
@@ -601,6 +606,7 @@ def delete_question(qid: int) -> bool:
 
 
 def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
+    from career_apply_fields import is_captcha_text
     answer = str(answer or "").strip()[:1000]
     if not answer:
         raise ValueError("answer is empty")
@@ -608,6 +614,8 @@ def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
         if not c.in_transaction:
             c.execute("BEGIN IMMEDIATE")
         row = c.execute("SELECT * FROM form_qa WHERE id=?", (qid,)).fetchone()
+        if row and is_captcha_text(row["question"]):
+            raise ValueError("Captcha answers cannot be saved or reused.")
         if row and _needs_country(row):
             if not isinstance(country, str) or len(country) > 100 or len(_extract_countries(country, profile=True)) != 1:
                 raise ValueError("Enter one recognized country of employment before saving this answer.")
@@ -658,6 +666,9 @@ def _demote_answer(question: str, answer: str, qkey: str) -> None:
 def remember(question: str, answer: str, company: str = "", location: str = "", group: str = "",
              job_url: str = "", job_id: int | None = None, job_title: str = "") -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
+    from career_apply_fields import is_captcha_text
+    if is_captcha_text(question):
+        return
     company = canonical_company(company, job_url)
     skill = skill_question(question)
     group = str(group or "").strip()[:300]

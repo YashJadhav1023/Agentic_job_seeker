@@ -62,17 +62,15 @@ class _JobsView extends ConsumerStatefulWidget {
 
 class _JobsViewState extends ConsumerState<_JobsView> {
   final _search = TextEditingController();
-  String? _status;
+  String? _status = jobsToApplyGroup;
   String? _runId;
   String _sort = 'newest';
-  bool _strongMatch = false;
   int _offset = 0;
   bool _busy = false;
   bool _openedInitialJob = false;
   final _selected = <int, Map<String, dynamic>>{};
   final _requested = <int, String>{};
   List<String> _lastRuns = const [];
-  String? _reviewNeedFilter;
   final Set<String> _collapsedReviewGroups = {};
   final Map<String, int> _reviewGroupLimits = {};
 
@@ -106,72 +104,38 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     return total is num ? total.toInt() : null;
   }
 
-  int? _reviewTotal() {
-    final items = ref.watch(reviewProvider).value?['items'] as List?;
-    if (items == null) return null;
-    return items.whereType<Map>().length;
-  }
+  int? _reviewTotal() => reviewNeedsCount(ref.watch(reviewProvider).value);
 
   Widget _stagePills() {
     final stages = <(String, String, String?, int?, Color)>[
       (
-        'all',
-        _runId == null ? 'Active' : 'All',
-        null,
+        'to_apply',
+        'To apply',
+        jobsToApplyGroup,
         _stageTotal(
-          JobFilter(activeOnly: _runId == null, runId: _runId, sort: _sort),
+          JobFilter(status: jobsToApplyGroup, runId: _runId, sort: _sort),
         ),
-        AppTheme.primaryDeepOf(context),
-      ),
-      (
-        'ready',
-        'Ready',
-        'scored',
-        _stageTotal(JobFilter(status: 'scored', runId: _runId, sort: _sort)),
         AppTheme.nextRoleBlue,
       ),
       (
         'review',
-        'Needs Review',
+        'Needs review',
         null,
         _reviewTotal(),
         AppTheme.warnAccentOf(context),
       ),
       (
-        'previewed',
-        'Drafts',
-        'previewed',
-        _stageTotal(JobFilter(status: 'previewed', runId: _runId, sort: _sort)),
-        AppTheme.lavenderOf(context),
-      ),
-      (
-        'emailed',
-        'Emailed',
-        'emailed',
-        _stageTotal(JobFilter(status: 'emailed', runId: _runId, sort: _sort)),
-        AppTheme.primaryDeepOf(context),
-      ),
-      (
         'applied',
         'Applied',
-        'applied',
-        _stageTotal(JobFilter(status: 'applied', runId: _runId, sort: _sort)),
+        jobsAppliedGroup,
+        _stageTotal(
+          JobFilter(status: jobsAppliedGroup, runId: _runId, sort: _sort),
+        ),
         AppTheme.successOf(context),
       ),
-      // One Failed tab: technical errors and retryable failures together,
-      // each card offering Retry. (Retryable used to be a separate tab.)
       (
-        'failed',
-        'Failed',
-        jobsFailedGroup,
-        _stageTotal(
-          JobFilter(status: jobsFailedGroup, runId: _runId, sort: _sort),
-        ),
-        const Color(0xFFDC2626),
-      ),
-      (
-        'archived',
-        'Skipped / Closed',
+        'skipped',
+        'Skipped',
         jobsArchivedGroup,
         _stageTotal(
           JobFilter(status: jobsArchivedGroup, runId: _runId, sort: _sort),
@@ -279,10 +243,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
 
   JobFilter get _filter => JobFilter(
     status: _status,
-    minScore: _strongMatch ? 45 : null,
     offset: _offset,
     needsReview: widget.reviewOnly,
-    activeOnly: !widget.reviewOnly && !_reviewStage && _status == null && _runId == null,
+    activeOnly: false,
     runId: _runId,
     sort: _sort,
   );
@@ -291,14 +254,17 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   void initState() {
     super.initState();
     _runId = widget.initialRunId;
-    if (widget.initialStage == 'review') {
+    if (widget.initialStage == 'review' || widget.initialStage == 'failed') {
       _reviewStage = true;
       _status = null;
-    } else if (widget.initialStage == 'ready') {
-      _status = 'scored';
+    } else if (widget.initialStage == 'applied') {
+      _status = jobsAppliedGroup;
       _reviewStage = false;
-    } else if (widget.initialStage == 'failed') {
-      _status = jobsFailedGroup;
+    } else if (widget.initialStage == 'skipped') {
+      _status = jobsArchivedGroup;
+      _reviewStage = false;
+    } else {
+      _status = jobsToApplyGroup;
       _reviewStage = false;
     }
     if (_reviewOnly && widget.initialJobId != null) {
@@ -317,34 +283,31 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       _openedInitialJob = false;
     }
     if (oldWidget.initialStage != widget.initialStage) {
-      _reviewStage = widget.initialStage == 'review';
-      if (widget.initialStage == 'ready') {
-        _status = 'scored';
-        _offset = 0;
-        _selected.clear();
-      } else if (widget.initialStage == 'failed') {
-        _status = jobsFailedGroup;
-        _offset = 0;
-        _selected.clear();
-      } else if (!_reviewStage) {
+      _reviewStage =
+          widget.initialStage == 'review' || widget.initialStage == 'failed';
+      _offset = 0;
+      _selected.clear();
+      if (_reviewStage) {
         _status = null;
-        _offset = 0;
-        _selected.clear();
-      } else {
-        _status = null;
-        _offset = 0;
-        _selected.clear();
         if (widget.initialJobId != null) {
           Future.microtask(() {
             if (mounted) ref.invalidate(reviewProvider);
           });
         }
+      } else if (widget.initialStage == 'applied') {
+        _status = jobsAppliedGroup;
+      } else if (widget.initialStage == 'skipped') {
+        _status = jobsArchivedGroup;
+      } else {
+        _status = jobsToApplyGroup;
       }
     }
     if (oldWidget.initialRunId != widget.initialRunId) {
       _runId = widget.initialRunId;
       // A run link shows that run's jobs, not the (unfiltered) review inbox.
-      if (widget.initialStage != 'review') _reviewStage = false;
+      if (widget.initialStage != 'review' && widget.initialStage != 'failed') {
+        _reviewStage = false;
+      }
       _offset = 0;
       _selected.clear();
     }
@@ -364,19 +327,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
 
   void _searchChanged([VoidCallback? change]) => setState(() {
     change?.call();
-    if (_reviewOnly && _reviewNeedFilter != null) {
-      final data = ref.read(reviewProvider).value;
-      if (data != null) {
-        final items = (data['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((j) => j.cast<String, dynamic>())
-            .toList();
-        final matched = _visibleReviewJobs(items, applyNeedFilter: false);
-        if (!matched.any((j) => _reviewNeedKey(j) == _reviewNeedFilter)) {
-          _reviewNeedFilter = null;
-        }
-      }
-    }
     _reconcileCurrentSelection();
   });
 
@@ -576,18 +526,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .toList();
   }
 
-  String _reviewChipLabel(String need) => switch (need) {
-    'answer' => 'Answers',
-    'check_sent' => 'Check sent',
-    'naukri_phone' => 'Naukri',
-    'indeed_phone' => 'Indeed',
-    'company_site' => 'Company site',
-    'human_check' => 'Human check',
-    'sign_in' => 'Sign in',
-    'error' => 'Errors',
-    _ => need.replaceAll('_', ' '),
-  };
-
   String _reviewNeedKey(Map<String, dynamic> item) =>
       naukriPhoneUrl(item) != null
       ? 'naukri_phone'
@@ -596,11 +534,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       : jobText(item, 'need', 'error');
 
   List<Map<String, dynamic>> _visibleReviewJobs(
-    List<Map<String, dynamic>> items, {
-    bool applyNeedFilter = true,
-  }) {
+    List<Map<String, dynamic>> items,
+  ) {
     final query = _search.text.trim().toLowerCase();
-    final matched = items
+    return items
         .where(
           (job) =>
               query.isEmpty ||
@@ -614,11 +551,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
               ].any((key) => jobText(job, key).toLowerCase().contains(query)),
         )
         .toList();
-    if (!applyNeedFilter || _reviewNeedFilter == null) return matched;
-    final filtered = matched
-        .where((job) => _reviewNeedKey(job) == _reviewNeedFilter)
-        .toList();
-    return filtered.isEmpty ? matched : filtered;
   }
 
   void _reconcileCurrentSelection() {
@@ -657,12 +589,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         .whereType<Map>()
         .map((j) => j.cast<String, dynamic>())
         .toList();
-    if (_reviewNeedFilter != null) {
-      final matched = _visibleReviewJobs(items, applyNeedFilter: false);
-      if (!matched.any((j) => _reviewNeedKey(j) == _reviewNeedFilter)) {
-        _reviewNeedFilter = null;
-      }
-    }
     _reconcileSelectionWith(_visibleReviewJobs(items));
   }
 
@@ -671,7 +597,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       value: reviewResult,
       onRetry: () {
         ref.invalidate(reviewProvider);
-      ref.invalidate(conversionProvider);
+        ref.invalidate(conversionProvider);
         if (ref.read(clientProvider) == null) context.go('/settings');
       },
       data: (data) {
@@ -681,32 +607,17 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             .toList();
         final counts = (data['counts'] as Map? ?? const {});
         final query = _search.text.trim().toLowerCase();
-        final queryMatched = _visibleReviewJobs(items, applyNeedFilter: false);
+        final visible = _visibleReviewJobs(items);
         final allGrouped = <String, List<Map<String, dynamic>>>{};
-        for (final item in queryMatched) {
+        for (final item in visible) {
           allGrouped.putIfAbsent(_reviewNeedKey(item), () => []).add(item);
         }
-        final orderedAllNeeds = [
+        final orderedNeeds = [
           ...reviewNeedOrder.where(allGrouped.containsKey),
           ...allGrouped.keys.where((k) => !reviewNeedOrder.contains(k)),
         ];
-        final activeNeedFilter =
-            _reviewNeedFilter != null && allGrouped.containsKey(_reviewNeedFilter)
-            ? _reviewNeedFilter
-            : null;
-        final visible = activeNeedFilter == null
-            ? queryMatched
-            : (allGrouped[activeNeedFilter] ?? const []);
-        final grouped = <String, List<Map<String, dynamic>>>{
-          if (activeNeedFilter == null)
-            ...allGrouped
-          else
-            activeNeedFilter: visible,
-        };
-        final orderedNeeds = activeNeedFilter == null
-            ? orderedAllNeeds
-            : [activeNeedFilter];
-        final defaultCap = activeNeedFilter == null ? 5 : 15;
+        final grouped = allGrouped;
+        const defaultCap = 5;
 
         return RefreshIndicator(
           onRefresh: () async {
@@ -717,61 +628,15 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
             children: [
               const AttentionBanner(),
-              if (queryMatched.isNotEmpty)
+              if (visible.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    '${queryMatched.length} review ${queryMatched.length == 1 ? 'item' : 'items'}',
+                    '${visible.length} review ${visible.length == 1 ? 'item' : 'items'}',
                     key: const ValueKey('review-items-count'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
-              if (orderedAllNeeds.length > 1) ...[
-                const SizedBox(height: 6),
-                SingleChildScrollView(
-                  key: const ValueKey('review-category-chips'),
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          key: const ValueKey('review-chip:all'),
-                          label: Text('All (${queryMatched.length})'),
-                          selected: activeNeedFilter == null,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) => setState(() {
-                            _reviewNeedFilter = null;
-                            _reconcileSelectionWith(queryMatched);
-                          }),
-                        ),
-                      ),
-                      for (final need in orderedAllNeeds)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            key: ValueKey('review-chip:$need'),
-                            label: Text(
-                              '${_reviewChipLabel(need)} (${allGrouped[need]!.length})',
-                            ),
-                            selected: activeNeedFilter == need,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => setState(() {
-                              _reviewNeedFilter =
-                                  activeNeedFilter == need ? null : need;
-                              _collapsedReviewGroups.remove(need);
-                              final nextVisible = _reviewNeedFilter == null
-                                  ? queryMatched
-                                  : (allGrouped[_reviewNeedFilter] ?? const []);
-                              _reconcileSelectionWith(nextVisible);
-                            }),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 6),
-              ],
               if (_lastRuns.isNotEmpty) ...[
                 ApplicationRunsNotice(
                   runIds: _lastRuns,
@@ -1131,109 +996,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                           ],
                         ],
                       ),
-                      if (!_reviewOnly)
-                        Theme(
-                          data: Theme.of(context)
-                              .copyWith(dividerColor: Colors.transparent),
-                          child: ExpansionTile(
-                            dense: true,
-                            visualDensity: VisualDensity.compact,
-                            tilePadding: EdgeInsets.zero,
-                            title: Text(
-                              'Filters',
-                              style: nrText(
-                                context,
-                                size: 12.5,
-                                weight: FontWeight.w700,
-                                color: AppTheme.textSecondaryOf(context),
-                              ),
-                            ),
-                            subtitle: _status == null && !_strongMatch
-                                ? null
-                                : Text(
-                                    [
-                                      if (_status != null)
-                                        statusLabel(_status!),
-                                      if (_strongMatch) 'Match score 45+',
-                                    ].join(' · '),
-                                  ),
-                            childrenPadding: const EdgeInsets.fromLTRB(
-                              0,
-                              8,
-                              0,
-                              12,
-                            ),
-                            children: [
-                              DropdownButtonFormField<String>(
-                                initialValue: _status ?? 'all',
-                                key: ValueKey('jobs-status:${_status ?? 'all'}'),
-                                decoration: const InputDecoration(
-                                  labelText: 'Application status',
-                                ),
-                                isExpanded: true,
-                                items: [
-                                  const DropdownMenuItem(
-                                    value: 'all',
-                                    child: Text('All statuses'),
-                                  ),
-                                  for (final value in const [
-                                    'new',
-                                    'scored',
-                                    'queued',
-                                    'applied',
-                                    'form_unconfirmed',
-                                    'requires_input',
-                                    'login_required',
-                                    'needs_review',
-                                    'retryable',
-                                    'closed',
-                                    'previewed',
-                                    'emailed',
-                                    'replied',
-                                    'no_contact',
-                                    'skip',
-                                    'error',
-                                  ])
-                                    DropdownMenuItem(
-                                      value: value,
-                                      child: Text(statusLabel(value)),
-                                    ),
-                                  const DropdownMenuItem(
-                                    value: jobsFailedGroup,
-                                    child: Text('Failed or retryable'),
-                                  ),
-                                  const DropdownMenuItem(
-                                    value: jobsArchivedGroup,
-                                    child: Text('Skipped / Closed'),
-                                  ),
-                                ],
-                                onChanged: _busy
-                                    ? null
-                                    : (value) => _filterChanged(
-                                        () => _status = value == 'all'
-                                            ? null
-                                            : value,
-                                      ),
-                              ),
-                              const SizedBox(height: 8),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('Match score at least 45'),
-                                subtitle: const Text(
-                                  'A score helps prioritize review; it does not verify eligibility.',
-                                ),
-                                value: _strongMatch,
-                                onChanged: _busy
-                                    ? null
-                                    : (value) => _filterChanged(
-                                        () => _strongMatch = value,
-                                      ),
-                              ),
-                            ],
-                          ),
-                        )
-                      else
-                        const SizedBox(height: 12),
+                      const SizedBox(height: 12),
                     ],
                   ),
                 ),
@@ -1363,26 +1126,18 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                     : _reviewOnly
                                     ? 'No applications need review here'
                                     : switch (_status) {
-                                        'previewed' => 'No draft previews yet',
-                                        'emailed' => 'No emailed applications yet',
-                                        'applied' => 'No applied jobs yet',
-                                        jobsFailedGroup || 'failed' || 'error' || 'retryable' => 'No failed applications',
+                                        jobsAppliedGroup => 'No applied jobs yet',
                                         jobsArchivedGroup => 'No skipped or closed jobs',
-                                        'scored' => 'No ready jobs right now',
-                                        _ => 'Your next opportunity starts here',
+                                        _ => 'No jobs to apply to right now',
                                       },
                                 message: query.isNotEmpty
                                     ? 'Try another keyword or clear the filter.'
                                     : _reviewOnly
                                     ? 'Any sign-in requests or missing answers will appear above.'
                                     : switch (_status) {
-                                        'previewed' => 'Run a preview search or review a job in preview mode to save a draft here.',
-                                        'emailed' => 'Applications sent to recruiters by email will appear here.',
-                                        'applied' => 'Confirmed applications you submit will appear here.',
-                                        jobsFailedGroup || 'failed' || 'error' || 'retryable' => 'Great news — nothing is stuck in a failed state.',
+                                        jobsAppliedGroup => 'Submitted and emailed applications will appear here.',
                                         jobsArchivedGroup => 'Skipped and closed postings are kept here so future searches do not re-add them.',
-                                        'scored' => 'Run Search & Discover to find new matching roles.',
-                                        _ => 'Discover jobs that match your profile, then review the ones you want to pursue.',
+                                        _ => 'Run Search & Discover to find new matching roles.',
                                       },
                                 action: query.isNotEmpty
                                     ? OutlinedButton(

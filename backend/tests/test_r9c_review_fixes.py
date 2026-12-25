@@ -72,7 +72,7 @@ def test_interactive_fallback_gets_the_page_text(browser, F, tmp_path, monkeypat
     from test_r9_money_apply import JOB, SALARY_FORM, URL
     seen = {}
 
-    def fake_ask_missing(missing, F_, job, ask_user, budget, ask=None):
+    def fake_ask_missing(missing, F_, job, ask_user, budget, ask=None, all_descs=None):
         seen["page_text"] = job.get("page_text") or ""
         return 0
 

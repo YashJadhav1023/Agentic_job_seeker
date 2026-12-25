@@ -1207,6 +1207,63 @@ def _alive(pid: int, log_path: str = "") -> bool:
 # answer, and the owner may retry at once. No Q&A hold, no "Answer needed" push.
 NOT_SENT_CODES = ("resume_upload_failed",)
 
+# B46: the one state, label and next action every screen (Jobs, Review, Runs) shows for an application.
+_COMPANY_SITE_CODES = ("manual_review", "account_required", "company_site_manual", "route_unverified", "external_route",
+                       "external_route_unresolved", "unverified_redirect", "apply_yourself", "unsupported_control")
+_ANSWER_CODES = ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
+DISPLAY = {
+    "running": ("Applying…", "view_progress"),
+    "applied": ("Applied", "view"),
+    "already_applied": ("Applied earlier", "view"),
+    "check_sent": ("Check if sent", "confirm_sent"),
+    "requires_input": ("Needs your answers", "answer"),
+    "human_check": ("Human check on site", "solve_on_site"),
+    "sign_in": ("Sign in needed", "sign_in"),
+    "company_site": ("Apply on company site", "open_site"),
+    "retryable": ("Will retry later", "retry"),
+    "failed": ("Failed", "view_reason"),
+    "closed": ("Job closed", "archive"),
+    "previewed": ("Preview only", "apply"),
+    "emailed": ("Emailed HR", "view"),
+    "skipped": ("Skipped", "view"),
+    "ready": ("Ready to apply", "apply"),
+}
+
+
+def _display_state(state: str, result: dict, has_questions) -> str:
+    status = str(result.get("status") or "")
+    code = str(result.get("reason_code") or "")
+    if state in ("queued", "running"):
+        return "running"
+    if state in ("applied", "already_applied", "closed", "previewed", "retryable", "emailed"):
+        return state
+    if state in ("form_unconfirmed", "form_submitted") or status == "unconfirmed":
+        return "check_sent"
+    if state == "human_check" or status == "captcha" or code == "human_verification":
+        return "human_check"
+    if state == "login_required":
+        return "company_site" if code == "account_required" else "sign_in"
+    if code in ("step_stuck", "resume_not_selected") + NOT_SENT_CODES:
+        return "failed"
+    if code in _COMPANY_SITE_CODES or status == "no_form":
+        return "company_site"
+    if state == "requires_input" or status == "unresolved" or code in _ANSWER_CODES:
+        return "company_site" if has_questions is False else "requires_input"
+    if state == "needs_review":
+        return "company_site" if result.get("submission_attempted") is False else "check_sent"
+    if state in ("failed", "error", "blocked"):
+        return "failed"
+    if state == "skip":
+        return "skipped"
+    return "ready"
+
+
+def application_display(state: str, result: dict | None = None, *, has_questions=None, url: str = "") -> dict:
+    """-> {state, label, action, url}. has_questions=False: nothing to edit in the app, so the owner finishes on site."""
+    key = _display_state(str(state or ""), result if isinstance(result, dict) else {}, has_questions)
+    label, action = DISPLAY[key]
+    return {"state": key, "label": label, "action": action, "url": url if action == "open_site" else ""}
+
 
 def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
     rows = c.execute(
@@ -1230,6 +1287,7 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
             "title": r["title"] or "",
             "company": r["company"] or "",
             "state": r["state"],
+            "display": application_display(r["state"], data, url=r["target_url"] or ""),
             "needs_answer": needs_answer,
             "application_method": r["method"],
             "dry_run": bool(r["dry_run"]),
@@ -1518,7 +1576,7 @@ def run_status(rid: str, tail: int = 40, *, include_details: bool | None = None)
             "applications_submitted": sum(x.get("submission_confirmed") is True and
                                           x.get("status") == "applied" and not x["dry_run"] for x in outcomes),
             "applications_needing_review": sum(x.get("state") in
-                ("requires_input", "login_required", "needs_review", "form_unconfirmed", "failed", "blocked")
+                ("requires_input", "human_check", "login_required", "needs_review", "form_unconfirmed", "failed", "blocked")
                 for x in outcomes),
             "applications_retryable": sum(x.get("state") == "retryable" for x in outcomes),
             "applications_closed": sum(x.get("state") == "closed" for x in outcomes),

@@ -80,7 +80,7 @@ class _QueueBannerState extends ConsumerState<QueueBanner>
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 6),
-                      const Text('Open Progress to follow each task.'),
+                      const Text('Open Runs to follow each task.'),
                       if (capacity != null && capacity > 0) ...[
                         const SizedBox(height: 12),
                         LinearProgressIndicator(

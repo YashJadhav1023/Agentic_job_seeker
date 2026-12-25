@@ -76,7 +76,7 @@ void main() {
     );
     Color? labelColor(String label) =>
         tester.widget<Text>(find.text(label)).style?.color;
-    expect(labelColor('Finished'), AppTheme.secondaryLight);
+    expect(labelColor('Done'), AppTheme.secondaryLight);
     expect(labelColor('high'), AppTheme.secondaryLight);
     expect(labelColor('Submitted'), AppTheme.successLight);
     expect(labelColor('Failed'), AppTheme.errorLight);

@@ -414,7 +414,7 @@ def list_jobs(a):
                  f"WHEN {latest_task} IS NOT NULL THEN {latest_task} "
                  f"WHEN status IN ('new','scored','queued','no_contact') THEN CASE {latest_form} "
                  "WHEN 'unresolved' THEN 'requires_input' WHEN 'login' THEN 'login_required' "
-                 "WHEN 'captcha' THEN 'requires_input' WHEN 'error' THEN 'failed' "
+                 "WHEN 'captcha' THEN 'human_check' WHEN 'error' THEN 'failed' "
                  "WHEN 'closed' THEN 'closed' WHEN 'dry_filled' THEN 'previewed' "
                  "WHEN 'preview_ready' THEN 'previewed' WHEN 'unconfirmed' THEN 'form_unconfirmed' "
                  "ELSE status END ELSE status END")
@@ -432,7 +432,7 @@ def list_jobs(a):
         args.append(a["min_score"])
     if a.get("needs_review"):
         failed = "" if a.get("exclude_failed") else ",'error','failed'"
-        where += (f" AND {effective} IN ('form_unconfirmed','requires_input','login_required',"
+        where += (f" AND {effective} IN ('form_unconfirmed','requires_input','human_check','login_required',"
                   f"'needs_review','no_contact','blocked'{failed})")
     filter_ids: list[int] | None = None
     if a.get("job_ids") is not None:
@@ -495,7 +495,7 @@ def list_jobs(a):
             if attempt:
                 r["application_outcome"] = dict(attempt)
                 if r["status"] in ("new", "scored", "queued", "no_contact") or (r["status"] == "skip" and attempt["status"] == "closed"):
-                    r["application_state"] = {"unresolved": "requires_input", "login": "login_required", "captcha": "requires_input",
+                    r["application_state"] = {"unresolved": "requires_input", "login": "login_required", "captcha": "human_check",
                                               "error": "failed", "closed": "closed", "dry_filled": "previewed",
                                               "preview_ready": "previewed", "unconfirmed": "form_unconfirmed"}.get(attempt["status"], r["status"])
     selected_apply.decorate(rows)

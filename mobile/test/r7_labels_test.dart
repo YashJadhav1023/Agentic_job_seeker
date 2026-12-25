@@ -148,7 +148,7 @@ void main() {
           'applications_submitted': 1,
         },
       }),
-      '1 confirmed application · 2 closed postings',
+      '1 applied - 2 closed',
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -172,7 +172,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('1 closed posting'), findsOneWidget);
+    expect(find.text('1 closed'), findsOneWidget);
     expect(find.text('1 closed postings'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

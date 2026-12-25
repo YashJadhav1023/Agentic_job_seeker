@@ -208,7 +208,32 @@ def has_calling_code_autocomplete(d: dict) -> bool:
 SKILL_EXP_RX = re.compile(r"(experience|exp\.?) (?:do you have )?(with|in|using|on|(?:of )?working (?:with|on))\s+(?!total\b|overall\b|relevant\b|work\b|professional\b|the industry|years?\b|yrs?\b|months?\b)\w|"
                           r"years? of (?!total\b|overall\b|relevant\b|work\b|professional\b|related\b|industry\b|experience\b|exp\b)[a-z+#.\\-]+(?: [a-z+#.\\-]+)? (experience|exp)\b", re.I)
 SALARY_INTENTS = {"expected_ctc", "current_ctc", "min_ctc"}
-NO_LLM = {"first", "last", "name", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
+CAPTCHA_RX = re.compile(
+    r"captcha|\banti[- ]?bot\b|\bspam\s+check\b|\bhuman\s+(?:verification|check)\b|"
+    r"\bprove\s+you(?:'re|\s+are)\s+human\b|"
+    r"\b(?:type|enter|re-?enter)\s+(?:the\s+)?(?:characters|text|code|letters|numbers|digits|words)\s+(?:shown|above|below|in\s+the\s+image)\b|"
+    r"\bimage\s+verification\b|"
+    r"\bwhat\s+is\s+\d+\s*[+\-*/x×]\s*\d+\s*\?|"
+    r"^\s*\d+\s*[+\-*/x×]\s*\d+\s*=\s*\??\s*$",
+    re.I,
+)
+_SECURITY_CHECK_RX = re.compile(r"\bsecurity\s+check\b", re.I)
+_SECURITY_CHECK_CONTEXT_RX = re.compile(
+    r"\b(?:background|pre[- ]?employment|employment|criminal|reference|security\s+clearance|"
+    r"vetting|screening|undergo|consent|willing\s+to|agree\s+to|authori[sz]e)\b",
+    re.I,
+)
+
+
+def is_captcha_text(text) -> bool:
+    """True when a field label/name/id clearly names a captcha or arithmetic puzzle box."""
+    s = str(text or "")
+    if CAPTCHA_RX.search(s):
+        return True
+    return bool(_SECURITY_CHECK_RX.search(s) and not _SECURITY_CHECK_CONTEXT_RX.search(s))
+
+
+NO_LLM = {"captcha", "first", "last", "name", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
           "gpa", "state", "country", "city", "postal_code", "current_company", "current_title", "university", "degree", "degree_level", "branch",
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
@@ -290,7 +315,7 @@ RULES = [
     ("current_title", re.compile(r"current (job )?(title|role|position|designation)|present (title|role|designation)|job title|designation")),
     # before expected_ctc: "minimum expected salary" asks for the floor, not the expectation
     ("min_ctc", re.compile(r"\b" + _MIN_SALARY + r"\s+(?:\w+\s+){0,2}(?:ctc|salary|compensation|pay)\b")),
-    ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (salary|ctc|pay)|expected annual|ctc expectation")),
+    ("expected_ctc", re.compile(r"expected (\w+ ){0,2}(ctc|salary|compensation|pay)|salary expectation|desired (\w+ ){0,2}(salary|ctc|compensation|pay)|expected annual|ctc expectation")),
     ("current_ctc", re.compile(r"current (\w+ ){0,2}(ctc|salary|compensation|pay)|present (ctc|salary)|last drawn|current annual")),
     # "available to start" counts only as a when-question: "are you available to start at 2 PM?" is not a notice period.
     ("notice", re.compile(r"notice|how soon|earliest (start|join)|availability to (start|join)|when can you (start|join)|"
@@ -367,6 +392,8 @@ def intent(d: dict) -> str | None:
             return "relocate_and_shifts"
         return _screening_intent(label, boolean_only=True)
     label = norm(d.get("label") or d.get("name"))
+    if is_captcha_text(b) or is_captcha_text(label):
+        return "captcha"
     if re.search(r"\b(?:security|verification|one[- ]time|access)\s+pin\b", label):
         return None
     if re.fullmatch(r"zip\s*[:*]?", label):

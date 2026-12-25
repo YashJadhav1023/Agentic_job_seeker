@@ -172,11 +172,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('jobs-pipeline-pills')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:all')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:to_apply')), findsOneWidget);
     expect(find.byKey(const ValueKey('jobs-stage:review')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:previewed')), findsOneWidget);
     expect(find.byKey(const ValueKey('jobs-stage:applied')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:failed')), findsOneWidget);
+    expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
   });
 
   testWidgets('RunsScreen shows Live Timeline and Schedule bar', (tester) async {

@@ -42,7 +42,7 @@ const _reviewItems = [
 
 Map<String, dynamic> _stageJobs(JobFilter f) => {
   'jobs': [
-    if (f.status == 'previewed')
+    if (f.status == jobsToApplyGroup)
       {
         'id': 8,
         'title': 'Previewed role',
@@ -55,11 +55,8 @@ Map<String, dynamic> _stageJobs(JobFilter f) => {
   'total': f.needsReview
       ? 4
       : switch (f.status) {
-          'previewed' => 1,
-          'emailed' => 3,
-          'applied' => 6,
-          // One Failed tab: error + failed + retryable.
-          jobsFailedGroup => 2,
+          jobsAppliedGroup => 6,
+          jobsArchivedGroup => 2,
           _ => 12,
         },
   'offset': 0,
@@ -144,29 +141,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Jobs Pipeline'), findsOneWidget);
     for (final label in [
-      'Active (12)',
-      'Needs Review (1)',
-      'Drafts (1)',
-      'Emailed (3)',
+      'To apply (12)',
+      'Needs review (1)',
       'Applied (6)',
-      'Failed (2)',
+      'Skipped (2)',
     ]) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
-    await tester.tap(find.byKey(const ValueKey('jobs-stage:previewed')));
-    await tester.pumpAndSettle();
-    // A preview is shown as autofilled, never as auto-applied.
-    expect(find.text('Autofilled · not sent'), findsOneWidget);
+    expect(find.text('Tested, not sent'), findsOneWidget);
     expect(find.text('Emailed'), findsNothing);
-    // The card opens the review sheet (preview first), so it never says Send.
     expect(find.text('Approve & Send'), findsNothing);
-    expect(find.text('Review application'), findsWidgets);
 
     await tester.tap(find.byKey(const ValueKey('jobs-stage:review')));
     await tester.pumpAndSettle();
     expect(find.byType(JobsScreen), findsOneWidget);
-    // The pill and the inbox count refer to the same items.
-    expect(find.text('Needs Review (1)'), findsOneWidget);
+    expect(find.text('Needs review (1)'), findsOneWidget);
     expect(find.text('Needs 1-Time Answer'), findsOneWidget);
     expect(
       find.textContaining('Needed: answer "Notice period?" once.'),
@@ -368,7 +357,7 @@ void main() {
     expect(find.text('Morning scan'), findsOneWidget);
     expect(find.text('9:30 AM'), findsOneWidget);
     expect(find.text('New Alarm'), findsOneWidget);
-    expect(find.text('Edit Features'), findsOneWidget);
+    expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Run Now'), findsOneWidget);
   });
 

@@ -245,7 +245,7 @@ void main() {
       expect(find.text('LinkedIn applications'), findsOneWidget);
       expect(find.text('Company job discovery'), findsNothing);
       expect(find.text('Running'), findsNothing);
-      expect(find.text('Queued'), findsNothing);
+      expect(find.text('Waiting'), findsNothing);
       expect(find.text('Hiring post discovery'), findsOneWidget);
       expect(find.text('Job discovery'), findsOneWidget);
 
@@ -253,7 +253,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('runs-filter:active')));
       await tester.pumpAndSettle();
       expect(find.text('Running'), findsOneWidget);
-      expect(find.text('Queued'), findsOneWidget);
+      expect(find.text('Waiting'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
     },
@@ -270,18 +270,18 @@ void main() {
       await tester.pumpWidget(_wrapRuns(runs));
       await tester.pumpAndSettle();
 
-      expect(find.text('Finished'), findsNWidgets(10));
+      expect(find.text('Done'), findsNWidgets(10));
       final showMore = find.byKey(const ValueKey('runs-show-more'));
       expect(showMore, findsOneWidget);
 
       await tester.tap(showMore);
       await tester.pumpAndSettle();
-      expect(find.text('Finished'), findsNWidgets(30));
+      expect(find.text('Done'), findsNWidgets(30));
       expect(showMore, findsOneWidget);
 
       await tester.tap(showMore);
       await tester.pumpAndSettle();
-      expect(find.text('Finished'), findsNWidgets(35));
+      expect(find.text('Done'), findsNWidgets(35));
       expect(showMore, findsNothing);
 
       // Changing filter resets visible count to 10.
@@ -289,7 +289,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('runs-filter:all')));
       await tester.pumpAndSettle();
-      expect(find.text('Finished'), findsNWidgets(10));
+      expect(find.text('Done'), findsNWidgets(10));
       expect(showMore, findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());

@@ -144,3 +144,27 @@ def verify_resume_pdf(a):
 def multi_board_search(a):
     import jobspy_tool
     return jobspy_tool.multi_board_search(a)
+
+
+def career_page_scan(a):
+    import career_page_finder
+    targets = career_page_finder.parse_targets(a.get("urls") if a.get("urls") is not None else a.get("targets"))
+    if not targets:
+        return {"error": "Enter at least one career page link, ATS board link, or company domain."}
+    opts = {k: a[k] for k in ("urls", "targets", "role", "location", "max_pages", "max_jobs_per_page") if k in a}
+    opts["urls"] = targets
+    r = core.spawn(
+        "career-page-scan",
+        [core.PY, str(core.ROOT / "hub" / "career_page_finder.py"), json.dumps(opts)],
+        core.ROOT,
+        {"PYTHONUNBUFFERED": "1"},
+        True,
+        opts,
+    )
+    r["note"] = "Reading career pages. Open results with career_page_results(run_id)."
+    return r
+
+
+def career_page_results(a):
+    import career_page_finder
+    return career_page_finder.results_for(a.get("run_id", ""))

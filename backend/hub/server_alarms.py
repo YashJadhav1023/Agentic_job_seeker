@@ -26,6 +26,9 @@ def attention_list(_):
             except (ValueError, TypeError):
                 r["expect"] = {}
         r["needs_value"] = r["kind"] in attention.VALUE_KINDS
+        r["has_image"] = bool(r.get("has_image"))
+        r["image_url"] = f"/api/v1/attention/{r['id']}/image" if r["has_image"] else ""
+        r["qtype"] = r.get("qtype") or ""
         r["open_url"] = "" if r["needs_value"] else attention.open_link(r["id"])
         r["minutes_left"] = max(0, int((r.pop("expires") - time.time()) // 60))
     return {"requests": items, "available": attention.available()}

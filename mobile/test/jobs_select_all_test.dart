@@ -196,10 +196,10 @@ void main() {
       await tester.tap(find.text('Review selected'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.ensureVisible(
-        find.byKey(const ValueKey('confirm-application')),
+        find.byKey(const ValueKey('test-first-button')),
       );
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byKey(const ValueKey('confirm-application')));
+      await tester.tap(find.byKey(const ValueKey('test-first-button')));
       await tester.pumpAndSettle();
       expect(calls, hasLength(1));
       expect(calls.single['job_ids'], hasLength(30));
@@ -371,10 +371,10 @@ void main() {
       await tester.tap(find.text('Review selected'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.ensureVisible(
-        find.byKey(const ValueKey('confirm-application')),
+        find.byKey(const ValueKey('test-first-button')),
       );
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byKey(const ValueKey('confirm-application')));
+      await tester.tap(find.byKey(const ValueKey('test-first-button')));
       await tester.pumpAndSettle();
 
       expect(applyPayloads.single['job_ids'], [22]);

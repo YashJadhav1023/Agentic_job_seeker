@@ -349,9 +349,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Needs Review (3)'), findsOneWidget);
+    expect(find.text('Needs review (3)'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'zzz-no-match');
     await tester.pumpAndSettle();
-    expect(find.text('Needs Review (3)'), findsOneWidget);
+    expect(find.text('Needs review (3)'), findsOneWidget);
   });
 }

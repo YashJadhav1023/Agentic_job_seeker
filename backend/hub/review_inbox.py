@@ -23,8 +23,9 @@ _PLAIN_REASONS = {
     "route_unverified": "The bot could not confirm this is the real application page.",
     "unverified_redirect": "The bot could not confirm this is the real application page.",
     "unsupported_control": "The form uses a control the bot cannot fill yet.",
-    "captcha": "The site wants to check that you are human.",
-    "human_verification": "The site wants to check that you are human.",
+    "captcha": "Human check: apply by hand",
+    "human_verification": "Human check: apply by hand",
+    "captcha_timeout": "Captcha not answered in time",
     "unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "submission_unconfirmed": "The bot pressed Submit but saw no confirmation.",
     "form_unconfirmed": "The bot pressed Submit but saw no confirmation.",
@@ -67,9 +68,9 @@ def _parse_result(raw: str | None) -> dict:
 def _need_for(state: str, result: dict) -> str:
     if state == "login_required":
         return "sign_in"
-    if result.get("status") == "captcha":
-        return "human_check"
     code = result.get("reason_code")
+    if state == "human_check" or result.get("status") == "captcha" or code == "human_verification":
+        return "human_check"
     if code == "apply_yourself":  # Naukri preview: the owner applies on the job page himself
         return "company_site"
     if code in ("step_stuck", "resume_not_selected") + core.NOT_SENT_CODES:  # R-24: nothing to answer; the reason says what to check
@@ -266,6 +267,8 @@ def items() -> list[dict]:
                 **({"handoff_url": phone} if phone else {}),
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
+                # B46: the same state, label and next action as Jobs and Runs show for this task.
+                "display": core.application_display(row["state"], result, url=row["target_url"] or ""),
                 "reason": (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))
                 if phone
                 else _plain_reason(row["state"], result, questions, detail),

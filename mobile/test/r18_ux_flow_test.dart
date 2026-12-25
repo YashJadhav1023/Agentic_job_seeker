@@ -487,7 +487,7 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Boards'), findsOneWidget);
-          expect(find.text('Career Sites'), findsOneWidget);
+          expect(find.text('Career'), findsOneWidget);
           expect(find.text('Hiring Posts'), findsOneWidget);
           expect(find.text('HR Emails'), findsOneWidget);
           expect(find.text('Google Jobs'), findsOneWidget);

@@ -36,7 +36,8 @@ from server_apply import (  # noqa: E402,F401
     list_jobs, autopilot_stop, resume_info, resume_to_profile)
 from server_search import (  # noqa: E402,F401
     AIJS, BUN, LI_CLI, LOC_MAP, global_search, search_results, tailor_application, scan_hiring_posts,
-    hiring_post_queries, guard_job_posting, verify_resume_pdf, multi_board_search)
+    hiring_post_queries, guard_job_posting, verify_resume_pdf, multi_board_search,
+    career_page_scan, career_page_results)
 from server_outreach import (  # noqa: E402,F401
     find_hr_emails, add_hr_contact, list_hr_contacts, send_hr_emails, send_email, _job, find_contact,
     verify_email, compose_email, generate_linkedin_pitch, suppress_contact, find_company_emails,

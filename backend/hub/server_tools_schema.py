@@ -65,6 +65,18 @@ TOOLS = {
                     _s("", companies={"type": "array", "items": {"type": "string"},
                                       "description": "company names or domains; default = known HR-contact domains"},
                        limit={"type": "integer", "minimum": 1, "maximum": 20, "default": 10})),
+    "career_page_scan": ("Read open jobs from user-supplied career page links, ATS board links (Greenhouse, Lever, Ashby, Workday, "
+                         "SmartRecruiters, Workable), or company domains. Public http(s) only. Saves found jobs without duplicates "
+                         "and scores every role against the profile. Runs in background; poll career_page_results(run_id). Sends nothing.",
+                         _s("", urls={"type": "array", "items": {"type": "string"},
+                                      "description": "career page URLs, ATS board URLs, or company domains"},
+                            role={"type": "string", "description": "optional role filter/override (default: profile)"},
+                            location={"type": "string", "description": "optional location filter/override (default: profile)"},
+                            max_pages={"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
+                            max_jobs_per_page={"type": "integer", "minimum": 1, "maximum": 250, "default": 150})),
+    "career_page_results": ("Return all jobs found by a career_page_scan run (including score, match status, page errors, and live "
+                            "application state).",
+                            _s("", run_id={"type": "string"})),
     "career_apply": ("Fill in and submit the APPLICATION FORM of jobs on company career pages (headless browser): opens the job, "
                      "follows Apply, fills fields from profile.yaml + resume, uploads the resume, answers free-text questions "
                      "with the LLM, then submits and requires a confirmation. Stops without submitting on CAPTCHA, login or any "
@@ -306,7 +318,9 @@ ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "trac
          "find_contact": READ_NET, "verify_email": READ_NET, "guard_job_posting": READ, "verify_resume_pdf": READ,
          "find_company_emails": READ_NET, "mailscout_find_emails": READ_NET, "verdict_email_tool": READ_NET, "lead_finder_search": READ_NET, "multi_board_search": READ_NET,
          "login_platform": WRITE, "prepare_linkedin": WRITE, "add_hr_contact": WRITE,
-         "find_hr_emails": dict(WRITE, openWorldHint=True), "career_scan": dict(WRITE, openWorldHint=True), "career_apply": ACT, "apply_jobs": ACT, "send_email": ACT, "send_hr_emails": ACT,
+         "find_hr_emails": dict(WRITE, openWorldHint=True), "career_scan": dict(WRITE, openWorldHint=True),
+         "career_page_scan": dict(WRITE, openWorldHint=True), "career_page_results": READ,
+         "career_apply": ACT, "apply_jobs": ACT, "send_email": ACT, "send_hr_emails": ACT,
          "autopilot_run": ACT, "cancel_run": dict(WRITE, idempotentHint=True), "autopilot_stop": dict(WRITE, idempotentHint=True),
          "suppress_contact": dict(WRITE, idempotentHint=True), "resume_info": READ, "scheduler_status": READ,
          "resume_to_profile": WRITE, "sync_resume": ACT, "unlink_platform": dict(WRITE, destructiveHint=True),
@@ -320,4 +334,4 @@ REQUIRED = {"apply_jobs": ["platform"], "attention_resolve": ["id"], "form_answe
             "login_platform": ["platform"], "add_hr_contact": ["email", "source_url"], "job_detail": ["id"], "tailor_application": ["job_url_or_id"],
             "verify_email": ["email"], "guard_job_posting": ["jd_text"], "cancel_run": ["run_id"], "autopilot_stop": ["on"], "suppress_contact": ["email_or_domain"],
             "mailscout_find_emails": ["domain"], "unlink_platform": ["platform"],
-            "search_results": ["run_id"], "apply_to_jobs": ["job_ids"], "review_application": ["job_id", "task_id", "outcome"], "job_match": ["job_id"], "alarm_delete": ["id"]}
+            "search_results": ["run_id"], "career_page_results": ["run_id"], "apply_to_jobs": ["job_ids"], "review_application": ["job_id", "task_id", "outcome"], "job_match": ["job_id"], "alarm_delete": ["id"]}

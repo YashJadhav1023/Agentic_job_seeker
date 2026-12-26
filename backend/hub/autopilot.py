@@ -500,14 +500,12 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
 
 
 def restore_remote_country_skips() -> int:
-    """Jobs the removed B46 rule ("Only for people in ..." / "Not open to people in ...") skipped come back once:
-    a job that had been scored goes back to Ready (scored), one skipped while scoring goes back to new so it is
-    scored again. Every other skip, the owner's own included, is left alone."""
+    """Jobs the removed B46 rule ("Only for people in ..." / "Not open to people in ...") skipped come back once,
+    all as new, so score_new checks location and duplicates again before any can reach Ready (a hybrid or
+    on-site job abroad stays skipped). Every other skip, the owner's own included, is left alone."""
     where = "status='skip' AND (reason LIKE 'Only for people in %' OR reason LIKE 'Not open to people in %')"
     with core.db() as db:
-        ready = db.execute(f"UPDATE jobs SET status='scored', reason='' WHERE {where} AND score > 0").rowcount
-        again = db.execute(f"UPDATE jobs SET status='new', reason='' WHERE {where}").rowcount
-    return ready + again
+        return db.execute(f"UPDATE jobs SET status='new', reason='' WHERE {where}").rowcount
 
 
 def score_new(profile: dict, c: dict) -> dict:

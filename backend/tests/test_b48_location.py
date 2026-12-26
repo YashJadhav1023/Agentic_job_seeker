@@ -69,11 +69,32 @@ def test_removed_rule_skips_come_back_and_owner_skips_stay():
     assert autopilot.restore_remote_country_skips() == 2
     with core.db() as db:
         rows = {r["id"]: dict(r) for r in db.execute("SELECT id,status,reason FROM jobs")}
-    assert rows[was_ready]["status"] == "scored" and not rows[was_ready]["reason"]
+    assert rows[was_ready]["status"] == "new" and not rows[was_ready]["reason"]  # re-checked by score_new
     assert rows[at_scoring]["status"] == "new" and not rows[at_scoring]["reason"]  # scored again by score_new
     assert rows[owner] == {"id": owner, "status": "skip", "reason": "skipped by owner"}
     assert rows[other]["status"] == "skip" and rows[other]["reason"] == "title filter"
     assert autopilot.restore_remote_country_skips() == 0  # once
+
+
+def test_restored_scored_skips_are_rechecked_for_location(monkeypatch):
+    import core
+    with core.db() as db:
+        london = _job(db, 811, "skip", "Only for people in United Kingdom", 95)
+        db.execute("UPDATE jobs SET location='Hybrid remote in London, UK' WHERE id=?", (london,))
+        argentina = _job(db, 812, "skip", "Not open to people in India", 92)
+        db.execute("UPDATE jobs SET location='Argentina - Remote', company='Particle41' WHERE id=?", (argentina,))
+        owner = _job(db, 813, "skip", "skipped by owner", 90)
+    skills = ["aws", "kubernetes", "docker"]
+    monkeypatch.setattr(autopilot.composer, "resume_profile", lambda p: {"skills": skills})
+    monkeypatch.setattr(autopilot.composer, "parse_jd", lambda *a, **k: {"min_years": None, "skills": skills})
+    prof = {**OWNER, "search": {**OWNER["search"], "title_include": "devops", "title_exclude": "^$",
+                                "keywords": ["DevOps"]}}
+    autopilot.score_new(prof, {"min_score": 50, "company_blocklist": [], "max_years_tolerance": 1})
+    with core.db() as db:
+        rows = {r["id"]: dict(r) for r in db.execute("SELECT id,status,reason FROM jobs")}
+    assert rows[london]["status"] == "skip" and rows[london]["reason"] == "location outside search preferences"
+    assert rows[argentina]["status"] == "scored"
+    assert rows[owner] == {"id": owner, "status": "skip", "reason": "skipped by owner"}
 
 
 def test_score_new_no_longer_skips_ready_foreign_remote_jobs(monkeypatch):

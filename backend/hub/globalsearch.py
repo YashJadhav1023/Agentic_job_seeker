@@ -61,16 +61,17 @@ def collect(p: dict, opts: dict, search, log=print, *, outcomes=None) -> list:
     career_selected = "career" in sites
     board_sites = [s for s in sites if s != "career"]
     career_urls = opts.get("career_urls") if career_selected else None
+    search_pairs = pairs(p, opts)
     career_state = None
     if career_selected:
         import career_discovery
-        career_state = career_discovery.new_state()
+        career_state = career_discovery.new_state(total_pairs=len(search_pairs))
     urls, seen = [], set()
     if outcomes is None:
         outcomes = []
     unsafe_urls = _UNSAFE_URLS.get()
     blocked = set()
-    for kw, loc in pairs(p, opts):
+    for kw, loc in search_pairs:
         active = [s for s in board_sites if s not in blocked]
         career_active = career_selected and "career" not in blocked
         if not active and not career_active:

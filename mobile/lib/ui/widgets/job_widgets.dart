@@ -142,6 +142,7 @@ String jobState(Map<String, dynamic> job) {
   final status = jobText(job, 'status');
   final state = jobText(job, 'application_state');
   if (status == 'applied') return status;
+  if (status == 'skip' && (state.isEmpty || state == 'cancelled')) return status;
   if (const {'already_applied', 'reviewed_not_submitted'}.contains(state)) {
     return state;
   }
@@ -403,8 +404,12 @@ void showApplicationLaunchFeedback(
     );
     return;
   }
-  ScaffoldMessenger.of(context).showSnackBar(
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.clearSnackBars();
+  messenger.showSnackBar(
     SnackBar(
+      persist: false,
+      duration: const Duration(seconds: 4),
       content: Text(
         launch.message(preview: preview),
         maxLines: 5,
@@ -414,6 +419,7 @@ void showApplicationLaunchFeedback(
           ? SnackBarAction(
               label: 'Review skipped',
               onPressed: () {
+                messenger.hideCurrentSnackBar();
                 if (!context.mounted) return;
                 showDialog<void>(
                   context: context,
@@ -466,6 +472,7 @@ void showApplicationLaunchFeedback(
           ? SnackBarAction(
               label: 'View progress',
               onPressed: () {
+                messenger.hideCurrentSnackBar();
                 if (context.mounted) {
                   context.go('/runs');
                 }
@@ -475,6 +482,7 @@ void showApplicationLaunchFeedback(
           ? SnackBarAction(
               label: 'View progress',
               onPressed: () {
+                messenger.hideCurrentSnackBar();
                 if (context.mounted) {
                   final target = launch.runIds.singleOrNull ?? runId!;
                   context.push('/runs/${Uri.encodeComponent(target)}');
@@ -532,13 +540,30 @@ class ApplicationRunsNotice extends StatelessWidget {
 
 /// What a review item needs from the owner and why, for the card message
 /// (`/api/v1/review` `need`, `questions` and `reason` / `detail`).
+bool _isFormOnlyContactReason(Map<String, dynamic> job, String reason) {
+  final lower = reason.toLowerCase();
+  if (!lower.contains('no verified contact yet') &&
+      !lower.contains('mailbox could not be verified')) {
+    return false;
+  }
+  final status = jobText(job, 'status').toLowerCase();
+  if (status == 'no_contact' || status == 'emailed') return false;
+  final method = jobText(job, 'application_method').toLowerCase();
+  final source = jobText(job, 'source').toLowerCase();
+  return method == 'career' || source.startsWith('career');
+}
+
 /// First readable text across `reason` and `detail`. A bare token such as
 /// 'failed' in one field must not hide a useful message in the other.
 /// Set [detailFirst] to preserve detail-first precedence (e.g. retry sheets).
 String jobUsefulReason(Map<String, dynamic> job, {bool detailFirst = false}) {
   final first = readableReason(jobText(job, detailFirst ? 'detail' : 'reason'));
-  if (first.isNotEmpty) return first;
-  return readableReason(jobText(job, detailFirst ? 'reason' : 'detail'));
+  if (first.isNotEmpty && !_isFormOnlyContactReason(job, first)) return first;
+  final second = readableReason(
+    jobText(job, detailFirst ? 'reason' : 'detail'),
+  );
+  if (second.isNotEmpty && !_isFormOnlyContactReason(job, second)) return second;
+  return '';
 }
 
 List<Map<String, dynamic>> editableQuestions(Map<String, dynamic> job) =>
@@ -603,6 +628,45 @@ String jobNeedMessage(Map<String, dynamic> job) {
 /// The server stores bare status words ("sent", "queued"...) in a job's reason
 /// when nothing more specific was recorded. Those are not reasons; show none
 /// instead of "Why: sent".
+const _declinedConsentTag = '(saved answer declined this required consent)';
+final _salaryRangeRx = RegExp(
+  r'(?:[$€£₹]\s*\d|\b\d[\d,]*\s*(?:k|lpa|lakhs?)?\s*(?:to|-|–|or more|and above)\b|\bper\s+(?:year|month|annum|hour)\b|\bsalary\b|\bcompensation\b|\bctc\b)',
+  caseSensitive: false,
+);
+
+String _plainDeclinedSalaryReason(String reason) {
+  final colon = reason.indexOf(':');
+  if (!reason.contains(_declinedConsentTag) || colon < 0) return reason;
+  var rest = reason.substring(colon + 1);
+  var suffix = '';
+  const tailMarker = ' (answer in the app under form_questions';
+  final tailIdx = rest.indexOf(tailMarker);
+  if (tailIdx >= 0) {
+    suffix = rest.substring(tailIdx);
+    rest = rest.substring(0, tailIdx);
+  }
+  final parts = rest
+      .split(';')
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  final kept = <String>[];
+  var salaryDeclined = 0;
+  for (final part in parts) {
+    if (part.contains(_declinedConsentTag) && _salaryRangeRx.hasMatch(part)) {
+      salaryDeclined++;
+    } else {
+      kept.add(part);
+    }
+  }
+  if (salaryDeclined == 0) return reason;
+  const plain = 'You answered No to every salary range this form offers';
+  if (kept.isNotEmpty) {
+    return '$plain. Also needed: ${kept.join('; ')}$suffix';
+  }
+  return '$plain.$suffix';
+}
+
 String readableReason(String reason) {
   final r = reason.trim();
   const internal = {
@@ -622,7 +686,8 @@ String readableReason(String reason) {
     'none',
     'null',
   };
-  return internal.contains(r.toLowerCase()) ? '' : r;
+  if (internal.contains(r.toLowerCase())) return '';
+  return _plainDeclinedSalaryReason(r);
 }
 
 /// Pipeline stage of a job card: badge text and colours.
@@ -637,6 +702,13 @@ String readableReason(String reason) {
     return ('Apply on phone', warn.$1, warn.$2);
   }
   final shown = '${jobDisplay(job)?['state'] ?? ''}';
+  if (shown == 'skipped') {
+    return (
+      applicationLabel(job),
+      AppTheme.textSecondaryOf(context),
+      AppTheme.softOf(context),
+    );
+  }
   if (const {
     'requires_input',
     'human_check',
@@ -728,7 +800,7 @@ String _jobCardMessage(Map<String, dynamic> job) {
       phoneHandoffUrl(job) != null) {
     return jobNeedMessage(job);
   }
-  final reason = jobText(job, 'reason');
+  final reason = jobUsefulReason(job);
   final matches = (job['matched'] as List? ?? const [])
       .map((e) => '$e')
       .take(4)
@@ -1181,7 +1253,10 @@ Future<void> showJobDetails(
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: [StatusChip(jobState(job)), StatusChip(jobSource(job))],
+              children: [
+                StatusChip('${jobDisplay(job)?['state'] ?? jobState(job)}'),
+                StatusChip(jobSource(job)),
+              ],
             ),
             const SizedBox(height: 24),
             if (isReviewJob) ...[
@@ -1244,9 +1319,9 @@ Future<void> showJobDetails(
             ],
             if (!isReviewJob &&
                 !jobNeedsReview(job) &&
-                jobText(job, 'reason').isNotEmpty) ...[
+                jobUsefulReason(job).isNotEmpty) ...[
               InfoNotice(
-                message: jobText(job, 'reason'),
+                message: jobUsefulReason(job),
                 attention: jobNeedsReview(job),
               ),
               const SizedBox(height: 16),

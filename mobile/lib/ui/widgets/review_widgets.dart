@@ -224,21 +224,29 @@ void showReviewActionFeedback(
   final targetRouter = router ?? GoRouter.maybeOf(context);
   final targetMessenger = messenger ?? ScaffoldMessenger.of(context);
   final doneCount = (result['done'] as List?)?.length ?? 0;
+  targetMessenger.clearSnackBars();
   targetMessenger.showSnackBar(
     SnackBar(
+      persist: false,
       duration: Duration(seconds: doneCount == 0 ? 6 : 4),
       content: Text(formatReviewActionResult(result, action: action)),
       action: runIds.length > 1
           ? SnackBarAction(
               label: 'View progress',
-              onPressed: () => targetRouter?.go('/runs'),
+              onPressed: () {
+                targetMessenger.hideCurrentSnackBar();
+                targetRouter?.go('/runs');
+              },
             )
           : runIds.length == 1
           ? SnackBarAction(
               label: 'View progress',
-              onPressed: () => targetRouter?.push(
-                '/runs/${Uri.encodeComponent(runIds.single)}',
-              ),
+              onPressed: () {
+                targetMessenger.hideCurrentSnackBar();
+                targetRouter?.push(
+                  '/runs/${Uri.encodeComponent(runIds.single)}',
+                );
+              },
             )
           : null,
     ),

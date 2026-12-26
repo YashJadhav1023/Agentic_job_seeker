@@ -570,6 +570,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
             )
           else
             Padding(
+            // Keyed by request id: the server lists newest first, so a new
+            // request above must not hand this card's answer box to another.
+            key: ValueKey('attention-card-${r['id']}'),
             padding: const EdgeInsets.only(bottom: 12),
             child: Container(
               padding: const EdgeInsets.all(14),

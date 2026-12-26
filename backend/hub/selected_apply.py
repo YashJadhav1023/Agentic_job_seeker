@@ -248,6 +248,7 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
 
 OWNER_WAIT_BUDGET_SEC = 600  # per PROCESS: owner time that does not count against job limits (B50). autopilot runs
 # career_apply.py with a 25 min timeout and launcher.py ends runs at 2700 s, so the pause must stay well below both.
+OWNER_WAIT_FIRED_GRACE_SEC = 30.0  # re-arm after the clock fired inside a wait, so job_deadline's cancel wins
 _OWNER_WAIT_USED = 0.0  # seconds of OWNER_WAIT_BUDGET_SEC this process has used
 _DEADLINES: list[dict] = []  # active job_deadline clocks on the main thread, innermost last
 
@@ -327,7 +328,10 @@ def owner_wait():
         clock["paused"] = False
         waited = time.monotonic() - started
         _OWNER_WAIT_USED += min(waited, budget)
-        clock["arm"](left if waited <= budget else remaining)
+        rearm = left if waited <= budget else remaining
+        # The clock may already have fired inside this wait (remaining <= 0): its JobTimedOut is unwinding now. A
+        # 1 ms re-arm would raise a second one into the cleanup, so give a long grace; job_deadline cancels it.
+        clock["arm"](rearm if rearm > 0 else OWNER_WAIT_FIRED_GRACE_SEC)
 
 
 HOLD_DAYS = 7

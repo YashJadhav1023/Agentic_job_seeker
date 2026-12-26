@@ -225,3 +225,20 @@ def test_owner_wait_budget_is_shared_by_the_whole_process(monkeypatch):
                 for _ in range(60):  # 3 s, in short polls like attention.wait_value (Windows timer path)
                     time.sleep(0.05)
     assert time.monotonic() - start < 0.8
+
+def test_job_limit_firing_during_an_owner_wait_fires_once_and_lets_cleanup_finish(monkeypatch):
+    """The owner never answers: the job clock fires inside owner_wait. Its finally must not re-arm a 1 ms timer, or a
+    second JobTimedOut cuts off the cleanup that runs while the first one unwinds."""
+    monkeypatch.setattr(selected_apply, "OWNER_WAIT_BUDGET_SEC", 0.1)
+    cleaned = []
+    with pytest.raises(selected_apply.JobTimedOut):
+        with selected_apply.job_deadline(0.2):
+            try:
+                with selected_apply.owner_wait():
+                    for _ in range(60):  # 3 s: nobody answers
+                        time.sleep(0.05)
+            finally:
+                for _ in range(10):  # 0.5 s of cleanup (closing tabs, recording the result)
+                    time.sleep(0.05)
+                cleaned.append(True)
+    assert cleaned == [True]

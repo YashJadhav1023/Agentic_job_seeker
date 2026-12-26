@@ -2,6 +2,30 @@
 from __future__ import annotations
 
 import composer
+import pytest
+
+
+@pytest.mark.parametrize("posting, expected", [
+    ("Bachelor's degree and 6+ years of experience.", 6),
+    ("Bachelor's degree, 5 years of relevant work experience required.", 5),
+    ("4 years of experience and a degree in computer science.", 4),
+    ("Bachelor's degree and 6 years of Python experience.", 6),
+    ("5+ years in DevOps. 1+ year of Terraform experience preferred.", 5),
+    ("Preferred: 1 year of Python experience. Minimum 4 years in DevOps.", 4),
+    ("5+ years in DevOps, 1 year of Python experience preferred.", 5),
+    ("Experience: 3 years required, 6 years preferred.", 3),
+    ("Experience: 2 years preferred, 5 years required.", 5),
+    ("2 years preferred but 5 years required.", 5),
+    ("6 years of Python experience preferred.", None),
+    ("Preferred: 4 years of Kubernetes experience.", None),
+    ("5 years of engineering experience required and AWS certification preferred.", 5),
+    ("3 years of experience with signing bonus.", 3),
+    ("We offer a 4 year degree program.", None),
+    ("Notice period of 2 months.", None),
+    ("We have been in business for 12 years.", None),
+])
+def test_experience_distinguishes_job_requirements_from_nearby_text(posting, expected):
+    assert composer.parse_experience(posting)["min_years"] == expected
 
 
 # ---------------------------------------------------------------- 1. JD experience parsing
@@ -324,5 +348,21 @@ def test_review_inbox_attaches_experience_without_leaking_description(monkeypatc
     assert "description" not in items[0]
     assert items[0]["experience"]["text"] == "Asks 2+ years - you have 1"
 
-
-
+@pytest.mark.parametrize("posting,expected", [
+    ("5+ years of experience (Kubernetes is a plus).", 5),
+    ("Experience: 4 years (AWS a plus).", 4),
+    ("Experience: (5+ years preferred).", None),
+    ("Bachelor's degree and 6+ years of CI/CD experience.", 6),
+    ("Bachelor's degree and 4+ years of C++ / Python experience.", 4),
+    ("Bachelor's degree and 3+ years of 24x7 experience.", 3),
+    ("4 year degree program.", None),
+    ("Notice period of 2 months.", None),
+    ("2 years of Python experience and 5 years of DevOps experience preferred.", None),
+    ("2 years preferred but 5 years required.", 5),
+    ("Experience: 3 years required, 6 years preferred.", 3),
+    ("5 years of engineering experience required and AWS certification preferred.", 5),
+    ("2 years of Python experience (AWS is a plus) and 5 years of DevOps experience preferred.", None),
+    ("Experience: (5+ years of Python, AWS preferred).", None),
+])
+def test_b51_experience_review_regressions(posting, expected):
+    assert composer.parse_experience(posting)["min_years"] == expected

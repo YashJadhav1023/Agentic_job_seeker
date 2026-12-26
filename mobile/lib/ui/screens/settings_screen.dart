@@ -445,7 +445,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ? uploadedAtRaw.substring(0, 16)
             : uploadedAtRaw)
         .replaceFirst('T', ' ');
-    final resumeText = res['exists'] == true
+    final resumeText = !verified || res['exists'] is! bool
+        ? statusSnapshot.isLoading
+            ? 'Checking your saved resume…'
+            : 'Could not verify your saved resume. Check the server connection.'
+        : res['exists'] == true
         ? '${res['original_filename'] ?? res['attachment_name']} · ${(((res['bytes'] as num?) ?? 0) / 1024).toStringAsFixed(0)} KB'
               '${uploadedAtShort.isNotEmpty ? ' · uploaded $uploadedAtShort' : ''}'
               '\nUsed for job search, scoring, emails and applications'
@@ -751,7 +755,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             const SizedBox(height: 18),
           ],
           // Resume & ATS owns resume upload and the keyword check.
-          if (widget.resumeOnly) ...[
+          if (widget.resumeOnly && !connected)
+            const NotConnectedCard(
+              message: 'Connect your server to upload a resume or check its ATS score.',
+            )
+          else if (widget.resumeOnly) ...[
           SectionHeader(
             title: widget.resumeOnly
                 ? 'Resume management'
@@ -812,8 +820,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   padding: const EdgeInsets.all(16),
                   child: ResumeAtsPanel(
                     enabled: connected && !_uploadingResume,
-                    savedResumeAvailable: verified
-                        ? res['exists'] == true
+                    savedResumeAvailable: verified && res['exists'] is bool
+                        ? res['exists'] as bool
                         : null,
                     savedResumeVersion: (
                       _resumeRevision,

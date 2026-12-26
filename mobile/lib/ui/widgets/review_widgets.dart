@@ -751,12 +751,16 @@ class _ReviewWhatsNeededSectionState
           const SizedBox(height: 16),
         ],
         if (need == 'answer' && questions.isEmpty) ...[
-          const InfoNotice(
-            message: 'No question could be read from this form. Open the company site to finish applying.',
-          ),
-          if (detail.isNotEmpty)
+          if (!reason.toLowerCase().contains('waited for your answer')) ...[
+            const InfoNotice(
+              message: 'No question could be read from this form. Open the company site to finish applying.',
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (detail.isNotEmpty) ...[
             Text(detail, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
+          ],
         ],
         if (need == 'answer' && questions.isNotEmpty) ...[
           for (final q in questions) ...[

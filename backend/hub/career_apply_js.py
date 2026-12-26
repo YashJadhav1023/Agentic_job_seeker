@@ -134,9 +134,22 @@ COLLECT_JS = r"""() => {
     }
     return '';
   };
+  // Skip embedded job-alert / newsletter signup widgets (e.g. Cardinal Health's af__Form with Interest Picker)
+  // so they are never mistaken for the job application form. Real forms with a resume upload or Apply/Submit stay.
+  const isAlertForm = form => {
+    if (!form || form.querySelector('input[type=file]')) return false;
+    const cls = typeof form.className === 'string' ? form.className : '';
+    const btns = [...form.querySelectorAll('button,input[type=submit],input[type=button]')];
+    const hasApplyBtn = btns.some(b => /\bapply\b|\bsubmit application\b|\bnext\b|\bcontinue\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
+    if (hasApplyBtn) return false;
+    if (/\baf__Form\b/.test(cls) && form.querySelector('[name="interestPicker"],#interestpicker-add-button,[aria-label*="job alert" i]')) return true;
+    const hasAlertBtn = btns.some(b => /\b(?:add job alert|create (?:a )?job alert|sign up for (?:job )?alerts?|subscribe|join (?:our )?talent (?:community|network))\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
+    return hasAlertBtn && !!form.querySelector('input[name*="interestPicker" i],input[id*="jobalert" i],[class*="interest-picker" i],[class*="job-alert" i]');
+  };
   for (const el of root.querySelectorAll('input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     if (el.closest('[data-ajs-skip]')) continue;   // filled by an ATS adapter (hub/ats)
+    if (isAlertForm(el.closest('form'))) continue;
     const type = (el.type || 'text').toLowerCase();
     if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
     const visible = vis(el);
@@ -248,6 +261,48 @@ COLLECT_JS = r"""() => {
   return out;
 }
 """
+
+# Visible prose for salary currency checks: walks live visible text nodes, skips <select>/<option>/listbox/
+# script/style/noscript/hidden subtrees, and appends only the SELECTED option of visible currency selects.
+SALARY_CONTEXT_JS = r"""() => {
+  if (!document.body) return '';
+  const skipTags = new Set(['SELECT', 'OPTION', 'OPTGROUP', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+  const isHidden = el => {
+    if (!el || el.nodeType !== 1) return false;
+    if (skipTags.has(el.tagName)) return true;
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    if (role === 'listbox' || role === 'option') return true;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('inert')) return true;
+    const cs = getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse';
+  };
+  if (isHidden(document.body)) return '';
+  const parts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === 1) return isHidden(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  let cur;
+  while ((cur = walker.nextNode())) {
+    const t = (cur.nodeValue || '').replace(/\s+/g, ' ').trim();
+    if (t) parts.push(t);
+  }
+  const selected = [];
+  for (const s of document.querySelectorAll('select')) {
+    const r = s.getBoundingClientRect();
+    if (!(r.width || r.height) || s.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    const cs = getComputedStyle(s);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') continue;
+    const hint = (s.name || '') + ' ' + (s.id || '') + ' ' + (s.getAttribute('aria-label') || '');
+    if (/currency|curr\b/i.test(hint) && s.selectedIndex >= 0) {
+      const opt = (s.options[s.selectedIndex].text || s.value || '').trim();
+      if (opt) selected.push('selected currency: ' + opt);
+    }
+  }
+  return parts.join(' ') + (selected.length ? '\n' + selected.join('\n') : '');
+}"""
 
 BLOCKERS_JS = r"""
 () => {

@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
-from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SURFACE_JS, UPLOAD_BUSY_JS
+from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SALARY_CONTEXT_JS, SURFACE_JS, UPLOAD_BUSY_JS
 
 CONFIRMATION_WAIT_MS = 12000
 UPLOAD_EVAL_MS = 2000  # B45 review 4 (L8): a detached upload input must not hang 30 s
@@ -1392,36 +1392,108 @@ _INPUT_LABEL_JS = """e => {
 }"""
 
 
+def _safe_is_checked(loc, timeout_ms: int = 2000) -> bool | None:
+    try:
+        return bool(loc.is_checked(timeout=timeout_ms))
+    except Exception:  # noqa: BLE001 - detached/re-rendered input
+        return None
+
+
+def _relocate_input(scope, meta: dict):
+    """If React replaced a radio/checkbox node on click, find the fresh matching control in `scope`."""
+    name = (meta or {}).get("name") or ""
+    value = (meta or {}).get("value")
+    kind = (meta or {}).get("kind") or ""
+    if not name or kind not in ("radio", "checkbox"):
+        return None
+    try:
+        same_name = [
+            el for el in scope.locator(f'input[type="{kind}"]').all()
+            if (el.get_attribute("name", timeout=1000) or "") == name
+        ]
+        for el in same_name:
+            raw_val = el.get_attribute("value", timeout=1000)
+            el_val = "on" if raw_val is None else raw_val
+            if el_val == (value or ""):
+                return el
+        # Standalone checkboxes (unique name in scope) can fall back safely; grouped checkboxes must match value.
+        if kind == "checkbox" and len(same_name) == 1:
+            return same_name[0]
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def _set_native_checked(scope, loc, checked: bool, why: dict | None = None) -> bool:
-    """Set a native radio / checkbox and verify it. LinkedIn keeps the input visually hidden (clipped, zero-size or
-    display:none) and draws it on its <label>, so check(force=True) hits nothing; a person clicks the label instead.
-    A label that holds a link (a privacy notice) gets a click event on the input itself, so the link is never followed."""
+    """Set a native radio / checkbox and verify it with bounded timeouts. LinkedIn keeps the input visually hidden
+    and draws it on its <label>, and may swallow label clicks or re-render the input node on change. A label holding
+    a link (privacy notice) gets a click event on the input itself so the link is never followed."""
+    meta = {}
+    try:
+        meta = loc.evaluate("e => ({kind: (e.type || '').toLowerCase(), name: e.name || '', value: e.value || ''})", timeout=2000)
+    except Exception:  # noqa: BLE001
+        pass
+
+    def _is_done() -> bool:
+        st = _safe_is_checked(loc)
+        if st is not None:
+            return st == checked
+        fresh = _relocate_input(scope, meta)
+        if fresh is None:
+            return False
+        return _safe_is_checked(fresh) == checked
+
     try:
         loc.set_checked(checked, timeout=3000, force=True)
     except Exception as e:  # noqa: BLE001 - hidden input: fall back to the label below
         if why is not None:
             why["first_error"] = type(e).__name__
-    if loc.is_checked() == checked:
+    if _is_done():
         return True
-    how = loc.evaluate(_INPUT_LABEL_JS)
+    try:
+        how = loc.evaluate(_INPUT_LABEL_JS, timeout=2000)
+    except Exception as e:  # noqa: BLE001
+        how = ""
+        if why is not None:
+            why["error"] = type(e).__name__
     if why is not None:
         why["fallback"] = how or "none"
     if how == "label":
         label = scope.locator("[data-ajs-label]").first
         try:
             label.click(timeout=3000)
-        except Exception as e:  # noqa: BLE001 - another layer takes the pointer: click the input itself, then verify
+        except Exception as e:  # noqa: BLE001 - another layer takes the pointer: click input below
             if why is not None:
                 why["label_error"] = type(e).__name__
-            loc.dispatch_event("click")
         finally:
             try:
-                label.evaluate("e => e.removeAttribute('data-ajs-label')")
+                label.evaluate("e => e.removeAttribute('data-ajs-label')", timeout=1500)
             except Exception:  # noqa: BLE001 - the label re-rendered; the tag went with it
                 pass
-    elif how == "link":
-        loc.dispatch_event("click")
-    return loc.is_checked() == checked
+        if _is_done():
+            return True
+    # Also try direct input click when label click returned without changing state (React preventDefault / SDUI).
+    for step in (lambda: loc.dispatch_event("click", timeout=2000),
+                 lambda: loc.evaluate("e => { e.click(); return !!e.checked; }", timeout=2000)):
+        try:
+            step()
+        except Exception as e:  # noqa: BLE001
+            if why is not None and not why.get("error"):
+                why["error"] = type(e).__name__
+        if _is_done():
+            return True
+    if _safe_is_checked(loc) is None:
+        fresh = _relocate_input(scope, meta)
+        if fresh is not None:
+            state = _safe_is_checked(fresh)
+            if state == checked:
+                return True
+            try:
+                fresh.evaluate("e => e.click()", timeout=2000)
+                return _safe_is_checked(fresh) == checked
+            except Exception:  # noqa: BLE001
+                pass
+    return False
 
 
 def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
@@ -1486,9 +1558,16 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                 return _iti_phone_ok(loc, actual, val)
             matches_value = digits(actual) == digits(val) if intent(d) == "phone" else norm(actual) == norm(val)
             from career_apply_fields import SALARY_INTENTS
-            if not matches_value and intent(d) in SALARY_INTENTS and re.fullmatch(r"\d+", str(val)):
-                # A salary box may group the typed rupees (12,00,000); the same number with separators is the answer.
-                matches_value = bool(re.fullmatch(r"[\d,\s]+", actual)) and re.sub(r"\D", "", actual) == str(val)
+            val_s, act_s = str(val).strip(), actual.strip()
+            if not matches_value and intent(d) in SALARY_INTENTS and re.fullmatch(r"[\d,\s]+(?:\.00?)?", val_s):
+                # A salary box may group rupees (6,00,000) or append zero cents (6,00,000.00).
+                val_digits = re.sub(r"\D", "", val_s.split(".", 1)[0])
+                act_base = act_s.split(".", 1)[0]
+                matches_value = (
+                    bool(re.fullmatch(r"[\d,\s]+(?:\.00?)?", act_s))
+                    and bool(val_digits)
+                    and re.sub(r"\D", "", act_base) == val_digits
+                )
             if not actual.strip() or not matches_value:
                 return False
         elif act == "select":
@@ -1580,6 +1659,86 @@ def _body_text(page) -> str:
         return "\n".join(sc.evaluate("() => document.body ? document.body.innerText : ''") for sc in _scopes(page))
     except Exception:  # noqa: BLE001
         return ""
+
+
+def _salary_context_text(page) -> str:
+    """Visible page text for salary currency checks, excluding unselected <select>/listbox options."""
+    try:
+        return "\n".join(sc.evaluate(SALARY_CONTEXT_JS) for sc in _scopes(page))
+    except Exception:  # noqa: BLE001
+        return _body_text(page)
+
+
+def _probe_combobox_options(scope, descs: list) -> None:
+    """For required unresolved role=combobox inputs with no captured options, open briefly to read visible choices."""
+    import json as _json
+    for d in descs:
+        if d.get("role") != "combobox" or d.get("options") or not d.get("required") or not d.get("i"):
+            continue
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        marked_pre = False
+        try:
+            scope.evaluate("""() => {
+              document.querySelectorAll('[role=listbox]').forEach(lb => {
+                const r = lb.getBoundingClientRect();
+                const cs = getComputedStyle(lb);
+                if ((r.width || r.height) && cs.display !== 'none' && cs.visibility !== 'hidden') {
+                  lb.setAttribute('data-ajs-pre-lb', '1');
+                }
+              });
+            }""")
+            marked_pre = True
+            loc.click(timeout=2000)
+            loc.page.wait_for_timeout(300)
+            ctrl_ids = (loc.get_attribute("aria-controls", timeout=1000) or "").split()
+            expanded = (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() == "true"
+            if ctrl_ids:
+                sel = ", ".join(f"[id={_json.dumps(cid)}] [role=option]" for cid in ctrl_ids)
+                lb_sel = ", ".join(
+                    f"[id={_json.dumps(cid)}][role=listbox]:not([data-ajs-pre-lb]), "
+                    f"[id={_json.dumps(cid)}] [role=listbox]:not([data-ajs-pre-lb])"
+                    for cid in ctrl_ids
+                )
+            else:
+                sel = "[role=listbox]:not([data-ajs-pre-lb]) [role=option]"
+                lb_sel = "[role=listbox]:not([data-ajs-pre-lb])"
+            lb_opened = False
+            try:
+                lb_opened = any(lb.is_visible(timeout=300) for lb in scope.locator(lb_sel).all())
+            except Exception:  # noqa: BLE001
+                lb_opened = False
+            opts = []
+            seen = set()
+            truncated = False
+            for o in scope.locator(sel).all():
+                try:
+                    if not o.is_visible(timeout=500):
+                        continue
+                    t = " ".join((o.inner_text(timeout=500) or "").split()).strip()
+                except Exception:  # noqa: BLE001
+                    continue
+                if t and t.casefold() not in seen:
+                    if len(opts) >= 50:
+                        truncated = True
+                        break
+                    seen.add(t.casefold())
+                    opts.append({"text": t, "value": t, "placeholder": False})
+            if expanded or lb_opened:
+                try:
+                    loc.press("Escape", timeout=1000)
+                except Exception:  # noqa: BLE001
+                    pass
+            # Only attach options when the complete list was captured; truncated lists would block valid replies.
+            if opts and not truncated:
+                d["options"] = opts
+        except Exception:  # noqa: BLE001 - never fail form scan when probing optional UI choices
+            continue
+        finally:
+            if marked_pre:
+                try:
+                    scope.evaluate("() => document.querySelectorAll('[data-ajs-pre-lb]').forEach(e => e.removeAttribute('data-ajs-pre-lb'))")
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 def _new_text(before: str, after: str) -> str:
@@ -2381,7 +2540,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             job_ctx = job
             if kind and not job.get("page_text"):
-                job_ctx = dict(job, page_text=_body_text(page))  # ATS dropdowns share the page-text salary context
+                job_ctx = dict(job, page_text=_salary_context_text(page))  # ATS dropdowns share the page-text salary context
             if kind:
                 unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
@@ -2406,7 +2565,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             plan, bad, missing = [], [], []
             preview_upload = False
             if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
-                job_ctx = dict(job, page_text=_body_text(page))  # a salary question without a unit reads the page for an India/INR signal
+                job_ctx = dict(job, page_text=_salary_context_text(page))  # exclude unselected currency <select> options
             F_plan = _with_group_saved_yes(F, descs)
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
@@ -2433,6 +2592,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 captcha_missing = [d for d in missing if intent(d) == "captcha"]
                 other_missing = [d for d in missing if intent(d) != "captcha"]
                 if other_missing:
+                    if ask_user is not None:
+                        _probe_combobox_options(scope, other_missing)
                     if ask_user is not None and _ask_missing(other_missing, F, job_ctx, ask_user, budget, all_descs=descs):
                         continue  # the user answered in the app: plan this step again with the answers
                     try:

@@ -1313,6 +1313,7 @@ Future<void> showJobDetails(
   Map<String, dynamic> job, {
   VoidCallback? onReview,
 }) {
+  FocusManager.instance.primaryFocus?.unfocus();
   final messenger = ScaffoldMessenger.maybeOf(context);
   final router = GoRouter.maybeOf(context);
   return showModalBottomSheet<void>(

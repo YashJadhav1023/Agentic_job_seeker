@@ -425,6 +425,7 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
           decoration: const InputDecoration(
             labelText: 'Add job keywords (optional)',
             hintText: 'Python, AWS, Docker, Terraform',
+            helperMaxLines: 2,
             helperText:
                 'Leave blank to check your whole resume, or add keywords from a job posting.',
             alignLabelWithHint: true,

@@ -73,6 +73,72 @@ void _size(WidgetTester tester, Size size) {
 
 void main() {
   group('A: connection and navigation', () {
+    for (final exists in <bool?>[null, false, true]) {
+      testWidgets('ATS distinguishes unknown resume status from exists=$exists', (
+        tester,
+      ) async {
+        _size(tester, const Size(390, 844));
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsStoreProvider.overrideWithValue(_MemoryStore()),
+              clientProvider.overrideWithValue(_mockClient()),
+              statusProvider.overrideWith((ref) async => {
+                if (exists != null)
+                  'resume': {'exists': exists, 'original_filename': 'Sample.pdf'},
+              }),
+            ],
+            child: const MaterialApp(home: SettingsScreen(resumeOnly: true)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Could not verify your saved resume'),
+          exists == null ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('No resume on the server yet'),
+          exists == false ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('Sample.pdf'),
+          exists == true ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
+    for (final route in ['/settings/profile', '/settings/resume']) {
+      testWidgets('unconfigured $route offers setup and Back returns here', (
+        tester,
+      ) async {
+        _size(tester, const Size(390, 844));
+        final router = buildRouter(initialLocation: route);
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [settingsStoreProvider.overrideWithValue(_MemoryStore())],
+            child: JobSeekerApp(router: router),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final connect = find.byKey(const ValueKey('not-connected-connect'));
+        expect(connect, findsOneWidget);
+        expect(find.text('Retry loading profile'), findsNothing);
+        expect(find.textContaining('No resume on the server'), findsNothing);
+        await tester.tap(connect);
+        await tester.pumpAndSettle();
+        expect(find.text('Settings & Linked Accounts'), findsOneWidget);
+        expect(
+          router.routerDelegate.currentConfiguration.last.matchedLocation,
+          '/settings',
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(router.routerDelegate.currentConfiguration.uri.path, route);
+        expect(connect, findsOneWidget);
+      });
+    }
+
     testWidgets(
       'Home Connect pushes Settings without switching nav to Menu and Back returns Home',
       (tester) async {

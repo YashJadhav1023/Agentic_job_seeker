@@ -337,7 +337,7 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
         ? 'STOP is on · scheduled searches and sending are paused'
         : '$where · Default · ${automation.mode()}'
           '${linked.contains('Indeed') ? '\nFinish Indeed applications on your phone.' : ''}'
-          '${data['scheduler'] != null ? '\n${automation.next}' : ''}';
+          '${data['scheduler'] != null ? '\n${automation.nextForHero}' : ''}';
     return NrHeroCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1017,7 +1017,7 @@ class _HomeAlertsSheet extends ConsumerWidget {
         _AlertRow(
           key: const ValueKey('alert-questions'),
           icon: 'circle-alert',
-          title: 'Answer $qCount 1-time question${qCount == 1 ? '' : 's'}',
+          title: 'Answer $qCount question${qCount == 1 ? '' : 's'}',
           subtitle: 'Answer once and it is reused on future forms',
           onTap: () => open(() => router.push('/questions')),
         ),

@@ -840,6 +840,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
           'reason':
               'No pending review action right now. This job may have moved to another stage or been removed.',
         };
+    FocusManager.instance.primaryFocus?.unfocus();
     await showJobDetails(context, jobToOpen);
   }
 
@@ -956,6 +957,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                           Expanded(
                             child: TextField(
                               controller: _search,
+                              onTapOutside: _reviewOnly
+                                  ? (_) => FocusManager.instance.primaryFocus?.unfocus()
+                                  : null,
                               style: nrText(context, size: 13),
                               decoration:
                                   nrInputDecoration(

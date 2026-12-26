@@ -260,7 +260,8 @@ def items() -> list[dict]:
     placeholders = ",".join("?" for _ in selected_apply.REVIEW_STATES)
     with core.db() as db:
         rows = db.execute(
-            "SELECT t.*, j.title, j.company, j.location, j.url, j.apply_url, j.apply_type, j.resolve_note, j.reason AS job_reason "
+            "SELECT t.*, j.title, j.company, j.location, j.url, j.apply_url, j.apply_type, j.resolve_note, "
+            "j.reason AS job_reason, j.description AS job_description "
             "FROM application_tasks t "
             "JOIN jobs j ON j.id = t.job_id "
             "WHERE t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
@@ -272,6 +273,7 @@ def items() -> list[dict]:
     pending_rows = form_qa.pending()
     all_rows = form_qa.all_questions()
     out = []
+    descs: dict[int, str] = {}
     with core.db() as db:
         for row in rows:
             result = _parse_result(row["result"])
@@ -335,6 +337,8 @@ def items() -> list[dict]:
                 ) or None,
                 "updated_at": row["updated_at"],
             })
+            descs[row["job_id"]] = row["job_description"] or ""
+    selected_apply.attach_experience(out, descs)
     out.sort(key=lambda item: (item["updated_at"], item["task_id"]), reverse=True)
     out.sort(key=lambda item: _NEED_RANK[item["need"]])
     return out

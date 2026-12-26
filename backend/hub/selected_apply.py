@@ -1350,12 +1350,63 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
     return response
 
 
+def _safe_owner_years():
+    import composer
+    try:
+        profile = core.load_profile() or {}
+    except Exception:  # noqa: BLE001 - minimal test environments may have no profile
+        return None
+    years = composer.candidate_experience_years(profile)
+    if years is not None:
+        return years
+    applicant = profile.get("applicant") or {}
+    raw = applicant.get("experience_years")
+    raw_empty = raw is None or str(raw).strip().lower() in composer.EMPTY_YEARS
+    resume_path = applicant.get("resume_path")
+    if raw_empty and resume_path:
+        try:
+            if Path(resume_path).is_file():
+                return composer.estimate_resume_years(composer.resume_text(resume_path))
+        except Exception:  # noqa: BLE001 - unreadable resume must not fail job listing
+            return None
+    return None
+
+
+def attach_experience(jobs: list[dict], descriptions: dict[int, str] | None = None) -> list[dict]:
+    """Attach parsed JD experience requirement and owner comparison to each job dict."""
+    if not jobs:
+        return jobs
+    import composer
+    owner_years = _safe_owner_years()
+    for job in jobs:
+        jid = job.get("id") if job.get("id") is not None else job.get("job_id")
+        raw_desc = job.get("description")
+        if raw_desc is None and descriptions is not None:
+            raw_desc = descriptions.get(jid, "")
+        desc = str(raw_desc or "")
+        if desc.strip():
+            clean_desc, _ = composer.sanitize_posting(desc)
+            exp = composer.parse_experience(clean_desc)
+        else:
+            exp = {"min_years": None, "max_years": None, "label": ""}
+        job["experience"] = {
+            "min_years": exp["min_years"],
+            "max_years": exp["max_years"],
+            "label": exp["label"],
+            "owner_years": owner_years,
+            "text": composer.experience_summary(exp, owner_years),
+        }
+    return jobs
+
+
 def decorate(jobs: list[dict]) -> list[dict]:
     if not jobs:
         return jobs
     ids = [j["id"] for j in jobs]
+    placeholders = ",".join("?" for _ in ids)
     with core.db() as db:
-        rows = [dict(r) for r in db.execute(f"SELECT * FROM application_tasks WHERE job_id IN ({','.join('?' for _ in ids)}) ORDER BY id", ids)]
+        rows = [dict(r) for r in db.execute(f"SELECT * FROM application_tasks WHERE job_id IN ({placeholders}) ORDER BY id", ids)]
+        descs = {r["id"]: r["description"] or "" for r in db.execute(f"SELECT id, description FROM jobs WHERE id IN ({placeholders})", ids)}
     latest = {r["job_id"]: r for r in rows}
     for job in jobs:
         task = latest.get(job["id"])
@@ -1396,6 +1447,7 @@ def decorate(jobs: list[dict]) -> list[dict]:
         job["display"] = core.application_display(display_state,
                                                   outcome if isinstance(outcome, dict) else {},
                                                   url=job.get("apply_url") or job.get("url") or "")
+    attach_experience(jobs, descs)
     return jobs
 
 

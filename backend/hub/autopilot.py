@@ -467,6 +467,20 @@ def location_mismatch(profile: dict, job: dict) -> str:
     return "location outside search preferences"
 
 
+EXP_PENALTY_PER_YEAR = 8.0
+EXP_PENALTY_MAX = 25.0
+
+
+def experience_penalty(req_years, owner_years) -> float:
+    """Score deduction when a job asks for more years than the owner has (capped at 25)."""
+    if req_years is None or owner_years is None:
+        return 0.0
+    extra = float(req_years) - float(owner_years)
+    if extra <= 0:
+        return 0.0
+    return min(EXP_PENALTY_MAX, round(extra * EXP_PENALTY_PER_YEAR, 1))
+
+
 def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     """-> (score 0-100, matched skills, reason). reason is set when the job is rejected."""
     title, jd = job["title"], job.get("description") or ""
@@ -478,12 +492,13 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     if geo_reason:
         return 0, [], geo_reason
     parsed = composer.parse_jd(title, job.get("company", ""), jd, profile)
-    req_years = parsed["min_years"]
-    if req_years and req_years > 15:
+    req_years = parsed.get("min_years")
+    if req_years is not None and req_years > 15:
         # Treat > 15 as parser artifact -> score normally
         req_years = None
-    if req_years and req_years > max_years(profile, c):
-        return 0, [], f"needs {req_years}+ years"
+    if req_years is not None and req_years > max_years(profile, c):
+        return 0, [], f"needs {composer._fmt_years(req_years)}+ years"
+    owner_years = composer.candidate_experience_years(profile, (rp or {}).get("text") or "")
     jd_skills = parsed["skills"] or composer.skills_in(title, profile)
     matched = [k for k in jd_skills if k in rp["skills"]]
     total = sum(composer.SKILL_WEIGHT.get(k, 1) for k in jd_skills) or 1
@@ -494,6 +509,7 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
         score += 10
     if len(jd) > 200:
         score += 10
+    score = max(0.0, score - experience_penalty(req_years, owner_years))
     if len(matched) < 2:
         return min(score, 30), matched, "weak skill overlap"
     return round(score, 1), matched, ""

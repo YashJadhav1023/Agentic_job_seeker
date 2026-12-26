@@ -766,8 +766,12 @@ def _evaluate_match(profile: dict, cfg: dict, rp: dict, job: dict, role_override
         # User explicitly typed a target role; evaluate title + location similarity honestly.
         best_sim = max((career_resolve.title_similarity(r, job.get("title", "")) for r in role_override), default=0.0)
         if best_sim >= career_resolve.TITLE_MIN:
+            import composer
             loc_bonus = 15 if (loc_override and not autopilot.location_mismatch(eff, job)) else 0
-            override_score = round(min(100.0, max(float(sc), 45.0 + 40.0 * best_sim + loc_bonus)), 1)
+            parsed = composer.parse_jd(job.get("title", ""), job.get("company", ""), job.get("description") or "", eff)
+            owner_years = composer.candidate_experience_years(eff, (rp or {}).get("text") or "")
+            penalty = autopilot.experience_penalty(parsed.get("min_years"), owner_years)
+            override_score = round(max(0.0, min(100.0, max(float(sc), 45.0 + 40.0 * best_sim + loc_bonus)) - penalty), 1)
             return override_score, matched, override_score >= min_score, ""
     if not reason and sc < min_score:
         return float(sc), matched, False, f"below min score ({sc:g} < {min_score:g})"

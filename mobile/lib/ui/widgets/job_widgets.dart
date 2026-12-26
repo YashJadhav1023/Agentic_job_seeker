@@ -18,6 +18,13 @@ String jobText(Map<String, dynamic> job, String key, [String fallback = '']) {
   return value.isEmpty ? fallback : value;
 }
 
+/// One-line JD experience summary from the backend (empty when JD states no years).
+String jobExperienceLine(Map<String, dynamic> job) {
+  final exp = job['experience'];
+  if (exp is Map) return '${exp['text'] ?? ''}'.trim();
+  return '';
+}
+
 int? jobId(Map<String, dynamic> job) =>
     int.tryParse('${job['id'] ?? job['job_id'] ?? ''}');
 
@@ -1115,6 +1122,18 @@ class _JobCardState extends State<JobCard> {
                         color: AppTheme.textSecondaryOf(context),
                       ),
                     ),
+                    if (jobExperienceLine(job).isNotEmpty)
+                      Text(
+                        jobExperienceLine(job),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: nrText(
+                          context,
+                          size: 11.5,
+                          weight: FontWeight.w600,
+                          color: AppTheme.textSecondaryOf(context),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1324,6 +1343,20 @@ Future<void> showJobDetails(
                 jobText(job, 'location'),
               ].where((s) => s.isNotEmpty).join(' · '),
             ),
+            if (jobExperienceLine(job).isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                jobExperienceLine(job),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: nrText(
+                  context,
+                  size: 12.5,
+                  weight: FontWeight.w600,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Wrap(
               spacing: 8,

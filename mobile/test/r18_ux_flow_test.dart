@@ -457,9 +457,9 @@ void main() {
     });
   });
 
-  group('D: Search 4 discovery tabs and WhatsApp gating', () {
+  group('D: Search 3 discovery tabs and WhatsApp gating', () {
     testWidgets(
-      'all 4 discovery tabs work and fit 320x640 at text scale 1.5 without overflow; Google Jobs & Glassdoor remain',
+      'all 3 discovery tabs work and fit 320x640 at text scale 1.5 without overflow; Google Jobs & Glassdoor remain',
       (tester) async {
         _size(tester, const Size(320, 640));
         for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
@@ -492,12 +492,7 @@ void main() {
           expect(find.text('HR Emails'), findsOneWidget);
           expect(find.text('Google Jobs'), findsOneWidget);
           expect(find.text('Glassdoor'), findsOneWidget);
-          expect(tester.takeException(), isNull);
-
-          await tester.ensureVisible(find.byKey(const ValueKey('search-mode:career')));
-          await tester.tap(find.byKey(const ValueKey('search-mode:career')));
-          await tester.pumpAndSettle();
-          expect(find.byKey(const ValueKey('search-career-card')), findsOneWidget);
+          expect(find.byKey(const ValueKey('search-mode:career')), findsNothing);
           expect(tester.takeException(), isNull);
 
           await tester.ensureVisible(find.byKey(const ValueKey('search-mode:posts')));

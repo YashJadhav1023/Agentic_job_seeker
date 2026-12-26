@@ -327,7 +327,7 @@ def test_n16_bot_reports_a_refused_run_as_failed(bot, monkeypatch):
 
     monkeypatch.setattr(bot, "get_driver", lambda: Drv())
     monkeypatch.setattr(bot, "linkedin_login", lambda d: True)
-    monkeypatch.setattr(bot, "search_jobs", lambda d, k: None)
+    monkeypatch.setattr(bot, "search_jobs", lambda d, k, **kw: None)
     monkeypatch.setattr(bot, "get_job_cards", lambda d: [Card()])
     monkeypatch.setattr(bot, "apply_to_job", refused)
     monkeypatch.setattr(bot, "save_log", lambda titles: None)

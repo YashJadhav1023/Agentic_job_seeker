@@ -76,18 +76,18 @@ def test_send_approved_reply_allows_human_recruiter_on_board_domain(tmp_path, mo
 @pytest.mark.parametrize(
     "location,expected_reason",
     [
-        ("Argentina - Remote", "Only for people in Argentina"),  # B46: Remote is not another country's remote
-        ("Mexico - Remote", "Only for people in Mexico"),
-        ("Brazil - Remote", "Only for people in Brazil"),
-        ("US Only - Remote", "Not open to people in India"),
-        ("Remote - US", "Not open to people in India"),
-        ("Remote - U.S.", "Not open to people in India"),
-        ("Remote (UK)", "Not open to people in India"),
-        ("Remote (U.K.)", "Not open to people in India"),
-        ("US, Remote", "Not open to people in India"),
-        ("EMEA - Remote", "Not open to people in India"),
-        ("AMER - Remote", "Not open to people in India"),
-        ("EU - Remote", "Not open to people in India"),
+        ("Argentina - Remote", ""),  # B48: remote is open from any country
+        ("Mexico - Remote", ""),
+        ("Brazil - Remote", ""),
+        ("US Only - Remote", ""),
+        ("Remote - US", ""),
+        ("Remote - U.S.", ""),
+        ("Remote (UK)", ""),
+        ("Remote (U.K.)", ""),
+        ("US, Remote", ""),
+        ("EMEA - Remote", ""),
+        ("AMER - Remote", ""),
+        ("EU - Remote", ""),
         ("APAC Only - Remote", ""),
         ("India / US - Remote", ""),
         ("India - Remote", ""),
@@ -131,13 +131,13 @@ def test_score_job_filters_foreign_country_remote(location, expected_reason):
 @pytest.mark.parametrize(
     "location,expected_reason",
     [
-        ("Argentina - Remote", "Only for people in Argentina"),
-        ("Mexico - Remote", "Only for people in Mexico"),
-        ("US Only - Remote", "Not open to people in India"),
-        ("EMEA - Remote", "Not open to people in India"),
+        ("Argentina - Remote", ""),
+        ("Mexico - Remote", ""),
+        ("US Only - Remote", ""),
+        ("EMEA - Remote", ""),
     ],
 )
-def test_score_job_filters_foreign_remote_without_remote_opt_in(location, expected_reason):
+def test_score_job_keeps_foreign_remote_without_remote_opt_in(location, expected_reason):
     import autopilot
 
     profile = {
@@ -159,11 +159,12 @@ def test_score_job_filters_foreign_remote_without_remote_opt_in(location, expect
         "description": "Looking for a DevOps Engineer with Kubernetes, Docker, Terraform, and AWS experience. " * 4,
     }
     score, _matched, reason = autopilot.score_job(profile, cfg, rp, job)
-    assert score == 0 and reason == expected_reason
+    assert reason == expected_reason and score >= 70
 
 
 def test_foreign_remote_handles_string_applicant_location():
     import autopilot
 
-    assert autopilot._foreign_remote_mismatch({"applicant": {"location": "Pune, India"}}, "US - Remote") == ""
-    assert autopilot._foreign_remote_mismatch({"applicant": "not-a-dict"}, "US - Remote") == ""
+    prof = {"search": {"locations": ["Pune"]}}
+    assert autopilot.location_mismatch({**prof, "applicant": {"location": "Pune, India"}}, {"location": "US - Remote"}) == ""
+    assert autopilot.location_mismatch({**prof, "applicant": "not-a-dict"}, {"location": "US - Remote"}) == ""

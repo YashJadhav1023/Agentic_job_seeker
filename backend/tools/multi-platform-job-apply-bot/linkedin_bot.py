@@ -118,21 +118,38 @@ def linkedin_login(driver):
 
 
 # ─── Search Jobs ──────────────────────────────────────────────
-def search_jobs(driver, keyword):
+# job-hub patch (B48): LinkedIn geoIds for the profile's preferred country (config SEARCH["location"]), and the
+# worldwide one for the remote search. A country not listed keeps LinkedIn's free-text location only.
+GEO_IDS = {"india": "102713980", "united states": "103644278", "usa": "103644278", "united kingdom": "101165590",
+           "uk": "101165590", "canada": "101174742", "germany": "101282230", "australia": "101452733",
+           "singapore": "102454443", "united arab emirates": "104305776", "uae": "104305776",
+           "netherlands": "102890719", "ireland": "104738515", "france": "105015875"}
+WORLDWIDE_GEO_ID = "92000000"
+
+
+def search_plan():
+    """(keyword, remote_worldwide) for each search: every preferred-country search first, then the worldwide remote
+    ones, so remote searches never use the run's allowance before a country search (B48 review L4)."""
+    return [(k, w) for w in (False, True) for k in config.SEARCH["keywords"]]
+
+
+def search_jobs(driver, keyword, remote_worldwide=False):
     log.info(f"🔍 Searching: {keyword}")
 
     url = (
         f"https://www.linkedin.com/jobs/search/?"
         f"keywords={keyword.replace(' ', '%20')}"
-        f"&location={config.SEARCH['location'].replace(' ', '%20')}"
+        f"&location={('Worldwide' if remote_worldwide else config.SEARCH['location']).replace(' ', '%20')}"
         f"&f_AL=true"    # Easy Apply filter
         f"&f_TPR=r604800" # Past Week (7 Days)
         f"&sortBy=DD"    # Latest first
     )
-    # job-hub patch (B46): /jobs/search-results/ drops location=; LinkedIn's India geoId keeps the search in India.
-    if "india" in str(config.SEARCH.get("location", "")).lower():
-        url += "&geoId=102713980"
-    if config.SEARCH.get("remote_only"):
+    # job-hub patch (B46/B48): /jobs/search-results/ drops location=; the geoId keeps the search in the profile's
+    # preferred country, or worldwide for the remote search (remote jobs are open from any country).
+    geo = WORLDWIDE_GEO_ID if remote_worldwide else GEO_IDS.get(str(config.SEARCH.get("location", "")).strip().lower())
+    if geo:
+        url += f"&geoId={geo}"
+    if remote_worldwide or config.SEARCH.get("remote_only"):
         url += "&f_WT=2"
 
 
@@ -195,13 +212,15 @@ def location_skip(location):
         import core
         profile = core.load_profile()
         reason = autopilot.location_mismatch(profile, {"location": loc})
-        # Same place rule as the hub (home country, its cities and their other names, APAC, worldwide).
-        home_place = autopilot.names_home_place(profile, loc)
+        # B48: a remote job is open from any country; any other card must be a place the hub's rule accepts
+        # (home country, its cities and their other names, APAC, worldwide, a preferred city's state).
+        known_place = (autopilot.is_remote_location(loc) or autopilot.names_home_place(profile, loc)
+                       or autopilot.state_only_preferred(profile, loc))
     except Exception:  # noqa: BLE001 - without the owner's rules nothing is applied
         return "location rules unavailable"
     if reason:
         return reason
-    return "" if home_place else "location outside search preferences"
+    return "" if known_place else "location outside search preferences"
 
 
 # The detail pane must show the card that passed the checks before anything is clicked (B46 review M2).
@@ -866,8 +885,8 @@ def run_linkedin_bot():
             return
 
         # Har keyword ke liye jobs search karo
-        for keyword in config.SEARCH["keywords"]:
-            search_jobs(driver, keyword)
+        for keyword, worldwide in search_plan():
+            search_jobs(driver, keyword, remote_worldwide=worldwide)
 
             # Continuous Pagination
             page = 1

@@ -12,7 +12,6 @@ import '../widgets/common.dart';
 import '../widgets/job_widgets.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
-import 'career_page_finder_section.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 import 'whatsapp_screen.dart' show whatsappGatewayMessage, whatsappProvider;
 
@@ -22,11 +21,15 @@ const _boards = [
   ('naukri', 'Naukri'),
   ('google', 'Google Jobs'),
   ('glassdoor', 'Glassdoor'),
+  ('career', 'Career'),
 ];
+
+const _maxCareerLinks = 10;
+const _tooManyLinks = 'Add $_maxCareerLinks links or fewer.';
 
 enum _Phase { form, searching, results }
 
-enum _SearchMode { boards, career, posts, hr }
+enum _SearchMode { boards, posts, hr }
 
 class GlobalSearchScreen extends ConsumerStatefulWidget {
   const GlobalSearchScreen({
@@ -43,7 +46,6 @@ class GlobalSearchScreen extends ConsumerStatefulWidget {
 }
 
 _SearchMode _parseSearchMode(String? raw) => switch (raw?.toLowerCase()) {
-  'career' => _SearchMode.career,
   'posts' => _SearchMode.posts,
   'hr' => _SearchMode.hr,
   _ => _SearchMode.boards,
@@ -54,7 +56,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   final _query = TextEditingController();
   final _location = TextEditingController();
   final _company = TextEditingController();
-  final _careerCompanies = TextEditingController();
+  final _careerLinks = TextEditingController();
   final _postKeywords = TextEditingController();
   final _postLocations = TextEditingController();
   _SearchMode _mode = _SearchMode.boards;
@@ -82,7 +84,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   @override
   void initState() {
     super.initState();
-    _mode = _parseSearchMode(widget.initialMode);
+    _openMode(widget.initialMode);
     WidgetsBinding.instance.addObserver(this);
     if (ref.read(clientProvider) != null) _loadCities();
   }
@@ -92,9 +94,21 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     super.didUpdateWidget(oldWidget);
     if (widget.initialMode != oldWidget.initialMode &&
         widget.initialMode != null) {
-      setState(() => _mode = _parseSearchMode(widget.initialMode));
+      setState(() => _openMode(widget.initialMode));
     }
   }
+
+  /// `career` was a tab of its own; it now means Boards with Career selected.
+  void _openMode(String? raw) {
+    _mode = _parseSearchMode(raw);
+    if (raw?.toLowerCase() == 'career') _sites.add('career');
+  }
+
+  List<String> _careerUrls() => _careerLinks.text
+      .split(RegExp(r'[\s,;]+'))
+      .where((e) => e.isNotEmpty)
+      .toSet()
+      .toList();
 
   Future<void> _loadCities() async {
     try {
@@ -140,7 +154,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     _query.dispose();
     _location.dispose();
     _company.dispose();
-    _careerCompanies.dispose();
+    _careerLinks.dispose();
     _postKeywords.dispose();
     _postLocations.dispose();
     super.dispose();
@@ -193,6 +207,13 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       );
       return;
     }
+    final careerUrls = _sites.contains('career')
+        ? _careerUrls()
+        : const <String>[];
+    if (careerUrls.length > _maxCareerLinks) {
+      setState(() => _error = _tooManyLinks);
+      return;
+    }
     if (_location.text.trim().isNotEmpty) _addCities();
     if (_autoApply && !_preview && !await _confirmAutomaticApply()) return;
     if (!mounted) return;
@@ -214,6 +235,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         if (_query.text.trim().isNotEmpty) 'query': _query.text.trim(),
         if (_cities.isNotEmpty) 'locations': _cities.toList(),
         'sites': _sites.toList(),
+        if (careerUrls.isNotEmpty) 'career_urls': careerUrls,
         'auto_apply': _autoApply,
         'dry_run': _preview,
       });
@@ -502,7 +524,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     title: 'Search & Discover',
     subtitle: switch (_mode) {
       _SearchMode.boards => 'Find your next right-fit role across boards.',
-      _SearchMode.career => 'Scan company career pages directly.',
       _SearchMode.posts => 'Find recent LinkedIn hiring posts.',
       _SearchMode.hr => 'Discover & reach HR contacts directly.',
     },
@@ -521,7 +542,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   Widget _modeBar() {
     const items = <(_SearchMode, String, String)>[
       (_SearchMode.boards, 'Boards', 'search'),
-      (_SearchMode.career, 'Career', 'building-2'),
       (_SearchMode.posts, 'Hiring Posts', 'newspaper'),
       (_SearchMode.hr, 'HR Emails', 'user-search'),
     ];
@@ -617,7 +637,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       const SizedBox(height: 14),
       ...switch (_mode) {
         _SearchMode.boards => _jobsForm(),
-        _SearchMode.career => _careerView(),
         _SearchMode.posts => _postsView(),
         _SearchMode.hr => _hrView(),
       },
@@ -753,6 +772,35 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             ),
             const SizedBox(height: 6),
             _helper('Google Jobs and Glassdoor often block the server.'),
+            if (_sites.contains('career')) ...[
+              const SizedBox(height: 14),
+              Text(
+                'Company or career page links (optional)',
+                style: nrText(context, size: 12.5, weight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('search-career-links'),
+                controller: _careerLinks,
+                style: fieldStyle,
+                // Multi-line so pasted line breaks are kept between links.
+                minLines: 1,
+                maxLines: 4,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) {
+                  if (_error == _tooManyLinks) setState(() => _error = null);
+                },
+                decoration: nrInputDecoration(
+                  context,
+                  hintText: 'acme.com/careers, separated by commas',
+                  prefixIcon: _fieldIcon('building-2'),
+                ).copyWith(prefixIconConstraints: _iconBox),
+              ),
+              _helper(
+                'Finds jobs on company career pages for your role and city.',
+              ),
+            ],
           ],
         ),
       ),
@@ -782,139 +830,6 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       .map((e) => e.trim())
       .where((e) => e.isNotEmpty)
       .toList();
-
-  List<Widget> _careerView() {
-    final fieldStyle = nrText(context, size: 13);
-    final subMode = ref.watch(careerPageFinderProvider).subMode;
-    final subNotifier = ref.read(careerPageFinderProvider.notifier);
-    return [
-      Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: AppTheme.softOf(context),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            for (final (mode, keyName, label) in const [
-              (CareerSubMode.sites, 'career-submode:sites', 'Career sites'),
-              (
-                CareerSubMode.findOnPage,
-                'career-submode:find',
-                'Find jobs on career page',
-              ),
-            ])
-              Builder(
-                builder: (context) {
-                  final on = subMode == mode;
-                  return Semantics(
-                    selected: on,
-                    button: true,
-                    child: Material(
-                      key: ValueKey(keyName),
-                      color: on
-                          ? AppTheme.surfaceOf(context)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => subNotifier.setSubMode(mode),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          child: Text(
-                            label,
-                            style: nrText(
-                              context,
-                              size: 12,
-                              weight: FontWeight.w700,
-                              color: on
-                                  ? AppTheme.textOf(context)
-                                  : AppTheme.textMutedOf(context),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 12),
-      if (subMode == CareerSubMode.findOnPage)
-        const CareerPageFinderSection()
-      else ...[
-        NrCard(
-          key: const ValueKey('search-career-card'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  NrIconTile(
-                    'building-2',
-                    size: 36,
-                    iconSize: 18,
-                    background: AppTheme.primarySoftOf(context),
-                    foreground: AppTheme.primaryDeepOf(context),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Company Career Sites',
-                      style: nrText(context, size: 14.5, weight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Scan employer career pages for open roles and add matches to your Jobs pipeline. No applications are sent automatically.',
-                style: nrText(
-                  context,
-                  size: 12,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _careerCompanies,
-                style: fieldStyle,
-                textInputAction: TextInputAction.done,
-                decoration: nrInputDecoration(
-                  context,
-                  hintText: 'Companies or domains (e.g. acme.com, stripe.com)',
-                  prefixIcon: _fieldIcon('building-2'),
-                ).copyWith(prefixIconConstraints: _iconBox),
-              ),
-              _helper(
-                'Separate multiple entries with commas, or leave empty to scan known companies.',
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        NrGradientButton(
-          key: const ValueKey('search-career:open'),
-          label: 'Scan career sites',
-          icon: 'building-2',
-          onPressed: () {
-            final companies = _splitCsv(_careerCompanies.text);
-            context.push(
-              '/tools/career_scan',
-              extra: {if (companies.isNotEmpty) 'companies': companies},
-            );
-          },
-        ),
-      ],
-    ];
-  }
 
   List<Widget> _postsView() {
     final fieldStyle = nrText(context, size: 13);

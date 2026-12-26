@@ -1,14 +1,11 @@
 import 'dart:convert';
 
-import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
-import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
-import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'screen_regressions_test.dart' show phoneSize;
 import 'ui_regression_test.dart' show testApp, testClient;
 
 void main() {
@@ -174,75 +171,4 @@ void main() {
     expect(find.textContaining('0 done'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
-
-  testWidgets('Career finder header icon exists in the bundled Lucide icon set', (
-    tester,
-  ) async {
-    phoneSize(tester);
-    await tester.pumpWidget(
-      testApp(
-        const GlobalSearchScreen(initialMode: 'career'),
-        client: testClient(
-          handler: (req) async => http.Response('{}', 200),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const ValueKey('career-submode:find')));
-    await tester.pumpAndSettle();
-
-    final tileFinder = find.descendant(
-      of: find.byKey(const ValueKey('career-finder-card')),
-      matching: find.byType(NrIconTile),
-    );
-    expect(tileFinder, findsOneWidget);
-    final tile = tester.widget<NrIconTile>(tileFinder);
-    expect(
-      LucideIcon.has(tile.icon),
-      isTrue,
-      reason: 'Header icon "${tile.icon}" is missing from lucide_icons.g.dart',
-    );
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets(
-    'Career finder Find jobs button has proper button semantics and label',
-    (tester) async {
-      phoneSize(tester);
-      final handle = tester.ensureSemantics();
-      try {
-        await tester.pumpWidget(
-          testApp(
-            const GlobalSearchScreen(initialMode: 'career'),
-            client: testClient(
-              handler: (req) async => http.Response('{}', 200),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byKey(const ValueKey('career-submode:find')));
-        await tester.pumpAndSettle();
-
-        final submit = find.byKey(const ValueKey('career-finder-submit'));
-        await reveal(tester, submit);
-
-        expect(find.bySemanticsLabel('Find jobs'), findsOneWidget);
-        expect(
-          tester.getSemantics(submit),
-          matchesSemantics(
-            label: 'Find jobs',
-            isButton: true,
-            hasEnabledState: true,
-            isEnabled: true,
-            hasTapAction: true,
-          ),
-        );
-        await tester.pumpWidget(const SizedBox());
-      } finally {
-        handle.dispose();
-      }
-    },
-  );
 }

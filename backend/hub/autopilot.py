@@ -158,6 +158,24 @@ def search_pairs(profile: dict, c: dict, name: str) -> list:
     return core.rotate(name, [[k, l] for k in kws for l in locs], int(c.get("max_search_queries", 6)))
 
 
+def preferred_country(profile: dict) -> str:
+    """The country the owner wants to work in: the first country named in search.locations, else the country of the
+    first preferred city, else applicant.location.country. "" when the profile says none (B48: no hard-coded India)."""
+    import form_qa
+    import careerops
+    for raw in (profile.get("search") or {}).get("locations") or []:
+        loc = str(raw).strip().lower()
+        if not loc or loc in {"remote", "all", "all cities", "global", "worldwide", "anywhere"}:
+            continue
+        found = sorted(form_qa._extract_countries(loc, profile=True))
+        if found:
+            return found[0].title()
+        city = form_qa._CITY_COUNTRY.get(loc) or form_qa._CITY_COUNTRY.get(careerops.CITY_ALIASES.get(loc, loc))
+        if city:
+            return city.title()
+    return str(_home_country(profile)).title()
+
+
 def linkedin_location(loc: str) -> str:
     """Full LinkedIn location for known Indian cities; any other value is passed through (LinkedIn resolves free text)."""
     return LOC_MAP.get(loc.strip().lower(), loc.strip())
@@ -232,7 +250,7 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
         log("naukri discovery on cooldown, skipped")
         return 0
     s = profile["search"]
-    queries = [[kw, loc or "india"] for kw, loc in search_pairs(profile, c, "naukri_pairs")]
+    queries = [[kw, loc or preferred_country(profile).lower()] for kw, loc in search_pairs(profile, c, "naukri_pairs")]
     nums = re.findall(r"\d+", str(profile["applicant"].get("experience_years", "0")))
     params = {"queries": queries, "per_query": c["per_query"], "max_total": budget,
               "include": s["title_include"], "exclude": s["title_exclude"], "age": int(c["job_age_days"]),
@@ -289,21 +307,6 @@ def max_years(profile: dict, c: dict) -> int:
     return (int(nums[-1]) if nums else 2) + c["max_years_tolerance"]
 
 
-FOREIGN_REMOTE_COUNTRIES = {
-    "india": (
-        "argentina", "mexico", "brazil", "colombia", "chile", "peru", "uruguay", "costa rica",
-        "latam", "latin america", "south america", "poland", "romania", "ukraine", "bulgaria",
-        "spain", "portugal", "germany", "france", "italy", "netherlands", "belgium", "sweden",
-        "norway", "denmark", "finland", "ireland", "united kingdom", "canada", "australia",
-        "new zealand", "japan", "philippines", "vietnam", "indonesia", "malaysia", "thailand",
-        "singapore", "egypt", "nigeria", "kenya", "south africa", "united states", "usa",
-    ),
-}
-_FOREIGN_ONLY_RX = re.compile(r"\b(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)\s+only\b", re.I)
-_FOREIGN_REMOTE_PREFIX_RX = re.compile(r"\b(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)\s*(?:[-/,(: ]+)\s*remote\b", re.I)
-_FOREIGN_REMOTE_SUFFIX_RX = re.compile(r"\bremote\s*(?:[-/,(: ]+)\s*(?:us|u\.s\.|uk|u\.k\.|eu|emea|amer|latam)(?!\w)", re.I)
-
-
 def _search_locations(profile: dict) -> set:
     return {str(l).strip().lower() for l in (profile.get("search") or {}).get("locations") or [] if str(l).strip()}
 
@@ -321,47 +324,9 @@ _NOT_REMOTE_RX = re.compile(
     rf"|\b{_REMOTE_TERMS}[- :]+(?:(?:is[- ]+)?not|unavailable|no)\b", re.IGNORECASE)
 
 
-def _foreign_remote_mismatch(profile: dict, location: str) -> str:
-    """Return a skip reason when a remote posting is scoped strictly to another country.
-    Never when the owner chose Global / nothing in search.locations. "Remote" means remote work the owner can take
-    from home (home country or worldwide), not a remote job only open to people in another country (owner, B46).
-    The caller decides that the job is remote (work_mode or the location text)."""
-    want = _search_locations(profile)
-    if _is_open_search(want):
-        return ""
-    loc = (location or "").strip().lower()
-    if not loc:
-        return ""
-    home = _home_country(profile)
-    if not home:
-        return ""
-    if names_home_place(profile, loc):
-        return ""
-    if home == "india":
-        if _FOREIGN_REMOTE_PREFIX_RX.search(loc) or _FOREIGN_REMOTE_SUFFIX_RX.search(loc) or _FOREIGN_ONLY_RX.search(loc):
-            return "Not open to people in India"
-        for country in FOREIGN_REMOTE_COUNTRIES["india"]:
-            if re.search(rf"\b{re.escape(country)}\b", loc):
-                return f"Only for people in {country.title()}"
-    import form_qa
-    others = sorted(c for c in form_qa._extract_countries(loc, profile=True) if c != home)
-    if others:
-        return "Only for people in " + ", ".join(c.title() for c in others)
-    if _FOREIGN_REGION_RX.search(loc):
-        return f"Not open to people in {home.title()}"
-    if home != "united states" and _US_STATE_TAIL_RX.search(loc):
-        return "Only for people in United States"
-    return ""
-
-
 # Regions that include India: a remote job open to them is open to the owner (B46 review H2).
 _HOME_REGIONS = {"india": r"apac|asia(?:[- ]pacific)?|south asia|asia/pacific"}
 _OPEN_WORDS_RX = re.compile(r"\b(?:global|worldwide|anywhere)\b", re.I)
-_FOREIGN_REGION_RX = re.compile(r"\b(?:europe|european union|eu|emea|amer|americas|latam|north america|"
-                                r"middle east|gcc|nordics?|dach|benelux|africa|oceania)\b", re.I)
-_US_STATE_TAIL_RX = re.compile(
-    r",\s*(?:al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|"
-    r"oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc)\s*(?:\(|$)", re.I)
 
 
 def _home_country(profile: dict) -> str:
@@ -395,26 +360,78 @@ def names_home_place(profile: dict, location: str) -> bool:
     return any(re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", loc) for p in places)
 
 
+# Indian states of the cities the owner can pick: a state-only posting ("KA, India") is in that state's cities.
+_STATE_CITIES = {
+    ("ka", "karnataka"): {"bangalore", "bengaluru", "mysore", "mysuru", "mangalore", "mangaluru"},
+    ("ts", "tg", "telangana"): {"hyderabad", "secunderabad", "warangal"},
+    ("mh", "maharashtra"): {"pune", "mumbai", "navi mumbai", "thane", "nagpur", "nashik"},
+    ("tn", "tamil nadu"): {"chennai", "coimbatore", "madurai"},
+    ("dl", "delhi", "nct of delhi"): {"delhi", "new delhi"},
+    ("hr", "haryana"): {"gurgaon", "gurugram"},
+    ("up", "uttar pradesh"): {"noida", "greater noida", "lucknow"},
+    ("wb", "west bengal"): {"kolkata"},
+    ("gj", "gujarat"): {"ahmedabad", "surat", "vadodara"},
+    ("kl", "kerala"): {"kochi", "thiruvananthapuram", "trivandrum"},
+    ("ap", "andhra pradesh"): {"visakhapatnam", "vijayawada"},
+    ("rj", "rajasthan"): {"jaipur"},
+}
+
+
+def _state_only_match(want: set, text: str) -> bool:
+    """True for a state-only location ("KA, India", "Karnataka") when a preferred city is in that state.
+    A two-letter code only counts with "India" next to it; a location that names a city is left to the city rule."""
+    parts = [" ".join(p.split()) for p in text.lower().replace("(", ",").replace(")", ",").split(",")]
+    parts = [p for p in parts if p and p not in {"on-site", "onsite", "hybrid", "in office"}]
+    has_india = "india" in parts
+    rest = [p for p in parts if p != "india"]
+    if len(rest) != 1:
+        return False
+    for names, cities in _STATE_CITIES.items():
+        if rest[0] in names and (has_india or len(rest[0]) > 3):
+            return bool(cities & want)
+    return False
+
+
+# Wording that makes a "remote" mention part of an office or hybrid job (B48 review H1).
+_OFFICE_WORDING_RX = re.compile(
+    r"\b(?:hybrid|on[- ]?site|in[- ]office|office[- ]based|not\s+fully\s+remote|partially\s+remote|partly\s+remote)\b",
+    re.IGNORECASE)
+
+
+def is_remote_location(text: str) -> bool:
+    """A location text that offers a remote job: some ';' / '|' separated part says remote / WFH, not negated, and
+    has no hybrid / on-site / office wording ("London (Hybrid); Remote - US" yes, "Hybrid / Remote" no)."""
+    for part in re.split(r"[;|]", str(text or "")):
+        if _OFFICE_WORDING_RX.search(part):
+            continue
+        if _REMOTE_RX.search(_NOT_REMOTE_RX.sub(" ", part)):
+            return True
+    return False
+
+
+def state_only_preferred(profile: dict, location: str) -> bool:
+    """A state-only location ("KA, India") of a city the owner prefers."""
+    return _state_only_match(_search_locations(profile), str(location or ""))
+
+
 def location_mismatch(profile: dict, job: dict) -> str:
     """Skip reason when a job is outside the owner's search.locations, else "".
-    Empty list or Global / Worldwide / Anywhere: everything passes. A remote job passes whenever "Remote" is listed
-    (any country). A hybrid / on-site job must match a listed city or country; an unknown location passes."""
+    Empty list or Global / Worldwide / Anywhere: everything passes. A remote job passes from any country (owner, B48).
+    A hybrid / on-site job must match a listed city or country, or a state-only location of a listed city;
+    an unknown location passes."""
     want = _search_locations(profile)
     if _is_open_search(want):
         return ""
     text = " ".join([str(job.get("location") or "")] + [str(c) for c in job.get("cities") or []]).strip()
     mode = str(job.get("work_mode") or "").strip().lower()
-    text_no_neg = _NOT_REMOTE_RX.sub(" ", text)
     remote = mode == "remote" or (
-        mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"}
-        and bool(_REMOTE_RX.search(text_no_neg))
-    )
-    foreign = _foreign_remote_mismatch(profile, text) if remote and text else ""
-    if foreign:
-        return foreign
-    if remote and "remote" in want:
+        mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"} and is_remote_location(text))
+    # Owner (B48): a remote job can be applied to from any country, whatever places the profile lists.
+    if remote:
         return ""
     if not text or _OPEN_WORDS_RX.search(text):
+        return ""
+    if _state_only_match(want, text):
         return ""
     import careerops
     import form_qa
@@ -482,24 +499,17 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     return round(score, 1), matched, ""
 
 
-def skip_foreign_remote(profile: dict) -> int:
-    """Ready (scored) jobs that are remote only for another country stop being Ready; the job is kept with the reason."""
+def restore_remote_country_skips() -> int:
+    """Jobs the removed B46 rule ("Only for people in ..." / "Not open to people in ...") skipped come back once,
+    all as new, so score_new checks location and duplicates again before any can reach Ready (a hybrid or
+    on-site job abroad stays skipped). Every other skip, the owner's own included, is left alone."""
+    where = "status='skip' AND (reason LIKE 'Only for people in %' OR reason LIKE 'Not open to people in %')"
     with core.db() as db:
-        rows = [dict(r) for r in db.execute("SELECT id,location FROM jobs WHERE status='scored'")]
-    n = 0
-    for j in rows:
-        loc = str(j.get("location") or "")
-        if not _REMOTE_RX.search(_NOT_REMOTE_RX.sub(" ", loc)):
-            continue
-        reason = _foreign_remote_mismatch(profile, loc)
-        if reason:
-            set_job(j["id"], status="skip", reason=reason)
-            n += 1
-    return n
+        return db.execute(f"UPDATE jobs SET status='new', reason='' WHERE {where}").rowcount
 
 
 def score_new(profile: dict, c: dict) -> dict:
-    skip_foreign_remote(profile)
+    restore_remote_country_skips()
     rp = composer.resume_profile(profile)
     out = {"scored": 0, "skipped": 0}
     with core.db() as db:
@@ -508,8 +518,7 @@ def score_new(profile: dict, c: dict) -> dict:
         # skips, closed listings or duplicate holds when preferences change.
         excluded = db.execute(
             "SELECT * FROM jobs WHERE status='skip' AND "
-            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %' "
-            "OR reason LIKE 'Only for people in %' OR reason='Not open to people in India')")
+            "(reason='location outside search preferences' OR reason LIKE 'remote restricted %')")
         rows.extend(job for row in excluded if not location_mismatch(profile, job := dict(row)))
         active = [dict(r) for r in db.execute(
             "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted', 'form_unconfirmed')"

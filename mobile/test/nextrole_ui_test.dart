@@ -145,7 +145,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('search-mode-bar')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:boards')), findsOneWidget);
-    expect(find.byKey(const ValueKey('search-mode:career')), findsOneWidget);
+    expect(find.byKey(const ValueKey('search-mode:career')), findsNothing);
     expect(find.byKey(const ValueKey('search-mode:posts')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-mode:hr')), findsOneWidget);
   });

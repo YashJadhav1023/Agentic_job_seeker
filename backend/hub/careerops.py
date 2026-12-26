@@ -180,11 +180,14 @@ def untrack(url: str) -> str:
     return urlunsplit(u._replace(query=urlencode(q)))
 
 
-def freehire_search(query: str, country: str = "in", limit: int = 50, http=None) -> list:
-    """Open postings on company career sites / ATS boards (freehire source_type=ats) matching `query`."""
+def freehire_search(query: str, country: str | None = "in", limit: int = 50, http=None) -> list:
+    """Open postings on company career sites / ATS boards (freehire source_type=ats) matching `query`.
+    Pass country=None or '' for worldwide results."""
+    params = {"q": query, "source_type": "ats", "limit": limit}
+    if country:
+        params["countries"] = country
     try:
-        r = (http or requests.get)(FREEHIRE_API, params={"q": query, "countries": country, "source_type": "ats",
-                                                         "limit": limit}, headers=career_resolve.UA, timeout=30)
+        r = (http or requests.get)(FREEHIRE_API, params=params, headers=career_resolve.UA, timeout=30)
         return (r.json().get("data") or []) if r.status_code == 200 else []
     except (requests.RequestException, ValueError):
         return []
@@ -197,13 +200,18 @@ def location_ok(profile: dict, job: dict) -> bool:
 
 
 def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> dict:
+    import career_discovery
     out, seen = {"queries": 0, "found": 0, "closed": 0, "saved": 0, "dead": 0}, set()
+    pref_country = career_discovery.freehire_country(autopilot.preferred_country(profile))
     for kw in [k for k in (profile.get("search") or {}).get("keywords") or [] if k]:
         if autopilot.stopped():
             break
         out["queries"] += 1
         saved = 0
-        for j in freehire_search(kw, limit=per_query):
+        rows = list(freehire_search(kw, country=pref_country, limit=per_query))
+        if pref_country and not autopilot.stopped():
+            rows.extend(freehire_search(kw, country=None, limit=per_query))
+        for j in rows:
             if autopilot.stopped():
                 break
             url = untrack(str(j.get("url") or ""))
@@ -229,9 +237,12 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
                 board_name = form_qa.greenhouse_board_name(url, http=http)
                 if board_name:
                     company = board_name
+            loc = str(j.get("location") or "").strip()
+            if str(j.get("work_mode") or "").strip().lower() == "remote" and not autopilot.is_remote_location(loc):
+                loc = f"{loc} (Remote)" if loc else "Remote"
             if autopilot.save_job({"source": "freehire", "ext_id": str(j.get("external_id") or ""), "url": url,
                                    "title": j["title"].strip(), "company": company,
-                                   "location": j.get("location") or "", "posted": str(j.get("posted_at") or "")[:10],
+                                   "location": loc, "posted": str(j.get("posted_at") or "")[:10],
                                    "description": j.get("description") or "", "apply_type": "external", "apply_url": url}):
                 saved += 1
         out["saved"] += saved

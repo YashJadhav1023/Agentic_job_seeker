@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,6 +23,7 @@ import core  # noqa: E402
 DEFAULT_SITES = ["linkedin", "indeed", "naukri"]
 RESULTS = core.ROOT / "data" / "search_results"
 MAX_PAIRS = 6
+_UNSAFE_URLS: ContextVar[set | None] = ContextVar("globalsearch_unsafe_urls", default=None)
 
 
 def _locations(p: dict, opts: dict) -> list:
@@ -56,32 +58,66 @@ def collect(p: dict, opts: dict, search, log=print, *, outcomes=None) -> list:
     """Run searches, retaining provider outcomes when requested."""
     from jobspy_tool import provider_message
     sites = opts.get("sites") or DEFAULT_SITES
+    career_selected = "career" in sites
+    board_sites = [s for s in sites if s != "career"]
+    career_urls = opts.get("career_urls") if career_selected else None
+    career_state = None
+    if career_selected:
+        import career_discovery
+        career_state = career_discovery.new_state()
     urls, seen = [], set()
     if outcomes is None:
         outcomes = []
+    unsafe_urls = _UNSAFE_URLS.get()
     blocked = set()
     for kw, loc in pairs(p, opts):
-        active = [s for s in sites if s not in blocked]
-        if not active:
+        active = [s for s in board_sites if s not in blocked]
+        career_active = career_selected and "career" not in blocked
+        if not active and not career_active:
             break
-        log(f"[search] {kw!r} in {loc!r} on {', '.join(active)}")
-        try:
-            res = search({"query": kw, "location": loc, "sites": active, "limit": int(opts.get("per_search", 20)),
-                      "hours_old": int(opts.get("hours_old", 24)), "save": True,
-                      "fetch_description": bool(opts.get("fetch_description", True))})
-        except Exception as exc:
-            res = {"error": provider_message(f"{type(exc).__name__}: {exc}")}
-        batch = res.get("provider_outcomes")
-        if batch is None:
-            batch = []
-            for site in active:
-                count = sum(j.get("site") == site for j in res.get("jobs", []))
-                error = res.get("error")
-                outcome = {"site": site, "query": kw, "location": loc, "count": count, "warnings": [],
-                           "status": ("partial" if count else "failed") if error else ("ok" if count else "no_results")}
-                if error:
-                    outcome["error"] = provider_message(error)
-                batch.append(outcome)
+        batch = []
+        found_jobs = []
+        filtered_out = 0
+        if active:
+            log(f"[search] {kw!r} in {loc!r} on {', '.join(active)}")
+            try:
+                res = search({"query": kw, "location": loc, "sites": active, "limit": int(opts.get("per_search", 20)),
+                          "hours_old": int(opts.get("hours_old", 24)), "save": True,
+                          "fetch_description": bool(opts.get("fetch_description", True))})
+            except Exception as exc:
+                res = {"error": provider_message(f"{type(exc).__name__}: {exc}")}
+            b = res.get("provider_outcomes")
+            if b is None:
+                b = []
+                for site in active:
+                    count = sum(j.get("site") == site for j in res.get("jobs", []))
+                    error = res.get("error")
+                    outcome = {"site": site, "query": kw, "location": loc, "count": count, "warnings": [],
+                               "status": ("partial" if count else "failed") if error else ("ok" if count else "no_results")}
+                    if error:
+                        outcome["error"] = provider_message(error)
+                    b.append(outcome)
+            batch.extend(b)
+            found_jobs.extend(res.get("jobs", []))
+            filtered_out += int(res.get("filtered_out_by_title", 0) or 0)
+        if career_active:
+            import career_discovery
+            log(f"[search] {kw!r} in {loc!r} on career")
+            try:
+                cres = career_discovery.discover(p, kw, loc, career_urls=career_urls, state=career_state, log=log)
+            except Exception as exc:
+                cres = {
+                    "jobs": [],
+                    "provider_outcomes": [{
+                        "site": "career", "query": kw, "location": loc, "count": 0, "warnings": [],
+                        "status": "failed", "error": provider_message(f"{type(exc).__name__}: {exc}"),
+                    }],
+                    "unsafe_urls": set(),
+                }
+            batch.extend(cres.get("provider_outcomes") or [])
+            found_jobs.extend(cres.get("jobs") or [])
+            if unsafe_urls is not None:
+                unsafe_urls.update(cres.get("unsafe_urls") or ())
         outcomes.extend(batch)
         for outcome in batch:
             error = outcome.get("error")
@@ -92,12 +128,12 @@ def collect(p: dict, opts: dict, search, log=print, *, outcomes=None) -> list:
             for warning in outcome.get("warnings", []):
                 log(f"[search] {outcome['site']} warning: {warning}")
         n = 0
-        for j in res.get("jobs", []):
+        for j in found_jobs:
             if j.get("url") and j["url"] not in seen:
                 seen.add(j["url"])
                 urls.append(j["url"])
                 n += 1
-        log(f"[search] {kw!r} {loc!r}: {n} new matches ({res.get('filtered_out_by_title', 0)} dropped by title rules)")
+        log(f"[search] {kw!r} {loc!r}: {n} new matches ({filtered_out} dropped by title rules)")
     return urls
 
 
@@ -120,12 +156,18 @@ def ranked(urls: list) -> list:
 def run(opts: dict, search=None, log=print) -> dict:
     p = core.load_profile()
     c = autopilot.cfg(p)
-    if search is None:
+    sites = opts.get("sites") or DEFAULT_SITES
+    if search is None and any(s != "career" for s in sites):
         import jobspy_tool
         search = jobspy_tool.multi_board_search
     from jobspy_tool import search_status
     outcomes = []
-    urls = collect(p, opts, search, log, outcomes=outcomes)
+    unsafe_urls = set()
+    token = _UNSAFE_URLS.set(unsafe_urls)
+    try:
+        urls = collect(p, opts, search, log, outcomes=outcomes)
+    finally:
+        _UNSAFE_URLS.reset(token)
     log(f"[score] scoring {len(urls)} jobs against the resume")
     scoring = autopilot.score_new(p, c) if urls else {}
     jobs = ranked(urls)
@@ -177,9 +219,31 @@ def run(opts: dict, search=None, log=print) -> dict:
         if autopilot.stopped():
             res = {"error": "STOP is on. Applications are paused. Resume them before starting another run."}
         elif good:
-            import server  # lazy: server imports this package's siblings at import time
-            ids = [j["id"] for j in good[: int(opts.get("apply_limit", 10))]]
-            res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")})
+            eligible_good = good
+            if any(str(j.get("source") or "").startswith("career") for j in good):
+                import career_discovery
+                career_ids = [j["id"] for j in good if str(j.get("source") or "").startswith("career") and j.get("id") is not None]
+                company_sites = {}
+                if career_ids:
+                    q_ids = ",".join("?" * len(career_ids))
+                    with core.db() as db:
+                        company_sites = {r["id"]: r["company_site"] or "" for r in db.execute(
+                            f"SELECT id, company_site FROM jobs WHERE id IN ({q_ids})", career_ids)}
+                eligible_good = [
+                    j for j in good
+                    if not str(j.get("source") or "").startswith("career")
+                    or (
+                        j.get("url") not in unsafe_urls
+                        and (j.get("apply_url") or "") not in unsafe_urls
+                        and career_discovery.is_safe_career_job({**j, "company_site": company_sites.get(j.get("id"), "")})
+                    )
+                ]
+            if eligible_good:
+                import server  # lazy: server imports this package's siblings at import time
+                ids = [j["id"] for j in eligible_good[: int(opts.get("apply_limit", 10))]]
+                res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")})
+            else:
+                res = None
         else:
             res = None
         if res is not None:

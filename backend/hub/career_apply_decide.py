@@ -780,12 +780,13 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     elif it == "gpa":
         value = str(F.get("gpa") or "") or None
     elif it == "hear":
-        source = norm(F.get("how_did_you_hear") or job.get("source") or job.get("application_method") or "linkedin")
-        wants = {"linkedin": ["linkedin"], "naukri": ["naukri"], "career": ["company website", "career", "website"]}.get(source, [source])
+        raw_source = norm(F.get("how_did_you_hear") or job.get("source") or job.get("application_method") or "linkedin")
+        source = "career" if not F.get("how_did_you_hear") and raw_source.startswith("career") else raw_source
+        wants = {"linkedin": ["linkedin"], "naukri": ["naukri"], "career": ["company website", "career", "website"]}.get(source, [raw_source])
         if opts:
             i = pick_option(opts, wants)
             return ("select" if kind == "select" else "choose", i, "source") if i is not None else unresolved("source options")
-        value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else source)
+        value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else raw_source)
     elif it in ("nationality", "earliest_start_date", "work_mode", "reason_for_change"):
         value = F.get(it)
         if it == "work_mode" and norm(value) == "any" and opts:

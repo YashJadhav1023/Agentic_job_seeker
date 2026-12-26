@@ -98,7 +98,7 @@ INDEED = {{"email": {_s(a.get("email"))!r}, "password": ""}}
 NAUKRI = {{"email": {_s(a.get("email"))!r}, "password": ""}}
 GLASSDOOR = {{"email": {_s(a.get("email"))!r}, "password": ""}}
 FOUNDIT = {{"email": {_s(a.get("email"))!r}, "password": ""}}
-SEARCH = {{"keywords": {s["keywords"][:6]!r}, "location": {(loc["country"] or loc["display"] or "Worldwide")!r}, "remote_only": False, "easy_apply_only": True,
+SEARCH = {{"keywords": {s["keywords"][:6]!r}, "location": {(autopilot.preferred_country(p) or loc["country"] or loc["display"] or "Worldwide")!r}, "remote_only": False, "easy_apply_only": True,
   "max_applications": {limit or p["limits"]["max_applies_per_run_per_platform"]}, "experience_level": {levels!r},
   "date_posted": "past week"}}
 COMPANY_BLOCKLIST = {p.get("autopilot", {}).get("company_blocklist", [])!r}

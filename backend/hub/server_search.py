@@ -21,6 +21,10 @@ def global_search(a):
                               "dry_run") if k in a}
     if "locations" in opts:
         opts["locations"] = [str(l).strip()[:60] for l in opts["locations"] if str(l).strip()][:25]
+    if "career_urls" in a and "career" in (opts.get("sites") or []):
+        cleaned_urls = [str(u).strip() for u in (a.get("career_urls") or []) if str(u).strip()][:10]
+        if cleaned_urls:
+            opts["career_urls"] = cleaned_urls
     env = {"PYTHONUNBUFFERED": "1"}
     dry = True  # discovery alone never submits anything
     if a.get("auto_apply"):

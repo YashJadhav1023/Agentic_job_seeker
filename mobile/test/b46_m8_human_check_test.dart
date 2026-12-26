@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('CareerPageFinderSection shows Needs review for human_check captcha job', (
+  testWidgets('Career search result shows Solve human check for a captcha job', (
     tester,
   ) async {
     phoneSize(tester);
@@ -94,7 +94,7 @@ void main() {
             200,
           );
         }
-        if (last == 'career_page_scan') {
+        if (last == 'global_search') {
           return _toolResponse(last, {'run_id': 'cp-hc-1'});
         }
         if (last == 'cp-hc-1') {
@@ -103,22 +103,9 @@ void main() {
             200,
           );
         }
-        if (last == 'career_page_results') {
+        if (last == 'search_results') {
           return _toolResponse(last, {
-            'status': 'ok',
-            'pages_done': 1,
-            'pages_total': 1,
-            'found': 1,
-            'matching': 1,
-            'saved_new': 1,
-            'pages': [
-              {
-                'target': 'https://boards.greenhouse.io/acme',
-                'status': 'ok',
-                'found': 1,
-                'error': '',
-              },
-            ],
+            'search_status': 'ok',
             'jobs': [
               {
                 'id': 701,
@@ -129,6 +116,7 @@ void main() {
                 'score': 90,
                 'matches_profile': true,
                 'match_reason': '',
+                'source': 'career',
                 'status': 'scored',
                 'application_state': 'human_check',
                 'application_outcome': {
@@ -155,20 +143,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('career-submode:find')));
+    final search = find.text('Find matching jobs');
+    await reveal(tester, search);
+    await tester.tap(search);
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byKey(const ValueKey('career-finder-urls')),
-      'https://boards.greenhouse.io/acme',
-    );
-    final goBtn = find.byKey(const ValueKey('career-finder-submit'));
-    await reveal(tester, goBtn);
-    await tester.tap(goBtn);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Needs review'), findsOneWidget);
-    expect(find.text('CAPTCHA detected'), findsOneWidget);
+    await reveal(tester, find.text('Solve human check'));
+    expect(find.text('Human check on site'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

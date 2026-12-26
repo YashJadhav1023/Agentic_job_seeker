@@ -59,6 +59,16 @@ COLLECT_JS = r"""() => {
         if (q && !q.contains(el) && txt(q)) { p.push(txt(q)); break; }
       }
     }
+    if (!p.join('').trim() && (el.type === 'checkbox' || el.type === 'radio')) {
+      // B50 (Keka, live 26 Dec 2026): the consent text is a sibling <span>, not a <label>. Take the text of the
+      // nearest box that holds this control alone, so the box never borrows another field's label.
+      let w = el.parentElement;
+      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+        if ([...w.querySelectorAll('input,select,textarea')].filter(x => x.type !== 'hidden').length !== 1) break;
+        const t = txt(w);
+        if (t && t.length <= 400) { p.push(t); break; }
+      }
+    }
     // Greenhouse job boards (live, 25 Dec 2026): the hidden input's own label says "Attach"; the field name sits on the
     // role=group wrapper's aria-labelledby. Use it only when that group holds this one file input.
     const fg = el.type === 'file' ? fileGroup(el) : null;

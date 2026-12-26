@@ -246,10 +246,14 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     return out
 
 
+_DEADLINES: list[dict] = []  # active job_deadline clocks on the main thread, innermost last
+
+
 @contextmanager
 def job_deadline(seconds: float):
     """Interrupt the current job after `seconds`. SIGALRM on POSIX (the server);
-    elsewhere a timer interrupts the main thread at its next Python step."""
+    elsewhere a timer interrupts the main thread at its next Python step.
+    owner_wait() stops this clock while the owner answers in the app (B50)."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -258,17 +262,34 @@ def job_deadline(seconds: float):
             raise JobTimedOut()
         previous = signal.signal(signal.SIGALRM, expire)
         signal.setitimer(signal.ITIMER_REAL, seconds)
+        clock = {"left": seconds}
+        clock["pause"] = lambda: clock.update(left=signal.setitimer(signal.ITIMER_REAL, 0)[0])
+        clock["resume"] = lambda: signal.setitimer(signal.ITIMER_REAL, max(clock["left"], 0.001))
+        _DEADLINES.append(clock)
         try:
             yield
         finally:
+            _DEADLINES.remove(clock)
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
         return
     import _thread
     fired = threading.Event()
-    timer = threading.Timer(seconds, lambda: (fired.set(), _thread.interrupt_main()))
-    timer.daemon = True
-    timer.start()
+    clock = {"ends": time.monotonic() + seconds, "timer": None}
+
+    def arm(left):
+        clock["ends"] = time.monotonic() + left
+        clock["timer"] = threading.Timer(max(left, 0.001), lambda: (fired.set(), _thread.interrupt_main()))
+        clock["timer"].daemon = True
+        clock["timer"].start()
+
+    def pause():
+        clock["timer"].cancel()
+        clock["left"] = clock["ends"] - time.monotonic()
+
+    clock["pause"], clock["resume"] = pause, lambda: arm(clock["left"])
+    arm(seconds)
+    _DEADLINES.append(clock)
     try:
         yield
     except KeyboardInterrupt:
@@ -276,7 +297,26 @@ def job_deadline(seconds: float):
             raise JobTimedOut() from None
         raise
     finally:
-        timer.cancel()
+        _DEADLINES.remove(clock)
+        clock["timer"].cancel()
+
+
+@contextmanager
+def owner_wait():
+    """B50 (TCS on Naukri, 26 Dec 2026): the 150 s job limit counted the owner's human check and answers, and cut off
+    his last answer. While the bot waits for the owner the job clock stands still; the wait has its own bound (the
+    attention request expires). The bot's own work keeps the full limit."""
+    clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
+    if clock is None or clock.get("paused"):
+        yield
+        return
+    clock["pause"]()
+    clock["paused"] = True
+    try:
+        yield
+    finally:
+        clock["paused"] = False
+        clock["resume"]()
 
 
 HOLD_DAYS = 7
@@ -2081,6 +2121,15 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = timeout_outcome(job, limit, dry, task["method"])
                     if executor is not None:
                         executor.abandon()
+                    if task["method"] == "naukri" and naukri_routes.navigation_failure(result):
+                        # B50 (PDF pages 5-6): the posting never opened in 150 s. Same as a transport failure: phone
+                        # handoff with the link now, and no more board pages for this batch or the cooldown.
+                        naukri_denied = True
+                        if not dry:
+                            autopilot.block_platform("naukri", min(48, max(1, float(config["platform_cooldown_hours"]))),
+                                                     naukri_routes.NETWORK_FAILURE)
+                        result = {**naukri_routes.handoff(task["target_url"], naukri_routes.NETWORK_FAILURE),
+                                  "last_stage": result.get("last_stage")}
                 except Exception as exc:
                     # A live browser error may happen after a click. Do not automatically retry.
                     result = {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}

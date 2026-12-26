@@ -322,7 +322,7 @@ RULES = [
                           r"when (are|will|would) you (be )?available to (start|join)|"
                           # B49 (job 901): a joining time counted in days is the notice period.
                           r"available to join \(?(in )?days?\b|joining (time|period)\b.{0,12}\bdays?\b|"
-                          r"\bdays?\b.{0,20}\bto join\b|in how many days (can|will|would) you join")),
+                          r"\b(number of )?days? (required|needed) to join\b|in how many days (can|will|would) you join")),
     ("years", re.compile(r"(total|overall|relevant|years of|how many years).*(experience|exp)|experience.*(years|yrs)|\byears of exp")),
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),

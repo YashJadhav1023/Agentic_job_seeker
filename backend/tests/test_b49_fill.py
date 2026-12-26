@@ -45,7 +45,8 @@ def test_b49_radio_under_an_overlay_is_chosen_and_verified(browser, F):
 
 # Job 901 (10decoders, 15:22): "Available To Join (in days) *" went to the owner although the profile has the notice period.
 @pytest.mark.parametrize("label", ["Available To Join (in days) *", "Joining time in days*", "Joining Time (Days)",
-                                   "In how many days can you join? *", "Days required to join"])
+                                   "In how many days can you join? *", "Days required to join",
+                                   "Number of days needed to join", "Days needed to join *"])
 def test_b49_available_to_join_in_days_is_the_profile_notice_period(label):
     import career_apply_fields as caf
     F = {"notice_days": 45}
@@ -55,7 +56,11 @@ def test_b49_available_to_join_in_days_is_the_profile_notice_period(label):
 
 
 @pytest.mark.parametrize("label", ["Are you available to join a call this week?", "Available to join our weekend hackathon?",
-                                   "Days worked per week", "Which team would you like to join?", "Date of joining your last company"])
+                                   "Days worked per week", "Which team would you like to join?", "Date of joining your last company",
+                                   "Can you relocate within 15 days to join?",
+                                   "How many days a week can you travel to join meetings?",
+                                   "How many office days per week to join the team onsite?",
+                                   "Days per week you can commute to join the office"])
 def test_b49_other_join_questions_are_not_the_notice_period(label):
     import career_apply_fields as caf
     assert caf.intent({"kind": "text", "label": label, "required": True, "options": []}) != "notice", label

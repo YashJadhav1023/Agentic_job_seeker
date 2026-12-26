@@ -18,7 +18,7 @@ import 'ui_regression_test.dart' show testClient;
 
 void main() {
   test('jobSource formats careerops and post into readable labels', () {
-    expect(jobSource({'source': 'careerops'}), 'Career site');
+    expect(jobSource({'source': 'careerops'}), 'Career');
     expect(jobSource({'source': 'post'}), 'Hiring post');
     expect(jobSource({'source': 'jobspy-linkedin'}), 'LinkedIn');
     expect(jobSource({'source': 'jobspy-naukri'}), 'Naukri');
@@ -52,7 +52,7 @@ void main() {
         ),
       ),
     );
-    expect(find.textContaining('Career site'), findsOneWidget);
+    expect(find.textContaining('Career'), findsOneWidget);
     expect(find.textContaining('TargetClosedError'), findsOneWidget);
     expect(find.textContaining('Matching skills:'), findsNothing);
   });

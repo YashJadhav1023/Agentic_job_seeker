@@ -81,7 +81,7 @@ const allToolsFeature = FeatureEntry(
 );
 
 /// The Menu tab lists each user-facing feature exactly once. Discovery tabs
-/// (Boards, Career Sites, Hiring Posts, HR Emails) live in Search; applying
+/// (Boards, Hiring Posts, HR Emails) live in Search; applying
 /// lives in Jobs Pipeline; raw developer forms live in Advanced below.
 const featureGroups = <String, List<FeatureEntry>>{
   'Job search & applications': [
@@ -194,7 +194,7 @@ const tabHomes = <TabHome>[
   ),
   (
     feature: 'Company career search',
-    label: 'Search > Career',
+    label: 'Search > Boards > Career',
     route: '/search?mode=career',
     keywords: 'company career search pages websites scan find jobs career page',
   ),

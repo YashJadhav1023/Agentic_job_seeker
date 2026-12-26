@@ -344,7 +344,7 @@ String jobSource(Map<String, dynamic> job) {
     'indeed' => 'Indeed',
     'glassdoor' => 'Glassdoor',
     'google' => 'Google Jobs',
-    'careerops' => 'Career site',
+    final s when s.startsWith('career') => 'Career',
     'post' => 'Hiring post',
     _ => source.replaceAll('_', ' '),
   };

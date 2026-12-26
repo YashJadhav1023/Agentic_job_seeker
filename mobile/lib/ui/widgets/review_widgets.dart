@@ -170,6 +170,7 @@ bool reviewCanRetry(Map<String, dynamic> job) =>
       'open_site',
       'solve_on_site',
     }.contains('${jobDisplay(job)?['action'] ?? ''}') &&
+    jobPrimaryAction(job).action != 'open_site' &&
     job['manual_employer_link'] != true &&
     retryBlockedReason(job).isEmpty;
 
@@ -664,7 +665,14 @@ class _ReviewWhatsNeededSectionState
       return _phoneActions(context, phoneUrl, phoneHandoffPlatform(widget.job));
     }
     final need = jobText(widget.job, 'need');
-    final reason = jobText(widget.job, 'reason');
+    final rawReason = jobText(widget.job, 'reason');
+    final reason =
+        need == 'answer' &&
+            _questions.isEmpty &&
+            rawReason.toLowerCase() ==
+                'the bot needs your answers to finish this form.'
+        ? ''
+        : rawReason;
     final detail = jobText(widget.job, 'detail');
     final retryBlocked = retryBlockedReason(widget.job);
     final manualEmployer = widget.job['manual_employer_link'] == true;
@@ -675,9 +683,10 @@ class _ReviewWhatsNeededSectionState
         ? primary.url
         : jobText(widget.job, 'apply_url', jobText(widget.job, 'url'));
     final isCompanySite =
-        !canRetry &&
-        need != 'check_sent' &&
-        !(need == 'answer' && _questions.isNotEmpty);
+        primary.action == 'open_site' ||
+        (!canRetry &&
+            need != 'check_sent' &&
+            !(need == 'answer' && _questions.isNotEmpty));
     final questions = _questions;
     final location = jobText(widget.job, 'location');
     final parsedApplyUri = Uri.tryParse(applyUrl);
@@ -743,7 +752,7 @@ class _ReviewWhatsNeededSectionState
         ],
         if (need == 'answer' && questions.isEmpty) ...[
           const InfoNotice(
-            message: 'No editable question was captured. Open the posting to review the form before retrying.',
+            message: 'No question could be read from this form. Open the company site to finish applying.',
           ),
           if (detail.isNotEmpty)
             Text(detail, style: Theme.of(context).textTheme.bodyMedium),

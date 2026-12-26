@@ -485,6 +485,58 @@ String statusLabel(String status) => switch (status.toLowerCase()) {
   _ => status.replaceAll('_', ' '),
 };
 
+String friendlyPlatformName(Object rawKey) {
+  final clean = '$rawKey'.trim().toLowerCase().replaceAll('_', ' ');
+  return switch (clean) {
+    'linkedin' => 'LinkedIn',
+    'linkedin search' => 'LinkedIn search',
+    'naukri' => 'Naukri',
+    'naukri search' => 'Naukri search',
+    'indeed' => 'Indeed',
+    'indeed search' => 'Indeed search',
+    _ =>
+      clean.isEmpty ? 'Site' : '${clean[0].toUpperCase()}${clean.substring(1)}',
+  };
+}
+
+String _cooldownSiteName(Object rawKey) {
+  final clean = '$rawKey'.trim().toLowerCase().replaceAll('_', ' ');
+  if (clean.contains('naukri')) return 'Naukri';
+  if (clean.contains('linkedin')) return 'LinkedIn';
+  if (clean.contains('indeed')) return 'Indeed';
+  return friendlyPlatformName(rawKey);
+}
+
+final _cooldownRawCodeRx = RegExp(
+  r'\b(?:BLOCKED|NAVIGATION_ERROR|ERR_[A-Z0-9_]+|HTTP_\d+|PLAYWRIGHT|[A-Z]{3,}_[A-Z0-9_]+)\b|navigation timeout|access denied|timed out',
+  caseSensitive: false,
+);
+final _cooldownRetryTimeRx = RegExp(
+  r'\b(?:resumes|until)\s+([0-9]{1,2}:[0-9]{2}(?:\s+(?:today|tomorrow|\d{1,2}\s+[A-Za-z]{3}))?)',
+  caseSensitive: false,
+);
+
+/// Converts raw backend cooldown strings (e.g. `BLOCKED naukri navigation timeout`)
+/// into plain calm sentences without technical codes.
+String friendlyCooldownMessage(Object rawKey, Object? rawValue) {
+  final text = '${rawValue ?? ''}'.trim();
+  if (!_cooldownRawCodeRx.hasMatch(text)) {
+    return text;
+  }
+  final site = _cooldownSiteName(rawKey);
+  final keyLower = '$rawKey'.trim().toLowerCase();
+  final isSearch = keyLower.contains('search');
+  final timeMatch = _cooldownRetryTimeRx.firstMatch(text);
+  final when = timeMatch != null ? timeMatch.group(1)!.trim() : 'later';
+  if (isSearch) {
+    return '$site blocks our server. Search $site on your phone. We try again $when.';
+  }
+  return '$site blocks our server. Open $site on your phone. We try again $when.';
+}
+
+bool isStandaloneCooldownMessage(String message) =>
+    message.contains('blocks our server.');
+
 /// Keeps content readable on tablets without limiting its scroll height.
 class ContentFrame extends StatelessWidget {
   const ContentFrame({super.key, required this.child, this.maxWidth = 1120});

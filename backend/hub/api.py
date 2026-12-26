@@ -92,6 +92,26 @@ def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
         if not valid:
             suffix = "whole number" if integer else "number"
             raise HTTPException(422, f"{section}.{name} must be a finite non-negative {suffix}, or null if unknown")
+    parsed_job_years = {}
+    for name in ("min_job_years", "max_job_years"):
+        if name not in data["search"]:
+            continue
+        value = data["search"].get(name)
+        if value is None or value == "":
+            parsed_job_years[name] = None
+            continue
+        try:
+            number = float(value)
+            valid = type(value) is not bool and math.isfinite(number) and 0 <= number <= 30
+        except (TypeError, ValueError, OverflowError):
+            valid = False
+        if not valid:
+            raise HTTPException(422, f"search.{name} must be a number between 0 and 30, or null for auto")
+        parsed_job_years[name] = number
+    if (parsed_job_years.get("min_job_years") is not None
+            and parsed_job_years.get("max_job_years") is not None
+            and parsed_job_years["min_job_years"] > parsed_job_years["max_job_years"]):
+        raise HTTPException(422, "search.min_job_years cannot be greater than search.max_job_years")
     import screening_answers
     error = screening_answers.validate(data)
     if error:
@@ -109,6 +129,20 @@ def _stored_resume_path():
         return (core.load_profile().get("applicant") or {}).get("resume_path")
     except Exception:  # noqa: BLE001 - no saved profile yet: every path is new and gets checked
         return _RESUME_UNCHECKED
+
+
+def _experience_settings(profile: dict | None) -> tuple:
+    p = profile if isinstance(profile, dict) else {}
+    a = p.get("applicant") or {}
+    s = p.get("search") or {}
+    au = p.get("autopilot") or {}
+    return (
+        a.get("experience_years"),
+        ("min_job_years" in s, s.get("min_job_years")),
+        ("max_job_years" in s, s.get("max_job_years")),
+        s.get("experience_years_filter"),
+        au.get("max_years_tolerance"),
+    )
 
 
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
@@ -510,8 +544,16 @@ def create_app() -> FastAPI:
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
         lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
         with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
+            try:
+                old_exp = _experience_settings(core.load_profile())
+            except Exception:  # noqa: BLE001 - first profile save
+                old_exp = None
             target = _save_profile(data, None if is_json else raw)
-        return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
+        out = {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
+        if old_exp != _experience_settings(data):
+            import autopilot
+            out["experience_recheck"] = await run_in_threadpool(autopilot.recheck_experience, data)
+        return out
 
     @app.patch("/api/v1/profile", dependencies=auth)
     async def patch_profile(patch_data: dict = Body(...)):
@@ -531,6 +573,7 @@ def create_app() -> FastAPI:
         lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
         with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
             p = core.load_profile()
+            old_exp = _experience_settings(p)
             stored_resume = (p.get("applicant") or {}).get("resume_path")
             # The skill editor sends the entire map, including deletions. Other
             # profile objects retain the usual recursive PATCH semantics.
@@ -540,7 +583,11 @@ def create_app() -> FastAPI:
             _merge(p, patch_data)
             _validate_profile(p, stored_resume)
             target = _save_profile(p)
-        return {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(p)}
+        out = {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(p)}
+        if old_exp != _experience_settings(p):
+            import autopilot
+            out["experience_recheck"] = await run_in_threadpool(autopilot.recheck_experience, p)
+        return out
 
     @app.get("/api/v1/form-questions", dependencies=auth)
     def get_form_questions(all: bool = False):
@@ -642,16 +689,15 @@ def create_app() -> FastAPI:
         return FileResponse(f, media_type="application/pdf", filename=resume.attachment_name(p))
 
     @app.post("/api/v1/resume/ats", dependencies=auth)
-    async def check_resume_ats(keywords: str = Form(..., max_length=12000),
+    async def check_resume_ats(keywords: str = Form("", max_length=12000),
                                file: UploadFile | None = File(None)):
         """Check the saved resume or a temporary PDF without changing the active resume."""
         import resume_ats
         try:
-            required = resume_ats.parse_keywords(keywords)
-            if not required:
-                raise ValueError("Enter at least one job keyword.")
+            required = resume_ats.parse_keywords(keywords) if keywords.strip() else []
+            profile = core.load_profile()
             if file is None:
-                data = await run_in_threadpool(resume_ats.saved_bytes, core.load_profile())
+                data = await run_in_threadpool(resume_ats.saved_bytes, profile)
                 source = "saved"
             else:
                 try:
@@ -661,7 +707,9 @@ def create_app() -> FastAPI:
                 source = "upload"
             if len(data) > MAX_RESUME_BYTES:
                 raise HTTPException(413, "resume must be <= 5 MB")
-            report = await run_in_threadpool(resume_ats.analyze, data, required)
+            report = await run_in_threadpool(
+                resume_ats.analyze, data, required, profile=profile, use_llm=True
+            )
             return {**report, "source": source}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

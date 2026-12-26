@@ -251,10 +251,25 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
         return 0
     s = profile["search"]
     queries = [[kw, loc or preferred_country(profile).lower()] for kw, loc in search_pairs(profile, c, "naukri_pairs")]
-    nums = re.findall(r"\d+", str(profile["applicant"].get("experience_years", "0")))
+    resume_txt = ""
+    raw_yrs = (profile.get("applicant") or {}).get("experience_years")
+    if raw_yrs is None or str(raw_yrs).strip().lower() in composer.EMPTY_YEARS:
+        rpath = (profile.get("applicant") or {}).get("resume_path")
+        if rpath:
+            try:
+                if Path(rpath).is_file():
+                    resume_txt = composer.resume_text(rpath)
+            except Exception:  # noqa: BLE001
+                resume_txt = ""
+    owner_yrs = composer.candidate_experience_years(profile, resume_txt)
+    if owner_yrs is None:
+        nums = re.findall(r"\d+", str(raw_yrs or "0"))
+        exp_int = int(nums[0]) if nums else 0
+    else:
+        exp_int = int(owner_yrs)
     params = {"queries": queries, "per_query": c["per_query"], "max_total": budget,
               "include": s["title_include"], "exclude": s["title_exclude"], "age": int(c["job_age_days"]),
-              "experience": int(nums[0]) if nums else 0}
+              "experience": exp_int}
     import browser_runtime
     try:
         env = {"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "HOME": str(Path.home()),
@@ -302,9 +317,69 @@ def discover_jobspy(profile: dict, c: dict, budget: int) -> int:
 
 
 # ---------------------------------------------------------------- scoring
-def max_years(profile: dict, c: dict) -> int:
-    nums = re.findall(r"\d+", str(profile["search"].get("experience_years_filter", "0-2")))
-    return (int(nums[-1]) if nums else 2) + c["max_years_tolerance"]
+def _parse_bound(val) -> int | float | None:
+    if val is None or val == "":
+        return None
+    if isinstance(val, bool):
+        return None
+    try:
+        n = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(n) or n < 0:
+        return None
+    return composer._norm_years(min(30.0, n))
+
+
+def _legacy_max_years(profile: dict, c: dict) -> int:
+    nums = re.findall(r"\d+", str((profile.get("search") or {}).get("experience_years_filter", "0-2")))
+    return (int(nums[-1]) if nums else 2) + int(c.get("max_years_tolerance", 1))
+
+
+def experience_bounds(profile: dict, c: dict | None = None, resume_text: str = "") -> tuple[int | float | None, int | float | None]:
+    """Return (min_job_years, max_job_years) for matching.
+
+    - Neither search.min_job_years nor search.max_job_years present: keep legacy filter + tolerance.
+    - Present and both None/empty (Auto mode): (None, owner_years + 2) if known, else legacy max.
+    - Numeric values picked by the user: exact bounds, with no extra tolerance.
+    """
+    eff_c = cfg(profile) if c is None else c
+    search = profile.get("search") or {}
+    has_min = "min_job_years" in search
+    has_max = "max_job_years" in search
+    if not has_min and not has_max:
+        return None, _legacy_max_years(profile, eff_c)
+    min_b = _parse_bound(search.get("min_job_years")) if has_min else None
+    max_b = _parse_bound(search.get("max_job_years")) if has_max else None
+    if min_b is None and max_b is None:
+        owner = composer.candidate_experience_years(profile, resume_text)
+        if owner is not None:
+            return None, composer._norm_years(float(owner) + 2.0)
+        return None, _legacy_max_years(profile, eff_c)
+    return min_b, max_b
+
+
+def max_years(profile: dict, c: dict, resume_text: str = "") -> int | float:
+    _, max_b = experience_bounds(profile, c, resume_text)
+    return 30 if max_b is None else max_b
+
+
+def experience_skip_reason(profile: dict, c: dict | None, parsed_exp: dict, resume_text: str = "") -> str:
+    """Return plain skip reason if job experience falls outside the user's bounds, else ''."""
+    req_min = (parsed_exp or {}).get("min_years")
+    req_max = (parsed_exp or {}).get("max_years")
+    if req_min is not None and req_min > 15:
+        # Treat > 15 as parser artifact -> score normally
+        req_min = None
+    if req_min is None and req_max is None:
+        return ""
+    min_b, max_b = experience_bounds(profile, c, resume_text)
+    if max_b is not None and req_min is not None and req_min > max_b:
+        return f"needs {composer._fmt_years(req_min)}+ years"
+    if min_b is not None and req_max is not None and req_max < min_b:
+        label = (parsed_exp or {}).get("label") or (parsed_exp or {}).get("experience_label") or f"up to {composer._fmt_years(req_max)} years"
+        return f"asks {label} (below {composer._fmt_years(min_b)} years)"
+    return ""
 
 
 def _search_locations(profile: dict) -> set:
@@ -467,6 +542,20 @@ def location_mismatch(profile: dict, job: dict) -> str:
     return "location outside search preferences"
 
 
+EXP_PENALTY_PER_YEAR = 8.0
+EXP_PENALTY_MAX = 25.0
+
+
+def experience_penalty(req_years, owner_years) -> float:
+    """Score deduction when a job asks for more years than the owner has (capped at 25)."""
+    if req_years is None or owner_years is None:
+        return 0.0
+    extra = float(req_years) - float(owner_years)
+    if extra <= 0:
+        return 0.0
+    return min(EXP_PENALTY_MAX, round(extra * EXP_PENALTY_PER_YEAR, 1))
+
+
 def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     """-> (score 0-100, matched skills, reason). reason is set when the job is rejected."""
     title, jd = job["title"], job.get("description") or ""
@@ -478,12 +567,14 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     if geo_reason:
         return 0, [], geo_reason
     parsed = composer.parse_jd(title, job.get("company", ""), jd, profile)
-    req_years = parsed["min_years"]
-    if req_years and req_years > 15:
-        # Treat > 15 as parser artifact -> score normally
+    resume_txt = (rp or {}).get("text") or ""
+    exp_reason = experience_skip_reason(profile, c, parsed, resume_txt)
+    if exp_reason:
+        return 0, [], exp_reason
+    req_years = parsed.get("min_years")
+    if req_years is not None and req_years > 15:
         req_years = None
-    if req_years and req_years > max_years(profile, c):
-        return 0, [], f"needs {req_years}+ years"
+    owner_years = composer.candidate_experience_years(profile, resume_txt)
     jd_skills = parsed["skills"] or composer.skills_in(title, profile)
     matched = [k for k in jd_skills if k in rp["skills"]]
     total = sum(composer.SKILL_WEIGHT.get(k, 1) for k in jd_skills) or 1
@@ -494,9 +585,108 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
         score += 10
     if len(jd) > 200:
         score += 10
+    score = max(0.0, score - experience_penalty(req_years, owner_years))
     if len(matched) < 2:
         return min(score, 30), matched, "weak skill overlap"
     return round(score, 1), matched, ""
+
+
+_EXP_SKIP_REASON_RX = re.compile(
+    r"^(?:needs \d+(?:\.\d+)?\+ years|asks .+ \(below \d+(?:\.\d+)? years\))$",
+    re.I,
+)
+
+
+def is_experience_skip_reason(reason: str) -> bool:
+    """True only for automatic experience-range skip reasons (never owner skips or other filters)."""
+    return bool(_EXP_SKIP_REASON_RX.fullmatch((reason or "").strip()))
+
+
+def _safe_resume_profile(profile: dict) -> dict:
+    try:
+        rpath = (profile.get("applicant") or {}).get("resume_path")
+        if rpath and Path(rpath).is_file():
+            return composer.resume_profile(profile)
+    except Exception:  # noqa: BLE001 - missing/unreadable resume must not block rechecking
+        pass
+    try:
+        return composer.resume_profile(profile)
+    except Exception:  # noqa: BLE001
+        return {"text": "", "skills": set(), "bullets": []}
+
+
+def recheck_experience(profile: dict, c: dict | None = None) -> dict:
+    """Re-check jobs skipped for years and ready jobs against updated experience settings.
+
+    Never touches applied, emailed, closed, or in-flight jobs, and never touches owner skips.
+    """
+    eff_c = cfg(profile) if c is None else c
+    rp = _safe_resume_profile(profile)
+    resume_txt = rp.get("text") or ""
+    restored = 0
+    skipped = 0
+    updated = 0
+    with core.db() as db:
+        skip_rows = [
+            dict(r) for r in db.execute(
+                "SELECT * FROM jobs WHERE status='skip' "
+                "AND (reason LIKE 'needs %+ years' OR reason LIKE 'asks % (below % years)')"
+            )
+        ]
+        ready_rows = [
+            dict(r) for r in db.execute(
+                "SELECT * FROM jobs WHERE status='scored' "
+                "AND NOT EXISTS (SELECT 1 FROM application_tasks t WHERE t.job_id=jobs.id "
+                "AND t.state IN ('applied','already_applied','emailed','submitted','form_submitted','form_unconfirmed','queued','running'))"
+            )
+        ]
+        # B50 review M1: a Ready job whose latest task waits in Review keeps its card; never move it to skip.
+        import selected_apply
+        in_review = {r[0] for r in db.execute(
+            "SELECT t.job_id FROM application_tasks t WHERE t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=t.job_id) "
+            f"AND t.state IN ({','.join('?' * len(selected_apply.REVIEW_STATES))})", selected_apply.REVIEW_STATES)}
+        ready_rows = [j for j in ready_rows if j["id"] not in in_review]
+
+    sent_back = []
+    for j in skip_rows:
+        if not is_experience_skip_reason(j.get("reason") or ""):
+            continue
+        sc, matched, reason = score_job(profile, eff_c, rp, j)
+        if not reason and sc >= eff_c["min_score"]:
+            # B50 review B2: back through the normal scoring path (like restore_remote_country_skips) so
+            # score_new checks duplicates, location and score before the job can reach Ready.
+            set_job(j["id"], status="new", reason="")
+            sent_back.append(j["id"])
+        elif reason and reason != (j.get("reason") or "") and is_experience_skip_reason(reason):
+            set_job(j["id"], score=0, reason=reason)
+
+    if sent_back:
+        # Old postings coming back are not new strong matches: mark them alerted so score_new sends no push.
+        for jid in sent_back:
+            if not core.kv_get(f"alerted:{jid}"):
+                core.kv_set(f"alerted:{jid}", core.now_iso())
+        try:
+            score_new(profile, eff_c)
+        except Exception:  # noqa: BLE001 - the next autopilot cycle scores the 'new' jobs instead
+            pass
+        with core.db() as db:
+            restored = db.execute(
+                f"SELECT COUNT(*) FROM jobs WHERE status='scored' AND id IN ({','.join('?' * len(sent_back))})",
+                sent_back).fetchone()[0]
+
+    for j in ready_rows:
+        parsed = composer.parse_jd(j["title"], j.get("company", ""), j.get("description") or "", profile)
+        exp_reason = experience_skip_reason(profile, eff_c, parsed, resume_txt)
+        if exp_reason:
+            set_job(j["id"], status="skip", score=0, reason=exp_reason)
+            skipped += 1
+            continue
+        sc, matched, new_reason = score_job(profile, eff_c, rp, j)
+        if not new_reason and sc != j.get("score"):
+            set_job(j["id"], score=sc, matched=json.dumps(matched))
+            updated += 1
+
+    return {"restored": restored, "skipped": skipped, "updated": updated}
 
 
 def restore_remote_country_skips() -> int:

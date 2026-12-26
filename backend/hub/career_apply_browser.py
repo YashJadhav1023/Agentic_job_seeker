@@ -1529,6 +1529,52 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
         return False
 
 
+NAUKRI_APPLIED_JS = r"""() => {
+  // B50 review: an 'Applied' on another job's card (similar / recommended jobs, job tuples) is not this job.
+  const other = e => !!e.closest('[class*="similar" i],[class*="recommend" i],[class*="tuple" i],[class*="simjob" i],' +
+                                 '[class*="other-jobs" i],[class*="more-jobs" i],aside');
+  const vis = e => !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length)) && !other(e);
+  if ([...document.querySelectorAll('#already-applied,[class*="already-applied"]')].some(vis)) return true;
+  return [...document.querySelectorAll('button,[role=button]')].some(b => vis(b) && /^\s*applied\s*$/i.test(b.innerText || ''));
+}"""
+
+
+def _naukri_posting_shows_applied(page, job: dict, res: dict) -> bool:
+    """B50 (Infosys on Naukri, 26 Dec 2026): after an uncertain end (no toast, or the page navigated away), open the
+    posting ONCE, read-only, and look for Naukri's own 'Applied' button. Never clicks; a miss leaves Check if sent."""
+    if res.get("posting_rechecked"):
+        return False
+    res["posting_rechecked"] = True
+    url = str(job.get("url") or "")
+    if not url or _navigation_url_refusal(url) or (ROOT / "data" / "STOP").exists():
+        return False
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        page.wait_for_timeout(1500)
+        shown = bool(page.evaluate(NAUKRI_APPLIED_JS))
+    except Exception:  # noqa: BLE001 - a failed look proves nothing either way
+        return False
+    if shown:
+        res.update(status="applied", reason="the Naukri posting now shows Applied", submission_confirmed=True,
+                   evidence="Naukri posting shows Applied", confirmation_url=page.url, reason_code="",
+                   network_error=None)
+    return shown
+
+
+def _unfilled_labels(descs: list[dict], limit: int = 8) -> list[str]:
+    """B50: the controls a disabled Submit may be waiting for (empty boxes, unticked boxes, no file), by label only."""
+    out = []
+    for d in descs or []:
+        kind = d.get("kind")
+        empty = ((kind in ("text", "textarea", "select") and not str(d.get("value") or "").strip())
+                 or (kind in ("checkbox", "radio") and not d.get("checked"))
+                 or (kind == "file" and not d.get("uploaded")))
+        name = _field_name(d) if empty else ""
+        if name and name not in out:
+            out.append(name)
+    return out[:limit]
+
+
 def _body_text(page) -> str:
     try:
         return "\n".join(sc.evaluate("() => document.body ? document.body.innerText : ''") for sc in _scopes(page))
@@ -1783,6 +1829,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                     _blocked(page, res)
                     return page, None, []
                 if time.monotonic() >= deadline:
+                    if _naukri_posting_shows_applied(page, job, res):
+                        return page, None, []
                     res.update(status="unconfirmed", reason="Naukri questions were answered but no confirmation appeared" if drawer_done
                                else "Naukri Apply was clicked but no confirmation or application form appeared")
                     return page, None, []
@@ -2549,7 +2597,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Next/Review is disabled after filling the form")
                 return res
             if not nxt and submit_controls and not submit:
-                res.update(status="unresolved", reason="Submit is disabled after filling the form")
+                held_by = _unfilled_labels(refreshed)
+                res.update(status="unresolved", reason_code="submit_disabled",
+                           reason="Submit is disabled after filling the form"
+                           + (f"; still empty or unticked: {'; '.join(held_by)}" if held_by else ""))
                 return res
             if _route_changed(job, res, page, scope, shot_dir=shot_dir):
                 return res
@@ -2730,6 +2781,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         return res
     except Exception as e:  # noqa: BLE001 - one broken site must not stop the batch
         code, _ = _navigation_error(e)
+        if (platform == "naukri" and res["submission_attempted"] and not dry and page is not None
+                and _naukri_posting_shows_applied(page, job, res)):
+            return res
         res.update(status="unconfirmed" if res["submission_attempted"] else "error",
                    reason_code="browser_action_error", network_error=code,
                    reason=("submission may have been sent; " if res["submission_attempted"] else "") + f"browser action failed ({code})")
@@ -2763,7 +2817,9 @@ def make_account(profile: dict, F: dict, job: dict):
 
     def ask_account(kind, site, url, reason):
         account.owner_help = True
-        return attention.ask_value(kind, site, url, reason, job=label, profile=profile, stop=_stop_requested)
+        from selected_apply import owner_wait
+        with owner_wait():
+            return attention.ask_value(kind, site, url, reason, job=label, profile=profile, stop=_stop_requested)
 
     def wait_mail(host, since):  # N1: the STOP switch ends the mail wait, and a code found after STOP is dropped
         company = str(job.get("company", "") or "")
@@ -2815,9 +2871,11 @@ def make_user_asker(profile: dict, job: dict):
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
         job["_awaiting_answer"] = question
-        answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile,
-                                      stop=_stop_requested, location=str(job.get("location") or ""),
-                                      image=img, qtype=qtype)
+        from selected_apply import owner_wait
+        with owner_wait():
+            answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile,
+                                          stop=_stop_requested, location=str(job.get("location") or ""),
+                                          image=img, qtype=qtype)
         job.pop("_awaiting_answer", None)
         return answer
     ask_user.accepts_image = True
@@ -2845,9 +2903,11 @@ def make_human(profile: dict, job: dict):
         except Exception:  # noqa: BLE001 - best-effort focus before opening remote browser
             pass
         import remote_view
-        return attention.ask_and_wait(kind, site, page.url, reason, cleared, job=f"{job.get('title')} @ {job.get('company')}",
-                                      profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)),
-                                      stop=_stop_requested, wait_hook=lambda rid: remote_view.session(rid, page))
+        from selected_apply import owner_wait
+        with owner_wait():
+            return attention.ask_and_wait(kind, site, page.url, reason, cleared, job=f"{job.get('title')} @ {job.get('company')}",
+                                          profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)),
+                                          stop=_stop_requested, wait_hook=lambda rid: remote_view.session(rid, page))
     return human
 
 

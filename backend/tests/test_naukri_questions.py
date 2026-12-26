@@ -343,3 +343,100 @@ def test_skill_question_with_range_options_is_asked_as_a_number(F):
     assert nq._ask_user(d, F, JOB, ask_user) == "2"
     assert ask_user.asked[0][1] == []  # a plain number, like the career forms ask it
     assert nq._decide(d, F, JOB, ask=None) == ("choose", 1, "skill_years")  # 2 years is in the 1-3 range
+
+
+# ---------------------------------------------------------------- B50: the page navigates after the last answer
+NAV_QUESTIONS = [{"q": "What is your notice period (in days)?", "type": "text"}]
+
+
+def navigating_posting(mark_applied: bool) -> str:
+    """Infosys on Naukri (26 Dec 2026): after the last Save the page left for another URL, and the bot's next look at
+    the drawer failed with NAVIGATION_ERROR. The posting shows an 'Applied' button once Naukri has the application."""
+    script = DRAWER_JS % json.dumps(NAV_QUESTIONS)
+    script = script.replace("if (at < QUESTIONS.length) { setTimeout(ask, 200); return; }",
+                            "if (at < QUESTIONS.length) { setTimeout(ask, 200); return; }\n"
+                            "  %s location.href = '/elsewhere.html'; return;"
+                            % ("localStorage.setItem('applied', '1');" if mark_applied else ""))
+    button = ("<script>localStorage.setItem('clicks', localStorage.getItem('clicks') || '0');"
+              "document.write(localStorage.getItem('applied') ? "
+              "'<button id=already-applied class=already-applied>Applied</button>' : "
+              "'<button id=apply-button class=apply-button onclick=\"localStorage.setItem(\\'clicks\\', "
+              "String(+localStorage.getItem(\\'clicks\\') + 1)); openDrawer()\">Apply</button>');</script>")
+    return (f"<!doctype html><title>DevOps Engineer</title><body><h1>DevOps Engineer</h1><p>Acme, Pune</p>{button}"
+            f"<div id=status></div><script>{script}</script></body>")
+
+
+@pytest.fixture
+def nav_site(tmp_path, monkeypatch):
+    import career_apply_browser as _cab
+    _orig_refusal = _cab._navigation_url_refusal
+    monkeypatch.setattr(_cab, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else _orig_refusal(u))
+    served = tmp_path / "navwww"
+    served.mkdir()
+    (served / "sent.html").write_text(navigating_posting(True), encoding="utf-8")
+    (served / "unsure.html").write_text(navigating_posting(False), encoding="utf-8")
+    (served / "elsewhere.html").write_text("<!doctype html><title>Jobs</title><h1>Recommended jobs</h1>", encoding="utf-8")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))
+    handler.log_message = lambda *a, **k: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def _clicks(browser_ctx_page) -> str:
+    return browser_ctx_page.evaluate("localStorage.getItem('clicks')")
+
+
+def test_b50_navigation_after_last_answer_is_checked_once_on_the_posting(browser, nav_site, F, tmp_path):
+    ctx = browser.new_context()
+    ctx.set_default_timeout(5000)
+    try:
+        r = ca.apply_one(ctx, {"id": 1024, "url": nav_site + "/sent.html", "title": "DevOps Engineer", "company": "Acme"},
+                         F, False, llm, platform="naukri", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(nav_site + "/elsewhere.html")
+        clicks = _clicks(probe)
+    finally:
+        ctx.close()
+    assert r["status"] == "applied" and r["submission_confirmed"], (r["status"], r["reason"])
+    assert "Applied" in r["evidence"] and r.get("network_error") is None, r
+    assert clicks == "1"  # the check only looked at the posting; Apply was never pressed again
+
+
+def test_b50_navigation_without_applied_mark_stays_check_if_sent_and_never_reapplies(browser, nav_site, F, tmp_path):
+    ctx = browser.new_context()
+    ctx.set_default_timeout(5000)
+    try:
+        r = ca.apply_one(ctx, {"id": 1026, "url": nav_site + "/unsure.html", "title": "DevOps Engineer", "company": "Acme"},
+                         F, False, llm, platform="naukri", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(nav_site + "/elsewhere.html")
+        clicks = _clicks(probe)
+    finally:
+        ctx.close()
+    assert r["status"] == "unconfirmed" and not r["submission_confirmed"], r
+    assert r.get("reason_code") != "browser_action_error" and "NAVIGATION_ERROR" not in r["reason"], r["reason"]
+    assert clicks == "1"
+
+def test_b50_browser_error_after_the_drawer_is_checked_once_on_the_posting(browser, nav_site, F, tmp_path, monkeypatch):
+    """The live Infosys runs ended in 'browser action failed (NAVIGATION_ERROR)' right after the drawer."""
+    from playwright.sync_api import Error as PlaywrightError
+    real = nq.answer_drawer
+
+    def drawer_then_navigation_error(*a, **k):
+        real(*a, **k)
+        raise PlaywrightError("Execution context was destroyed, most likely because of a navigation")
+    monkeypatch.setattr(nq, "answer_drawer", drawer_then_navigation_error)
+    ctx = browser.new_context()
+    ctx.set_default_timeout(5000)
+    try:
+        r = ca.apply_one(ctx, {"id": 1024, "url": nav_site + "/sent.html", "title": "DevOps Engineer", "company": "Acme"},
+                         F, False, llm, platform="naukri", shot_dir=tmp_path / "shots", step_pause_ms=20)
+        probe = ctx.new_page()
+        probe.goto(nav_site + "/elsewhere.html")
+        clicks = _clicks(probe)
+    finally:
+        ctx.close()
+    assert r["status"] == "applied" and r["submission_confirmed"], (r["status"], r["reason"])
+    assert clicks == "1"

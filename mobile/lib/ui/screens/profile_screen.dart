@@ -17,6 +17,7 @@ typedef _FormDraft = ({
   String gender,
   String disability,
   String veteran,
+  String jobYearsMode,
   Map<String, String> screeningChoices,
   List<String> texts,
   List<(String, String)> skills,
@@ -105,6 +106,12 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
   final _currentTitleCtrl = TextEditingController();
   final _currentCompanyCtrl = TextEditingController();
   final _experienceYearsCtrl = TextEditingController();
+  final _minJobYearsCtrl = TextEditingController();
+  final _maxJobYearsCtrl = TextEditingController();
+  String _jobYearsMode = 'legacy'; // 'legacy' | 'auto' | 'range'
+  String _initialJobYearsMode = 'legacy';
+  Map<String, dynamic>? _resumeExperience;
+  bool _prefilledExpFromResume = false;
   final _headlineCtrl = TextEditingController();
   final _keywordsCtrl = TextEditingController();
   final _skillsCtrl = TextEditingController();
@@ -171,6 +178,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     _currentTitleCtrl.dispose();
     _currentCompanyCtrl.dispose();
     _experienceYearsCtrl.dispose();
+    _minJobYearsCtrl.dispose();
+    _maxJobYearsCtrl.dispose();
     _headlineCtrl.dispose();
     _keywordsCtrl.dispose();
     _skillsCtrl.dispose();
@@ -205,6 +214,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     _currentTitleCtrl,
     _currentCompanyCtrl,
     _experienceYearsCtrl,
+    _minJobYearsCtrl,
+    _maxJobYearsCtrl,
     _headlineCtrl,
     _keywordsCtrl,
     _skillsCtrl,
@@ -237,6 +248,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     gender: _gender,
     disability: _disability,
     veteran: _veteran,
+    jobYearsMode: _jobYearsMode,
     screeningChoices: Map<String, String>.from(_screeningChoices),
     texts: [for (final c in _formControllers) c.text],
     skills: [for (final r in _skillRows) (r.$1.text, r.$2.text)],
@@ -282,6 +294,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _disability = draft.disability;
     }
     if (draft.veteran != baseline.veteran) _veteran = draft.veteran;
+    if (draft.jobYearsMode != baseline.jobYearsMode) {
+      _jobYearsMode = draft.jobYearsMode;
+    }
     final choiceKeys = {
       ...baseline.screeningChoices.keys,
       ...draft.screeningChoices.keys,
@@ -390,6 +405,25 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     _currentTitleCtrl.text = '${exp['current_title'] ?? ''}';
     _currentCompanyCtrl.text = '${exp['current_company'] ?? ''}';
     _experienceYearsCtrl.text = '${applicant['experience_years'] ?? ''}';
+    final hasMinJobYears = search.containsKey('min_job_years');
+    final hasMaxJobYears = search.containsKey('max_job_years');
+    final rawMinJobYears = search['min_job_years'];
+    final rawMaxJobYears = search['max_job_years'];
+    if (!hasMinJobYears && !hasMaxJobYears) {
+      _jobYearsMode = 'legacy';
+      _minJobYearsCtrl.text = '';
+      _maxJobYearsCtrl.text = '';
+    } else if (rawMinJobYears == null && rawMaxJobYears == null) {
+      _jobYearsMode = 'auto';
+      _minJobYearsCtrl.text = '';
+      _maxJobYearsCtrl.text = '';
+    } else {
+      _jobYearsMode = 'range';
+      _minJobYearsCtrl.text = _fmtExpValue(rawMinJobYears);
+      _maxJobYearsCtrl.text = _fmtExpValue(rawMaxJobYears);
+    }
+    _initialJobYearsMode = _jobYearsMode;
+    _prefilledExpFromResume = false;
     _headlineCtrl.text = '${applicant['headline'] ?? ''}';
     _keywordsCtrl.text = _safeList(search['keywords'])
         .map((e) => '$e')
@@ -475,6 +509,25 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       _reloadBeforeSave = false;
       _unresolvedSafetyWrite = false;
       _ambiguousSafetyKeys.clear();
+      _resumeExperience = null;
+      final resumePath =
+          '${_safeMap(_profile['applicant'])['resume_path'] ?? ''}'.trim();
+      if (resumePath.isNotEmpty) {
+        try {
+          final rInfo = await client.resumeInfo();
+          final exp = _safeMap(rInfo['experience']);
+          if (mounted && _fmtExpValue(exp['estimated_years']).isNotEmpty) {
+            final est = _fmtExpValue(exp['estimated_years']);
+            _resumeExperience = exp;
+            if (_experienceYearsCtrl.text.trim().isEmpty) {
+              _experienceYearsCtrl.text = est;
+              _prefilledExpFromResume = true;
+            }
+          }
+        } catch (_) {
+          // Missing or unreadable resume info must never break profile loading.
+        }
+      }
       // Load QA items
       _loadQa();
     } catch (e) {
@@ -624,6 +677,25 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     }
 
     bounded(_experienceYearsCtrl, 'Experience', 50);
+    if (_jobYearsMode == 'range') {
+      final minVal = num.tryParse(_minJobYearsCtrl.text.trim());
+      final maxVal = num.tryParse(_maxJobYearsCtrl.text.trim());
+      if (minVal == null || !minVal.isFinite || minVal < 0 || minVal > 30) {
+        errors[_minJobYearsCtrl] = 'Min years must be between 0 and 30.';
+      }
+      if (maxVal == null || !maxVal.isFinite || maxVal < 0 || maxVal > 30) {
+        errors[_maxJobYearsCtrl] = 'Max years must be between 0 and 30.';
+      }
+      if (minVal != null &&
+          maxVal != null &&
+          minVal.isFinite &&
+          maxVal.isFinite &&
+          minVal >= 0 &&
+          maxVal <= 30 &&
+          minVal > maxVal) {
+        errors[_minJobYearsCtrl] = 'Min years cannot be greater than max years.';
+      }
+    }
     bounded(_noticeDaysCtrl, 'Notice period', 180);
     bounded(
       _screeningText['willing_to_travel_percent']!,
@@ -775,6 +847,13 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     search['keywords'] = parseList(_keywordsCtrl.text);
     search['skills'] = parseList(_skillsCtrl.text);
     search['locations'] = parseList(_prefLocationsCtrl.text);
+    if (_jobYearsMode == 'auto') {
+      search['min_job_years'] = null;
+      search['max_job_years'] = null;
+    } else if (_jobYearsMode == 'range') {
+      search['min_job_years'] = _parseExpNumber(_minJobYearsCtrl.text);
+      search['max_job_years'] = _parseExpNumber(_maxJobYearsCtrl.text);
+    }
     updated['search'] = search;
 
     final safety = _safeMap(updated['safety']);
@@ -912,6 +991,12 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         _initialFormProfile,
         _buildProfileJson(),
       );
+      if (_jobYearsMode == 'auto' && _initialJobYearsMode == 'legacy') {
+        final sp = _safeMap(patch['search']);
+        sp['min_job_years'] = null;
+        sp['max_job_years'] = null;
+        patch['search'] = sp;
+      }
       if (patch.isEmpty) {
         if (reloaded) {
           ref.invalidate(statusProvider);
@@ -931,6 +1016,12 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       final response = await requireClientFrom(ref).patchProfile(patch);
       if (!mounted) return;
       final missing = response['missing_profile_fields'] as List? ?? const [];
+      final recheck = _safeMap(response['experience_recheck']);
+      final restored = (recheck['restored'] as num?)?.toInt() ?? 0;
+      final skipped = (recheck['skipped'] as num?)?.toInt() ?? 0;
+      final recheckNote = (restored > 0 || skipped > 0)
+          ? ' Jobs updated: $restored brought back, $skipped skipped.'
+          : '';
       ref.invalidate(statusProvider);
       ref.invalidate(profileProvider);
       await _load();
@@ -938,8 +1029,8 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
       setState(() {
         _isError = false;
         _msg = missing.isEmpty
-            ? 'Profile changes saved. Review each application before submitting.'
-            : 'Changes saved. Still needed: ${missing.join(', ')}';
+            ? 'Profile changes saved.$recheckNote Review each application before submitting.'
+            : 'Changes saved.$recheckNote Still needed: ${missing.join(', ')}';
       });
     } catch (error) {
       _reloadBeforeSave = true;
@@ -1365,6 +1456,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                               label: 'Total Exp (Years)',
                               hint: 'e.g. 2.5',
                               keyboardType: TextInputType.number,
+                              onChanged: (_) => setState(() {
+                                _prefilledExpFromResume = false;
+                              }),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -1378,6 +1472,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                           ),
                         ],
                       ),
+                      ..._buildResumeExperienceHint(context),
+                      const SizedBox(height: 12),
+                      _buildJobYearsSection(context),
                       const SizedBox(height: 12),
                       _buildTextField(
                         controller: _keywordsCtrl,
@@ -1795,14 +1892,16 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     TextInputType keyboardType = TextInputType.text,
     IconData? prefixIcon,
     int maxLines = 1,
+    ValueChanged<String>? onChanged,
   }) {
     return TextField(
       controller: controller,
       enabled: !_saving && !_syncingResume,
-      onChanged: (_) {
+      onChanged: (value) {
         if (_fieldErrors.containsKey(controller)) {
           setState(() => _fieldErrors.remove(controller));
         }
+        onChanged?.call(value);
       },
       keyboardType: keyboardType,
       maxLines: maxLines,
@@ -1818,6 +1917,198 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
             ? Icon(prefixIcon, size: 18, color: AppTheme.textMutedOf(context))
             : null,
       ),
+    );
+  }
+
+  static String _fmtExpValue(dynamic raw) {
+    final n = raw is num ? raw : num.tryParse('${raw ?? ''}');
+    if (n == null || !n.isFinite) return '';
+    final r = double.parse(n.toStringAsFixed(1));
+    return r == r.roundToDouble() ? '${r.toInt()}' : '$r';
+  }
+
+  static num? _parseExpNumber(String text) {
+    final n = num.tryParse(text.trim());
+    if (n == null || !n.isFinite) return null;
+    final r = double.parse(n.toStringAsFixed(1));
+    return r == r.roundToDouble() ? r.toInt() : r;
+  }
+
+  List<Widget> _buildResumeExperienceHint(BuildContext context) {
+    final exp = _resumeExperience;
+    if (exp == null) return const [];
+    final est = _fmtExpValue(exp['estimated_years']);
+    if (est.isEmpty) return const [];
+    final internships = _safeList(exp['internships']);
+    final internNames = internships
+        .map((e) => '${_safeMap(e)['name'] ?? ''}'.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    final internYrs = _fmtExpValue(exp['internship_years']);
+    final internNote = internNames.isNotEmpty
+        ? ' (${internYrs.isNotEmpty ? '$internYrs yrs ' : ''}internship: ${internNames.join(', ')})'
+        : '';
+    if (_prefilledExpFromResume && _experienceYearsCtrl.text.trim() == est) {
+      return [
+        const SizedBox(height: 6),
+        Text(
+          'Pre-filled from your resume$internNote. Not saved until you tap Save Profile.',
+          style: TextStyle(
+            fontSize: 12,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
+      ];
+    }
+    return [
+      const SizedBox(height: 6),
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text(
+            'Your resume shows about $est years$internNote',
+            style: TextStyle(
+              fontSize: 12,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+          TextButton(
+            onPressed: (_saving || _syncingResume)
+                ? null
+                : () => setState(() {
+                    _experienceYearsCtrl.text = est;
+                    _prefilledExpFromResume = false;
+                  }),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('Use this'),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _buildJobYearsSection(BuildContext context) {
+    final isRange = _jobYearsMode == 'range';
+    final curYears = num.tryParse(_experienceYearsCtrl.text.trim());
+    final autoMax = (curYears != null && curYears.isFinite && curYears >= 0)
+        ? _fmtExpValue(curYears + 2)
+        : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Experience of jobs you want',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textOf(context),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ChoiceChip(
+              label: const Text('Auto (from your years)'),
+              selected: _jobYearsMode == 'auto',
+              onSelected: (_saving || _syncingResume)
+                  ? null
+                  : (selected) {
+                      if (!selected) return;
+                      setState(() {
+                        _jobYearsMode = 'auto';
+                        _fieldErrors.remove(_minJobYearsCtrl);
+                        _fieldErrors.remove(_maxJobYearsCtrl);
+                      });
+                    },
+            ),
+            ChoiceChip(
+              label: const Text('Pick a range'),
+              selected: isRange,
+              onSelected: (_saving || _syncingResume)
+                  ? null
+                  : (selected) {
+                      if (!selected) return;
+                      setState(() {
+                        _jobYearsMode = 'range';
+                        if (_minJobYearsCtrl.text.trim().isEmpty &&
+                            _maxJobYearsCtrl.text.trim().isEmpty) {
+                          _minJobYearsCtrl.text = '0';
+                          final defaultMax = ((curYears ?? 0) + 2).round().clamp(0, 30);
+                          _maxJobYearsCtrl.text = '$defaultMax';
+                        }
+                      });
+                    },
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (!isRange)
+          Text(
+            _jobYearsMode == 'legacy'
+                ? 'Using your current limit. Pick one to change it.'
+                : autoMax.isNotEmpty
+                    ? 'Shows jobs up to $autoMax years (your years + 2).'
+                    : 'Shows jobs up to your years + 2.',
+            style: TextStyle(
+              fontSize: 12,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          )
+        else
+          Row(
+            children: [
+              Text(
+                'from',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildTextField(
+                  controller: _minJobYearsCtrl,
+                  label: 'Min years',
+                  hint: '0',
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'to',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildTextField(
+                  controller: _maxJobYearsCtrl,
+                  label: 'Max years',
+                  hint: '30',
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'years',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 

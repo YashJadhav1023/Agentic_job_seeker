@@ -6,8 +6,6 @@ candidate lacks a skill, and coverage is not an employer's ATS score.
 """
 from __future__ import annotations
 
-import re
-
 import composer
 
 
@@ -26,10 +24,11 @@ def assess(profile: dict, job: dict, resume: dict | None = None) -> dict:
         if skills:
             evidence.append({"text": bullet["text"][:500], "skills": skills})
     evidence.sort(key=lambda item: -len(item["skills"]))
-    years = str((profile.get("applicant") or {}).get("experience_years") or "")
-    # An empty, ambiguous, or ranged experience answer must not become a number.
-    years = float(years) if re.fullmatch(r"\d+(?:\.\d+)?", years.strip()) else None
+    years = composer.candidate_experience_years(profile, resume.get("text") or "")
     minimum = parsed["min_years"]
+    maximum = parsed.get("max_years")
+    label = parsed.get("experience_label", "")
+    exp_dict = {"min_years": minimum, "max_years": maximum, "label": label}
     experience = "unknown" if minimum is None or years is None else (
         "meets_stated_minimum" if years >= minimum else "below_stated_minimum")
     total = sum(composer.SKILL_WEIGHT.get(skill, 1) for skill in required)
@@ -43,6 +42,13 @@ def assess(profile: dict, job: dict, resume: dict | None = None) -> dict:
         "matched_skills": matched,
         "skills_not_found_in_resume": missing,
         "evidence": evidence[:5] if readable else [],
-        "experience": {"minimum_years": minimum, "profile_years": years, "status": experience},
+        "experience": {
+            "minimum_years": minimum,
+            "max_years": maximum,
+            "label": label,
+            "profile_years": years,
+            "status": experience,
+            "text": composer.experience_summary(exp_dict, years),
+        },
         "note": "Coverage measures recognized skills in the job description against resume text. It is not an ATS score or an eligibility guarantee.",
     }

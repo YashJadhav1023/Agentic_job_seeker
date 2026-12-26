@@ -246,10 +246,18 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     return out
 
 
+OWNER_WAIT_BUDGET_SEC = 600  # per PROCESS: owner time that does not count against job limits (B50). autopilot runs
+# career_apply.py with a 25 min timeout and launcher.py ends runs at 2700 s, so the pause must stay well below both.
+OWNER_WAIT_FIRED_GRACE_SEC = 30.0  # re-arm after the clock fired inside a wait, so job_deadline's cancel wins
+_OWNER_WAIT_USED = 0.0  # seconds of OWNER_WAIT_BUDGET_SEC this process has used
+_DEADLINES: list[dict] = []  # active job_deadline clocks on the main thread, innermost last
+
+
 @contextmanager
 def job_deadline(seconds: float):
     """Interrupt the current job after `seconds`. SIGALRM on POSIX (the server);
-    elsewhere a timer interrupts the main thread at its next Python step."""
+    elsewhere a timer interrupts the main thread at its next Python step.
+    owner_wait() stops this clock while the owner answers in the app (B50), up to OWNER_WAIT_BUDGET_SEC."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -258,17 +266,33 @@ def job_deadline(seconds: float):
             raise JobTimedOut()
         previous = signal.signal(signal.SIGALRM, expire)
         signal.setitimer(signal.ITIMER_REAL, seconds)
+        clock = {"stop": lambda: signal.setitimer(signal.ITIMER_REAL, 0)[0],
+                 "arm": lambda left: signal.setitimer(signal.ITIMER_REAL, max(left, 0.001))}
+        _DEADLINES.append(clock)
         try:
             yield
         finally:
+            _DEADLINES.remove(clock)
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
         return
     import _thread
     fired = threading.Event()
-    timer = threading.Timer(seconds, lambda: (fired.set(), _thread.interrupt_main()))
-    timer.daemon = True
-    timer.start()
+    clock = {"ends": time.monotonic() + seconds, "timer": None}
+
+    def arm(left):
+        clock["ends"] = time.monotonic() + left
+        clock["timer"] = threading.Timer(max(left, 0.001), lambda: (fired.set(), _thread.interrupt_main()))
+        clock["timer"].daemon = True
+        clock["timer"].start()
+
+    def stop():
+        clock["timer"].cancel()
+        return clock["ends"] - time.monotonic()
+
+    clock["stop"], clock["arm"] = stop, arm
+    arm(seconds)
+    _DEADLINES.append(clock)
     try:
         yield
     except KeyboardInterrupt:
@@ -276,7 +300,38 @@ def job_deadline(seconds: float):
             raise JobTimedOut() from None
         raise
     finally:
-        timer.cancel()
+        _DEADLINES.remove(clock)
+        clock["timer"].cancel()
+
+
+@contextmanager
+def owner_wait():
+    """B50 (TCS on Naukri, 26 Dec 2026): the 150 s job limit counted the owner's human check and answers, and cut off
+    his last answer. While the bot waits for the owner the job clock stands still; the wait has its own bound (the
+    attention request expires) and OWNER_WAIT_BUDGET_SEC in all for this process: once it is used up the job clock runs
+    during waits too (the old behaviour), so an owner who never answers ends the job (answer_pending) and the run
+    finishes before autopilot's run timeout. The bot's own work keeps the full limit."""
+    global _OWNER_WAIT_USED
+    clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
+    budget = max(0.0, float(OWNER_WAIT_BUDGET_SEC) - _OWNER_WAIT_USED)
+    if clock is None or clock.get("paused") or budget <= 0:
+        yield
+        return
+    left = clock["stop"]()
+    clock["arm"](budget + left)  # the first `budget` seconds of this wait are free; then the job clock runs again
+    clock["paused"] = True
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        remaining = clock["stop"]()
+        clock["paused"] = False
+        waited = time.monotonic() - started
+        _OWNER_WAIT_USED += min(waited, budget)
+        rearm = left if waited <= budget else remaining
+        # The clock may already have fired inside this wait (remaining <= 0): its JobTimedOut is unwinding now. A
+        # 1 ms re-arm would raise a second one into the cleanup, so give a long grace; job_deadline cancels it.
+        clock["arm"](rearm if rearm > 0 else OWNER_WAIT_FIRED_GRACE_SEC)
 
 
 HOLD_DAYS = 7
@@ -1350,12 +1405,63 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
     return response
 
 
+def _safe_owner_years():
+    import composer
+    try:
+        profile = core.load_profile() or {}
+    except Exception:  # noqa: BLE001 - minimal test environments may have no profile
+        return None
+    years = composer.candidate_experience_years(profile)
+    if years is not None:
+        return years
+    applicant = profile.get("applicant") or {}
+    raw = applicant.get("experience_years")
+    raw_empty = raw is None or str(raw).strip().lower() in composer.EMPTY_YEARS
+    resume_path = applicant.get("resume_path")
+    if raw_empty and resume_path:
+        try:
+            if Path(resume_path).is_file():
+                return composer.estimate_resume_years(composer.resume_text(resume_path))
+        except Exception:  # noqa: BLE001 - unreadable resume must not fail job listing
+            return None
+    return None
+
+
+def attach_experience(jobs: list[dict], descriptions: dict[int, str] | None = None) -> list[dict]:
+    """Attach parsed JD experience requirement and owner comparison to each job dict."""
+    if not jobs:
+        return jobs
+    import composer
+    owner_years = _safe_owner_years()
+    for job in jobs:
+        jid = job.get("id") if job.get("id") is not None else job.get("job_id")
+        raw_desc = job.get("description")
+        if raw_desc is None and descriptions is not None:
+            raw_desc = descriptions.get(jid, "")
+        desc = str(raw_desc or "")
+        if desc.strip():
+            clean_desc, _ = composer.sanitize_posting(desc)
+            exp = composer.parse_experience(clean_desc)
+        else:
+            exp = {"min_years": None, "max_years": None, "label": ""}
+        job["experience"] = {
+            "min_years": exp["min_years"],
+            "max_years": exp["max_years"],
+            "label": exp["label"],
+            "owner_years": owner_years,
+            "text": composer.experience_summary(exp, owner_years),
+        }
+    return jobs
+
+
 def decorate(jobs: list[dict]) -> list[dict]:
     if not jobs:
         return jobs
     ids = [j["id"] for j in jobs]
+    placeholders = ",".join("?" for _ in ids)
     with core.db() as db:
-        rows = [dict(r) for r in db.execute(f"SELECT * FROM application_tasks WHERE job_id IN ({','.join('?' for _ in ids)}) ORDER BY id", ids)]
+        rows = [dict(r) for r in db.execute(f"SELECT * FROM application_tasks WHERE job_id IN ({placeholders}) ORDER BY id", ids)]
+        descs = {r["id"]: r["description"] or "" for r in db.execute(f"SELECT id, description FROM jobs WHERE id IN ({placeholders})", ids)}
     latest = {r["job_id"]: r for r in rows}
     for job in jobs:
         task = latest.get(job["id"])
@@ -1396,6 +1502,7 @@ def decorate(jobs: list[dict]) -> list[dict]:
         job["display"] = core.application_display(display_state,
                                                   outcome if isinstance(outcome, dict) else {},
                                                   url=job.get("apply_url") or job.get("url") or "")
+    attach_experience(jobs, descs)
     return jobs
 
 
@@ -2029,6 +2136,15 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = timeout_outcome(job, limit, dry, task["method"])
                     if executor is not None:
                         executor.abandon()
+                    if task["method"] == "naukri" and naukri_routes.navigation_failure(result):
+                        # B50 (PDF pages 5-6): the posting never opened in 150 s. Same as a transport failure: phone
+                        # handoff with the link now, and no more board pages for this batch or the cooldown.
+                        naukri_denied = True
+                        if not dry:
+                            autopilot.block_platform("naukri", min(48, max(1, float(config["platform_cooldown_hours"]))),
+                                                     naukri_routes.NETWORK_FAILURE)
+                        result = {**naukri_routes.handoff(task["target_url"], naukri_routes.NETWORK_FAILURE),
+                                  "last_stage": result.get("last_stage")}
                 except Exception as exc:
                     # A live browser error may happen after a click. Do not automatically retry.
                     result = {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}

@@ -11,7 +11,7 @@ class ResumeAtsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Resume ATS checker')),
+    appBar: AppBar(title: const Text('Resume ATS score')),
     body: ContentFrame(
       maxWidth: 960,
       child: ListView(
@@ -22,8 +22,9 @@ class ResumeAtsScreen extends StatelessWidget {
   );
 }
 
-/// The same keyword checker is available inline in Settings and as a tool.
-/// Uploaded PDFs are temporary; they never replace the server resume.
+/// Whole-resume ATS score, fixes, and suggested roles. Available inline in
+/// Settings and as a standalone screen. Uploaded PDFs are temporary and never
+/// replace the server resume.
 class ResumeAtsPanel extends ConsumerStatefulWidget {
   const ResumeAtsPanel({
     super.key,
@@ -129,10 +130,6 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
 
   Future<void> _check() async {
     if (_disabled) return;
-    if (_keywords.text.trim().isEmpty) {
-      setState(() => _error = 'Enter at least one job keyword.');
-      return;
-    }
     if (!_useSaved && _fileBytes == null) {
       setState(() => _error = 'Choose a resume PDF first.');
       return;
@@ -194,6 +191,149 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     );
   }
 
+  Widget _fixesSection(dynamic rawFixes) {
+    final fixes = rawFixes is List
+        ? rawFixes.where((f) => '$f'.trim().isNotEmpty).toList()
+        : const [];
+    if (fixes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Top fixes', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          for (final fix in fixes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2, right: 8),
+                    child: Icon(Icons.build_outlined, size: 16),
+                  ),
+                  Expanded(child: Text('$fix')),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rolesSection(dynamic rawRoles, dynamic source) {
+    final roles = rawRoles is List
+        ? rawRoles.whereType<Map>().toList()
+        : const <Map>[];
+    if (roles.isEmpty) return const SizedBox.shrink();
+    final refined = source == 'ollama' || source == 'ollama+rules';
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Suggested roles',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          if (refined)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Refined using your local model',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          const SizedBox(height: 8),
+          for (final role in roles)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${role['title'] ?? ''}',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if ((role['why'] ?? '').toString().trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '${role['why']}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _breakdownSection(dynamic rawBreakdown) {
+    final items = rawBreakdown is List
+        ? rawBreakdown.whereType<Map>().toList()
+        : const <Map>[];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Score breakdown',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          for (final item in items)
+            Builder(
+              builder: (context) {
+                final points = item['points'] is num ? item['points'] as num : 0;
+                final maxPts = item['max'] is num ? item['max'] as num : 1;
+                final ratio = maxPts > 0
+                    ? (points / maxPts).clamp(0.0, 1.0).toDouble()
+                    : 0.0;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${item['part'] ?? ''}',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Text('${points.round()} / ${maxPts.round()}'),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      LinearProgressIndicator(value: ratio),
+                      if ((item['reason'] ?? '').toString().trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(
+                            '${item['reason']}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(clientProvider, (previous, next) {
@@ -207,23 +347,25 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
       }
     });
     final report = _report;
+    final score = report?['score'];
     final coverage = report?['keyword_coverage_pct'];
+    final words = report?['words'];
+    final pages = report?['pages'];
+    final chars = report?['chars'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          widget.showDetails
-              ? 'Check your resume against a job'
-              : 'Resume ATS keyword match',
+          widget.showDetails ? 'Check your whole resume' : 'Resume ATS score',
           style: widget.showDetails
               ? Theme.of(context).textTheme.headlineSmall
               : Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
         const Text(
-          'Choose a resume and enter the skills or keywords from the job posting.',
+          'Get a full ATS score, quick fixes, and job roles that fit your resume.',
         ),
-        const Text('Keyword coverage, not an employer ATS ranking.'),
+        const Text("This is not an employer's ATS score or hiring decision."),
         const SizedBox(height: 20),
         Text('Resume source', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
@@ -279,11 +421,12 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
         TextField(
           controller: _keywords,
           enabled: !_disabled,
-          maxLines: widget.showDetails ? 4 : 2,
+          maxLines: widget.showDetails ? 3 : 2,
           decoration: const InputDecoration(
-            labelText: 'Job keywords',
+            labelText: 'Add job keywords (optional)',
             hintText: 'Python, AWS, Docker, Terraform',
-            helperText: 'Separate skills with commas or new lines.',
+            helperText:
+                'Leave blank to check your whole resume, or add keywords from a job posting.',
             alignLabelWithHint: true,
           ),
           onChanged: (_) {
@@ -321,24 +464,40 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
                   const SizedBox(height: 8),
                   if (report['readable'] != true)
                     const InfoNotice(
-                      message: 'No extractable text found. Use a text-based PDF instead of a scanned image.',
+                      message:
+                          'No extractable text found. Use a text-based PDF instead of a scanned image.',
                       attention: true,
-                    )
-                  else if (coverage is num) ...[
+                    ),
+                  if (score is num) ...[
+                    if (report['readable'] != true) const SizedBox(height: 10),
                     Text(
-                      '${coverage.round()}% keyword match',
+                      '${score.round()} / 100',
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     LinearProgressIndicator(
-                      value: (coverage / 100).clamp(0.0, 1.0).toDouble(),
+                      value: (score / 100).clamp(0.0, 1.0).toDouble(),
                     ),
                   ],
-                  if (widget.showDetails) ...[
+                  if (report['readable'] == true && coverage is num) ...[
                     const SizedBox(height: 10),
                     Text(
-                      '${report['pages']} page(s) · ${report['chars']} extractable characters',
+                      '${coverage.round()}% keyword match',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
+                  ],
+                  if (pages != null || words != null || chars != null) ...[
+                    const SizedBox(height: 8),
+                    Text([
+                      if (pages != null) '$pages page(s)',
+                      if (words != null) '$words words',
+                      if (chars != null) '$chars characters',
+                    ].join(' · ')),
+                  ],
+                  _fixesSection(report['fixes']),
+                  _rolesSection(report['roles'], report['roles_source']),
+                  _breakdownSection(report['breakdown']),
+                  if (widget.showDetails) ...[
                     _keywordGroup(
                       'Found in resume',
                       report['matched_keywords'],
@@ -350,7 +509,7 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
                       Icons.info_outline,
                     ),
                   ],
-                  if (widget.showDetails && report['note'] != null) ...[
+                  if (report['note'] != null) ...[
                     const SizedBox(height: 12),
                     Text(
                       '${report['note']}',

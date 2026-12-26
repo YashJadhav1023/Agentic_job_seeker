@@ -62,11 +62,11 @@ const fullAutopilot = FeatureEntry(
   keywords: 'run cycle',
 );
 const resumeAndAts = FeatureEntry(
-  'Resume & ATS',
-  'Upload or replace your saved PDF, or check job keyword match.',
+  'Resume ATS score',
+  'Upload or replace your saved PDF, check your ATS score, and see suggested roles.',
   Icons.description_outlined,
   '/settings/resume',
-  keywords: 'CV score upload keyword',
+  keywords: 'CV score upload keyword roles ATS',
   lucide: 'file-text',
 );
 
@@ -754,7 +754,7 @@ class _ResumeCard extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  exists && name.isNotEmpty ? name : 'Resume & ATS',
+                  exists && name.isNotEmpty ? name : 'Resume ATS score',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: nrText(context, size: 13.5, weight: FontWeight.w700),

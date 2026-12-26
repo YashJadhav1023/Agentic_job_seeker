@@ -140,32 +140,482 @@ def sanitize_posting(text: str) -> tuple:
 
 
 # ---------------------------------------------------------------- JD parsing
+_EXP_UNITS = r"(?:years?|yrs?|months?|mos?)"
+_EXP_BETWEEN_RX = re.compile(
+    rf"\bbetween\s+(?P<a>\d{{1,2}}(?:\.\d+)?)\s+and\s+(?P<b>\d{{1,2}}(?:\.\d+)?)\s*(?P<unit>{_EXP_UNITS})\b",
+    re.I,
+)
+_EXP_RANGE_RX = re.compile(
+    rf"(?<![\d.])(?P<a>\d{{1,2}}(?:\.\d+)?)\s*\+?\s*(?:-|–|—|\bto\b)\s*(?P<b>\d{{1,2}}(?:\.\d+)?)\s*(?P<plus>\+)?\s*(?P<unit>{_EXP_UNITS})\b\.?",
+    re.I,
+)
+_EXP_UPTO_RX = re.compile(
+    rf"\b(?:up\s*to|max(?:imum)?\.?)\s+(?P<b>\d{{1,2}}(?:\.\d+)?)\s*(?P<unit>{_EXP_UNITS})\b",
+    re.I,
+)
+_EXP_MIN_RX = re.compile(
+    rf"(?:(?P<prefix>\b(?:minimum|min\.?|at\s+least)\s+))?(?<![\d.])(?P<a>\d{{1,2}}(?:\.\d+)?)\s*(?P<plus>\+)?\s*(?P<unit>{_EXP_UNITS})\b\.?(?P<post_plus>\+)?",
+    re.I,
+)
+_EXP_FRESHER_RX = re.compile(
+    r"\bfreshers?\b|\bno\s+(?:prior\s+)?experience\s+(?:required|needed)\b|\bentry[- ]?level\b",
+    re.I,
+)
+_EXP_CUE_RX = re.compile(
+    r"\b(?:experience|exp\.?|hands[- ]?on|proven\s+track|background|fresher|entry[- ]?level|minimum|min\.?|at\s+least|"
+    r"required|requirements?|qualifications?|must\s+have|preferred|looking\s+for|seeking|total\s+exp|relevant\s+exp)\b",
+    re.I,
+)
+_EXP_DIRECT_RX = re.compile(r"\b(?:experience|exp\.?|hands[- ]?on|relevant|total|overall)\b", re.I)
+_COMPANY_HISTORY_TERMS = (
+    "profitability", "in business", "established", "founded", "history", "legacy", "celebrating",
+    "anniversary", "market leader", "serving clients", "trusted for", "our journey", "we have been",
+    "since 19", "since 20", "years strong", "years of excellence", "over the past", "for over",
+)
+_NON_EXP_TERMS = (
+    "notice period", "probation", "service agreement", "warranty", "guarantee",
+    "bachelor", "master's", "masters", "b.tech", "b.e.", "diploma", "degree",
+    "visa", "validity", "retention", "lock-in", "lock in",
+)
+
+
+def _norm_years(val: float) -> int | float:
+    r = round(float(val), 1)
+    return int(r) if r.is_integer() else r
+
+
+def _fmt_years(val: int | float) -> str:
+    n = _norm_years(val)
+    return str(n)
+
+
+def _to_years(raw: str, unit: str) -> float:
+    val = float(raw)
+    if unit.lower().startswith("mo"):
+        val /= 12.0
+    return val
+
+
+def _format_exp_label(min_y, max_y, *, plus: bool = False, fresher: bool = False) -> str:
+    if min_y is None:
+        return ""
+    if fresher and min_y == 0 and (max_y is None or max_y == 0):
+        return "Fresher"
+    if max_y is not None:
+        if min_y == 0 and max_y == 0:
+            return "Fresher"
+        return f"{_fmt_years(min_y)}-{_fmt_years(max_y)} years"
+    if plus:
+        return f"{_fmt_years(min_y)}+ years"
+    return f"{_fmt_years(min_y)} year" if min_y == 1 else f"{_fmt_years(min_y)} years"
+
+
+def _is_non_exp_snippet(snippet: str) -> bool:
+    low = snippet.lower()
+    if any(term in low for term in _COMPANY_HISTORY_TERMS):
+        return True
+    if any(term in low for term in _NON_EXP_TERMS):
+        return True
+    if re.search(r"\bnotice\b", low) and "experience" not in low:
+        return True
+    if re.search(r"\bbond\b", low) and "experience" not in low:
+        return True
+    if re.search(r"\bcontract\b", low) and "experience" not in low:
+        return True
+    return False
+
+
+def parse_experience(text: str) -> dict:
+    """Parse job experience requirement into {min_years, max_years, label}.
+
+    Prefers sentences explicitly about experience over company history/general text,
+    handles ranges, minimum/at least, N+, fresher/0-1, and months, and keeps the >15y artifact cap.
+    """
+    import logging
+    text = text or ""
+    if not text.strip():
+        return {"min_years": None, "max_years": None, "label": ""}
+    candidates: list[tuple] = []
+    offset = 0
+    for seg in re.split(r"[\n;!?]+|\.(?!\d)", text):
+        seg_start = offset
+        offset += len(seg) + 1
+        s = seg.strip()
+        if not s:
+            continue
+        s_low = s.lower()
+        seg_has_history = any(t in s_low for t in _COMPANY_HISTORY_TERMS)
+        cue_count = len(_EXP_CUE_RX.findall(s))
+        consumed: list[tuple[int, int]] = []
+
+        def _overlaps(a: int, b: int) -> bool:
+            return any(not (b <= x or a >= y) for x, y in consumed)
+
+        def _add(m, min_raw: float, max_raw: float | None, *, plus: bool = False, fresher: bool = False, numeric: bool = True):
+            if _overlaps(m.start(), m.end()):
+                return
+            snippet = s[max(0, m.start() - 40):min(len(s), m.end() + 40)]
+            if _is_non_exp_snippet(snippet):
+                return
+            if seg_has_history and not _EXP_DIRECT_RX.search(snippet):
+                return
+            if min_raw > 15:
+                logging.getLogger("jobhub").info(
+                    "Experience parser artifact: %g years in '%s' -> treating as unparseable", min_raw, m.group(0)
+                )
+                consumed.append((m.start(), m.end()))
+                return
+            if max_raw is not None and max_raw > 15:
+                max_raw = None
+            if max_raw is not None and max_raw < min_raw:
+                min_raw, max_raw = max_raw, min_raw
+            score = cue_count * 2
+            if _EXP_DIRECT_RX.search(snippet):
+                score += 4
+            if re.search(r"\b(?:total|overall|relevant)\s+(?:work\s+)?(?:experience|exp)\b", s_low):
+                score += 2
+            if numeric:
+                score += 1
+            if plus or max_raw is not None:
+                score += 1
+            if seg_has_history:
+                score -= 3
+            consumed.append((m.start(), m.end()))
+            min_y = _norm_years(min_raw)
+            max_y = _norm_years(max_raw) if max_raw is not None else None
+            label = _format_exp_label(min_y, max_y, plus=plus, fresher=fresher)
+            candidates.append((score, 1 if numeric else 0, -(seg_start + m.start()), min_y, max_y, label))
+
+        for m in _EXP_BETWEEN_RX.finditer(s):
+            _add(m, _to_years(m.group("a"), m.group("unit")), _to_years(m.group("b"), m.group("unit")))
+        for m in _EXP_RANGE_RX.finditer(s):
+            _add(m, _to_years(m.group("a"), m.group("unit")), _to_years(m.group("b"), m.group("unit")))
+        for m in _EXP_UPTO_RX.finditer(s):
+            _add(m, 0.0, _to_years(m.group("b"), m.group("unit")))
+        for m in _EXP_MIN_RX.finditer(s):
+            val = _to_years(m.group("a"), m.group("unit"))
+            has_plus = bool(m.group("prefix") or m.group("plus") or m.group("post_plus"))
+            _add(m, val, None, plus=has_plus)
+        for m in _EXP_FRESHER_RX.finditer(s):
+            _add(m, 0.0, 0.0, fresher=True, numeric=False)
+
+    if not candidates:
+        return {"min_years": None, "max_years": None, "label": ""}
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    _, _, _, min_y, max_y, label = candidates[0]
+    return {"min_years": min_y, "max_years": max_y, "label": label}
+
+
 def parse_jd(title: str, company: str, jd: str, profile: dict | None = None) -> dict:
     jd = jd or ""
     clean_jd, _ = sanitize_posting(jd)
     jd = clean_jd
     skills = skills_in(jd, profile)
-    yrs = None
-    for m in re.finditer(r"(\d{1,2})\s*(?:\+|-|–|to)?\s*(\d{1,2})?\s*(?:\+)?\s*(?:years|yrs)", jd, re.I):
-        raw_val = int(m.group(1))
-        # Ignore company tenure/profitability contexts (e.g. '57 years of unbroken profitability')
-        snippet = jd[max(0, m.start() - 40):min(len(jd), m.end() + 40)].lower()
-        if any(term in snippet for term in ("profitability", "in business", "established", "founded", "history", "legacy", "celebrating")):
-            continue
-        # Cap extracted years filter: treat >15 as unparseable artifact (e.g. 25, 36, 57 years from OCR/salary misreads)
-        if raw_val > 15:
-            import logging
-            logging.getLogger("jobhub").info("Experience parser artifact: %d years in '%s' -> treating as unparseable", raw_val, m.group(0))
-            continue
-        yrs = raw_val
-        break
+    exp = parse_experience(jd)
     subj = None
     m = re.search(r"(?:subject(?:\s+line)?|mention|quote|title)[^\"“”'\n]{0,50}[\"“']([^\"”'\n]{3,90})[\"”']", jd, re.I)
     if m:
         subj = m.group(1).strip()
     ref = re.search(r"\b(?:job\s*(?:id|code)|req(?:uisition)?\s*(?:id|no\.?|number)|ref(?:erence)?\s*(?:no\.?|number|id|code))\s*[:#\-]\s*([A-Z0-9][A-Z0-9\-_/]{2,20})", jd, re.I)
     return {"title": (title or "the open position").strip(), "company": (company or "").strip(), "skills": skills,
-            "min_years": yrs, "required_subject": subj, "ref": ref.group(1) if ref else None}
+            "min_years": exp["min_years"], "max_years": exp["max_years"], "experience_label": exp["label"],
+            "required_subject": subj, "ref": ref.group(1) if ref else None}
+
+
+EMPTY_YEARS = frozenset({"", "none", "null", "unknown", "n/a", "na", "?", "-"})
+_MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4, "april": 4,
+    "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7, "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9, "oct": 10, "october": 10, "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+_MON_NAME = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_PRESENT = r"(?:present|current|now|till\s+date|to\s+date|ongoing|today)"
+_DATE_TOKEN = rf"(?:(?P<m1>{_MON_NAME})[.,]?\s*['’]?(?P<y1>(?:19|20)\d{{2}}|\d{{2}})|(?P<nm1>0?[1-9]|1[0-2])\s*/\s*(?P<ny1>(?:19|20)\d{{2}})|(?P<yo1>(?:19|20)\d{{2}}))"
+_END_TOKEN = rf"(?:(?P<present>{_PRESENT})|(?P<m2>{_MON_NAME})[.,]?\s*['’]?(?P<y2>(?:19|20)\d{{2}}|\d{{2}})|(?P<nm2>0?[1-9]|1[0-2])\s*/\s*(?P<ny2>(?:19|20)\d{{2}})|(?P<yo2>(?:19|20)\d{{2}}))"
+_DATE_RANGE_RX = re.compile(rf"(?<![\d/]){_DATE_TOKEN}\s*(?:-|–|—|\bto\b)\s*{_END_TOKEN}(?![\d/])", re.I)
+_EXP_HEADING_RX = re.compile(
+    r"^(?:professional\s+|work\s+|relevant\s+)?(?:experience|employment(?:\s+history)?|career\s+history|work\s+history)\s*:?$",
+    re.I,
+)
+_INTERN_HEADING_RX = re.compile(
+    r"^(?:internships?|internship\s+experience|industrial\s+training)\s*:?$",
+    re.I,
+)
+_OTHER_HEADING_RX = re.compile(
+    r"^(?:education|academic(?:\s+background|\s+history|\s+qualifications?)?|certifications?|skills?|technical\s+skills?|"
+    r"projects?|featured\s+projects?|awards?|achievements?|publications?|languages?|interests?|references?|"
+    r"summary|objective|profile|courses?|training|volunteer(?:ing)?)\s*:?$",
+    re.I,
+)
+_INTERN_RX = re.compile(r"\bintern(?:ships?)?\b|\btrainee\b", re.I)
+_EDU_LINE_RX = re.compile(
+    r"\b(?:b\.?tech|b\.?e\.?|m\.?tech|bachelor|master|b\.?sc|m\.?sc|bca|mca|mba|ph\.?d|university|college|school|cgpa|gpa|diploma|high\s+school)\b",
+    re.I,
+)
+_RESUME_STATED_LABEL_RX = re.compile(
+    r"\b(?:total|overall|relevant)?\s*(?:work\s+)?(?:experience|exp\.?)\s*[:\-]\s*(?P<val>\d{1,2}(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b",
+    re.I,
+)
+_RESUME_STATED_RX = re.compile(
+    r"(?<![\d.])(?P<val>\d{1,2}(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:[a-z/+#&-]+\s+){0,4}(?:experience|exp\.?)\b",
+    re.I,
+)
+_RESUME_STATED_SKIP_RX = re.compile(
+    r"\b(?:seeking|looking\s+for|requiring|required|requirements?|minimum|min\.?|at\s+least|must\s+have|"
+    r"founded|established|in\s+business|celebrating|history|legacy|program|degree)\b",
+    re.I,
+)
+
+
+def _parse_year_num(raw: str, max_year: int) -> int | None:
+    y = int(raw)
+    if y < 100:
+        y += 2000 if y <= (max_year % 100) + 1 else 1900
+    return y if 1970 <= y <= max_year + 1 else None
+
+
+def _merge_intervals(intervals: list[tuple[int, int]]) -> tuple[list[tuple[int, int]], int]:
+    if not intervals:
+        return [], 0
+    ordered = sorted(intervals)
+    merged = [ordered[0]]
+    for s_i, e_i in ordered[1:]:
+        prev_s, prev_e = merged[-1]
+        if s_i <= prev_e:
+            merged[-1] = (prev_s, max(prev_e, e_i))
+        else:
+            merged.append((s_i, e_i))
+    return merged, sum(e_i - s_i for s_i, e_i in merged)
+
+
+def _clean_role_name(line: str, match_span: tuple[int, int] | None = None) -> str:
+    text = line
+    if match_span is not None:
+        text = (line[:match_span[0]] + " " + line[match_span[1]:]).strip()
+    text = text.lstrip("•●▪■◦–-*➢✓ ").strip()
+    text = re.sub(r"\s*[|•·\-–—,:]+\s*$", "", text)
+    text = re.sub(r"^\s*[|•·\-–—,:]+\s*", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:80]
+
+
+def _parse_stated_resume_years(lines: list[str]) -> int | float | None:
+    best: tuple[int, float] | None = None
+    for line in lines:
+        if _EDU_LINE_RX.search(line) or _RESUME_STATED_SKIP_RX.search(line):
+            continue
+        if any(t in line.lower() for t in _COMPANY_HISTORY_TERMS):
+            continue
+        for rx, bonus in ((_RESUME_STATED_LABEL_RX, 2), (_RESUME_STATED_RX, 1)):
+            for m in rx.finditer(line):
+                val = float(m.group("val"))
+                if 0 <= val <= 50:
+                    score = bonus + (1 if re.search(r"\b(?:total|overall)\b", line, re.I) else 0)
+                    if best is None or score > best[0]:
+                        best = (score, val)
+    return _norm_years(best[1]) if best is not None else None
+
+
+def _fmt_year_phrase(val: int | float) -> str:
+    n = _norm_years(val)
+    return f"{_fmt_years(n)} year" if n == 1 else f"{_fmt_years(n)} years"
+
+
+def estimate_resume_experience(text: str, today=None) -> dict:
+    """Estimate work experience from resume text with internships separated and named.
+
+    - Prefers experience/internship sections and ignores education sections/lines.
+    - Counts overlapping intervals once.
+    - Treats 'Present'/'Current'/etc. as `today`.
+    - Also extracts an explicit 'X years of experience' line as `stated_years`.
+    """
+    from datetime import date
+    empty = {
+        "work_years": None,
+        "internship_years": 0,
+        "total_years": None,
+        "stated_years": None,
+        "estimated_years": None,
+        "source": "none",
+        "internships": [],
+        "summary": "",
+    }
+    text = text or ""
+    if not text.strip():
+        return empty
+    ref = today or date.today()
+    ref_idx = ref.year * 12 + (ref.month - 1)
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    section_entries: list[tuple[str, bool, str]] = []
+    saw_heading = False
+    section_mode = ""  # "" | "work" | "intern"
+    prev_line = ""
+    for line in lines:
+        if len(line) <= 45 and _INTERN_HEADING_RX.fullmatch(line):
+            saw_heading = True
+            section_mode = "intern"
+            prev_line = ""
+            continue
+        if len(line) <= 45 and _EXP_HEADING_RX.fullmatch(line):
+            saw_heading = True
+            section_mode = "work"
+            prev_line = ""
+            continue
+        if len(line) <= 45 and _OTHER_HEADING_RX.fullmatch(line):
+            section_mode = ""
+            prev_line = ""
+            continue
+        if section_mode:
+            section_entries.append((line, section_mode == "intern", prev_line))
+            prev_line = line
+
+    if not saw_heading:
+        prev_line = ""
+        for line in lines:
+            if not _EDU_LINE_RX.search(line):
+                section_entries.append((line, False, prev_line))
+                prev_line = line
+            else:
+                prev_line = ""
+
+    work_intervals: list[tuple[int, int]] = []
+    intern_intervals: list[tuple[int, int]] = []
+    internships: list[dict] = []
+
+    for line, in_intern_section, prev in section_entries:
+        for m in _DATE_RANGE_RX.finditer(line):
+            if m.group("m1"):
+                y1 = _parse_year_num(m.group("y1"), ref.year)
+                m1 = _MONTH_MAP.get(m.group("m1").lower())
+            elif m.group("nm1"):
+                y1 = _parse_year_num(m.group("ny1"), ref.year)
+                m1 = int(m.group("nm1"))
+            else:
+                y1 = _parse_year_num(m.group("yo1"), ref.year)
+                m1 = 1
+            if not y1 or not m1:
+                continue
+            start_idx = y1 * 12 + (m1 - 1)
+            if m.group("present"):
+                end_idx = ref_idx
+            elif m.group("m2"):
+                y2 = _parse_year_num(m.group("y2"), ref.year)
+                m2 = _MONTH_MAP.get(m.group("m2").lower())
+                end_idx = (y2 * 12 + (m2 - 1)) if (y2 and m2) else None
+            elif m.group("nm2"):
+                y2 = _parse_year_num(m.group("ny2"), ref.year)
+                m2 = int(m.group("nm2"))
+                end_idx = (y2 * 12 + (m2 - 1)) if y2 else None
+            else:
+                y2 = _parse_year_num(m.group("yo2"), ref.year)
+                end_idx = (y2 * 12) if y2 else None
+            if end_idx is None:
+                continue
+            end_idx = min(end_idx, ref_idx)
+            if end_idx <= start_idx:
+                continue
+            months = end_idx - start_idx
+            prev_is_title = bool(prev) and not prev.startswith(BULLET) and not _DATE_RANGE_RX.search(prev)
+            is_intern = in_intern_section or bool(_INTERN_RX.search(line)) or (prev_is_title and bool(_INTERN_RX.search(prev)))
+            if is_intern:
+                intern_intervals.append((start_idx, end_idx))
+                name = _clean_role_name(line, (m.start(), m.end()))
+                if len(name) < 3 and prev_is_title:
+                    name = _clean_role_name(prev)
+                if len(name) < 3:
+                    name = "Internship"
+                internships.append({
+                    "name": name,
+                    "months": months,
+                    "years": _norm_years(months / 12.0),
+                    "range": m.group(0).strip(),
+                })
+            else:
+                work_intervals.append((start_idx, end_idx))
+
+    _, work_months = _merge_intervals(work_intervals)
+    _, intern_months = _merge_intervals(intern_intervals)
+    _, total_months = _merge_intervals(work_intervals + intern_intervals)
+    stated_years = _parse_stated_resume_years(lines)
+
+    work_years = _norm_years(work_months / 12.0) if work_months > 0 else (0 if intern_months > 0 else None)
+    internship_years = _norm_years(intern_months / 12.0) if intern_months > 0 else 0
+    total_years = _norm_years(total_months / 12.0) if total_months > 0 else None
+
+    if work_months > 0:
+        estimated_years, source = work_years, "dates"
+    elif stated_years is not None:
+        estimated_years, source = stated_years, "stated"
+    elif intern_months > 0:
+        estimated_years, source = internship_years, "internships"
+    else:
+        estimated_years, source = None, "none"
+
+    intern_names = ", ".join(dict.fromkeys(item["name"] for item in internships if item.get("name")))
+    if work_months > 0 and intern_months > 0:
+        summary = (
+            f"About {_fmt_year_phrase(work_years)} of work experience "
+            f"(+ {_fmt_year_phrase(internship_years)} internship: {intern_names})"
+        )
+    elif work_months > 0:
+        summary = f"About {_fmt_year_phrase(work_years)} of work experience"
+    elif intern_months > 0:
+        summary = f"{_fmt_year_phrase(internship_years)} internship ({intern_names})"
+    elif stated_years is not None:
+        summary = f"States about {_fmt_year_phrase(stated_years)} of experience"
+    else:
+        summary = ""
+
+    return {
+        "work_years": work_years,
+        "internship_years": internship_years,
+        "total_years": total_years,
+        "stated_years": stated_years,
+        "estimated_years": estimated_years,
+        "source": source,
+        "internships": internships,
+        "summary": summary,
+    }
+
+
+def estimate_resume_years(text: str, today=None) -> int | float | None:
+    """Estimate total non-overlapping work experience years from date ranges (or stated line) in resume text."""
+    info = estimate_resume_experience(text, today=today)
+    if info["total_years"] is not None:
+        return info["total_years"]
+    return info["stated_years"]
+
+
+def candidate_experience_years(profile: dict | None, resume_text: str = "", today=None) -> int | float | None:
+    """Owner's years from applicant.experience_years; only when empty, estimate from resume date ranges.
+
+    Never modifies the profile. Ambiguous/ranged profile values (e.g. '1-3') return None rather than
+    being overwritten by a resume estimate.
+    """
+    raw = ((profile or {}).get("applicant") or {}).get("experience_years")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return _norm_years(raw) if raw >= 0 else None
+    text = "" if raw is None else str(raw).strip()
+    if text.lower() in EMPTY_YEARS:
+        return estimate_resume_years(resume_text, today=today)
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return _norm_years(float(text))
+    return None
+
+
+def experience_summary(exp: dict | None, owner_years=None) -> str:
+    """Human-facing one-line requirement summary, e.g. 'Asks 3+ years - you have 1', or '' if no years stated."""
+    if not exp or exp.get("min_years") is None:
+        return ""
+    label = str(exp.get("label") or exp.get("experience_label") or "").strip()
+    if not label:
+        label = _format_exp_label(exp.get("min_years"), exp.get("max_years"))
+    if not label:
+        return ""
+    if owner_years is None:
+        return f"Asks {label}"
+    return f"Asks {label} - you have {_fmt_years(owner_years)}"
 
 
 # ---------------------------------------------------------------- composing

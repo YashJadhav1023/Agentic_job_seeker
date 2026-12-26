@@ -54,8 +54,12 @@ def min_years(text: str):
     return min(mins) if mins else None
 
 
-def max_years_allowed(profile: dict) -> int:
-    nums = re.findall(r"\d+", str(profile["search"].get("experience_years_filter", "")))
+def max_years_allowed(profile: dict) -> int | float:
+    import autopilot
+    s = profile.get("search") or {}
+    if "min_job_years" in s or "max_job_years" in s:
+        return autopilot.max_years(profile, autopilot.cfg(profile))
+    nums = re.findall(r"\d+", str(s.get("experience_years_filter", "")))
     tol = int((profile.get("autopilot") or {}).get("max_years_tolerance", 1))
     return (int(nums[-1]) if nums else 30) + tol
 
@@ -89,9 +93,17 @@ def rules_verdict(profile: dict, text: str, role: str = "") -> tuple:
         return False, "role not in search.title_include"
     if s.get("title_exclude") and re.search(s["title_exclude"], role or head[:400], re.I):
         return False, "role matches search.title_exclude"
-    my = min_years(text)
-    if my is not None and my > max_years_allowed(profile):
-        return False, f"needs {my}+ years"
+    import autopilot
+    import composer
+    s_search = profile.get("search") or {}
+    if "min_job_years" in s_search or "max_job_years" in s_search:
+        exp_reason = autopilot.experience_skip_reason(profile, autopilot.cfg(profile), composer.parse_experience(text))
+        if exp_reason:
+            return False, exp_reason
+    else:
+        my = min_years(text)
+        if my is not None and my > max_years_allowed(profile):
+            return False, f"needs {my}+ years"
     return True, "ok"
 
 

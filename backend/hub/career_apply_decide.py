@@ -269,6 +269,36 @@ def _saved_option_bool(opt_text: str, F: dict):
     return explicit_bool(ans) if ans is not None else None
 
 
+_ROLE_FILLER = {"engineer", "engineering", "senior", "junior", "associate", "lead", "specialist", "and", "the"}
+
+
+def _own_role_years(label: str, F: dict):
+    """Total profile years for "years of experience in <A> or <B>" when one alternative is the owner's current
+    role (e.g. DevOps) and the profile lists no earlier employer, so all his experience is in that role."""
+    m = re.search(r"\bexperience\b.*?\bin\s+(.+?)\s*(?:\?|\*|$)", norm(label))
+    if not m or F.get("past_employers"):
+        return None
+    domain = m.group(1)
+    if re.search(r"\band\b|&|,|/", domain):
+        return None  # "A and B" needs years in both; never answer it from one role
+    role = {w for w in re.findall(r"[a-z0-9+#]+", norm(F.get("title"))) if w not in _ROLE_FILLER}
+    # One alternative must name exactly the role ("DevOps", "DevOps engineering"), not a narrower area of it.
+    if not role or not any(set(re.findall(r"[a-z0-9+#]+", alt)) - _ROLE_FILLER == role for alt in re.split(r"\bor\b", domain)):
+        return None
+    try:
+        years = float(F.get("years"))
+    except (TypeError, ValueError):
+        return None
+    return years if 0 <= years <= 50 else None
+
+
+def _saved_for_group(opt_text: str, group: str, F: dict) -> bool:
+    """The option's saved answer was given under this group's prompt (shared labels such as two salary groups)."""
+    import form_qa
+    k = form_qa.answer_key(opt_text)
+    return k not in _AMBIGUOUS_OPTION_KEYS and bool(group) and (F.get("qa_context") or {}).get(k) == form_qa.key(group)
+
+
 def _with_group_saved_yes(F: dict, descs: list) -> dict:
     """Shallow copy of F annotated with each checkbox group's saved per-option 'Yes' choices."""
     groups = _group_checkbox_members(descs)
@@ -287,7 +317,7 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
         yes_opts = [
             opt for m in members
             if (opt := _checkbox_option_text(m))
-            and form_qa.answer_key(opt) not in shared
+            and (form_qa.answer_key(opt) not in shared or _saved_for_group(opt, grp, F))
             and _saved_option_bool(opt, F) is True
         ]
         if yes_opts:
@@ -337,7 +367,8 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         # Pre-Build-46 per-option saved answers (keyed by option text + company/scope).
         # Skip ambiguous/shared labels so two groups with e.g. "Other" never share an answer.
         shared_opts = F.get("_shared_group_options") or _AMBIGUOUS_OPTION_KEYS
-        opt_saved = None if form_qa.answer_key(opt_text) in shared_opts else _saved_option_bool(opt_text, F)
+        opt_saved = (None if form_qa.answer_key(opt_text) in shared_opts and not _saved_for_group(opt_text, grp, F)
+                     else _saved_option_bool(opt_text, F))
         grp_yes = (F.get("_group_saved_yes") or {}).get(grp)
         if opt_saved is True:
             return ("check", None, "saved option answer")
@@ -699,6 +730,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
     elif it == "skill_years" and not skill_question(label):
         # A compound requirement has no shared skill key. Keep it exact or ask the owner.
+        role_years = _own_role_years(label, F)
+        if role_years is not None:
+            if opts:
+                i = nearest_numeric(opts, role_years, parse_years_range)
+                return ("select" if kind == "select" else "choose", i, "years") if i is not None else unresolved("experience options")
+            return "fill", format(role_years, "g"), "years"
         if ask is None:
             return unresolved("compound experience question needs a saved answer")
         ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)

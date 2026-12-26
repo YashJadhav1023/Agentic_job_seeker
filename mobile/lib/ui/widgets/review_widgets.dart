@@ -187,12 +187,21 @@ bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
 bool canMarkNotSentSelection(Iterable<Map<String, dynamic>> jobs) =>
     jobs.isNotEmpty && jobs.every((j) => j['need'] == 'check_sent');
 
-String formatReviewActionResult(Map<String, dynamic> result) {
+String formatReviewActionResult(
+  Map<String, dynamic> result, {
+  String? action,
+}) {
   final done = (result['done'] as List? ?? const []).length;
   final skipped = (result['skipped'] as List? ?? const [])
       .whereType<Map>()
       .toList();
-  if (skipped.isEmpty) return '$done done';
+  final started =
+      action == 'retry' ||
+      ApplicationLaunch.fromResult(result, const []).runIds.isNotEmpty;
+  final lead = started
+      ? (done == 0 ? '0 started' : 'Applying $done job${done == 1 ? '' : 's'}')
+      : '$done done';
+  if (skipped.isEmpty) return lead;
   final reasons = skipped
       .map((item) => item['reason']?.toString().trim() ?? '')
       .where((r) => r.isNotEmpty)
@@ -201,12 +210,13 @@ String formatReviewActionResult(Map<String, dynamic> result) {
   final skippedText = reasons.isEmpty
       ? '${skipped.length} skipped'
       : '${skipped.length} skipped: $reasons';
-  return '$done done, $skippedText';
+  return '$lead, $skippedText';
 }
 
 void showReviewActionFeedback(
   BuildContext context,
   Map<String, dynamic> result, {
+  String? action,
   ScaffoldMessengerState? messenger,
   GoRouter? router,
 }) {
@@ -217,7 +227,7 @@ void showReviewActionFeedback(
   targetMessenger.showSnackBar(
     SnackBar(
       duration: Duration(seconds: doneCount == 0 ? 6 : 4),
-      content: Text(formatReviewActionResult(result)),
+      content: Text(formatReviewActionResult(result, action: action)),
       action: runIds.length > 1
           ? SnackBarAction(
               label: 'View progress',
@@ -412,6 +422,7 @@ class _ReviewWhatsNeededSectionState
       showReviewActionFeedback(
         context,
         result,
+        action: action,
         messenger: messenger.mounted ? messenger : null,
         router: router,
       );

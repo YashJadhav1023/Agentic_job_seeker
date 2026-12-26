@@ -169,7 +169,11 @@ def validate_public_url(url: str) -> tuple[str | None, str]:
     if err or not host:
         return None, err
     try:
-        addresses = socket.getaddrinfo(host, target_port, type=socket.SOCK_STREAM)
+        try:
+            addresses = socket.getaddrinfo(host, target_port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            time.sleep(1)  # a short resolver blip; one retry, then report it plainly
+            addresses = socket.getaddrinfo(host, target_port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         return None, f"Could not resolve host '{host}'."
     if not addresses:

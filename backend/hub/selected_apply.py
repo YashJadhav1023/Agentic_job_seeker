@@ -1524,8 +1524,12 @@ class BrowserExecutor:
                     print(f"[career_sessions] load failed: {type(exc).__name__}", flush=True)
         resume_path = (self.profile.get("applicant") or {}).get("resume_path", "")
         facts = career_apply.facts(self.profile, composer.resume_text(resume_path))
+        aliases = form_qa.greenhouse_company_aliases(job)
         facts["qa"] = form_qa.answers(
-            company=job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job),
+            company=job.get("company", ""), aliases=aliases,
+            location=job.get("location", ""))
+        facts["qa_context"] = form_qa.answer_contexts(
+            company=job.get("company", ""), aliases=aliases,
             location=job.get("location", ""))
         facts["cover_note"] = career_apply.tailored_cover(facts, job)
         before = list(getattr(self.context, "pages", None) or [])

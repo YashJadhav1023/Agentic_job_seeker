@@ -163,6 +163,41 @@ def _questions_for(
     need: str = "answer",
     all_rows: list[dict] | None = None,
     location: str = "",
+    groups: list[tuple[str, list[str]]] | None = None,
+) -> list[dict]:
+    matched = _matched_questions(pending_rows, company, detail, need=need, all_rows=all_rows, location=location)
+    return matched + _group_option_questions(groups or [], all_rows or [], form_qa.key(company), location,
+                                             {q["id"] for q in matched})
+
+
+def _group_option_questions(groups, all_rows, company_key: str, location: str, seen: set) -> list[dict]:
+    """Saved per-option answers of each checkbox group the run waited on, labelled with that group's prompt.
+    An option row saved under a different group's prompt is never shown as this group's answer."""
+    out = []
+    for group, choices in groups:
+        gkey = form_qa.key(group)
+        for choice in choices:
+            ckey = form_qa.answer_key(choice)
+            fits = [q for q in all_rows
+                    if q["id"] not in seen and str(q.get("answer") or "").strip()
+                    and form_qa.answer_key(q.get("question") or "") == ckey
+                    and form_qa.key(q.get("context") or "") in ("", gkey)
+                    and (q.get("scope") or "") and _scope_matches(q, company_key, location)]
+            fits.sort(key=lambda q: form_qa.key(q.get("context") or "") != gkey)  # this group's own row first
+            if fits:
+                seen.add(fits[0]["id"])
+                out.append({**_question_dict(fits[0]), "context": group})
+    return out
+
+
+def _matched_questions(
+    pending_rows: list[dict],
+    company: str,
+    detail: str,
+    *,
+    need: str = "answer",
+    all_rows: list[dict] | None = None,
+    location: str = "",
 ) -> list[dict]:
     company_key = form_qa.key(company)
     detail_key = form_qa.key(detail)
@@ -200,6 +235,24 @@ def _questions_for(
             seen_ids.add(q["id"])
             matched.append(_question_dict(q))
     return matched
+
+
+def _waiting_groups(run_id) -> list[tuple[str, list[str]]]:
+    """Checkbox group questions (prompt, options) this run asked the owner."""
+    if not run_id:
+        return []
+    import attention
+    out = []
+    with attention._db() as c:
+        for r in c.execute("SELECT qkey, expect FROM attention WHERE run_id=? AND qtype='checkbox_group' ORDER BY id",
+                           (str(run_id),)):
+            try:
+                choices = (json.loads(r["expect"] or "{}") or {}).get("choices") or []
+            except (ValueError, TypeError, AttributeError):
+                continue
+            if r["qkey"] and isinstance(choices, list):
+                out.append((str(r["qkey"]), [str(x) for x in choices if isinstance(x, str)]))
+    return out
 
 
 def items() -> list[dict]:
@@ -253,6 +306,7 @@ def items() -> list[dict]:
                 need=need,
                 all_rows=all_rows,
                 location=row["location"] or "",
+                groups=_waiting_groups(row["run_id"]) if need == "answer" else None,
             )
             out.append({
                 "job_id": row["job_id"],

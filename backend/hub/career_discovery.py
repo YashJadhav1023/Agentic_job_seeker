@@ -18,14 +18,18 @@ import career_page_finder
 import career_resolve
 import career_scan
 import careerops
+import core
 import form_qa
 import keys
 import locale_options
-from posting_identity import canonical_posting_url
+from posting_identity import PostingIndex, canonical_posting_url
 import selected_apply
+
+UNSAFE_SKIP_REASON = "Apply on the company site yourself"
 
 MAX_FREEHIRE_PER_PAIR = 25
 MAX_FIRECRAWL_QUERIES_PER_RUN = 2
+MAX_FIRECRAWL_SCRAPES_PER_RUN = 4
 MAX_BOARDS_PER_RUN = 6
 MAX_SEARCH_RESULTS_PER_QUERY = 8
 MAX_CAREER_URLS = 10
@@ -33,6 +37,11 @@ MAX_PAGES_PER_BOARD = 3
 MAX_JOBS_PER_BOARD = 50
 
 _WORLDWIDE_LOCS = frozenset({"", "remote", "worldwide", "global", "anywhere", "all", "all cities"})
+_US_STATE_CODES = frozenset({
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA",
+    "ME", "MD", "MA", "MI", "MN", "MS", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR",
+    "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "DC",
+})
 
 
 def freehire_country(location: str) -> str | None:
@@ -41,12 +50,15 @@ def freehire_country(location: str) -> str | None:
     if raw.lower() in _WORLDWIDE_LOCS:
         return None
     parts = [p.strip() for p in re.split(r"[,;/]+", raw) if p.strip()]
-    for part in reversed(parts):
+    for i in range(len(parts) - 1, -1, -1):
+        part = parts[i]
         if part.lower() in _WORLDWIDE_LOCS:
             continue
-        iso = locale_options._country(part)
-        if iso:
-            return iso.lower()
+        is_us_state_suffix = (i == len(parts) - 1 and len(parts) >= 2 and part.isupper() and part in _US_STATE_CODES)
+        if not is_us_state_suffix:
+            iso = locale_options._country(part)
+            if iso:
+                return iso.lower()
         city_country = form_qa._CITY_COUNTRY.get(part.lower()) or career_apply_decide._AUTH_CITY_COUNTRY.get(part.lower())
         if city_country:
             c_iso = locale_options._country(city_country)
@@ -80,12 +92,21 @@ def title_matches_role(profile: dict, role: str, title: str) -> bool:
 
 
 def is_aggregator_url(url: str) -> bool:
-    """True for job-board aggregators (LinkedIn, Naukri, Indeed, Glassdoor, etc.)."""
+    """True for job-board aggregators (LinkedIn, Naukri, Indeed, Glassdoor, etc.), excluding Google's own careers site."""
     try:
-        host = (urlparse(str(url or "")).hostname or "").lower().rstrip(".")
+        parsed = urlparse(str(url or ""))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        path = (parsed.path or "").lower()
     except ValueError:
         return True
-    return bool(host) and bool(career_apply_select.BOARD_RX.search(host))
+    if not host:
+        return False
+    if host == "careers.google.com" or (
+        host in ("google.com", "www.google.com")
+        and (path.startswith("/about/careers") or path.startswith("/careers"))
+    ):
+        return False
+    return bool(career_apply_select.BOARD_RX.search(host))
 
 
 def _company_matches_host(company: str, url: str) -> bool:
@@ -110,6 +131,9 @@ def is_safe_career_job(job: dict, *, target_url: str = "", target_kind: str = "p
         return False
     ip, _err = career_page_finder.validate_public_url(link)
     if not ip:
+        return False
+    # Web-search results (career-web) may never self-certify a generic domain; only recognised ATS postings pass.
+    if str(job.get("source") or "") == "career-web" and not career_page_finder.detect_ats_board(link):
         return False
     if target_url:
         return career_page_finder._is_auto_eligible_job_url(
@@ -147,10 +171,13 @@ def new_state() -> dict:
     """Per-run state shared across (role, location) pairs to enforce caps and read career_urls once."""
     return {
         "firecrawl_queries_used": 0,
+        "firecrawl_scrapes_used": 0,
         "boards_read": 0,
         "seen_boards": set(),
+        "board_cache": {},
         "seen_urls": set(),
         "career_urls_done": False,
+        "career_url_cache": [],
         "unsafe_urls": set(),
         "caps_logged": False,
     }
@@ -195,6 +222,28 @@ def _effective_profile(profile: dict, location: str) -> dict:
     return eff
 
 
+def _save_unsafe_job(j: dict, reason: str = UNSAFE_SKIP_REASON) -> bool:
+    """Save an unsafe or unverified career job as skip with no jd_emails or hr_contacts."""
+    with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        known = PostingIndex(dict(row) for row in db.execute("SELECT id,source,ext_id,url,company,title FROM jobs"))
+        if known.find(j) is not None:
+            return False
+        now = core.now_iso()
+        cur = db.execute(
+            "INSERT OR IGNORE INTO jobs(source,ext_id,url,title,company,location,posted,description,company_site,"
+            "recruiter,apply_type,jd_emails,status,reason,found_at,updated_at,apply_url) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                j["source"], j.get("ext_id", ""), j["url"], j.get("title", ""), j.get("company", ""),
+                j.get("location", ""), j.get("posted", ""), j.get("description", ""), "",
+                j.get("recruiter", ""), j.get("apply_type", "external"), "[]", "skip", reason, now, now,
+                j.get("apply_url", ""),
+            ),
+        )
+        return cur.rowcount > 0
+
+
 def _record_job(
     profile: dict,
     eff_profile: dict,
@@ -228,6 +277,8 @@ def _record_job(
 
     company = str(raw_job.get("company") or "").strip()
     loc = str(raw_job.get("location") or "").strip()
+    if str(raw_job.get("work_mode") or "").strip().lower() == "remote" and not autopilot.is_remote_location(loc):
+        loc = f"{loc} (Remote)" if loc else "Remote"
     site = company_site or str(raw_job.get("company_site") or "").strip()
     job_payload = {
         "source": source,
@@ -245,7 +296,9 @@ def _record_job(
     safe = is_safe_career_job(job_payload, target_url=target_url, target_kind=target_kind, target_info=target_info)
     if not safe:
         state["unsafe_urls"].add(url)
-    autopilot.save_job(job_payload)
+        _save_unsafe_job(job_payload, UNSAFE_SKIP_REASON)
+    else:
+        autopilot.save_job(job_payload)
     return {
         "url": url,
         "apply_url": url,
@@ -257,7 +310,13 @@ def _record_job(
     }
 
 
-def _read_target_with_b46(target: str, *, allow_domain_resolve: bool = False) -> tuple[list[dict], str, str, str, dict | None]:
+def _read_target_with_b46(
+    target: str,
+    *,
+    allow_domain_resolve: bool = False,
+    state: dict | None = None,
+    log=None,
+) -> tuple[list[dict], str, str, str, dict | None]:
     """Read an ATS board, company domain, or career page with career_page_finder Build 46 readers."""
     effective_target = target
     target_kind = "page"
@@ -269,21 +328,36 @@ def _read_target_with_b46(target: str, *, allow_domain_resolve: bool = False) ->
             detected[0], detected[1], max_pages=MAX_PAGES_PER_BOARD, max_jobs=MAX_JOBS_PER_BOARD
         )
         return jobs, err, effective_target, target_kind, target_info
-    if allow_domain_resolve and urlparse(target).path in ("", "/"):
-        kind, resolved, info = career_page_finder._resolve_domain_target(target)
-        if kind == "ats":
-            jobs, err = career_page_finder.read_ats_board(
-                resolved, info, max_pages=MAX_PAGES_PER_BOARD, max_jobs=MAX_JOBS_PER_BOARD
-            )
-            return jobs, err, target, resolved, info
-        r_ip, r_err = career_page_finder.validate_public_url(resolved)
-        if not r_ip:
-            return [], r_err, resolved, "page", None
-        effective_target = resolved
-    jobs, _pages, err = career_page_finder.read_career_page(
-        effective_target, max_pages=MAX_PAGES_PER_BOARD, max_jobs=MAX_JOBS_PER_BOARD
-    )
-    return jobs, err, effective_target, target_kind, target_info
+    budget = None
+    token = None
+    if state is not None:
+        budget = {
+            "used": int(state.get("firecrawl_scrapes_used", 0)),
+            "max": MAX_FIRECRAWL_SCRAPES_PER_RUN,
+            "log": log,
+        }
+        token = career_scan._FIRECRAWL_BUDGET.set(budget)
+    try:
+        if allow_domain_resolve and urlparse(target).path in ("", "/"):
+            kind, resolved, info = career_page_finder._resolve_domain_target(target)
+            if kind == "ats":
+                jobs, err = career_page_finder.read_ats_board(
+                    resolved, info, max_pages=MAX_PAGES_PER_BOARD, max_jobs=MAX_JOBS_PER_BOARD
+                )
+                return jobs, err, target, resolved, info
+            r_ip, r_err = career_page_finder.validate_public_url(resolved)
+            if not r_ip:
+                return [], r_err, resolved, "page", None
+            effective_target = resolved
+        jobs, _pages, err = career_page_finder.read_career_page(
+            effective_target, max_pages=MAX_PAGES_PER_BOARD, max_jobs=MAX_JOBS_PER_BOARD
+        )
+        return jobs, err, effective_target, target_kind, target_info
+    finally:
+        if token is not None:
+            career_scan._FIRECRAWL_BUDGET.reset(token)
+        if state is not None and budget is not None:
+            state["firecrawl_scrapes_used"] = int(budget["used"])
 
 
 def discover(
@@ -302,6 +376,7 @@ def discover(
         log(
             f"[career] caps: freehire_per_pair={MAX_FREEHIRE_PER_PAIR}, "
             f"firecrawl_queries={MAX_FIRECRAWL_QUERIES_PER_RUN}/run, "
+            f"firecrawl_scrapes={MAX_FIRECRAWL_SCRAPES_PER_RUN}/run, "
             f"boards={MAX_BOARDS_PER_RUN}/run, career_urls={MAX_CAREER_URLS}/run, "
             f"pages_per_board={MAX_PAGES_PER_BOARD}, jobs_per_board={MAX_JOBS_PER_BOARD}"
         )
@@ -337,55 +412,71 @@ def discover(
             break
         if not isinstance(item, dict) or item.get("closed_at"):
             continue
-        saved = _record_job(profile, eff_profile, role, item, "career-freehire", state)
+        try:
+            saved = _record_job(profile, eff_profile, role, item, "career-freehire", state)
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"Skipped freehire job: {keys.redact(str(exc))[:140]}")
+            continue
         if saved:
             found_jobs.append(saved)
 
-    # 2. Firecrawl web search -> Build 46 readers in career_page_finder
-    if (
-        not autopilot.stopped()
-        and state["firecrawl_queries_used"] < MAX_FIRECRAWL_QUERIES_PER_RUN
-        and state["boards_read"] < MAX_BOARDS_PER_RUN
-    ):
-        cooling = keys.failed("firecrawl") if not career_scan._is_post_mocked() else ""
-        if cooling:
-            errors.append(f"Firecrawl unavailable ({keys.redact(cooling)[:120]})")
-        else:
-            q = _build_firecrawl_query(role, location)
-            state["firecrawl_queries_used"] += 1
-            log(f"[career] firecrawl search ({state['firecrawl_queries_used']}/{MAX_FIRECRAWL_QUERIES_PER_RUN}): {q[:120]}")
-            try:
-                resp = career_scan._post("/search", {"query": q, "limit": MAX_SEARCH_RESULTS_PER_QUERY}, timeout=30)
-                board_urls = _extract_search_urls(resp)
-            except career_scan.ScannerUnavailable as exc:
-                board_urls = []
-                errors.append(f"Firecrawl unavailable: {keys.redact(str(exc))[:140]}")
-            except Exception as exc:  # noqa: BLE001
-                board_urls = []
-                errors.append(f"Firecrawl search failed: {keys.redact(str(exc))[:140]}")
-            for b_url in board_urls:
-                if autopilot.stopped() or state["boards_read"] >= MAX_BOARDS_PER_RUN:
-                    break
-                if is_aggregator_url(b_url):
-                    continue
-                norm_board = b_url.split("#", 1)[0].rstrip("/").lower()
-                if norm_board in state["seen_boards"]:
-                    continue
-                ip, refusal = career_page_finder.validate_public_url(b_url)
-                if not ip:
-                    warnings.append(f"Skipped {b_url}: {refusal}")
-                    continue
-                state["seen_boards"].add(norm_board)
-                state["boards_read"] += 1
-                log(f"[career] reading board ({state['boards_read']}/{MAX_BOARDS_PER_RUN}): {b_url}")
-                jobs, err, eff_target, kind, info = _read_target_with_b46(b_url, allow_domain_resolve=False)
-                if err and not jobs:
-                    warnings.append(f"{b_url}: {err}")
-                    continue
-                site = (urlparse(eff_target).hostname or "") if kind == "page" else ""
-                for j in jobs:
-                    if autopilot.stopped():
+    # 2. Firecrawl web search -> Build 46 readers in career_page_finder (cached once per run)
+    if not autopilot.stopped():
+        if (
+            state["firecrawl_queries_used"] < MAX_FIRECRAWL_QUERIES_PER_RUN
+            and state["boards_read"] < MAX_BOARDS_PER_RUN
+        ):
+            cooling = keys.failed("firecrawl") if not career_scan._is_post_mocked() else ""
+            if cooling:
+                errors.append(f"Firecrawl unavailable ({keys.redact(cooling)[:120]})")
+            else:
+                q = _build_firecrawl_query(role, location)
+                state["firecrawl_queries_used"] += 1
+                log(f"[career] firecrawl search ({state['firecrawl_queries_used']}/{MAX_FIRECRAWL_QUERIES_PER_RUN}): {q[:120]}")
+                try:
+                    resp = career_scan._post("/search", {"query": q, "limit": MAX_SEARCH_RESULTS_PER_QUERY}, timeout=30)
+                    board_urls = _extract_search_urls(resp)
+                except career_scan.ScannerUnavailable as exc:
+                    board_urls = []
+                    errors.append(f"Firecrawl unavailable: {keys.redact(str(exc))[:140]}")
+                except Exception as exc:  # noqa: BLE001
+                    board_urls = []
+                    errors.append(f"Firecrawl search failed: {keys.redact(str(exc))[:140]}")
+                for b_url in board_urls:
+                    if autopilot.stopped() or state["boards_read"] >= MAX_BOARDS_PER_RUN:
                         break
+                    if is_aggregator_url(b_url):
+                        continue
+                    norm_board = b_url.split("#", 1)[0].rstrip("/").lower()
+                    if norm_board in state["seen_boards"]:
+                        continue
+                    ip, refusal = career_page_finder.validate_public_url(b_url)
+                    if not ip:
+                        warnings.append(f"Skipped {b_url}: {refusal}")
+                        continue
+                    state["seen_boards"].add(norm_board)
+                    state["boards_read"] += 1
+                    log(f"[career] reading board ({state['boards_read']}/{MAX_BOARDS_PER_RUN}): {b_url}")
+                    try:
+                        jobs, err, eff_target, kind, info = _read_target_with_b46(
+                            b_url, allow_domain_resolve=False, state=state, log=log
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        warnings.append(f"Skipped {b_url}: {keys.redact(str(exc))[:140]}")
+                        continue
+                    if err and not jobs:
+                        warnings.append(f"{b_url}: {err}")
+                        continue
+                    state["board_cache"][norm_board] = (b_url, jobs, eff_target, kind, info)
+
+        for b_url, jobs, eff_target, kind, info in list(state["board_cache"].values()):
+            if autopilot.stopped():
+                break
+            web_target = "" if kind == "page" else eff_target
+            for j in jobs:
+                if autopilot.stopped():
+                    break
+                try:
                     saved = _record_job(
                         profile,
                         eff_profile,
@@ -393,15 +484,18 @@ def discover(
                         j,
                         "career-web",
                         state,
-                        target_url=eff_target,
+                        target_url=web_target,
                         target_kind=kind,
-                        target_info=info,
-                        company_site=site,
+                        target_info=info if kind != "page" else None,
+                        company_site="",
                     )
-                    if saved:
-                        found_jobs.append(saved)
+                except Exception as exc:  # noqa: BLE001
+                    warnings.append(f"Skipped job from {b_url}: {keys.redact(str(exc))[:140]}")
+                    continue
+                if saved:
+                    found_jobs.append(saved)
 
-    # 3. User-supplied career_urls (read once per run, max 10)
+    # 3. User-supplied career_urls (read once per run, max 10; filtered for every pair)
     if career_urls and not state["career_urls_done"] and not autopilot.stopped():
         state["career_urls_done"] = True
         targets = career_page_finder.parse_targets(career_urls)[:MAX_CAREER_URLS]
@@ -416,26 +510,42 @@ def discover(
                 errors.append(f"{target}: {refusal}")
                 continue
             log(f"[career] reading career_url: {target}")
-            jobs, err, eff_target, kind, info = _read_target_with_b46(target, allow_domain_resolve=True)
+            try:
+                jobs, err, eff_target, kind, info = _read_target_with_b46(
+                    target, allow_domain_resolve=True, state=state, log=log
+                )
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(f"Skipped {target}: {keys.redact(str(exc))[:140]}")
+                continue
             if err and not jobs:
                 errors.append(f"{target}: {err}")
                 continue
+            state["career_url_cache"].append((target, jobs, eff_target, kind, info))
+
+    if not autopilot.stopped():
+        for target, jobs, eff_target, kind, info in state["career_url_cache"]:
+            if autopilot.stopped():
+                break
             site = (urlparse(eff_target).hostname or "") if kind == "page" else ""
             for j in jobs:
                 if autopilot.stopped():
                     break
-                saved = _record_job(
-                    profile,
-                    eff_profile,
-                    role,
-                    j,
-                    "career",
-                    state,
-                    target_url=eff_target,
-                    target_kind=kind,
-                    target_info=info,
-                    company_site=site,
-                )
+                try:
+                    saved = _record_job(
+                        profile,
+                        eff_profile,
+                        role,
+                        j,
+                        "career",
+                        state,
+                        target_url=eff_target,
+                        target_kind=kind,
+                        target_info=info,
+                        company_site=site,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    warnings.append(f"Skipped job from {target}: {keys.redact(str(exc))[:140]}")
+                    continue
                 if saved:
                     found_jobs.append(saved)
 

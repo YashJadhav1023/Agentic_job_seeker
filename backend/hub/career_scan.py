@@ -354,6 +354,22 @@ def provider_chain(primary: str | None = None) -> list[str]:
 
 # The one-argument provider hooks may run in overlapping scanner threads.
 _CURRENT_FALLBACKS: ContextVar[list[dict] | None] = ContextVar("career_fallbacks", default=None)
+_FIRECRAWL_BUDGET: ContextVar[dict | None] = ContextVar("firecrawl_budget", default=None)
+
+
+def _consume_firecrawl_budget(path: str) -> None:
+    """Enforce and log per-run Firecrawl /scrape and /map call caps when a budget is active."""
+    budget = _FIRECRAWL_BUDGET.get()
+    if budget is None:
+        return
+    used = int(budget.get("used", 0))
+    cap = int(budget.get("max", 0))
+    log = budget.get("log")
+    if used >= cap:
+        raise ScannerUnavailable(f"Firecrawl call cap reached ({cap}/run)")
+    budget["used"] = used + 1
+    if log:
+        log(f"[career] firecrawl {path} ({budget['used']}/{cap})")
 
 
 def _record_fallback(events: list[dict] | None, provider: str, reason: object) -> None:
@@ -417,6 +433,7 @@ _SOFT_PROVIDERS = ("scrapy", "obscura")
 
 def _find_with_provider(prov: str, target: str) -> str:
     if prov == "firecrawl":
+        _consume_firecrawl_budget("/map")
         data = _post("/map", {"url": target, "search": "careers jobs openings", "limit": 15})
         urls = [(item.get("url") if isinstance(item, dict) else item) for item in (data.get("links") or [])]
         urls = _career_links(target, urls)
@@ -485,6 +502,7 @@ def find_career_url(domain: str, fallback_events: list[dict] | None = None) -> s
 
 def _extract_with_provider(prov: str, url: str) -> list:
     if prov == "firecrawl":
+        _consume_firecrawl_budget("/scrape")
         data = _post("/scrape", {"url": url, "onlyMainContent": True, "timeout": 60000, "formats": [
             {"type": "json", "schema": SCHEMA,
              "prompt": "List every open job on this page with its title, location, absolute link and a short description."}]})

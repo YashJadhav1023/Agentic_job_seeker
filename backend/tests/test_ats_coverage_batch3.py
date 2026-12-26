@@ -396,3 +396,47 @@ def test_embedded_iframe_form_preview_stops_before_submit(browser, fx_site, F, t
     assert r["status"] in ("dry_filled", "preview_ready"), r
     assert r["filled"] >= 3 and not r["submission_attempted"], r
     assert submitted is None and not posts
+
+
+# ---------------------------------------------------------------- B49: tracker / ATS hop to the employer's own site
+# Live 26 Dec (jobs 955, 958, 925, 930): Indeed's apply link (appcast, recruitics, SuccessFactors, grnh.se) moved to the
+# employer's own careers domain showing the exact role, and the run stopped as "unverified destination".
+B49_JOB = {"id": 955, "url": "https://click.appcast.io/t/abc", "title": "Data Platform Engineer", "company": "Johnson Controls"}
+B49_PAGE = "<html><head><title>Data Platform Engineer</title></head><body><h1>Data Platform Engineer</h1><p>Apply</p></body></html>"
+
+
+@pytest.mark.parametrize("dest,company", [
+    ("https://jobs.johnsoncontrols.com/job/WD30288863", "Johnson Controls"),
+    ("https://careers.hcltech.com/job/Platform-Engineer-III/209415-en_US", "HCLTech"),
+    ("https://jobs.apple.com/en-us/details/200701539-0321", "Apple"),
+    ("https://www.mongodb.com/careers/jobs/8511249", "MongoDB"),
+])
+def test_b49_hop_to_employer_own_domain_with_exact_role_is_verified(routed, dest, company):
+    job = dict(B49_JOB, company=company)
+    _ctx, page = routed({dest: B49_PAGE}, dest)
+    res = new_res()
+    assert cb._route_changed(job, res, page) is False, res
+    assert job["_verified_origin"] == dest
+
+
+@pytest.mark.parametrize("dest,html", [
+    ("https://jobs.johnsoncontrolsjobs.com/job/WD30288863", B49_PAGE),       # look-alike domain
+    ("https://johnsoncontrols.example-host.com/job/WD30288863", B49_PAGE),   # employer name only as a subdomain
+    ("https://in.indeed.com/viewjob?jk=397264d3f4b86794", B49_PAGE),         # aggregator
+    ("https://jobs.johnsoncontrols.com/job/WD30288863", B49_PAGE.replace("Data Platform Engineer", "Data Analyst")),
+])
+def test_b49_lookalike_aggregator_or_other_role_stays_refused(routed, dest, html):
+    job = dict(B49_JOB)
+    _ctx, page = routed({dest: html}, dest)
+    res = new_res()
+    assert cb._route_changed(job, res, page) is True
+    assert res["reason_code"] == "unverified_redirect" and "_verified_origin" not in job
+
+
+def test_b49_employer_hop_after_a_click_stays_refused(routed):
+    dest = "https://jobs.johnsoncontrols.com/job/WD30288863"
+    job = dict(B49_JOB)
+    _ctx, page = routed({dest: B49_PAGE}, dest)
+    res = new_res()
+    assert cb._route_changed(job, res, page, after_click=True) is True
+    assert res["reason_code"] == "unverified_redirect"

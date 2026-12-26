@@ -1024,7 +1024,9 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
                 reason = why.get("reason") or "no_candidates"
                 note(j, "no_contact", reason, candidates=why.get("candidates", 0))
                 if j.get("url") or j.get("apply_url"):
-                    set_job(j["id"], reason=_plain_contact_reason(reason, route_kept=True))
+                    is_career_form = str(j.get("source") or "").startswith("career") and not json.loads(j.get("jd_emails") or "[]")
+                    if not is_career_form:
+                        set_job(j["id"], reason=_plain_contact_reason(reason, route_kept=True))
                 else:
                     set_job(j["id"], status="no_contact", reason=_plain_contact_reason(reason, route_kept=False))
             continue

@@ -703,6 +703,39 @@ REVIEW_CODES = {"no_form": "manual_review", "unresolved": "input_required", "cap
                 "login": "login_required", "unconfirmed": "submission_unconfirmed", "error": "failed", "restricted": "restricted"}
 
 
+_DECLINED_CONSENT_TAG = "(saved answer declined this required consent)"
+_SALARY_RANGE_RX = re.compile(
+    r"(?:[\$€£₹]\s*\d|\b\d[\d,]*\s*(?:k|lpa|lakhs?)?\s*(?:to|-|–|or more|and above)\b|\bper\s+(?:year|month|annum|hour)\b|\bsalary\b|\bcompensation\b|\bctc\b)",
+    re.I,
+)
+
+
+def _plain_declined_salary_reason(reason: str) -> str:
+    """Turn declined required-consent wording on salary-range checkboxes into plain words."""
+    if _DECLINED_CONSENT_TAG not in reason or ":" not in reason:
+        return reason
+    _prefix, rest = reason.split(":", 1)
+    suffix = ""
+    tail_marker = " (answer in the app under form_questions"
+    if tail_marker in rest:
+        rest, tail = rest.split(tail_marker, 1)
+        suffix = tail_marker + tail
+    parts = [p.strip() for p in rest.split(";") if p.strip()]
+    kept = []
+    salary_declined = 0
+    for part in parts:
+        if _DECLINED_CONSENT_TAG in part and _SALARY_RANGE_RX.search(part):
+            salary_declined += 1
+        else:
+            kept.append(part)
+    if not salary_declined:
+        return reason
+    plain = "You answered No to every salary range this form offers"
+    if kept:
+        return f"{plain}. Also needed: {'; '.join(kept)}{suffix}"
+    return f"{plain}.{suffix}"
+
+
 def review_reason(result, method, url):
     """Every outcome that waits for a person says why, in words and as a code."""
     if (method == "career" and result.get("status") == "login" and result.get("ats") == "workday"
@@ -715,6 +748,8 @@ def review_reason(result, method, url):
         # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); the owner applies on the site.
         result = {**result, "reason_code": "company_site_manual",
                   "reason": "Workday did not open an application form for the bot. Apply on the company site: " + url}
+    if result.get("reason"):
+        result = {**result, "reason": _plain_declined_salary_reason(str(result["reason"]))}
     state = result_state(result)
     if state in REVIEW_STATES:
         code = "account_required" if method == "career" and result["status"] == "login" else REVIEW_CODES.get(result["status"], "manual_review")
@@ -1326,6 +1361,21 @@ def decorate(jobs: list[dict]) -> list[dict]:
         task = latest.get(job["id"])
         if job.get("status") == "closed":
             job["application_state"] = "closed"
+        elif job.get("status") == "skip" and (not task or task["state"] == "cancelled"):
+            job["application_state"] = "skip"
+            if task:
+                job.update(application_task_id=task["id"], application_method=task["method"],
+                           active_run_id=None,
+                           application_outcome=json.loads(task["result"] or "{}"),
+                           application_dry_run=bool(task["dry_run"]))
+            else:
+                try:
+                    job["application_method"] = route(job)["application_method"]
+                except ValueError as error:
+                    job["application_method"] = None
+                    job["route_issue"] = str(error)
+            job["display"] = core.application_display("skip", url=job.get("apply_url") or job.get("url") or "")
+            continue
         elif task:
             job.update(application_task_id=task["id"], application_method=task["method"], application_state=task["state"],
                        active_run_id=task["run_id"] if task["state"] in ACTIVE else None,

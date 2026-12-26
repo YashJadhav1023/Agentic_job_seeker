@@ -1237,6 +1237,8 @@ def _display_state(state: str, result: dict, has_questions) -> str:
         return "running"
     if state in ("applied", "already_applied", "closed", "previewed", "retryable", "emailed"):
         return state
+    if state in ("skip", "cancelled"):
+        return "skipped"
     if state in ("form_unconfirmed", "form_submitted") or status == "unconfirmed":
         return "check_sent"
     if state == "human_check" or status == "captcha" or code == "human_verification":

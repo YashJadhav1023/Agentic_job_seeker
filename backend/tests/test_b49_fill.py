@@ -1,3 +1,5 @@
+import pytest
+import career_apply as ca
 import career_apply_browser as cb
 from test_career_apply import F, _li_radio_html, browser, isolated_form_environment  # noqa: F401  (fixtures reused)
 # ---------------------------------------------------------------- B49 (26 Dec 2026)
@@ -39,3 +41,21 @@ def test_b49_radio_under_an_overlay_is_chosen_and_verified(browser, F):
         assert page.locator("#qb").is_checked() and not page.locator("#qa").is_checked()
     finally:
         page.close()
+
+
+# Job 901 (10decoders, 15:22): "Available To Join (in days) *" went to the owner although the profile has the notice period.
+@pytest.mark.parametrize("label", ["Available To Join (in days) *", "Joining time in days*", "Joining Time (Days)",
+                                   "In how many days can you join? *", "Days required to join"])
+def test_b49_available_to_join_in_days_is_the_profile_notice_period(label):
+    import career_apply_fields as caf
+    F = {"notice_days": 45}
+    d = {"kind": "text", "label": label, "required": True, "options": []}
+    assert caf.intent(d) == "notice", label
+    assert ca.decide(d, F, {})[:2] == ("fill", "45")
+
+
+@pytest.mark.parametrize("label", ["Are you available to join a call this week?", "Available to join our weekend hackathon?",
+                                   "Days worked per week", "Which team would you like to join?", "Date of joining your last company"])
+def test_b49_other_join_questions_are_not_the_notice_period(label):
+    import career_apply_fields as caf
+    assert caf.intent({"kind": "text", "label": label, "required": True, "options": []}) != "notice", label

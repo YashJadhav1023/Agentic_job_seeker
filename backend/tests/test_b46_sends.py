@@ -160,14 +160,10 @@ OWNER = {"applicant": {"location": {"country": "India", "city": "Pune"}},
          "search": {"locations": ["Pune", "Bangalore", "Hyderabad", "Remote"]}}
 
 
-@pytest.mark.parametrize("location,reason", [
-    ("Argentina - Remote", "Only for people in Argentina"),
-    ("Mexico - Remote", "Only for people in Mexico"),
-    ("US Only - Remote", "Not open to people in India"),
-])
-def test_remote_job_for_another_country_does_not_match_even_with_remote_chosen(location, reason):
+@pytest.mark.parametrize("location", ["Argentina - Remote", "Mexico - Remote", "US Only - Remote"])
+def test_remote_job_for_another_country_matches_b48(location):
     import autopilot
-    assert autopilot.location_mismatch(OWNER, {"location": location}) == reason
+    assert autopilot.location_mismatch(OWNER, {"location": location}) == ""
 
 
 @pytest.mark.parametrize("location", ["India - Remote", "Remote", "Worldwide - Remote", "Remote - Anywhere",
@@ -177,7 +173,7 @@ def test_india_and_worldwide_remote_still_match(location):
     assert autopilot.location_mismatch(OWNER, {"location": location}) == ""
 
 
-def test_scored_foreign_remote_job_is_kept_but_no_longer_ready():
+def test_scored_foreign_remote_job_stays_ready_b48():
     import autopilot
     import core
     with core.db() as db:
@@ -187,10 +183,10 @@ def test_scored_foreign_remote_job_is_kept_but_no_longer_ready():
         ok = db.execute("INSERT INTO jobs(source,url,title,company,location,status,score,matched,found_at) VALUES"
                         "('linkedin','https://www.linkedin.com/jobs/view/544','DevOps Engineer','Particle41',"
                         "'India - Remote','scored',97,'[]','2026-12-25T00:00:00')").lastrowid
-    autopilot.skip_foreign_remote(OWNER)
+    autopilot.restore_remote_country_skips()
     with core.db() as db:
         rows = {r["id"]: dict(r) for r in db.execute("SELECT id,status,reason FROM jobs")}
-    assert rows[bad]["status"] == "skip" and rows[bad]["reason"] == "Only for people in Argentina"
+    assert rows[bad]["status"] == "scored"
     assert rows[ok]["status"] == "scored"
 
 
@@ -243,6 +239,6 @@ def test_linkedin_card_facts_and_location_guard(li_bot, monkeypatch):
     facts = [li_bot.card_facts(c) for c in cards]
     assert facts[0] == ("Platform Engineer", "Propel", "Pune, Maharashtra, India (Remote)")
     assert li_bot.location_skip(facts[0][2]) == ""
-    assert li_bot.location_skip(facts[1][2])          # Cyprus remote: not for India
+    assert li_bot.location_skip(facts[1][2]) == ""    # Cyprus remote: open from any country (B48)
     assert li_bot.location_skip(facts[2][2])          # Netherlands hybrid
     assert li_bot.location_skip("")                   # unknown location: never applied blind

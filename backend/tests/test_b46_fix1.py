@@ -28,12 +28,12 @@ def test_skip_foreign_remote_keeps_apac_job_ready():
         jid = db.execute("INSERT INTO jobs(source,url,title,company,location,status,score,matched,found_at) VALUES"
                          "('linkedin','https://www.linkedin.com/jobs/view/9','DevOps Engineer','Acme',"
                          "'Remote (US, APAC)','scored',90,'[]','2026-12-25T00:00:00')").lastrowid
-    autopilot.skip_foreign_remote(OWNER)
+    autopilot.restore_remote_country_skips()
     with core.db() as db:
         assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()["status"] == "scored"
 
 
-# ---------------------------------------------------------------- M3: remote jobs for other countries are refused
+# ---------------------------------------------------------------- M3 replaced by B48: remote is open from anywhere
 @pytest.mark.parametrize("location,mode", [
     ("Remote - Cyprus", ""),
     ("Remote - Europe", ""),
@@ -44,9 +44,8 @@ def test_skip_foreign_remote_keeps_apac_job_ready():
     ("Work From Home - Mexico", ""),
     ("Mexico", "remote"),
 ])
-def test_remote_for_another_country_is_refused(location, mode):
-    reason = autopilot.location_mismatch(OWNER, {"location": location, "work_mode": mode})
-    assert reason.startswith("Only for people in ") or reason == "Not open to people in India", reason
+def test_remote_for_another_country_is_eligible(location, mode):
+    assert autopilot.location_mismatch(OWNER, {"location": location, "work_mode": mode}) == ""
 
 
 # ---------------------------------------------------------------- M1: LinkedIn card location check
@@ -58,7 +57,7 @@ def test_linkedin_location_check_accepts_indian_and_apac_cards(li_bot, monkeypat
     assert li_bot.location_skip(location) == ""
 
 
-@pytest.mark.parametrize("location", ["Cyprus (Remote)", "Utrecht, Netherlands (Hybrid)", "London, UK", ""])
+@pytest.mark.parametrize("location", ["Utrecht, Netherlands (Hybrid)", "London, UK", ""])
 def test_linkedin_location_check_still_skips_foreign_cards(li_bot, monkeypatch, location):
     import core
     monkeypatch.setattr(core, "load_profile", lambda: OWNER)

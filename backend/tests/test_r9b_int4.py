@@ -137,7 +137,7 @@ def test_f5b_bot_stops_cleanly_when_allowance_is_used_up(bot, monkeypatch):
 
     monkeypatch.setattr(bot, "get_driver", lambda: Drv())
     monkeypatch.setattr(bot, "linkedin_login", lambda d: True)
-    monkeypatch.setattr(bot, "search_jobs", lambda d, k: search_calls.append(k))
+    monkeypatch.setattr(bot, "search_jobs", lambda d, k, **kw: search_calls.append(k))
     monkeypatch.setattr(bot, "get_job_cards", lambda d: [Card(), Card()])
     monkeypatch.setattr(bot, "apply_to_job", fake_apply)
     monkeypatch.setattr(bot, "save_log", lambda titles: None)

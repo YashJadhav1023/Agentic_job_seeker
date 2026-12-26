@@ -615,78 +615,85 @@ def _safe_resume_profile(profile: dict) -> dict:
         return {"text": "", "skills": set(), "bullets": []}
 
 
-def recheck_experience(profile: dict, c: dict | None = None) -> dict:
-    """Re-check jobs skipped for years and ready jobs against updated experience settings.
+def _active_postings(db) -> PostingIndex:
+    return PostingIndex(dict(row) for row in db.execute(
+        "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN "
+        "('scored','emailed','applied','queued','form_submitted','form_unconfirmed')"
+    ))
 
-    Never touches applied, emailed, closed, or in-flight jobs, and never touches owner skips.
-    """
+
+def recheck_experience(profile: dict, c: dict | None = None) -> dict:
+    """Re-evaluate only Ready jobs and automatic experience skips, without sending alerts."""
+    import selected_apply
+
     eff_c = cfg(profile) if c is None else c
     rp = _safe_resume_profile(profile)
     resume_txt = rp.get("text") or ""
-    restored = 0
-    skipped = 0
-    updated = 0
+    counts = {"restored": 0, "skipped": 0, "updated": 0}
+    review = selected_apply.REVIEW_STATES
+    # Use the same condition for both directions and repeat it on the actual
+    # write. Scoring runs outside the write transaction and may take seconds.
+    eligible = (
+        "NOT EXISTS (SELECT 1 FROM application_tasks t WHERE t.job_id=jobs.id "
+        "AND t.state IN ('applied','already_applied','emailed','submitted','form_submitted',"
+        "'form_unconfirmed','queued','running')) AND NOT EXISTS ("
+        "SELECT 1 FROM application_tasks t WHERE t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=jobs.id) "
+        f"AND t.state IN ({','.join('?' for _ in review)}))"
+    )
     with core.db() as db:
-        skip_rows = [
-            dict(r) for r in db.execute(
-                "SELECT * FROM jobs WHERE status='skip' "
-                "AND (reason LIKE 'needs %+ years' OR reason LIKE 'asks % (below % years)')"
-            )
-        ]
-        ready_rows = [
-            dict(r) for r in db.execute(
-                "SELECT * FROM jobs WHERE status='scored' "
-                "AND NOT EXISTS (SELECT 1 FROM application_tasks t WHERE t.job_id=jobs.id "
-                "AND t.state IN ('applied','already_applied','emailed','submitted','form_submitted','form_unconfirmed','queued','running'))"
-            )
-        ]
-        # B50 review M1: a Ready job whose latest task waits in Review keeps its card; never move it to skip.
-        import selected_apply
-        in_review = {r[0] for r in db.execute(
-            "SELECT t.job_id FROM application_tasks t WHERE t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=t.job_id) "
-            f"AND t.state IN ({','.join('?' * len(selected_apply.REVIEW_STATES))})", selected_apply.REVIEW_STATES)}
-        ready_rows = [j for j in ready_rows if j["id"] not in in_review]
+        jobs = [dict(row) for row in db.execute(
+            "SELECT * FROM jobs WHERE (status='scored' OR (status='skip' AND "
+            "(reason LIKE 'needs %+ years' OR reason LIKE 'asks % (below % years)'))) AND "
+            + eligible + " ORDER BY id", review)]
 
-    sent_back = []
-    for j in skip_rows:
-        if not is_experience_skip_reason(j.get("reason") or ""):
+    changes = []
+    restores = []
+    for job in jobs:
+        if job["status"] == "skip":
+            if not is_experience_skip_reason(job["reason"] or ""):
+                continue
+            score, matched, reason = score_job(profile, eff_c, rp, job)
+            if not reason and score >= eff_c["min_score"]:
+                restores.append((job, score, json.dumps(matched)))
+            elif reason != job["reason"] and is_experience_skip_reason(reason):
+                changes.append((job, "skip", 0, "[]", reason, None))
             continue
-        sc, matched, reason = score_job(profile, eff_c, rp, j)
-        if not reason and sc >= eff_c["min_score"]:
-            # B50 review B2: back through the normal scoring path (like restore_remote_country_skips) so
-            # score_new checks duplicates, location and score before the job can reach Ready.
-            set_job(j["id"], status="new", reason="")
-            sent_back.append(j["id"])
-        elif reason and reason != (j.get("reason") or "") and is_experience_skip_reason(reason):
-            set_job(j["id"], score=0, reason=reason)
-
-    if sent_back:
-        # Old postings coming back are not new strong matches: mark them alerted so score_new sends no push.
-        for jid in sent_back:
-            if not core.kv_get(f"alerted:{jid}"):
-                core.kv_set(f"alerted:{jid}", core.now_iso())
-        try:
-            score_new(profile, eff_c)
-        except Exception:  # noqa: BLE001 - the next autopilot cycle scores the 'new' jobs instead
-            pass
-        with core.db() as db:
-            restored = db.execute(
-                f"SELECT COUNT(*) FROM jobs WHERE status='scored' AND id IN ({','.join('?' * len(sent_back))})",
-                sent_back).fetchone()[0]
-
-    for j in ready_rows:
-        parsed = composer.parse_jd(j["title"], j.get("company", ""), j.get("description") or "", profile)
-        exp_reason = experience_skip_reason(profile, eff_c, parsed, resume_txt)
-        if exp_reason:
-            set_job(j["id"], status="skip", score=0, reason=exp_reason)
-            skipped += 1
+        parsed = composer.parse_jd(job["title"], job.get("company", ""), job.get("description") or "", profile)
+        reason = experience_skip_reason(profile, eff_c, parsed, resume_txt)
+        if reason:
+            changes.append((job, "skip", 0, "[]", reason, "skipped"))
             continue
-        sc, matched, new_reason = score_job(profile, eff_c, rp, j)
-        if not new_reason and sc != j.get("score"):
-            set_job(j["id"], score=sc, matched=json.dumps(matched))
-            updated += 1
+        score, matched, reason = score_job(profile, eff_c, rp, job)
+        if not reason and score != job.get("score"):
+            changes.append((job, "scored", score, json.dumps(matched), job["reason"], "updated"))
 
-    return {"restored": restored, "skipped": skipped, "updated": updated}
+    if not changes and not restores:
+        return counts
+    with core.db() as db:
+        def update(job, status, score, matched, reason):
+            return db.execute(
+                "UPDATE jobs SET status=?, score=?, matched=?, reason=?, updated_at=? "
+                "WHERE id=? AND status=? AND reason IS ? AND updated_at IS ? AND " + eligible,
+                (status, score, matched, reason, core.now_iso(), job["id"], job["status"],
+                 job["reason"], job["updated_at"], *review)).rowcount
+
+        # Rebuild the index after removals, in the same transaction as restores.
+        # Do not run the global discovery queue as a side effect of saving a profile.
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        for job, status, score, matched, reason, counter in changes:
+            if update(job, status, score, matched, reason) and counter:
+                counts[counter] += 1
+        if restores:
+            seen = _active_postings(db)
+            for job, score, matched in restores:
+                previous = seen.find(job)
+                if previous is not None:
+                    update(job, "skip", 0, "[]", f"duplicate of job #{previous['id']}")
+                elif update(job, "scored", score, matched, ""):
+                    counts["restored"] += 1
+                    seen.add(job)
+    return counts
 
 
 def restore_remote_country_skips() -> int:
@@ -710,10 +717,7 @@ def score_new(profile: dict, c: dict) -> dict:
             "SELECT * FROM jobs WHERE status='skip' AND "
             "(reason='location outside search preferences' OR reason LIKE 'remote restricted %')")
         rows.extend(job for row in excluded if not location_mismatch(profile, job := dict(row)))
-        active = [dict(r) for r in db.execute(
-            "SELECT id,source,ext_id,url,company,title FROM jobs WHERE status IN ('scored', 'emailed', 'applied', 'queued', 'form_submitted', 'form_unconfirmed')"
-        )]
-    seen = PostingIndex(active)
+        seen = _active_postings(db)
 
     for j in rows:
         previous = seen.find(j)

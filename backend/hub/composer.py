@@ -167,6 +167,46 @@ _EXP_CUE_RX = re.compile(
     re.I,
 )
 _EXP_DIRECT_RX = re.compile(r"\b(?:experience|exp\.?|hands[- ]?on|relevant|total|overall)\b", re.I)
+_EXP_OPTIONAL_RX = re.compile(
+    r"\b(?:preferred|preferably|optional|desirable|nice[- ]to[- ]have|good[- ]to[- ]have|a bonus|a plus)\b", re.I
+)
+_EXP_AFTER_DURATION_RX = re.compile(
+    r"\s+(?:of\s+)?(?:(?!(?:degree|diploma|and|or)\b)(?:[a-z0-9][a-z0-9+#./-]*|/)\s+){0,4}(?:experience|exp)\b", re.I
+)
+_EXP_CLAUSE_RX = re.compile(
+    r",|\b(?:and|but)\s+(?=(?:(?:minimum|at least)\s+)?\d)", re.I
+)
+_EXP_REQUIRED_RX = re.compile(r"\b(?:required|mandatory|must have)\b", re.I)
+
+
+def _exp_clause_spans(s: str) -> list[tuple[int, int]]:
+    """Boundaries between experience clauses.
+
+    Commas always split. "and"/"but" before a number splits too, unless the right side
+    carries a trailing optional modifier ("... and 5 years of DevOps experience preferred")
+    that the left side shares: then both members are optional and stay together.
+    """
+    paren_spans = [p.span() for p in re.finditer(r"\([^()]*\)", s)]
+    bounds = [
+        (m.span(), m.group(0) != ",")
+        for m in _EXP_CLAUSE_RX.finditer(s)
+        if not (m.group(0) == "," and any(pa <= m.start() < pb for pa, pb in paren_spans))
+    ]
+    kept: list[tuple[int, int]] = []
+    prev_end = 0
+    for i, ((a, b), is_word) in enumerate(bounds):
+        if is_word:
+            nxt = bounds[i + 1][0][0] if i + 1 < len(bounds) else len(s)
+            left = re.sub(r"\([^()]*\)", " ", s[prev_end:a])
+            right = re.sub(r"\([^()]*\)", " ", s[b:nxt])
+            if (_EXP_OPTIONAL_RX.search(right) and not _EXP_REQUIRED_RX.search(right)
+                    and not _EXP_OPTIONAL_RX.search(left) and not _EXP_REQUIRED_RX.search(left)):
+                continue
+        kept.append((a, b))
+        prev_end = b
+    return kept
+
+
 _COMPANY_HISTORY_TERMS = (
     "profitability", "in business", "established", "founded", "history", "legacy", "celebrating",
     "anniversary", "market leader", "serving clients", "trusted for", "our journey", "we have been",
@@ -246,6 +286,7 @@ def parse_experience(text: str) -> dict:
         s_low = s.lower()
         seg_has_history = any(t in s_low for t in _COMPANY_HISTORY_TERMS)
         cue_count = len(_EXP_CUE_RX.findall(s))
+        clauses = _exp_clause_spans(s)
         consumed: list[tuple[int, int]] = []
 
         def _overlaps(a: int, b: int) -> bool:
@@ -255,8 +296,11 @@ def parse_experience(text: str) -> dict:
             if _overlaps(m.start(), m.end()):
                 return
             snippet = s[max(0, m.start() - 40):min(len(s), m.end() + 40)]
+            # A degree or notice period can be adjacent to a genuine requirement.
+            # Only override the exclusion when this duration itself describes experience.
             if _is_non_exp_snippet(snippet):
-                return
+                if seg_has_history or not _EXP_AFTER_DURATION_RX.match(s[m.end():]):
+                    return
             if seg_has_history and not _EXP_DIRECT_RX.search(snippet):
                 return
             if min_raw > 15:
@@ -284,7 +328,21 @@ def parse_experience(text: str) -> dict:
             min_y = _norm_years(min_raw)
             max_y = _norm_years(max_raw) if max_raw is not None else None
             label = _format_exp_label(min_y, max_y, plus=plus, fresher=fresher)
-            candidates.append((score, 1 if numeric else 0, -(seg_start + m.start()), min_y, max_y, label))
+            # Only a requirement can set a hard cutoff. A preferred skill must
+            # neither replace the main requirement nor disqualify on its own.
+            left = next((b for _, b in reversed(clauses) if b <= m.start()), 0)
+            right = next((a for a, _ in clauses if a >= m.end()), len(s))
+            clause = s[left:right]
+            # A parenthetical that does not hold this duration (e.g. "(Kubernetes is a plus)")
+            # must not decide whether the duration is optional.
+            clause = re.sub(
+                r"\([^()]*\)",
+                lambda p: p.group(0) if left + p.start() <= m.start() and m.end() <= left + p.end() else " ",
+                clause,
+            )
+            if _EXP_OPTIONAL_RX.search(clause) and not re.search(r"\b(required|mandatory|must have)\b", clause, re.I):
+                return
+            candidates.append((score, numeric, -(seg_start + m.start()), min_y, max_y, label))
 
         for m in _EXP_BETWEEN_RX.finditer(s):
             _add(m, _to_years(m.group("a"), m.group("unit")), _to_years(m.group("b"), m.group("unit")))
@@ -301,8 +359,7 @@ def parse_experience(text: str) -> dict:
 
     if not candidates:
         return {"min_years": None, "max_years": None, "label": ""}
-    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-    _, _, _, min_y, max_y, label = candidates[0]
+    _, _, _, min_y, max_y, label = max(candidates, key=lambda item: item[:3])
     return {"min_years": min_y, "max_years": max_y, "label": label}
 
 

@@ -100,6 +100,8 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
     status = str(result.get("status") or "").strip()
     if code in _ANSWER_CODES or (not code and status in _ANSWER_CODES):
         if questions and all(str(q.get("answer") or "").strip() for q in questions):
+            if any(isinstance(f, dict) and f.get("required") for f in (result.get("field_failure_detail") or [])):
+                return "Your saved answer could not be filled on this form (the page did not accept it). Open the posting or retry."
             return f"Check your saved answer{'s' if len(questions) != 1 else ''} for this form, then retry."
         n = _answer_count(questions, detail)
         if not n:

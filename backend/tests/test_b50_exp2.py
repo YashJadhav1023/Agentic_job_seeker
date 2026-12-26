@@ -456,3 +456,84 @@ def test_recheck_leaves_a_ready_job_waiting_in_review_alone(monkeypatch):
     assert {s: status[j] for s, j in ids.items()} == {s: "scored" for s in ids}
     assert status[free] == "skip"
     assert res["skipped"] == 1
+
+
+def test_recheck_does_not_restore_a_protected_task_or_score_unrelated_jobs(monkeypatch):
+    import autopilot
+    import composer
+    import core
+    import selected_apply
+
+    monkeypatch.setattr(composer, "resume_profile", lambda _p: _rp())
+    monkeypatch.setattr(autopilot, "high_match_alert", lambda *args: None)
+    with core.db() as db:
+        protected = []
+        for i, state in enumerate((*selected_apply.REVIEW_STATES, "queued", "running", "applied", "emailed")):
+            jid = _insert_job(db, f"https://example.org/p{i}", "DevOps Engineer", f"Test{i}",
+                              _jd("4+ years experience."), "skip", "needs 4+ years", 0)
+            protected.append(jid)
+            now = core.now_iso()
+            db.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,"
+                       "previous_status,created_at,updated_at,result) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       (f"b{i}", jid, "r", "career", f"https://example.org/p{i}", 0, state, "scored", now, now, "{}"))
+        fresh = _insert_job(db, "https://example.org/new", "DevOps Engineer", "New", _jd("2 years."), "new")
+        eligible = _insert_job(db, "https://example.org/old", "DevOps Engineer", "Old",
+                               _jd("4+ years experience."), "skip", "needs 4+ years", 0)
+    profile = _exp_profile(search_extra={"max_job_years": 6})
+    result = autopilot.recheck_experience(profile)
+    with core.db() as db:
+        status = dict(db.execute("SELECT id, status FROM jobs"))
+    assert status[eligible] == "scored"
+    assert all(status[jid] == "skip" for jid in protected)
+    assert status[fresh] == "new"
+    assert result["restored"] == 1
+
+
+def test_recheck_cannot_overwrite_owner_action_during_scoring(monkeypatch):
+    import autopilot
+    import composer
+    import core
+
+    monkeypatch.setattr(composer, "resume_profile", lambda _p: _rp())
+    with core.db() as db:
+        jid = _insert_job(db, "https://example.org/open", "DevOps Engineer", "Acme", _jd("6+ years experience."))
+    parse = composer.parse_jd
+
+    def racing_parse(*args, **kwargs):
+        autopilot.set_job(jid, status="applied", reason="Confirmed by owner")
+        return parse(*args, **kwargs)
+
+    monkeypatch.setattr(composer, "parse_jd", racing_parse)
+    result = autopilot.recheck_experience(_exp_profile(search_extra={"max_job_years": 3}))
+    with core.db() as db:
+        assert tuple(db.execute("SELECT status, reason FROM jobs WHERE id=?", (jid,)).fetchone()) == (
+            "applied", "Confirmed by owner")
+    assert result["skipped"] == 0
+
+
+def test_recheck_guards_a_task_that_started_during_scoring(monkeypatch):
+    import autopilot
+    import composer
+    import core
+
+    monkeypatch.setattr(composer, "resume_profile", lambda _p: _rp())
+    with core.db() as db:
+        jid = _insert_job(db, "https://example.org/job", "DevOps Engineer", "Acme",
+                          _jd("4+ years experience."), "skip", "needs 4+ years", 0)
+    score = autopilot.score_job
+
+    def start_task(*args, **kwargs):
+        result = score(*args, **kwargs)
+        now = core.now_iso()
+        with core.db() as db:
+            db.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,"
+                       "previous_status,created_at,updated_at,result) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       ("batch", jid, "r", "career", "https://example.org/job", 0, "running", "skip", now, now, "{}"))
+        return result
+
+    monkeypatch.setattr(autopilot, "score_job", start_task)
+    result = autopilot.recheck_experience(_exp_profile(search_extra={"max_job_years": 6}))
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0] == "skip"
+        assert db.execute("SELECT COUNT(*) FROM application_tasks WHERE job_id=?", (jid,)).fetchone()[0] == 1
+    assert result["restored"] == 0

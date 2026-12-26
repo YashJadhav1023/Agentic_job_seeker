@@ -71,6 +71,14 @@ class AutomationStatus {
     ));
   }
 
+  String get nextForHero {
+    final line = next;
+    final suffix = ' · ${mode()}';
+    return line.endsWith(suffix)
+        ? line.substring(0, line.length - suffix.length)
+        : line;
+  }
+
   String get next {
     if (paused) {
       return 'Scheduled alarms and intervals are paused. Resume on Home.';

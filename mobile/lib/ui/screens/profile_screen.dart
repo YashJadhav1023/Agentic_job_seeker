@@ -25,17 +25,47 @@ typedef _FormDraft = ({
 
 /// Modern collapsible accordion Profile Editor supporting structured compensation,
 /// experience, ATS facts, demographics, and screening Q&A.
-class ProfileEditorScreen extends ConsumerStatefulWidget {
+/// Singular "1 year" for 1 / 1.0, plural otherwise.
+@visibleForTesting
+String resumeExperienceLabel(String est, String internNote) {
+  final one = est == '1' || est == '1.0';
+  return 'Your resume shows about ${one ? '1 year' : '$est years'}$internNote';
+}
+
+class ProfileEditorScreen extends ConsumerWidget {
   const ProfileEditorScreen({super.key, this.initialSection});
 
   final String? initialSection;
 
   @override
-  ConsumerState<ProfileEditorScreen> createState() =>
+  Widget build(BuildContext context, WidgetRef ref) {
+    final client = ref.watch(clientProvider);
+    if (client == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Profile')),
+        body: const SingleChildScrollView(
+          padding: EdgeInsets.all(16),
+          child: NotConnectedCard(
+            message: 'Connect your server to load and edit your profile.',
+          ),
+        ),
+      );
+    }
+    return _ConnectedProfile(key: ObjectKey(client), initialSection: initialSection);
+  }
+}
+
+class _ConnectedProfile extends ConsumerStatefulWidget {
+  const _ConnectedProfile({super.key, this.initialSection});
+
+  final String? initialSection;
+
+  @override
+  ConsumerState<_ConnectedProfile> createState() =>
       _ProfileEditorScreenState();
 }
 
-class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
+class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   final _savedAnswersKey = GlobalKey();
   bool _scrolledToInitialSection = false;
   bool _loading = true;
@@ -680,11 +710,13 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
     if (_jobYearsMode == 'range') {
       final minVal = num.tryParse(_minJobYearsCtrl.text.trim());
       final maxVal = num.tryParse(_maxJobYearsCtrl.text.trim());
-      if (minVal == null || !minVal.isFinite || minVal < 0 || minVal > 30) {
-        errors[_minJobYearsCtrl] = 'Min years must be between 0 and 30.';
-      }
-      if (maxVal == null || !maxVal.isFinite || maxVal < 0 || maxVal > 30) {
-        errors[_maxJobYearsCtrl] = 'Max years must be between 0 and 30.';
+      // The API accepts either bound alone. Two blanks mean Auto on the
+      // server, so require an explicit choice instead of silently changing mode.
+      bounded(_minJobYearsCtrl, 'Min years', 30);
+      bounded(_maxJobYearsCtrl, 'Max years', 30);
+      if (_minJobYearsCtrl.text.trim().isEmpty &&
+          _maxJobYearsCtrl.text.trim().isEmpty) {
+        errors[_minJobYearsCtrl] = 'Enter a limit or choose Auto.';
       }
       if (minVal != null &&
           maxVal != null &&
@@ -1968,7 +2000,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         spacing: 8,
         children: [
           Text(
-            'Your resume shows about $est years$internNote',
+            resumeExperienceLabel(est, internNote),
             style: TextStyle(
               fontSize: 12,
               color: AppTheme.textSecondaryOf(context),
@@ -2041,8 +2073,10 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                         if (_minJobYearsCtrl.text.trim().isEmpty &&
                             _maxJobYearsCtrl.text.trim().isEmpty) {
                           _minJobYearsCtrl.text = '0';
-                          final defaultMax = ((curYears ?? 0) + 2).round().clamp(0, 30);
-                          _maxJobYearsCtrl.text = '$defaultMax';
+                          final years = curYears != null && curYears.isFinite && curYears >= 0
+                              ? curYears
+                              : 0;
+                          _maxJobYearsCtrl.text = _fmtExpValue((years + 2).clamp(0, 30));
                         }
                       });
                     },
@@ -2062,7 +2096,9 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
               color: AppTheme.textSecondaryOf(context),
             ),
           )
-        else
+        else ...[
+          const Text('Leave one limit blank for an open-ended range.'),
+          const SizedBox(height: 8),
           Row(
             children: [
               Text(
@@ -2078,7 +2114,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   controller: _minJobYearsCtrl,
                   label: 'Min years',
                   hint: '0',
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
               ),
               const SizedBox(width: 8),
@@ -2095,7 +2131,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
                   controller: _maxJobYearsCtrl,
                   label: 'Max years',
                   hint: '30',
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
               ),
               const SizedBox(width: 8),
@@ -2108,6 +2144,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
               ),
             ],
           ),
+        ],
       ],
     );
   }

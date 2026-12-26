@@ -392,7 +392,7 @@ void main() {
       expect(find.text('Paused for LinkedIn'), findsOneWidget);
       expect(find.text('cooldown until 18:00'), findsAtLeastNWidgets(1));
       expect(find.byKey(const ValueKey('alert-attention-5')), findsOneWidget);
-      expect(find.text('Answer 11 1-time questions'), findsOneWidget);
+      expect(find.text('Answer 11 questions'), findsOneWidget);
       expect(find.text('Review 4 applications'), findsOneWidget);
       expect(find.byKey(const ValueKey('alerts-caught-up')), findsNothing);
       expect(tester.takeException(), isNull);

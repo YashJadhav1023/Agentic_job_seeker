@@ -239,7 +239,7 @@ void main() {
     final rendered = tester.widget<Text>(label);
     const mode = 'Live\u00a0sends\u00a0on';
     final matches = mode.allMatches(rendered.data!).toList();
-    expect(matches, hasLength(2));
+    expect(matches, hasLength(1));
     expect(rendered.semanticsLabel, contains('Live sends on'));
     for (final match in matches) {
       final boxes = paragraph.getBoxesForSelection(

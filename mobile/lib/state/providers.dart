@@ -105,13 +105,41 @@ final settingsStoreProvider = Provider<SettingsStore>(
 class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   @override
   Future<ServerSettings> build() async {
-    // Stop waiting for an unresponsive platform channel. Cancel the deadline
-    // if the app is closed or this load is replaced before storage responds.
+    // A cold start right after an upgrade can make the first Keystore read
+    // slow or fail once. Retry once silently; a second failure surfaces.
+    var disposed = false;
+    Timer? pending;
+    Completer<void>? backoff;
+    ref.onDispose(() {
+      disposed = true;
+      pending?.cancel();
+      final b = backoff;
+      if (b != null && !b.isCompleted) b.complete();
+    });
+    try {
+      return await _loadOnce(const Duration(seconds: 10), (t) => pending = t);
+    } catch (_) {
+      if (disposed) rethrow;
+      backoff = Completer<void>();
+      pending = Timer(const Duration(milliseconds: 50), backoff.complete);
+      await backoff.future;
+      if (disposed) rethrow;
+      return _loadOnce(const Duration(seconds: 5), (t) => pending = t);
+    }
+  }
+
+  /// One load attempt; stops waiting for an unresponsive platform channel
+  /// after [limit]. The deadline timer is always cancelled when the attempt
+  /// ends, and handed to [track] so dispose can cancel it too.
+  Future<ServerSettings> _loadOnce(
+    Duration limit,
+    void Function(Timer) track,
+  ) async {
     final deadline = Completer<ServerSettings>();
-    final timer = Timer(const Duration(seconds: 10), () {
+    final timer = Timer(limit, () {
       deadline.completeError(TimeoutException('Settings unavailable'));
     });
-    ref.onDispose(timer.cancel);
+    track(timer);
     try {
       return await Future.any([
         ref.read(settingsStoreProvider).load(),

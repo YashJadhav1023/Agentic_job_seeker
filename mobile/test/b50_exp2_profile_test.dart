@@ -22,6 +22,57 @@ Future<void> _expandRoleSection(WidgetTester tester) async {
 }
 
 void main() {
+  for (final bound in ['min_job_years', 'max_job_years']) {
+    testWidgets('a saved $bound alone permits unrelated profile edits', (
+      tester,
+    ) async {
+      _setPhoneSize(tester);
+      final writes = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        testApp(
+          const ProfileEditorScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.method == 'PATCH') {
+                writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+                return http.Response('{"missing_profile_fields":[]}', 200);
+              }
+              if (request.url.path.contains('form-questions')) {
+                return http.Response('{"questions":[]}', 200);
+              }
+              if (request.url.path == '/api/v1/resume') {
+                return http.Response('{"exists":false}', 200);
+              }
+              return http.Response(
+                jsonEncode({
+                  'profile': {
+                    'applicant': {'experience_years': '2'},
+                    'search': {bound: 4},
+                  },
+                  'yaml': '',
+                }),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Current CTC (INR)'),
+        '500000',
+      );
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(writes, [
+        {
+          'compensation': {'current_ctc_inr': 500000},
+        },
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets(
     'empty years field pre-fills from resume without auto-saving and saves on tap',
     (tester) async {
@@ -163,7 +214,7 @@ void main() {
       _setPhoneSize(tester);
       final writes = <Map<String, dynamic>>[];
       var savedProfile = <String, dynamic>{
-        'applicant': {'experience_years': '2'},
+        'applicant': {'experience_years': '2.5'},
         'search': {},
       };
       await tester.pumpWidget(
@@ -208,6 +259,8 @@ void main() {
 
       await tester.tap(find.text('Pick a range'));
       await tester.pumpAndSettle();
+      final maxField = find.widgetWithText(TextField, 'Max years');
+      expect(tester.widget<TextField>(maxField).controller!.text, '4.5');
       await tester.enterText(find.widgetWithText(TextField, 'Min years'), '1');
       await tester.enterText(find.widgetWithText(TextField, 'Max years'), '5');
       await tester.tap(find.text('Save Profile'));
@@ -279,6 +332,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(writes, isEmpty);
     expect(find.textContaining('between 0 and 30'), findsWidgets);
+    await tester.enterText(find.widgetWithText(TextField, 'Min years'), '');
+    await tester.enterText(find.widgetWithText(TextField, 'Max years'), '');
+    await tester.tap(find.text('Save Profile'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(find.textContaining('Enter a limit or choose Auto'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -180,11 +180,14 @@ def untrack(url: str) -> str:
     return urlunsplit(u._replace(query=urlencode(q)))
 
 
-def freehire_search(query: str, country: str = "in", limit: int = 50, http=None) -> list:
-    """Open postings on company career sites / ATS boards (freehire source_type=ats) matching `query`."""
+def freehire_search(query: str, country: str | None = "in", limit: int = 50, http=None) -> list:
+    """Open postings on company career sites / ATS boards (freehire source_type=ats) matching `query`.
+    Pass country=None or '' for worldwide results."""
+    params = {"q": query, "source_type": "ats", "limit": limit}
+    if country:
+        params["countries"] = country
     try:
-        r = (http or requests.get)(FREEHIRE_API, params={"q": query, "countries": country, "source_type": "ats",
-                                                         "limit": limit}, headers=career_resolve.UA, timeout=30)
+        r = (http or requests.get)(FREEHIRE_API, params=params, headers=career_resolve.UA, timeout=30)
         return (r.json().get("data") or []) if r.status_code == 200 else []
     except (requests.RequestException, ValueError):
         return []

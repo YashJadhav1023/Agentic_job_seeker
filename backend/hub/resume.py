@@ -91,6 +91,7 @@ def info(profile: dict) -> dict:
             "uploaded_at": meta.get("uploaded_at"), "original_filename": meta.get("original_filename"),
             "attachment_name": attachment_name(profile), "first_line": first[:120], "text_chars": len(text),
             "readable": len(text) > 200, "skills": composer.skills_in(text, profile),
+            "experience": composer.estimate_resume_experience(text),
             "history": [f.name for f in sorted(history_dir().glob("*.pdf"), reverse=True)]}
 
 
@@ -137,6 +138,10 @@ def suggest_profile(profile: dict, use_llm: bool = True) -> dict:
     if (m := re.search(r"(?:https?://)?github\.com/[\w-]+", text, re.I)):
         sugg["applicant"]["github"] = "https://" + re.sub(r"^https?://", "", m.group(0))
     sugg["search"]["skills"] = section_skills(text)
+    exp_est = composer.estimate_resume_experience(text)
+    sugg["resume_experience"] = exp_est
+    if exp_est.get("estimated_years") is not None:
+        sugg["applicant"]["experience_years"] = composer._fmt_years(exp_est["estimated_years"])
     c = llm.cfg(profile)
     if use_llm and llm.available(c)[0]:
         prompt = ("Read this resume and return ONE JSON object: {\"headline\": str, \"experience_years\": number, "

@@ -1,4 +1,4 @@
-﻿"""B48 owner location rule: remote jobs are open from any country; on-site / hybrid jobs must be in a preferred
+"""B48 owner location rule: remote jobs are open from any country; on-site / hybrid jobs must be in a preferred
 city or country (state-only locations count for a preferred city in that state). No hard-coded India."""
 from __future__ import annotations
 
@@ -160,7 +160,7 @@ def test_linkedin_worldwide_remote_search(li_bot, monkeypatch):
 
 def test_linkedin_bot_runs_local_and_worldwide_remote_search_per_keyword(li_bot, monkeypatch):
     monkeypatch.setitem(li_bot.config.SEARCH, "keywords", ["DevOps", "SRE"])
-    assert li_bot.search_plan() == [("DevOps", False), ("DevOps", True), ("SRE", False), ("SRE", True)]
+    assert li_bot.search_plan() == [("DevOps", False), ("SRE", False), ("DevOps", True), ("SRE", True)]
 
 
 # ---------------------------------------------------------------- 6. work authorization only from the profile

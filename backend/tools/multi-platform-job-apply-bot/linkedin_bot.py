@@ -128,8 +128,9 @@ WORLDWIDE_GEO_ID = "92000000"
 
 
 def search_plan():
-    """(keyword, remote_worldwide) for each search: the preferred-country search, then remote jobs worldwide."""
-    return [(k, w) for k in config.SEARCH["keywords"] for w in (False, True)]
+    """(keyword, remote_worldwide) for each search: every preferred-country search first, then the worldwide remote
+    ones, so remote searches never use the run's allowance before a country search (B48 review L4)."""
+    return [(k, w) for w in (False, True) for k in config.SEARCH["keywords"]]
 
 
 def search_jobs(driver, keyword, remote_worldwide=False):

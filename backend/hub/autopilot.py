@@ -392,9 +392,21 @@ def _state_only_match(want: set, text: str) -> bool:
     return False
 
 
+# Wording that makes a "remote" mention part of an office or hybrid job (B48 review H1).
+_OFFICE_WORDING_RX = re.compile(
+    r"\b(?:hybrid|on[- ]?site|in[- ]office|office[- ]based|not\s+fully\s+remote|partially\s+remote|partly\s+remote)\b",
+    re.IGNORECASE)
+
+
 def is_remote_location(text: str) -> bool:
-    """A location text that says remote / WFH, not negated ("not remote")."""
-    return bool(_REMOTE_RX.search(_NOT_REMOTE_RX.sub(" ", str(text or ""))))
+    """A location text that offers a remote job: some ';' / '|' separated part says remote / WFH, not negated, and
+    has no hybrid / on-site / office wording ("London (Hybrid); Remote - US" yes, "Hybrid / Remote" no)."""
+    for part in re.split(r"[;|]", str(text or "")):
+        if _OFFICE_WORDING_RX.search(part):
+            continue
+        if _REMOTE_RX.search(_NOT_REMOTE_RX.sub(" ", part)):
+            return True
+    return False
 
 
 def state_only_preferred(profile: dict, location: str) -> bool:
@@ -412,11 +424,8 @@ def location_mismatch(profile: dict, job: dict) -> str:
         return ""
     text = " ".join([str(job.get("location") or "")] + [str(c) for c in job.get("cities") or []]).strip()
     mode = str(job.get("work_mode") or "").strip().lower()
-    text_no_neg = _NOT_REMOTE_RX.sub(" ", text)
     remote = mode == "remote" or (
-        mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"}
-        and bool(_REMOTE_RX.search(text_no_neg))
-    )
+        mode not in {"hybrid", "onsite", "on-site", "in-office", "in office"} and is_remote_location(text))
     # Owner (B48): a remote job can be applied to from any country, whatever places the profile lists.
     if remote:
         return ""

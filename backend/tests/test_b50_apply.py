@@ -16,6 +16,11 @@ import career_apply as ca
 import selected_apply
 from test_b46_captcha_groups import F, browser, local_site  # noqa: F401 - shared fixtures
 
+@pytest.fixture(autouse=True)
+def fresh_owner_budget(monkeypatch):
+    monkeypatch.setattr(selected_apply, "_OWNER_WAIT_USED", 0.0, raising=False)
+
+
 KEKA_FORM = """<!doctype html><html><body>
   <h1>DevOps Engineer 01</h1>
   <form method=post id=EEOSurveyForm>
@@ -150,3 +155,73 @@ def test_owner_who_never_answers_still_ends_the_job_after_the_owner_budget(monke
                 for _ in range(100):
                     time.sleep(0.05)  # 5 s: nobody answers
     assert time.monotonic() - start < 2.0
+
+# ---------------------------------------------------------------- B50 review of e69dcb6
+KEKA_CONSENT = ("By applying, you hereby accept the data processing terms under the Privacy Policy and give consent "
+                "to processing of the data as part of this job application.")
+NOT_TICKED = [
+    "By submitting this application you certify you are legally authorized to work in India and consent to processing "
+    "of your personal data per our Privacy Policy",
+    "By applying you agree to a background check and our Privacy Policy",
+    "By applying you consent to the processing of your personal data for this application and to be contacted about "
+    "future roles",
+    "By submitting this application you agree that we may keep your data in our talent pool under our Privacy Policy",
+]
+
+
+def _box(label):
+    return {"kind": "checkbox", "type": "checkbox", "tag": "input", "label": label, "name": "consent", "id": "c",
+            "required": False, "value": "1", "checked": False, "maxlength": 0, "role": "", "autocomplete": "",
+            "options": [], "i": "e1"}
+
+
+def test_unmarked_application_only_data_consent_is_ticked(F):  # noqa: F811
+    import career_apply_decide as cad
+    assert cad.decide(_box(KEKA_CONSENT), dict(F, qa={}), {"company": "10decoders"}, None)[0] == "check"
+
+
+@pytest.mark.parametrize("label", NOT_TICKED)
+def test_unmarked_consent_that_bundles_anything_else_is_never_ticked(F, label):  # noqa: F811
+    import career_apply_decide as cad
+    act, _, note = cad.decide(_box(label), dict(F, qa={}), {"company": "Acme"}, None)
+    assert act != "check", (label, note)
+
+
+SIMILAR_APPLIED = """<!doctype html><title>DevOps Engineer</title><body><h1>DevOps Engineer</h1>
+  <button id=apply-button class=apply-button>Apply</button>
+  <section class="styles_similar-jobs__x"><h2>Similar jobs</h2>
+    <article class="srp-jobtuple-wrapper"><a>SRE @ Other</a><button class="styles_applied">Applied</button></article>
+  </section>
+  <div class="recommended-jobs"><div class="jobTuple"><button>Applied</button></div></div>
+</body>"""
+
+
+def test_applied_on_a_similar_job_card_does_not_mark_this_job_applied(browser, local_site):  # noqa: F811
+    import career_apply_browser as cab
+    base, pages, _ = local_site
+    pages["/similar.html"] = SIMILAR_APPLIED
+    ctx = browser.new_context()
+    try:
+        res = {"status": "unconfirmed", "submission_attempted": True}
+        shown = cab._naukri_posting_shows_applied(ctx.new_page(), {"url": base + "/similar.html"}, res)
+    finally:
+        ctx.close()
+    assert shown is False and res["status"] == "unconfirmed", res
+
+
+def test_owner_wait_budget_is_shared_by_the_whole_process(monkeypatch):
+    """Two owner waits in one career run (each up to 15 min) must not stop the job clock for more than the process
+    budget, or autopilot's 25 min run timeout kills the run and loses its summary."""
+    monkeypatch.setattr(selected_apply, "OWNER_WAIT_BUDGET_SEC", 1.0)
+    with selected_apply.job_deadline(0.3):  # first job: this 0.9 s wait is inside the budget and does not count
+        with selected_apply.owner_wait():
+            for _ in range(18):
+                time.sleep(0.05)
+    start = time.monotonic()
+    with pytest.raises(selected_apply.JobTimedOut):
+        # second job: 0.1 s of budget left, then its 0.3 s clock runs (a per-job budget would give 1.0 s again)
+        with selected_apply.job_deadline(0.3):
+            with selected_apply.owner_wait():
+                for _ in range(60):  # 3 s, in short polls like attention.wait_value (Windows timer path)
+                    time.sleep(0.05)
+    assert time.monotonic() - start < 0.8

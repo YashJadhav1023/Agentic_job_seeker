@@ -1530,7 +1530,10 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
 
 
 NAUKRI_APPLIED_JS = r"""() => {
-  const vis = e => !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length));
+  // B50 review: an 'Applied' on another job's card (similar / recommended jobs, job tuples) is not this job.
+  const other = e => !!e.closest('[class*="similar" i],[class*="recommend" i],[class*="tuple" i],[class*="simjob" i],' +
+                                 '[class*="other-jobs" i],[class*="more-jobs" i],aside');
+  const vis = e => !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length)) && !other(e);
   if ([...document.querySelectorAll('#already-applied,[class*="already-applied"]')].some(vis)) return true;
   return [...document.querySelectorAll('button,[role=button]')].some(b => vis(b) && /^\s*applied\s*$/i.test(b.innerText || ''));
 }"""

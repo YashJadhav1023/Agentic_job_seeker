@@ -246,7 +246,9 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     return out
 
 
-OWNER_WAIT_BUDGET_SEC = 600  # per job: owner time that does not count against the job limit (B50)
+OWNER_WAIT_BUDGET_SEC = 600  # per PROCESS: owner time that does not count against job limits (B50). autopilot runs
+# career_apply.py with a 25 min timeout and launcher.py ends runs at 2700 s, so the pause must stay well below both.
+_OWNER_WAIT_USED = 0.0  # seconds of OWNER_WAIT_BUDGET_SEC this process has used
 _DEADLINES: list[dict] = []  # active job_deadline clocks on the main thread, innermost last
 
 
@@ -305,24 +307,27 @@ def job_deadline(seconds: float):
 def owner_wait():
     """B50 (TCS on Naukri, 26 Dec 2026): the 150 s job limit counted the owner's human check and answers, and cut off
     his last answer. While the bot waits for the owner the job clock stands still; the wait has its own bound (the
-    attention request expires) and, per job, OWNER_WAIT_BUDGET_SEC in all: past it the job limit fires as before, so
-    an owner who never answers still ends the job (answer_pending). The bot's own work keeps the full limit."""
+    attention request expires) and OWNER_WAIT_BUDGET_SEC in all for this process: once it is used up the job clock runs
+    during waits too (the old behaviour), so an owner who never answers ends the job (answer_pending) and the run
+    finishes before autopilot's run timeout. The bot's own work keeps the full limit."""
+    global _OWNER_WAIT_USED
     clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
-    if clock is None or clock.get("paused"):
+    budget = max(0.0, float(OWNER_WAIT_BUDGET_SEC) - _OWNER_WAIT_USED)
+    if clock is None or clock.get("paused") or budget <= 0:
         yield
         return
     left = clock["stop"]()
-    budget = clock.setdefault("owner_left", float(OWNER_WAIT_BUDGET_SEC))
-    clock["arm"](budget)
+    clock["arm"](budget + left)  # the first `budget` seconds of this wait are free; then the job clock runs again
     clock["paused"] = True
     started = time.monotonic()
     try:
         yield
     finally:
-        clock["stop"]()
+        remaining = clock["stop"]()
         clock["paused"] = False
-        clock["owner_left"] = budget - (time.monotonic() - started)
-        clock["arm"](left)
+        waited = time.monotonic() - started
+        _OWNER_WAIT_USED += min(waited, budget)
+        clock["arm"](left if waited <= budget else remaining)
 
 
 HOLD_DAYS = 7

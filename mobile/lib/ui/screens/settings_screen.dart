@@ -479,7 +479,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           },
         ),
         title: Text(
-          widget.resumeOnly ? 'Resume & ATS' : 'Settings & Linked Accounts',
+          widget.resumeOnly ? 'Resume ATS score' : 'Settings & Linked Accounts',
         ),
       ),
       body: ContentFrame(

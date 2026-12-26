@@ -37,6 +37,7 @@ DEFAULTS = {"provider": "openai", "model": "openai/gpt-oss-120b", "fallback_prov
             "fallback_model": os.environ.get("JOBHUB_FALLBACK_MODEL", "openai/gpt-oss-20b"), "batch_size": 8,
             # failover to a local model + shared circuit breaker (see llm_resilience.py)
             "fallback_local_model": os.environ.get("JOBHUB_FALLBACK_LOCAL_MODEL", "qwen2.5:0.5b"),
+            "ats_model": os.environ.get("JOBHUB_ATS_MODEL", "qwen2.5:0.5b"),
             "breaker_threshold": 3, "breaker_cooldown_sec": 60}
 _DISABLED = {"none", "off", "false", "disabled", "no"}
 # {"role", "model", "cfg"} of the model call in progress; lets usage counters tell primary from fallback

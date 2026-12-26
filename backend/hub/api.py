@@ -642,16 +642,15 @@ def create_app() -> FastAPI:
         return FileResponse(f, media_type="application/pdf", filename=resume.attachment_name(p))
 
     @app.post("/api/v1/resume/ats", dependencies=auth)
-    async def check_resume_ats(keywords: str = Form(..., max_length=12000),
+    async def check_resume_ats(keywords: str = Form("", max_length=12000),
                                file: UploadFile | None = File(None)):
         """Check the saved resume or a temporary PDF without changing the active resume."""
         import resume_ats
         try:
-            required = resume_ats.parse_keywords(keywords)
-            if not required:
-                raise ValueError("Enter at least one job keyword.")
+            required = resume_ats.parse_keywords(keywords) if keywords.strip() else []
+            profile = core.load_profile()
             if file is None:
-                data = await run_in_threadpool(resume_ats.saved_bytes, core.load_profile())
+                data = await run_in_threadpool(resume_ats.saved_bytes, profile)
                 source = "saved"
             else:
                 try:
@@ -661,7 +660,9 @@ def create_app() -> FastAPI:
                 source = "upload"
             if len(data) > MAX_RESUME_BYTES:
                 raise HTTPException(413, "resume must be <= 5 MB")
-            report = await run_in_threadpool(resume_ats.analyze, data, required)
+            report = await run_in_threadpool(
+                resume_ats.analyze, data, required, profile=profile, use_llm=True
+            )
             return {**report, "source": source}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

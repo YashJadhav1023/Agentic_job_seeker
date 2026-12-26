@@ -10,9 +10,9 @@ import 'ui_regression_test.dart' show testApp, testClient;
 
 void main() {
   testWidgets(
-    'ATS uses saved resume with keywords and displays missing skills',
+    'ATS checks whole resume without keywords and shows score, breakdown, fixes, and roles',
     (tester) async {
-      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -24,17 +24,51 @@ void main() {
             handler: (request) async {
               calls++;
               expect(request.url.path, '/api/v1/resume/ats');
-              expect(request.body, contains('Python, AWS'));
               expect(request.body, isNot(contains('filename=')));
               return http.Response(
                 jsonEncode({
                   'source': 'saved',
                   'readable': true,
-                  'pages': 2,
-                  'chars': 900,
-                  'keyword_coverage_pct': 50,
-                  'matched_keywords': ['Python'],
-                  'missing_keywords': ['AWS'],
+                  'score': 78,
+                  'pages': 1,
+                  'words': 420,
+                  'chars': 2600,
+                  'keyword_coverage_pct': null,
+                  'breakdown': [
+                    {
+                      'key': 'contact',
+                      'part': 'Contact details',
+                      'points': 7,
+                      'max': 10,
+                      'reason': 'Missing LinkedIn or GitHub link.',
+                    },
+                    {
+                      'key': 'metrics',
+                      'part': 'Numbers and results',
+                      'points': 4,
+                      'max': 10,
+                      'reason': 'Found numbers in only 1 line.',
+                    },
+                  ],
+                  'fixes': [
+                    'Add numbers or results to at least 3 bullet points.',
+                    'Add your LinkedIn or GitHub link near the top.',
+                  ],
+                  'roles': [
+                    {
+                      'title': 'DevOps Engineer',
+                      'why': 'Matches Docker, Kubernetes, Terraform in your resume.',
+                      'evidence': ['Docker', 'Kubernetes', 'Terraform'],
+                    },
+                    {
+                      'title': 'Cloud Engineer',
+                      'why': 'Matches AWS, Terraform in your resume.',
+                      'evidence': ['AWS', 'Terraform'],
+                    },
+                  ],
+                  'roles_source': 'ollama',
+                  'note':
+                      "This is a whole-resume ATS readiness check using extractable PDF text, not an employer's ATS score or hiring decision.",
                 }),
                 200,
               );
@@ -43,20 +77,79 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Resume ATS score'), findsOneWidget);
+      expect(find.text('Add job keywords (optional)'), findsOneWidget);
+      expect(find.textContaining("not an employer's ATS"), findsOneWidget);
       expect(find.text('Use saved resume'), findsOneWidget);
       expect(find.text('Upload a PDF'), findsOneWidget);
       expect(find.text('resume path'), findsNothing);
       expect(find.text('expected pages'), findsNothing);
-      await tester.tap(find.text('Check resume'));
-      await tester.pumpAndSettle();
-      expect(calls, 0);
-      expect(find.text('Enter at least one job keyword.'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'Python, AWS');
+      // Keywords are optional: tapping Check resume with an empty box submits.
       await tester.tap(find.text('Check resume'));
       await tester.pumpAndSettle();
       expect(calls, 1);
-      expect(find.text('50% keyword match'), findsOneWidget);
-      expect(find.text('Missing keywords'), findsOneWidget);
+      expect(find.text('78 / 100'), findsOneWidget);
+      expect(find.text('Score breakdown'), findsOneWidget);
+      expect(find.text('Contact details'), findsOneWidget);
+      expect(find.text('7 / 10'), findsOneWidget);
+      expect(find.text('Top fixes'), findsOneWidget);
+      expect(
+        find.text('Add numbers or results to at least 3 bullet points.'),
+        findsOneWidget,
+      );
+      expect(find.text('Suggested roles'), findsOneWidget);
+      expect(find.text('DevOps Engineer'), findsOneWidget);
+      expect(
+        find.text('Matches Docker, Kubernetes, Terraform in your resume.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'ATS shows whole-resume score alongside optional keyword match',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var calls = 0;
+      await tester.pumpWidget(
+        testApp(
+          const ResumeAtsScreen(),
+          client: testClient(
+            handler: (request) async {
+              calls++;
+              expect(request.url.path, '/api/v1/resume/ats');
+              expect(request.body, contains('devops'));
+              return http.Response(
+                jsonEncode({
+                  'source': 'saved',
+                  'readable': true,
+                  'score': 48,
+                  'pages': 1,
+                  'words': 120,
+                  'chars': 700,
+                  'keyword_coverage_pct': 100,
+                  'matched_keywords': ['devops'],
+                  'missing_keywords': [],
+                  'breakdown': [],
+                  'fixes': ['Add clear section headings.'],
+                  'roles': [],
+                }),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'devops');
+      await tester.tap(find.text('Check resume'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text('48 / 100'), findsOneWidget);
+      expect(find.text('100% keyword match'), findsOneWidget);
     },
   );
 
@@ -89,7 +182,11 @@ void main() {
               requests.add(request);
               expect(request.url.path, '/api/v1/resume/ats');
               return http.Response(
-                jsonEncode({'readable': true, 'keyword_coverage_pct': 100}),
+                jsonEncode({
+                  'readable': true,
+                  'score': 82,
+                  'keyword_coverage_pct': 100,
+                }),
                 200,
               );
             },
@@ -97,25 +194,26 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Resume ATS keyword match'), findsOneWidget);
+      expect(find.text('Resume ATS score'), findsOneWidget);
       await tester.tap(find.text('Upload a PDF'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'AWS');
       await tester.tap(find.text('Check resume'));
       await tester.pumpAndSettle();
       expect(requests.single.body, contains('temporary.pdf'));
+      expect(find.text('82 / 100'), findsOneWidget);
       expect(find.text('100% keyword match'), findsOneWidget);
       await tester.tap(find.text('Use saved resume'));
       await tester.pumpAndSettle();
-      expect(find.text('100% keyword match'), findsNothing);
+      expect(find.text('82 / 100'), findsNothing);
       await tester.tap(find.text('Check resume'));
       await tester.pumpAndSettle();
       expect(requests.length, 2);
       expect(requests.last.body, isNot(contains('filename=')));
-      expect(find.text('100% keyword match'), findsOneWidget);
+      expect(find.text('82 / 100'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Docker');
       await tester.pumpAndSettle();
-      expect(find.text('100% keyword match'), findsNothing);
+      expect(find.text('82 / 100'), findsNothing);
     },
   );
 

@@ -295,6 +295,23 @@ def _same_brand_subdomain(origin: str, target: str, company: str = "") -> bool:
         return False
 
 
+def _employer_own_domain(url: str, company: str) -> bool:
+    """True when `url` is https on the employer's own registrable domain, named exactly after the company
+    (jobs.johnsoncontrols.com for Johnson Controls). Look-alikes (johnsoncontrolsjobs.com), the name as a mere
+    subdomain, aggregators and ATS hosts are refused."""
+    import career_resolve
+    try:
+        u = urlparse(url or "")
+        if (u.scheme != "https" or u.username is not None or u.password is not None or u.port not in (None, 443)
+                or not career_resolve.owned_registrable_domain(url, company)):
+            return False
+        label = re.sub(r"[^a-z0-9]", "", career_resolve._registrable_label(u.hostname or ""))
+        name = re.sub(r"[^a-z0-9]", "", career_resolve._LEGAL_WORD_RX.sub(" ", str(company).lower()))
+        return len(label) >= 3 and label == name
+    except (TypeError, ValueError):
+        return False
+
+
 def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
@@ -456,7 +473,8 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
                 and exact_title_shown(title, page)
                 and (not cross_scope or exact_title_shown(title, scope))):
             company = job.get("company", "")
-            urls_ok = (page_ok or allowed_ats(page.url) or _same_brand_subdomain(origin, page.url, company)) and (
+            urls_ok = (page_ok or allowed_ats(page.url) or _same_brand_subdomain(origin, page.url, company)
+                       or (scope is None and _employer_own_domain(page.url, company))) and (
                 scope is None or scope_ok or _same_application_origin(page.url, scope.url)
                 or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url, company)
             )
@@ -1392,6 +1410,10 @@ def _set_native_checked(scope, loc, checked: bool, why: dict | None = None) -> b
         label = scope.locator("[data-ajs-label]").first
         try:
             label.click(timeout=3000)
+        except Exception as e:  # noqa: BLE001 - another layer takes the pointer: click the input itself, then verify
+            if why is not None:
+                why["label_error"] = type(e).__name__
+            loc.dispatch_event("click")
         finally:
             try:
                 label.evaluate("e => e.removeAttribute('data-ajs-label')")
@@ -1463,6 +1485,10 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             if intent(d) == "phone" and actual.strip() and digits(actual) != digits(val):
                 return _iti_phone_ok(loc, actual, val)
             matches_value = digits(actual) == digits(val) if intent(d) == "phone" else norm(actual) == norm(val)
+            from career_apply_fields import SALARY_INTENTS
+            if not matches_value and intent(d) in SALARY_INTENTS and re.fullmatch(r"\d+", str(val)):
+                # A salary box may group the typed rupees (12,00,000); the same number with separators is the answer.
+                matches_value = bool(re.fullmatch(r"[\d,\s]+", actual)) and re.sub(r"\D", "", actual) == str(val)
             if not actual.strip() or not matches_value:
                 return False
         elif act == "select":

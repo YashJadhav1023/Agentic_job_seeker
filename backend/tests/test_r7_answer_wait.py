@@ -58,6 +58,8 @@ def slow_answer(*_a, **_kw):
 
 
 def run_one(candidate, monkeypatch, submitted_before_question):
+    # B50: the owner's wait pauses the job limit only up to its own budget; past it the job limit fires as before.
+    monkeypatch.setattr(selected_apply, "OWNER_WAIT_BUDGET_SEC", 0.5)
     job_id = add_job("https://www.naukri.com/job-listings-engineer-example-60")
     queued = selected_apply.enqueue(candidate, [job_id], False)
 

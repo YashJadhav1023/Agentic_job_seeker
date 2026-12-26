@@ -140,3 +140,13 @@ def test_naukri_page_that_never_opens_hands_this_and_the_rest_to_the_phone_at_on
     second = _json.loads(_tasks(n2)[-1]["result"])
     assert second["reason_code"] == "apply_yourself", second
     assert autopilot.platform_blocked("naukri")
+
+def test_owner_who_never_answers_still_ends_the_job_after_the_owner_budget(monkeypatch):
+    monkeypatch.setattr(selected_apply, "OWNER_WAIT_BUDGET_SEC", 0.5)
+    start = time.monotonic()
+    with pytest.raises(selected_apply.JobTimedOut):
+        with selected_apply.job_deadline(0.3):
+            with selected_apply.owner_wait():
+                for _ in range(100):
+                    time.sleep(0.05)  # 5 s: nobody answers
+    assert time.monotonic() - start < 2.0

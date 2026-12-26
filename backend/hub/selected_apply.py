@@ -246,6 +246,7 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     return out
 
 
+OWNER_WAIT_BUDGET_SEC = 600  # per job: owner time that does not count against the job limit (B50)
 _DEADLINES: list[dict] = []  # active job_deadline clocks on the main thread, innermost last
 
 
@@ -253,7 +254,7 @@ _DEADLINES: list[dict] = []  # active job_deadline clocks on the main thread, in
 def job_deadline(seconds: float):
     """Interrupt the current job after `seconds`. SIGALRM on POSIX (the server);
     elsewhere a timer interrupts the main thread at its next Python step.
-    owner_wait() stops this clock while the owner answers in the app (B50)."""
+    owner_wait() stops this clock while the owner answers in the app (B50), up to OWNER_WAIT_BUDGET_SEC."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -262,9 +263,8 @@ def job_deadline(seconds: float):
             raise JobTimedOut()
         previous = signal.signal(signal.SIGALRM, expire)
         signal.setitimer(signal.ITIMER_REAL, seconds)
-        clock = {"left": seconds}
-        clock["pause"] = lambda: clock.update(left=signal.setitimer(signal.ITIMER_REAL, 0)[0])
-        clock["resume"] = lambda: signal.setitimer(signal.ITIMER_REAL, max(clock["left"], 0.001))
+        clock = {"stop": lambda: signal.setitimer(signal.ITIMER_REAL, 0)[0],
+                 "arm": lambda left: signal.setitimer(signal.ITIMER_REAL, max(left, 0.001))}
         _DEADLINES.append(clock)
         try:
             yield
@@ -283,11 +283,11 @@ def job_deadline(seconds: float):
         clock["timer"].daemon = True
         clock["timer"].start()
 
-    def pause():
+    def stop():
         clock["timer"].cancel()
-        clock["left"] = clock["ends"] - time.monotonic()
+        return clock["ends"] - time.monotonic()
 
-    clock["pause"], clock["resume"] = pause, lambda: arm(clock["left"])
+    clock["stop"], clock["arm"] = stop, arm
     arm(seconds)
     _DEADLINES.append(clock)
     try:
@@ -305,18 +305,24 @@ def job_deadline(seconds: float):
 def owner_wait():
     """B50 (TCS on Naukri, 26 Dec 2026): the 150 s job limit counted the owner's human check and answers, and cut off
     his last answer. While the bot waits for the owner the job clock stands still; the wait has its own bound (the
-    attention request expires). The bot's own work keeps the full limit."""
+    attention request expires) and, per job, OWNER_WAIT_BUDGET_SEC in all: past it the job limit fires as before, so
+    an owner who never answers still ends the job (answer_pending). The bot's own work keeps the full limit."""
     clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
     if clock is None or clock.get("paused"):
         yield
         return
-    clock["pause"]()
+    left = clock["stop"]()
+    budget = clock.setdefault("owner_left", float(OWNER_WAIT_BUDGET_SEC))
+    clock["arm"](budget)
     clock["paused"] = True
+    started = time.monotonic()
     try:
         yield
     finally:
+        clock["stop"]()
         clock["paused"] = False
-        clock["resume"]()
+        clock["owner_left"] = budget - (time.monotonic() - started)
+        clock["arm"](left)
 
 
 HOLD_DAYS = 7

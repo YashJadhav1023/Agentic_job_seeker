@@ -67,7 +67,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   String _sort = 'newest';
   int _offset = 0;
   bool _busy = false;
-  bool _openedInitialJob = false;
+  String? _handledInitialJobKey;
   final _selected = <int, Map<String, dynamic>>{};
   final _requested = <int, String>{};
   List<String> _lastRuns = const [];
@@ -268,8 +268,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       _reviewStage = false;
     }
     if (_reviewOnly && widget.initialJobId != null) {
-      Future.microtask(() {
-        if (mounted) ref.invalidate(reviewProvider);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openInitialJobIfNeeded();
       });
     }
   }
@@ -278,9 +278,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   void didUpdateWidget(covariant _JobsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialJobId != widget.initialJobId ||
+        oldWidget.initialTaskId != widget.initialTaskId ||
         oldWidget.reviewOnly != widget.reviewOnly ||
         oldWidget.initialStage != widget.initialStage) {
-      _openedInitialJob = false;
+      _handledInitialJobKey = null;
     }
     if (oldWidget.initialStage != widget.initialStage) {
       _reviewStage =
@@ -289,11 +290,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       _selected.clear();
       if (_reviewStage) {
         _status = null;
-        if (widget.initialJobId != null) {
-          Future.microtask(() {
-            if (mounted) ref.invalidate(reviewProvider);
-          });
-        }
       } else if (widget.initialStage == 'applied') {
         _status = jobsAppliedGroup;
       } else if (widget.initialStage == 'skipped') {
@@ -310,6 +306,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       }
       _offset = 0;
       _selected.clear();
+    }
+    if (_reviewOnly && widget.initialJobId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openInitialJobIfNeeded();
+      });
     }
   }
 
@@ -786,40 +787,60 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     );
   }
 
-  void _maybeOpenInitialJob(Map<String, dynamic> data) {
-    if (!_reviewOnly ||
-        widget.initialJobId == null ||
-        _openedInitialJob) {
-      return;
+  Future<void> _openInitialJobIfNeeded() async {
+    final targetId = widget.initialJobId;
+    if (!_reviewOnly || targetId == null) return;
+    final key = '$targetId:${widget.initialTaskId ?? ''}';
+    if (_handledInitialJobKey == key) return;
+    final client = ref.read(clientProvider);
+    if (client == null) return;
+    _handledInitialJobKey = key;
+
+    Map<String, dynamic>? match;
+    try {
+      final data = await ref.refresh(reviewProvider.future);
+      final items = (data['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((j) => j.cast<String, dynamic>())
+          .toList();
+      match = items
+          .where(
+            (j) =>
+                jobId(j) == targetId &&
+                (widget.initialTaskId == null ||
+                    j['task_id'] == widget.initialTaskId ||
+                    items.where((x) => jobId(x) == targetId).length == 1),
+          )
+          .firstOrNull;
+    } catch (_) {
+      // Fall through to fetching the job directly.
     }
-    _openedInitialJob = true;
-    final items = (data['items'] as List? ?? const []).whereType<Map>().map(
-      (j) => j.cast<String, dynamic>(),
-    );
-    final match = items
-        .where(
-          (j) =>
-              jobId(j) == widget.initialJobId &&
-              (widget.initialTaskId == null ||
-                  j['task_id'] == widget.initialTaskId ||
-                  items.where((x) => jobId(x) == widget.initialJobId).length ==
-                      1),
-        )
-        .firstOrNull;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (match != null) {
-        showJobDetails(context, match);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Job #${widget.initialJobId} has no pending review questions right now.',
-            ),
-          ),
-        );
+
+    if (match == null) {
+      try {
+        final res = await client.call('list_jobs', {'job_ids': [targetId]});
+        final result = res.result;
+        if (!res.isError && result is Map) {
+          final jobs = (result['jobs'] as List? ?? const [])
+              .whereType<Map>()
+              .map((j) => j.cast<String, dynamic>());
+          match = jobs.where((j) => jobId(j) == targetId).firstOrNull;
+        }
+      } catch (_) {
+        // Fall through to minimal job sheet so we never end on a toast.
       }
-    });
+    }
+
+    if (!mounted) return;
+    final jobToOpen =
+        match ??
+        <String, dynamic>{
+          'id': targetId,
+          'title': 'Job #$targetId',
+          'reason':
+              'No pending review action right now. This job may have moved to another stage or been removed.',
+        };
+    await showJobDetails(context, jobToOpen);
   }
 
   @override
@@ -858,7 +879,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ref.listen(reviewProvider, (_, next) {
         if (next is AsyncData<Map<String, dynamic>>) {
           setState(() => _reconcileReviewSelection(next.value));
-          if (!next.isLoading) _maybeOpenInitialJob(next.value);
         }
       });
     } else {
@@ -870,10 +890,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     }
     final result = _reviewOnly ? null : ref.watch(jobsProvider(filter));
     final reviewResult = _reviewOnly ? ref.watch(reviewProvider) : null;
-    if (reviewResult is AsyncData<Map<String, dynamic>> &&
-        !reviewResult.isLoading) {
-      _maybeOpenInitialJob(reviewResult.value);
-    }
     return Scaffold(
       appBar: widget.reviewOnly
           ? AppBar(

@@ -362,7 +362,20 @@ class StatusScreen extends ConsumerWidget {
                 s['real_actions_allowed'] == true ? null : () => context.go('/settings'), optional: true),
             _Check('Browser for job sites', s['chromium_installed'] == true, s['chromium_installed'] == true ? 'Installed' : 'Missing on the server', null),
             _Check('Automatic sending pause (STOP)', ap['stopped'] != true, ap['stopped'] == true ? 'ON: everything is stopped' : 'Off', null),
-            _Check('Job site wait timers', cool.isEmpty, cool.isEmpty ? 'None' : cool.entries.map((e) => '${e.key}: ${e.value}').join('; '), null),
+            _Check(
+                'Job site wait timers',
+                cool.isEmpty,
+                cool.isEmpty
+                    ? 'None'
+                    : cool.entries
+                          .map((e) {
+                            final msg = friendlyCooldownMessage(e.key, e.value);
+                            return isStandaloneCooldownMessage(msg)
+                                ? msg
+                                : '${friendlyPlatformName(e.key)}: $msg';
+                          })
+                          .join('; '),
+                null),
           ];
           return RefreshIndicator(
             onRefresh: () => ref.refresh(statusProvider.future),

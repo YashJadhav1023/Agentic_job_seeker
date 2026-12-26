@@ -170,10 +170,25 @@ Map<String, dynamic>? jobDisplay(Map<String, dynamic> job) {
   return d is Map ? d.cast<String, dynamic>() : null;
 }
 
+/// Single source of truth for the state shown across Jobs, Review, Runs and job boxes.
+/// Never reports `requires_input` ("Needs your answers") when there is no editable question.
+String effectiveJobState(Map<String, dynamic> job) {
+  final raw = '${jobDisplay(job)?['state'] ?? jobState(job)}';
+  if ((raw == 'requires_input' || jobText(job, 'need') == 'answer') &&
+      editableQuestions(job).isEmpty) {
+    return 'company_site';
+  }
+  return raw;
+}
+
 /// The words every screen shows for one application.
 String applicationLabel(Map<String, dynamic> item) {
-  final label = '${jobDisplay(item)?['label'] ?? ''}';
-  return label.isNotEmpty ? label : statusLabel(jobState(item));
+  final effective = effectiveJobState(item);
+  final d = jobDisplay(item);
+  final raw = '${d?['state'] ?? jobState(item)}';
+  if (effective != raw) return statusLabel(effective);
+  final label = '${d?['label'] ?? ''}';
+  return label.isNotEmpty ? label : statusLabel(effective);
 }
 
 /// B46: the latest attempt in plain words (no raw "status: no_form" lines).
@@ -201,29 +216,40 @@ JobAction jobPrimaryAction(Map<String, dynamic> job) {
       ? shown
       : jobText(job, 'apply_url', jobText(job, 'url'));
   const none = '';
-  return switch ('${d?['action'] ?? ''}') {
-    'open_site' => (
-      label: 'Open company site',
-      action: 'open_site',
-      url: url,
-    ),
-    // Nothing to edit in the app (an unreadable or site-only field): finish on the company site.
-    'answer' =>
-      editableQuestions(job).isEmpty
-          ? (label: 'Open company site', action: 'open_site', url: url)
-          : (label: 'Answer Once & Remember', action: 'answer', url: none),
-    'solve_on_site' => (
-      label: 'Solve human check',
-      action: 'details',
-      url: none,
-    ),
-    'sign_in' => (label: 'Sign in', action: 'details', url: none),
-    'confirm_sent' => (label: 'Check if sent', action: 'details', url: none),
-    'retry' => (label: 'Retry', action: 'details', url: none),
-    'view_progress' => (label: 'View progress', action: 'progress', url: none),
-    'apply' => (label: 'Review application', action: 'review', url: none),
-    _ => (label: 'View details', action: 'details', url: none),
-  };
+  final displayAction = '${d?['action'] ?? ''}';
+  if (displayAction.isNotEmpty) {
+    return switch (displayAction) {
+      'open_site' => (
+        label: 'Open company site',
+        action: 'open_site',
+        url: url,
+      ),
+      // Nothing to edit in the app (an unreadable or site-only field): finish on the company site.
+      'answer' =>
+        editableQuestions(job).isEmpty
+            ? (label: 'Open company site', action: 'open_site', url: url)
+            : (label: 'Answer Once & Remember', action: 'answer', url: none),
+      'solve_on_site' => (
+        label: 'Solve human check',
+        action: 'details',
+        url: none,
+      ),
+      'sign_in' => (label: 'Sign in', action: 'details', url: none),
+      'confirm_sent' => (label: 'Check if sent', action: 'details', url: none),
+      'retry' => (label: 'Retry', action: 'details', url: none),
+      'view_progress' => (label: 'View progress', action: 'progress', url: none),
+      'apply' => (label: 'Review application', action: 'review', url: none),
+      _ => (label: 'View details', action: 'details', url: none),
+    };
+  }
+  final need = jobText(job, 'need');
+  final state = jobState(job);
+  if (need == 'answer' || state == 'requires_input') {
+    return editableQuestions(job).isEmpty
+        ? (label: 'Open company site', action: 'open_site', url: url)
+        : (label: 'Answer Once & Remember', action: 'answer', url: none);
+  }
+  return (label: 'View details', action: 'details', url: none);
 }
 
 bool jobNeedsReview(Map<String, dynamic> job) => const {
@@ -254,6 +280,7 @@ bool canApplyToJob(Map<String, dynamic> job) =>
       'open_site',
       'solve_on_site',
     }.contains('${jobDisplay(job)?['action'] ?? ''}') &&
+    jobPrimaryAction(job).action != 'open_site' &&
     jobText(job, 'active_run_id').isEmpty &&
     naukriPhoneUrl(job) == null &&
     indeedPhoneUrl(job) == null &&
@@ -337,8 +364,21 @@ String jobRelativeDate(Map<String, dynamic> job, {DateTime? now}) {
 }
 
 String jobSource(Map<String, dynamic> job) {
-  final source = jobText(job, 'source', jobText(job, 'platform'));
-  if (source.isEmpty) return 'Source not provided';
+  final primary = jobText(job, 'source', jobText(job, 'platform'));
+  final method = jobText(job, 'application_method').toLowerCase();
+  final source = primary.isNotEmpty
+      ? primary
+      : (const {
+              'linkedin',
+              'naukri',
+              'indeed',
+              'glassdoor',
+              'google',
+            }.contains(method) ||
+            method.startsWith('career'))
+      ? method
+      : '';
+  if (source.isEmpty) return '';
   return switch (source.replaceAll('jobspy-', '').toLowerCase()) {
     'linkedin' => 'LinkedIn',
     'naukri' => 'Naukri',
@@ -584,15 +624,23 @@ String jobNeedMessage(Map<String, dynamic> job) {
   }
   final state = jobState(job);
   final need = jobText(job, 'need');
-  final why = jobUsefulReason(job);
   final questions = editableQuestions(job)
       .map((q) => questionLabel(q))
       .where((q) => q.isNotEmpty)
       .toList();
+  final noEditableQuestions =
+      (need == 'answer' || state == 'requires_input') && questions.isEmpty;
+  final rawWhy = jobUsefulReason(job);
+  final why =
+      noEditableQuestions &&
+          rawWhy.toLowerCase() ==
+              'the bot needs your answers to finish this form.'
+      ? ''
+      : rawWhy;
   final needed = switch (need) {
     'answer' =>
       questions.isEmpty
-          ? 'Review the required field on the employer’s form.'
+          ? 'Needed: apply on the company site.'
           : 'Needed: answer ${questions.length == 1 ? '"${questions.first}"' : '${questions.length} questions, starting with "${questions.first}"'} once.',
     'check_sent' => 'Needed: check on the employer site whether it was sent.',
     'company_site' => 'Needed: apply on the company site.',
@@ -600,7 +648,7 @@ String jobNeedMessage(Map<String, dynamic> job) {
     'sign_in' => 'Needed: sign in to the job site again.',
     'error' => 'Needed: review the error, then retry or skip.',
     _ when state == 'requires_input' && questions.isEmpty =>
-      'Open the application to review the required field.',
+      'Needed: apply on the company site.',
     _ when state == 'requires_input' =>
       'Needed: answer the open screening questions once.',
     _ when state == 'login_required' =>
@@ -701,7 +749,14 @@ String readableReason(String reason) {
   if (phoneHandoffUrl(job) != null) {
     return ('Apply on phone', warn.$1, warn.$2);
   }
-  final shown = '${jobDisplay(job)?['state'] ?? ''}';
+  final hasDisplay = jobDisplay(job) != null;
+  final effective = effectiveJobState(job);
+  final shown = hasDisplay
+      ? effective
+      : (effective == 'company_site' &&
+                (need == 'answer' || state == 'requires_input'))
+            ? 'company_site'
+            : '';
   if (shown == 'skipped') {
     return (
       applicationLabel(job),
@@ -1020,8 +1075,7 @@ class _JobCardState extends State<JobCard> {
     final meta = [
       company,
       jobText(job, 'location'),
-      if (jobText(job, 'source', jobText(job, 'platform')).isNotEmpty)
-        jobSource(job),
+      if (jobSource(job).isNotEmpty) jobSource(job),
       jobRelativeDate(job),
     ].where((s) => s.isNotEmpty).join(' · ');
     return NrCard(
@@ -1163,6 +1217,14 @@ class _JobReviewBridge extends ConsumerWidget {
         onActionDone: onActionDone,
       );
     }
+    final primary = jobPrimaryAction(job);
+    final url = primary.url.isNotEmpty
+        ? primary.url
+        : jobText(job, 'apply_url', jobText(job, 'url'));
+    final hasUrl =
+        Uri.tryParse(url)?.hasScheme == true &&
+        const {'http', 'https'}.contains(Uri.tryParse(url)?.scheme) &&
+        (Uri.tryParse(url)?.host ?? '').isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1173,12 +1235,25 @@ class _JobReviewBridge extends ConsumerWidget {
         if (jobText(job, 'reason').isNotEmpty) ...[
           InfoNotice(message: jobText(job, 'reason'), attention: true),
           const SizedBox(height: 12),
+        ] else if (!reviewAsync.isLoading && !reviewAsync.hasError) ...[
+          const InfoNotice(
+            message: 'No pending review action right now.',
+          ),
+          const SizedBox(height: 12),
         ],
-        if (onOpenReview != null)
-          FilledButton.tonalIcon(
-            onPressed: onOpenReview,
-            icon: const Icon(Icons.fact_check_outlined),
-            label: const Text('Open in Review'),
+        if (reviewAsync.hasError) ...[
+          OutlinedButton.icon(
+            onPressed: () => ref.invalidate(reviewProvider),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Retry loading review'),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (hasUrl)
+          FilledButton.icon(
+            onPressed: () => openJobPosting(context, url),
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Open company site'),
           ),
       ],
     );
@@ -1254,8 +1329,8 @@ Future<void> showJobDetails(
               spacing: 8,
               runSpacing: 8,
               children: [
-                StatusChip('${jobDisplay(job)?['state'] ?? jobState(job)}'),
-                StatusChip(jobSource(job)),
+                StatusChip(effectiveJobState(job)),
+                if (jobSource(job).isNotEmpty) StatusChip(jobSource(job)),
               ],
             ),
             const SizedBox(height: 24),
@@ -1273,12 +1348,7 @@ Future<void> showJobDetails(
                 messenger: messenger,
                 router: router,
                 onActionDone: () => Navigator.pop(sheetContext),
-                onOpenReview: router == null
-                    ? null
-                    : () {
-                        Navigator.pop(sheetContext);
-                        router.push('/review?job_id=${jobId(job)}');
-                      },
+                onOpenReview: null,
               ),
               const SizedBox(height: 24),
             ] else ...[

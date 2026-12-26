@@ -502,19 +502,6 @@ class _HeroButton extends StatelessWidget {
   }
 }
 
-String _friendlyPlatform(Object rawKey) {
-  final clean = '$rawKey'.trim().toLowerCase().replaceAll('_', ' ');
-  return switch (clean) {
-    'linkedin' => 'LinkedIn',
-    'linkedin search' => 'LinkedIn search',
-    'naukri' => 'Naukri',
-    'naukri search' => 'Naukri search',
-    'indeed' => 'Indeed',
-    _ =>
-      clean.isEmpty ? 'Site' : '${clean[0].toUpperCase()}${clean.substring(1)}',
-  };
-}
-
 /// Platform cooldowns reported by the hub (only shown when present).
 class _Cooldowns extends StatelessWidget {
   const _Cooldowns(this.data);
@@ -529,15 +516,19 @@ class _Cooldowns extends StatelessWidget {
     return Column(
       children: [
         for (final entry in cooldowns.entries)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: InfoNotice(
-              attention: true,
-              icon: Icons.schedule_rounded,
-              message:
-                  'Paused for ${_friendlyPlatform(entry.key)}: ${entry.value}',
-            ),
-          ),
+          () {
+            final clean = friendlyCooldownMessage(entry.key, entry.value);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: InfoNotice(
+                attention: true,
+                icon: Icons.schedule_rounded,
+                message: isStandaloneCooldownMessage(clean)
+                    ? clean
+                    : 'Paused for ${friendlyPlatformName(entry.key)}: $clean',
+              ),
+            );
+          }(),
         if (blocked)
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
@@ -997,8 +988,8 @@ class _HomeAlertsSheet extends ConsumerWidget {
         _AlertRow(
           key: ValueKey('alert-cooldown-${entry.key}'),
           icon: 'clock',
-          title: 'Paused for ${_friendlyPlatform(entry.key)}',
-          subtitle: '${entry.value}',
+          title: 'Paused for ${friendlyPlatformName(entry.key)}',
+          subtitle: friendlyCooldownMessage(entry.key, entry.value),
         ),
       for (final r in attention)
         _AlertRow(

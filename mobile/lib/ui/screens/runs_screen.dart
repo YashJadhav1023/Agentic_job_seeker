@@ -11,7 +11,7 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart'
-    show jobDisplay, jobSource, openJobPosting, showJobDetails;
+    show editableQuestions, jobDisplay, jobSource, openJobPosting, showJobDetails;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -180,10 +180,11 @@ String? _runModeLabel(Map<String, dynamic> run) {
 }
 
 String _runDescription(Map<String, dynamic> run) {
-  if (runIsQueued(run)) {
+  final phase = runPhase(run);
+  if (phase == 'queued') {
     return 'Waiting to start. Progress will update automatically.';
   }
-  if (runIsRunning(run)) {
+  if (phase == 'running') {
     return 'Working on your request. Open to follow progress.';
   }
   if (runNeedsReview(run)) {
@@ -245,10 +246,19 @@ Future<bool> _cancelTask(
   return true;
 }
 
+bool _runHasActiveOutcome(Map<String, dynamic> run) => runOutcomes(run).any(
+  (outcome) => const {'running', 'in_progress'}.contains(
+    '${jobDisplay(outcome)?['state'] ?? outcome['state'] ?? outcome['status'] ?? ''}'
+        .toLowerCase(),
+  ),
+);
+
 /// Phase of a run for every Runs surface: Waiting, Running, Done, Stopped or Failed (never Needs review).
 String runPhase(Map<String, dynamic> run) {
+  if (runIsRunning(run) || (runIsQueued(run) && _runHasActiveOutcome(run))) {
+    return 'running';
+  }
   if (runIsQueued(run)) return 'queued';
-  if (runIsRunning(run)) return 'running';
   if (runIsFailed(run)) return 'failed';
   if (const {'cancelled', 'canceled', 'aborted'}.contains(run['state'])) {
     return 'stopped';
@@ -1534,7 +1544,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
           value: ref.watch(runDetailProvider(widget.runId)),
           onRetry: () => ref.invalidate(runDetailProvider(widget.runId)),
           data: (run) {
-            final active = runIsRunning(run) || runIsQueued(run);
+            final phase = runPhase(run);
+            final active = phase == 'running' || phase == 'queued';
             final outcomes = runOutcomes(run);
             final summary = run['outcome_summary'] is Map
                 ? (run['outcome_summary'] as Map).cast<String, dynamic>()
@@ -1718,7 +1729,18 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                       children: [
                                         // B46: the backend's state, the same words as Jobs.
                                         StatusChip(
-                                          '${jobDisplay(outcome)?['state'] ?? chipState}',
+                                          () {
+                                            final rawState =
+                                                '${jobDisplay(outcome)?['state'] ?? chipState}';
+                                            if (rawState == 'requires_input' &&
+                                                jobDisplay(outcome) != null &&
+                                                editableQuestions(outcome)
+                                                    .isEmpty &&
+                                                missing.isEmpty) {
+                                              return 'company_site';
+                                            }
+                                            return rawState;
+                                          }(),
                                         ),
                                         if (!needsAnswer &&
                                             outcome['state'] == 'error')
@@ -1803,12 +1825,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                       '${job['company']}',
                                     if ('${job['location'] ?? ''}'.isNotEmpty)
                                       '${job['location']}',
-                                    if ('${job['source'] ?? ''}'
-                                            .trim()
-                                            .isNotEmpty ||
-                                        '${job['platform'] ?? ''}'
-                                            .trim()
-                                            .isNotEmpty)
+                                    if (jobSource(job).isNotEmpty)
                                       jobSource(job),
                                   ].join(' · '),
                                 ),
@@ -2184,7 +2201,17 @@ class _RunApplicationItem extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    StatusChip('${jobDisplay(item)?['state'] ?? chip}'),
+                    StatusChip(
+                      () {
+                        final rawState = '${jobDisplay(item)?['state'] ?? chip}';
+                        if (rawState == 'requires_input' &&
+                            jobDisplay(item) != null &&
+                            editableQuestions(item).isEmpty) {
+                          return 'company_site';
+                        }
+                        return rawState;
+                      }(),
+                    ),
                   ],
                 ),
               ],

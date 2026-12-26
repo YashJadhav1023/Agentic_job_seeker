@@ -12,7 +12,6 @@ Scoring ideas adapted from srbhr/Resume-Matcher (Apache-2.0):
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import unicodedata

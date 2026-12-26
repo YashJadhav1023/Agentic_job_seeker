@@ -402,3 +402,57 @@ def test_api_patch_and_put_profile_trigger_experience_recheck(tmp_path, monkeypa
         assert db.execute("SELECT status FROM jobs WHERE id=?", (j_low,)).fetchone()[0] == "scored"
 
 
+
+
+# ---------------------------------------------------------------- B50 review B2 / M1
+def test_recheck_sends_restored_jobs_through_scoring_so_a_duplicate_stays_held(monkeypatch):
+    import autopilot
+    import composer
+    import core
+
+    monkeypatch.setattr(composer, "resume_profile", lambda _p: _rp())
+    alerts = []
+    import notify
+    monkeypatch.setattr(notify, "push", lambda *a, **k: alerts.append(a) or True)
+    with core.db() as db:
+        a = _insert_job(db, "https://www.linkedin.com/jobs/view/111", "DevOps Engineer", "Acme",
+                        _jd("4+ years experience."), "skip", "needs 4+ years", 0)
+        b = _insert_job(db, "https://www.linkedin.com/jobs/view/111/", "DevOps Engineer", "Acme",
+                        _jd("4+ years experience."), "skip", "needs 4+ years", 0)
+
+    p = _exp_profile(owner_years=2, search_extra={"min_job_years": 0, "max_job_years": 6})
+    c = dict(autopilot.cfg(p), alert_score=1)  # every match counts as strong: any alert would show up
+    res = autopilot.recheck_experience(p, c)
+    with core.db() as db:
+        rows = {r["id"]: dict(r) for r in db.execute("SELECT id, status, reason FROM jobs WHERE id IN (?,?)", (a, b))}
+    statuses = sorted(r["status"] for r in rows.values())
+    assert statuses == ["scored", "skip"], rows
+    held = next(r for r in rows.values() if r["status"] == "skip")
+    assert held["reason"].startswith("duplicate of job #"), held
+    assert res["restored"] == 1  # the app says '1 brought back': only the job that is Ready again
+    assert alerts == []  # a recheck never sends strong-match alerts for old postings
+
+
+def test_recheck_leaves_a_ready_job_waiting_in_review_alone(monkeypatch):
+    import autopilot
+    import composer
+    import core
+    import selected_apply
+
+    monkeypatch.setattr(composer, "resume_profile", lambda _p: _rp())
+    ids = {}
+    with core.db() as db:
+        for n, state in enumerate(selected_apply.REVIEW_STATES):
+            ids[state] = _insert_job(db, f"https://ex.com/r{n}", "DevOps Engineer", f"R{n}", _jd("0-1 years experience."), "scored", "", 80)
+            now = core.now_iso()
+            db.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,"
+                       "previous_status,created_at,updated_at,result) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       (f"b{n}", ids[state], "r", "career", f"https://ex.com/apply/r{n}", 0, state, "scored", now, now, "{}"))
+        free = _insert_job(db, "https://ex.com/free", "DevOps Engineer", "Free", _jd("0-1 years experience."), "scored", "", 80)
+
+    res = autopilot.recheck_experience(_exp_profile(owner_years=2, search_extra={"min_job_years": 2, "max_job_years": 4}))
+    with core.db() as db:
+        status = {r["id"]: r["status"] for r in db.execute("SELECT id, status FROM jobs")}
+    assert {s: status[j] for s, j in ids.items()} == {s: "scored" for s in ids}
+    assert status[free] == "skip"
+    assert res["skipped"] == 1

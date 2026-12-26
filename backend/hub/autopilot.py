@@ -640,16 +640,39 @@ def recheck_experience(profile: dict, c: dict | None = None) -> dict:
                 "AND t.state IN ('applied','already_applied','emailed','submitted','form_submitted','form_unconfirmed','queued','running'))"
             )
         ]
+        # B50 review M1: a Ready job whose latest task waits in Review keeps its card; never move it to skip.
+        import selected_apply
+        in_review = {r[0] for r in db.execute(
+            "SELECT t.job_id FROM application_tasks t WHERE t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=t.job_id) "
+            f"AND t.state IN ({','.join('?' * len(selected_apply.REVIEW_STATES))})", selected_apply.REVIEW_STATES)}
+        ready_rows = [j for j in ready_rows if j["id"] not in in_review]
 
+    sent_back = []
     for j in skip_rows:
         if not is_experience_skip_reason(j.get("reason") or ""):
             continue
         sc, matched, reason = score_job(profile, eff_c, rp, j)
         if not reason and sc >= eff_c["min_score"]:
-            set_job(j["id"], status="scored", score=sc, matched=json.dumps(matched), reason="")
-            restored += 1
+            # B50 review B2: back through the normal scoring path (like restore_remote_country_skips) so
+            # score_new checks duplicates, location and score before the job can reach Ready.
+            set_job(j["id"], status="new", reason="")
+            sent_back.append(j["id"])
         elif reason and reason != (j.get("reason") or "") and is_experience_skip_reason(reason):
             set_job(j["id"], score=0, reason=reason)
+
+    if sent_back:
+        # Old postings coming back are not new strong matches: mark them alerted so score_new sends no push.
+        for jid in sent_back:
+            if not core.kv_get(f"alerted:{jid}"):
+                core.kv_set(f"alerted:{jid}", core.now_iso())
+        try:
+            score_new(profile, eff_c)
+        except Exception:  # noqa: BLE001 - the next autopilot cycle scores the 'new' jobs instead
+            pass
+        with core.db() as db:
+            restored = db.execute(
+                f"SELECT COUNT(*) FROM jobs WHERE status='scored' AND id IN ({','.join('?' * len(sent_back))})",
+                sent_back).fetchone()[0]
 
     for j in ready_rows:
         parsed = composer.parse_jd(j["title"], j.get("company", ""), j.get("description") or "", profile)

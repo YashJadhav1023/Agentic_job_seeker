@@ -6,8 +6,6 @@ candidate lacks a skill, and coverage is not an employer's ATS score.
 """
 from __future__ import annotations
 
-import re
-
 import composer
 
 

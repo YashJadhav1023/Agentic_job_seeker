@@ -2017,7 +2017,7 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
           children: [
             ChoiceChip(
               label: const Text('Auto (from your years)'),
-              selected: !isRange,
+              selected: _jobYearsMode == 'auto',
               onSelected: (_saving || _syncingResume)
                   ? null
                   : (selected) {
@@ -2052,9 +2052,11 @@ class _ProfileEditorScreenState extends ConsumerState<ProfileEditorScreen> {
         const SizedBox(height: 8),
         if (!isRange)
           Text(
-            autoMax.isNotEmpty
-                ? 'Shows jobs up to $autoMax years (your years + 2).'
-                : 'Shows jobs up to your years + 2.',
+            _jobYearsMode == 'legacy'
+                ? 'Using your current limit. Pick one to change it.'
+                : autoMax.isNotEmpty
+                    ? 'Shows jobs up to $autoMax years (your years + 2).'
+                    : 'Shows jobs up to your years + 2.',
             style: TextStyle(
               fontSize: 12,
               color: AppTheme.textSecondaryOf(context),

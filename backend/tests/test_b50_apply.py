@@ -166,6 +166,8 @@ NOT_TICKED = [
     "By applying you consent to the processing of your personal data for this application and to be contacted about "
     "future roles",
     "By submitting this application you agree that we may keep your data in our talent pool under our Privacy Policy",
+    "By applying, I accept the Terms and Conditions",
+    "By submitting this application I agree to the Terms of Use and the Privacy Policy",
 ]
 
 

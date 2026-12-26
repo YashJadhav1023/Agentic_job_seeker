@@ -329,4 +329,54 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'legacy profile without min or max shows the current limit honestly, not Auto',
+    (tester) async {
+      _setPhoneSize(tester);
+      await tester.pumpWidget(
+        testApp(
+          const ProfileEditorScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.url.path.contains('form-questions')) {
+                return http.Response('{"questions":[]}', 200);
+              }
+              if (request.url.path == '/api/v1/resume') {
+                return http.Response('{"exists":false}', 200);
+              }
+              return http.Response(
+                jsonEncode({
+                  'profile': {
+                    'applicant': {'experience_years': '2'},
+                    'search': {'experience_years_filter': '0-2'},
+                  },
+                  'yaml': '',
+                }),
+                200,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _expandRoleSection(tester);
+      ChoiceChip chip(String label) => tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, label),
+      );
+      expect(chip('Auto (from your years)').selected, isFalse);
+      expect(chip('Pick a range').selected, isFalse);
+      expect(
+        find.text('Using your current limit. Pick one to change it.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('your years + 2'), findsNothing);
+
+      await tester.tap(find.text('Auto (from your years)'));
+      await tester.pumpAndSettle();
+      expect(chip('Auto (from your years)').selected, isTrue);
+      expect(find.textContaining('your years + 2'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

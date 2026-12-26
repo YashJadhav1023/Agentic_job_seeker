@@ -210,8 +210,12 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         Fj = {**F, "cover_note": tailored_cover(F, j)}
         try:
             import form_qa
+            aliases = form_qa.greenhouse_company_aliases(j)
             Fj["qa"] = form_qa.answers(
-                company=j.get("company", ""), aliases=form_qa.greenhouse_company_aliases(j),
+                company=j.get("company", ""), aliases=aliases,
+                location=j.get("location", ""))
+            Fj["qa_context"] = form_qa.answer_contexts(
+                company=j.get("company", ""), aliases=aliases,
                 location=j.get("location", ""))
         except Exception:
             Fj["qa"] = {}

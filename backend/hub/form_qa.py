@@ -421,6 +421,38 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
     over global candidate facts. Location-dependent answers (visa, relocation, office attendance) are read only
     from the `company@country` scope of this job's location. Unrelated companies never match."""
     from career_apply_fields import SALARY_INTENTS, intent
+    scopes, rank = _answer_scopes(company, aliases, location)
+    with _db() as c:
+        if scopes:
+            placeholders = ",".join("?" for _ in scopes)
+            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                             f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
+        else:
+            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                             "AND scope='' ORDER BY scope")
+        rows = sorted(rows, key=lambda r: rank.get(r["scope"] or "", 0))
+        # A salary amount is reused only for the employer it was given to, never as a global fact.
+        return {answer_key(r["question"]): r["answer"] for r in rows
+                if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
+                and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
+                and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
+
+
+def answer_contexts(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> dict:
+    """answer_key -> key of the checkbox group prompt the saved answer was given under, for answered rows of the
+    same scopes as answers(). Lets two groups that share option labels keep their own per-option answers."""
+    scopes, rank = _answer_scopes(company, aliases, location)
+    if not scopes:
+        return {}
+    placeholders = ",".join("?" for _ in scopes)
+    with _db() as c:
+        rows = c.execute("SELECT question,scope,context FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+                         f"AND context<>'' AND scope IN ({placeholders})", scopes).fetchall()
+    rows = sorted(rows, key=lambda r: rank.get(r["scope"] or "", 0))
+    return {answer_key(r["question"]): key(r["context"]) for r in rows}
+
+
+def _answer_scopes(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> tuple[list, dict]:
     company_scope = key(company)
     alias_scopes = []
     for alias in aliases or ():
@@ -441,20 +473,7 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
         if company_scope and company_scope != "__unknown_company__":
             rank[f"{company_scope}@{loc}"] = base + len(alias_scopes)
         scopes = scopes + [f"{s}@{loc}" for s in scopes]
-    with _db() as c:
-        if scopes:
-            placeholders = ",".join("?" for _ in scopes)
-            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
-                             f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
-        else:
-            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
-                             "AND scope='' ORDER BY scope")
-        rows = sorted(rows, key=lambda r: rank.get(r["scope"] or "", 0))
-        # A salary amount is reused only for the employer it was given to, never as a global fact.
-        return {answer_key(r["question"]): r["answer"] for r in rows
-                if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
-                and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
-                and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
+    return scopes, rank
 
 
 def claim_skill_question(question: str, company: str = "") -> bool:

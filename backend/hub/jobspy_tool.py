@@ -18,6 +18,17 @@ def provider_message(value):
     return core.redact(str(value))[:300]
 
 
+def friendly_provider_error(site: str, value) -> str:
+    """Turn raw JobSpy datacenter-block errors into clear messages without suggesting evasion."""
+    msg = provider_message(value)
+    low = msg.lower()
+    if site == "glassdoor" and ("403" in low or "blocked" in low):
+        return "Glassdoor blocks automated searches from this server's IP (HTTP 403). Use LinkedIn, Indeed, or Career pages instead."
+    if site == "google" and ("no job data returned" in low or "429" in low or "captcha" in low or "blocked" in low):
+        return "Google Jobs blocked automated searches from this server's IP (no listings returned). Use LinkedIn, Indeed, or Career pages instead."
+    return msg
+
+
 def search_status(outcomes, count):
     if not outcomes or all(o["status"] == "failed" for o in outcomes):
         return "failed"
@@ -92,7 +103,7 @@ def multi_board_search(a: dict, scrape=None) -> dict:
                            "count": count, "warnings": [provider_message(w) for w in ws],
                            "status": ("partial" if count else "failed") if error else ("ok" if count else "no_results")}
                 if error:
-                    outcome["error"] = provider_message(error)
+                    outcome["error"] = friendly_provider_error(site, error)
                 outcomes.append(outcome)
         except Exception as e:  # noqa: BLE001 - preserve other batches' results
             for site in batch:

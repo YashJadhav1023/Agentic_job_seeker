@@ -73,4 +73,50 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('answer box keeps Send visible above a simulated keyboard', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewInsets = FakeViewPadding.zero;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        clientProvider.overrideWithValue(ApiClient(
+          baseUrl: 'https://jobs.example.com',
+          token: 'x' * 40,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        )),
+        attentionProvider.overrideWith((ref) async => [
+          {
+            'id': 11, 'kind': 'question', 'site': 'Signant Health', 'job': 'Cloud Ops @ Signant', 'needs_value': true,
+            'reason': 'How many years of experience with cloud operations? (0-50)', 'open_url': '', 'minutes_left': 12,
+          },
+        ]),
+      ],
+      child: const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                SizedBox(height: 500),
+                AttentionBanner(),
+                SizedBox(height: 400),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.scrollPadding.bottom, greaterThanOrEqualTo(96));
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('Send')).bottom, lessThanOrEqualTo(915 - 300));
+    await tester.pumpWidget(const SizedBox());
+  });
 }

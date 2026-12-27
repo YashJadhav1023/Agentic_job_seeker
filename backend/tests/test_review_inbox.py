@@ -409,3 +409,116 @@ def test_unknown_question_count_is_not_stated_as_one():
     listed = review_inbox._plain_reason("requires_input", {"status": "unresolved", "reason_code": "ats_unanswered"}, [],
                                         "required Greenhouse fields not answerable: School*; Country*")
     assert listed == "The bot needs 2 answers to finish this form."
+
+
+def test_truncated_checkbox_group_validation_matches_exact_currency_context():
+    inr_ctx = "Our compensation is based on experience, expertise, and skills. To offer a competitive package, what is your desired annual compensation range? *"
+    usd_ctx = "Our compensation is based on experience, expertise, and skills. To offer a competitive package, what is your desired annual compensation range? (US Dollars) *"
+    form_qa.remember("4,00,000 to 6,00,000 per year", "Yes", company="Particle41", group=inr_ctx)
+    form_qa.remember("$5,000 to $15,000 per year", "Yes", company="Particle41", group=usd_ctx)
+    form_qa.remember("$16,000 to $25,000 per year", "No", company="Particle41", group=usd_ctx)
+
+    jid = _add_job(85, company="Particle41")
+    _add_task(
+        jid,
+        state="requires_input",
+        result={
+            "status": "unresolved",
+            "reason": "field validation failed: select at least one option for Our compensation is based on experience, expertise, and skills. To offer a competitive package, what is your desired annual compensation range? (US D",
+        },
+    )
+    by_job = {i["job_id"]: i for i in review_inbox.items()}
+    qs = [q["question"] for q in by_job[jid]["questions"]]
+    assert qs == ["$5,000 to $15,000 per year", "$16,000 to $25,000 per year"]
+    assert by_job[jid]["display"]["state"] == "requires_input"
+
+    # Truncation before "range?" matches both INR and USD contexts by prefix -> refuse ambiguous match.
+    j_amb = _add_job(87, company="Particle41")
+    _add_task(
+        j_amb,
+        state="requires_input",
+        result={
+            "status": "unresolved",
+            "reason": "field validation failed: select at least one option for Our compensation is based on experience, expertise, and skills. To offer a competitive package, what is your desired annual compensation",
+        },
+    )
+    # Exact match on the INR prompt returns only the INR option, never USD.
+    j_inr = _add_job(90, company="Particle41")
+    _add_task(
+        j_inr,
+        state="requires_input",
+        result={
+            "status": "unresolved",
+            "reason": "field validation failed: select at least one option for Our compensation is based on experience, expertise, and skills. To offer a competitive package, what is your desired annual compensation range?",
+        },
+    )
+    # Prompt shorter than 40 chars or from another company must not match.
+    j_short = _add_job(88, company="Particle41")
+    _add_task(j_short, state="requires_input", result={"status": "unresolved", "reason": "field validation failed: select at least one option for Compensation?"})
+    j_other = _add_job(89, company="Other Co")
+    _add_task(
+        j_other,
+        state="requires_input",
+        result={
+            "status": "unresolved",
+            "reason": "field validation failed: select at least one option for Our compensation is based on experience, expertise, and skills. To offer a competitive package, what is your desired annual compensation range? (US D",
+        },
+    )
+    by_job = {i["job_id"]: i for i in review_inbox.items()}
+    assert by_job[j_amb]["questions"] == []
+    assert [q["question"] for q in by_job[j_inr]["questions"]] == ["4,00,000 to 6,00,000 per year"]
+    assert by_job[j_short]["questions"] == []
+    assert by_job[j_other]["questions"] == []
+
+
+def test_timeout_answer_pending_saves_question_and_links_in_review_inbox():
+    job = {
+        "id": 1070,
+        "title": "DevOps Engineer",
+        "company": "Arcana",
+        "location": "Bengaluru, Karnataka, India",
+        "url": "https://www.linkedin.com/jobs/view/1070/",
+        "_awaiting_answer": "How many years of work experience do you have with Software as a Service (SaaS)?",
+        "_apply_progress": {},
+        "_last_stage": "form_scan",
+    }
+    outcome = selected_apply.timeout_outcome(job, 360, dry=False, method="linkedin")
+    assert outcome["reason_code"] == "answer_pending"
+
+    jid = _add_job(86, company="Arcana")
+    _add_task(jid, state="requires_input", result=outcome)
+
+    by_job = {i["job_id"]: i for i in review_inbox.items()}
+    qs = by_job[jid]["questions"]
+    assert len(qs) == 1
+    assert "software as a service" in qs[0]["question"].lower()
+    assert by_job[jid]["display"]["state"] == "requires_input"
+
+
+def test_timeout_answer_pending_guards_and_error_handling(monkeypatch):
+    def _base(**overrides):
+        return {
+            "id": 999,
+            "title": "DevOps Engineer",
+            "company": "Acme",
+            "location": "Pune, India",
+            "url": "https://www.linkedin.com/jobs/view/999/",
+            "_awaiting_answer": "Are you comfortable working shifts?",
+            "_apply_progress": {},
+            "_last_stage": "form_scan",
+            **overrides,
+        }
+
+    # dry=True, submission_attempted=True, captcha, and empty waiting must not create pending rows.
+    selected_apply.timeout_outcome(_base(), 360, dry=True, method="linkedin")
+    selected_apply.timeout_outcome(_base(_apply_progress={"submission_attempted": True}), 360, dry=False, method="linkedin")
+    selected_apply.timeout_outcome(_base(_awaiting_answer="Type the characters shown in the captcha image"), 360, dry=False, method="linkedin")
+    selected_apply.timeout_outcome(_base(_awaiting_answer=""), 360, dry=False, method="linkedin")
+    assert form_qa.pending() == []
+
+    # record_unanswered failure (including JobTimedOut) must still return answer_pending.
+    def _boom(*a, **kw):
+        raise selected_apply.JobTimedOut()
+    monkeypatch.setattr(form_qa, "record_unanswered", _boom)
+    out = selected_apply.timeout_outcome(_base(), 360, dry=False, method="linkedin")
+    assert out["reason_code"] == "answer_pending"

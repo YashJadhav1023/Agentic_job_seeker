@@ -219,6 +219,20 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     last_stage = (job or {}).get("_last_stage")
     clear_job_marks(job)
     if waiting and not dry and not progress.get("submission_attempted"):
+        try:
+            import form_qa
+            form_qa.record_unanswered(
+                waiting,
+                [],
+                company=str((job or {}).get("company") or ""),
+                location=str((job or {}).get("location") or ""),
+                job_url=str((job or {}).get("apply_url") or (job or {}).get("url") or ""),
+                job_id=(job or {}).get("id") if type((job or {}).get("id")) is int else None,
+                job_title=str((job or {}).get("title") or ""),
+            )
+        except (Exception, JobTimedOut) as exc:
+            import logging
+            logging.getLogger(__name__).warning("Could not record timed-out form question: %s", type(exc).__name__)
         out = {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
                "submission_confirmed": False,
                "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '

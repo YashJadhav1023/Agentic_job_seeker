@@ -478,13 +478,15 @@ def uncertain_today() -> int:
 # Apply lanes (constants; no config/UI):
 #   career-1 -> {"career-apply"}                (1 company browser on .profiles/career)
 #   career-2 -> {"career-apply-2"}              (1 company browser on .profiles/career-2)
+#   career-3 -> {"career-apply-3"}              (1 company browser on .profiles/career-3)
 #   board    -> {"linkedin", "naukri", "board"} (1 board browser at a time)
 #   email    -> {"hr-email"}                    (1 HR email run at a time)
-#   others   -> set() or own site profile       (up to MAX_PARALLEL = 6)
-#   at most APPLY_SLOTS (2) apply runs at once; email is separate
+#   others   -> set() or own site profile       (up to MAX_PARALLEL = 8)
+#   at most APPLY_SLOTS (3) apply runs at once; email is separate
 _SELECTED_LANES = {
     "career-1": {"career-apply"},
     "career-2": {"career-apply-2"},
+    "career-3": {"career-apply-3"},
     "board": {"linkedin", "naukri", "board"},
 }
 
@@ -506,7 +508,7 @@ def _profile_groups(kind: str, args=None) -> set:
     Non-browser runs return empty set so they run concurrently without blocking browser profiles."""
     k = (kind or "").lower()
     if k == "autopilot":
-        return {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "board", "hr-email"}
+        return {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "career-apply-3", "board", "hr-email"}
     if k == "autopilot-email":
         return {"hr-email"}
     if k.startswith(("applications-selected", "autopilot-selected")):
@@ -515,7 +517,7 @@ def _profile_groups(kind: str, args=None) -> set:
             return set(_SELECTED_LANES[lane])
         groups = {"career-apply", "linkedin", "naukri"}
         if k.startswith("autopilot-selected"):
-            groups.update({"career-apply-2", "board"})
+            groups.update({"career-apply-2", "career-apply-3", "board"})
         return groups
     if k.startswith("career-apply"):
         return {"career-apply"}
@@ -528,7 +530,7 @@ def _profile_groups(kind: str, args=None) -> set:
         out.add("board")
     if k.startswith("apply-") and _parse_run_args(args).get("dry_run") is False:
         # A live legacy bot holds no shared capacity reservation, so it never overlaps any selected lane.
-        out.update({"career-apply", "career-apply-2", "board"})
+        out.update({"career-apply", "career-apply-2", "career-apply-3", "board"})
     return out
 
 
@@ -570,8 +572,8 @@ def running_conflict(kind: str, exclude: str = "", args=None) -> str:
 
 
 # At most this many runs execute at once; further runs wait in a FIFO queue and start by themselves.
-MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "6"))
-APPLY_SLOTS = min(2, max(1, int(os.environ.get("JOBHUB_APPLY_SLOTS", "2"))))  # the owner's ceiling: 2 apply browsers
+MAX_PARALLEL = int(os.environ.get("JOBHUB_MAX_PARALLEL", "8"))
+APPLY_SLOTS = min(3, max(1, int(os.environ.get("JOBHUB_APPLY_SLOTS", "3"))))  # the owner's ceiling: 3 apply browsers
 
 
 def _is_apply_kind(kind: str) -> bool:
@@ -1091,7 +1093,7 @@ def queue_state() -> dict:
 
 def spawn(kind: str, argv: list, cwd: Path, env_extra: dict, dry_run: bool, args: dict) -> dict:
     """Start a background run through hub/launcher.py, which records the child's exit code in <log>.exit.
-    At most MAX_PARALLEL (default 6) runs execute at once and runs that share a browser profile never overlap; any
+    At most MAX_PARALLEL (default 8) runs execute at once and runs that share a browser profile never overlap; any
     run that cannot start yet is put in a FIFO queue (state "queued") and starts by itself as soon as it can."""
     rid = f"{kind}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
     with _dispatcher_guard():

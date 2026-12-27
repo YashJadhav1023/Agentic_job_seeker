@@ -1,4 +1,4 @@
-"""Tests for Round 9 apply lanes (career-1, career-2, board, email coexistence, concurrent caps)."""
+"""Tests for Round 9 apply lanes (career-1, career-2, career-3, board, email coexistence, concurrent caps)."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import sys
@@ -90,6 +90,7 @@ def _tasks():
 @pytest.mark.parametrize("kind,args,expected", [
     ("applications-selected", {"lane": "career-1"}, {"career-apply"}),
     ("applications-selected", {"lane": "career-2"}, {"career-apply-2"}),
+    ("applications-selected", {"lane": "career-3"}, {"career-apply-3"}),
     ("applications-selected", {"lane": "board"}, {"linkedin", "naukri", "board"}),
     ("applications-selected", json.dumps({"lane": "career-1"}), {"career-apply"}),
     ("applications-selected", json.dumps({"lane": "career-2"}), {"career-apply-2"}),
@@ -101,9 +102,9 @@ def _tasks():
     ("autopilot-selected", {"lane": "career-1"}, {"career-apply"}),
     ("autopilot-selected", {"lane": "career-2"}, {"career-apply-2"}),
     ("autopilot-selected", {"lane": "board"}, {"linkedin", "naukri", "board"}),
-    ("autopilot-selected", None, {"career-apply", "career-apply-2", "linkedin", "naukri", "board"}),
-    ("autopilot", None, {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "board", "hr-email"}),
-    ("autopilot", "{not-json", {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "board", "hr-email"}),
+    ("autopilot-selected", None, {"career-apply", "career-apply-2", "career-apply-3", "linkedin", "naukri", "board"}),
+    ("autopilot", None, {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "career-apply-3", "board", "hr-email"}),
+    ("autopilot", "{not-json", {"autopilot", "naukri", "linkedin", "career-apply", "career-apply-2", "career-apply-3", "board", "hr-email"}),
     ("apply-linkedin", None, {"linkedin", "board"}),
     ("apply-naukri", None, {"naukri", "board"}),
     ("apply-indeed", None, {"indeed"}),
@@ -167,57 +168,59 @@ def test_two_apply_lanes_and_email_run_together_while_third_and_duplicates_wait(
     _fake_running(monkeypatch, running)
 
     c1 = _spawn_lane("applications-selected", "career-1")
+    c2 = _spawn_lane("applications-selected", "career-2")
     bd = _spawn_lane("applications-selected", "board")
     em = _spawn_lane("task-send_hr_emails")
-    for r in (c1, bd, em):
+    for r in (c1, c2, bd, em):
         assert "queued" not in r, r
         running.add(r["run_id"])
 
-    # Third apply lane (career-2) waits for APPLY_SLOTS (2); duplicate profiles also wait.
-    c2 = _spawn_lane("applications-selected", "career-2")
+    # Another apply lane (career-3) waits for APPLY_SLOTS (3); duplicate profiles also wait.
+    c3 = _spawn_lane("applications-selected", "career-3")
     c1_dup = _spawn_lane("applications-selected", "career-1")
     bd_dup = _spawn_lane("applications-selected", "board")
     posts = _spawn_lane("posts")
     login_li = _spawn_lane("login-linkedin")
     apply_li = _spawn_lane("apply-linkedin")
-    assert all(r.get("queued") is True for r in (c2, c1_dup, bd_dup, posts, login_li, apply_li))
+    assert all(r.get("queued") is True for r in (c3, c1_dup, bd_dup, posts, login_li, apply_li))
 
     # Running conflict checks with args also report exact collisions.
     assert core.running_conflict("applications-selected", args={"lane": "career-1"}) == c1["run_id"]
-    assert core.running_conflict("applications-selected", args={"lane": "career-2"}) == ""
+    assert core.running_conflict("applications-selected", args={"lane": "career-3"}) == ""
     assert core.running_conflict("applications-selected", args={"lane": "board"}) == bd["run_id"]
     assert core.running_conflict("apply-linkedin") == bd["run_id"]
     assert core.running_conflict("posts") == bd["run_id"]
     assert core.running_conflict("login-linkedin") == bd["run_id"]
     assert core.running_conflict("search-global") == ""
 
-    # Free career-1 -> queued career-2 starts (second apply slot) while duplicate career-1 & board-blocked runs wait.
+    # Free career-1 -> queued career-3 starts (third apply slot) while duplicate career-1 & board-blocked runs wait.
     running.discard(c1["run_id"])
     started = core.dispatch_queue()
-    assert started == [c2["run_id"]]
+    assert started == [c3["run_id"]]
 
 
 def test_apply_slots_queues_third_lane_and_starts_after_exit_file(monkeypatch):
     import time
     from pathlib import Path
 
-    assert core.APPLY_SLOTS == 2
+    assert core.APPLY_SLOTS == 3
     running = set()
     _fake_running(monkeypatch, running)
 
-    # Queue board, career-1, career-2 in order before dispatching.
+    # Queue board, career-1, career-2, career-3 in order before dispatching.
     orig_dispatch = core._dispatch_queue_locked
     monkeypatch.setattr(core, "_dispatch_queue_locked", lambda: [])
     bd = _spawn_lane("applications-selected", "board")
     c1 = _spawn_lane("applications-selected", "career-1")
     c2 = _spawn_lane("applications-selected", "career-2")
-    assert all(r.get("queued") is True for r in (bd, c1, c2))
+    c3 = _spawn_lane("applications-selected", "career-3")
+    assert all(r.get("queued") is True for r in (bd, c1, c2, c3))
     monkeypatch.setattr(core, "_dispatch_queue_locked", orig_dispatch)
 
     started = core.dispatch_queue()
-    assert started == [bd["run_id"], c1["run_id"]]
+    assert started == [bd["run_id"], c1["run_id"], c2["run_id"]]
     running.update(started)
-    assert core.queue_position(c2["run_id"]) == 1
+    assert core.queue_position(c3["run_id"]) == 1
 
     # Wait for board's real `python -c pass` process to write its .exit file, then reveal it.
     with core.db() as db:
@@ -230,9 +233,34 @@ def test_apply_slots_queues_third_lane_and_starts_after_exit_file(monkeypatch):
 
     running.discard(bd["run_id"])
     started_next = core.dispatch_queue()
-    assert started_next == [c2["run_id"]]
-    running.add(c2["run_id"])
-    assert set(core.running_runs()) == {c1["run_id"], c2["run_id"]}
+    assert started_next == [c3["run_id"]]
+    running.add(c3["run_id"])
+    assert set(core.running_runs()) == {c1["run_id"], c2["run_id"], c3["run_id"]}
+
+
+def test_three_company_lanes_run_together_while_fourth_waits_and_board_never_duplicates(monkeypatch):
+    running = set()
+    _fake_running(monkeypatch, running)
+
+    lanes = [_spawn_lane("applications-selected", lane) for lane in ("career-1", "career-2", "career-3")]
+    assert all("queued" not in r for r in lanes)
+    running.update(r["run_id"] for r in lanes)
+    assert set(core.running_runs()) == {r["run_id"] for r in lanes}
+
+    # A 4th apply run (board) waits for the apply slots; the three lanes use three distinct profile groups.
+    bd = _spawn_lane("applications-selected", "board")
+    assert bd.get("queued") is True
+    groups = [core._profile_groups("applications-selected", {"lane": l}) for l in ("career-1", "career-2", "career-3")]
+    assert groups == [{"career-apply"}, {"career-apply-2"}, {"career-apply-3"}]
+    assert not set().union(*groups) & core._profile_groups("applications-selected", {"lane": "board"})
+
+    # Once a slot frees, board starts; no second board run, LinkedIn or Naukri run may overlap it.
+    running.discard(lanes[0]["run_id"])
+    assert core.dispatch_queue() == [bd["run_id"]]
+    running.add(bd["run_id"])
+    dups = [_spawn_lane("applications-selected", "board"), _spawn_lane("apply-linkedin"), _spawn_lane("apply-naukri")]
+    assert all(r.get("queued") is True for r in dups)
+    assert core.running_conflict("applications-selected", args={"lane": "board"}) == bd["run_id"]
 
 
 def test_two_company_lanes_run_together(monkeypatch):
@@ -252,10 +280,11 @@ def test_non_apply_kinds_not_limited_by_apply_slots_and_bypass_waiting_apply(mon
 
     c1 = _spawn_lane("applications-selected", "career-1")
     c2 = _spawn_lane("applications-selected", "career-2")
-    assert "queued" not in c1 and "queued" not in c2
-    running.update({c1["run_id"], c2["run_id"]})
+    c3 = _spawn_lane("applications-selected", "career-3")
+    assert "queued" not in c1 and "queued" not in c2 and "queued" not in c3
+    running.update({c1["run_id"], c2["run_id"], c3["run_id"]})
 
-    # Third apply run sits queued, and must NOT add blockers to `waiting` for non-apply runs behind it.
+    # Fourth apply run sits queued, and must NOT add blockers to `waiting` for non-apply runs behind it.
     bd = _spawn_lane("applications-selected", "board")
     assert bd.get("queued") is True
 
@@ -275,9 +304,12 @@ def test_legacy_career_apply_and_apply_linkedin_count_as_apply_slots(monkeypatch
     assert "queued" not in legacy_ca and "queued" not in legacy_li
     running.update({legacy_ca["run_id"], legacy_li["run_id"]})
 
-    # career-2 has a disjoint profile group from both, so only APPLY_SLOTS blocks it.
+    # career-2 has a disjoint profile group from both and takes the third slot; career-3 is blocked only by APPLY_SLOTS.
     c2 = _spawn_lane("applications-selected", "career-2")
-    assert c2.get("queued") is True
+    assert "queued" not in c2
+    running.add(c2["run_id"])
+    c3 = _spawn_lane("applications-selected", "career-3")
+    assert c3.get("queued") is True
 
 
 def test_autopilot_waiting_for_child_counts_only_child(monkeypatch):
@@ -297,15 +329,21 @@ def test_autopilot_waiting_for_child_counts_only_child(monkeypatch):
     assert "queued" not in child2
     running.add(child2["run_id"])
 
-    child3 = _spawn_lane("applications-selected", "board")
-    assert child3.get("queued") is True
+    child3 = _spawn_lane("applications-selected", "career-3")
+    assert "queued" not in child3
+    running.add(child3["run_id"])
 
-    # At APPLY_SLOTS=1, autopilot still does not consume the apply slot, while its running child does.
+    child4 = _spawn_lane("applications-selected", "board")
+    assert child4.get("queued") is True
+
+    # At APPLY_SLOTS=1, autopilot still does not consume the apply slot, while its running children do.
     monkeypatch.setattr(core, "APPLY_SLOTS", 1)
     running.discard(child1["run_id"])
-    assert core.dispatch_queue() == []  # child2 still holds the 1 apply slot
+    assert core.dispatch_queue() == []  # child2 and child3 still hold apply slots
     running.discard(child2["run_id"])
-    assert core.dispatch_queue() == [child3["run_id"]]
+    assert core.dispatch_queue() == []  # child3 still holds the 1 apply slot
+    running.discard(child3["run_id"])
+    assert core.dispatch_queue() == [child4["run_id"]]
 
 
 @pytest.mark.parametrize("slots", [1, 3])
@@ -342,12 +380,12 @@ def test_autopilot_excludes_all_lanes_unless_spawned_as_child(monkeypatch):
     running.add(ap["run_id"])
 
     # Outsider lane runs wait for autopilot.
-    for lane in ("career-1", "career-2", "board"):
+    for lane in ("career-1", "career-2", "career-3", "board"):
         outsider = _spawn_lane("applications-selected", lane)
         assert outsider.get("queued") is True
         assert core.running_conflict("applications-selected", args={"lane": lane}) == ap["run_id"]
 
-    # Child lane runs spawned by autopilot pass via the parent rule (up to APPLY_SLOTS = 2).
+    # Child lane runs spawned by autopilot pass via the parent rule (up to APPLY_SLOTS = 3).
     monkeypatch.setenv("JOBHUB_RUN_ID", ap["run_id"])
     c1 = _spawn_lane("applications-selected", "career-1")
     assert "queued" not in c1
@@ -355,6 +393,9 @@ def test_autopilot_excludes_all_lanes_unless_spawned_as_child(monkeypatch):
     c2 = _spawn_lane("applications-selected", "career-2")
     assert "queued" not in c2
     running.add(c2["run_id"])
+    c3 = _spawn_lane("applications-selected", "career-3")
+    assert "queued" not in c3
+    running.add(c3["run_id"])
     bd = _spawn_lane("applications-selected", "board")
     assert bd.get("queued") is True
 
@@ -388,9 +429,9 @@ def test_enqueue_mixed_selection_splits_into_three_lanes(candidate):
     res = selected_apply.enqueue(candidate, [c_ids[0], l_ids[0], c_ids[1], n_ids[0], c_ids[2], l_ids[1]], True)
 
     spawned = candidate["_spawned"]
-    assert len(spawned) == 3
-    assert [s["args"]["lane"] for s in spawned] == ["board", "career-1", "career-2"]
-    assert [s["args"]["job_ids"] for s in spawned] == [l_ids + n_ids, [c_ids[0], c_ids[2]], [c_ids[1]]]
+    assert len(spawned) == 4
+    assert [s["args"]["lane"] for s in spawned] == ["board", "career-1", "career-2", "career-3"]
+    assert [s["args"]["job_ids"] for s in spawned] == [l_ids + n_ids, [c_ids[0]], [c_ids[1]], [c_ids[2]]]
     for s in spawned:
         assert s["kind"] == "applications-selected"
         params = json.loads(s["argv"][2])
@@ -405,15 +446,16 @@ def test_enqueue_mixed_selection_splits_into_three_lanes(candidate):
     assert res["run_ids"] == [s["run_id"] for s in spawned]
     assert res["lanes"] == [
         {"lane": "board", "run_id": spawned[0]["run_id"], "task_id": spawned[0]["args"]["task_id"], "jobs": 3},
-        {"lane": "career-1", "run_id": spawned[1]["run_id"], "task_id": spawned[1]["args"]["task_id"], "jobs": 2},
+        {"lane": "career-1", "run_id": spawned[1]["run_id"], "task_id": spawned[1]["args"]["task_id"], "jobs": 1},
         {"lane": "career-2", "run_id": spawned[2]["run_id"], "task_id": spawned[2]["args"]["task_id"], "jobs": 1},
+        {"lane": "career-3", "run_id": spawned[3]["run_id"], "task_id": spawned[3]["args"]["task_id"], "jobs": 1},
     ]
 
     # DB rows have distinct batch_id and matching run_id per lane.
     rows = _tasks()
     by_job = {r["job_id"]: r for r in rows}
-    assert len({r["batch_id"] for r in rows}) == 3
-    for idx, expected_job_group in enumerate([l_ids + n_ids, [c_ids[0], c_ids[2]], [c_ids[1]]]):
+    assert len({r["batch_id"] for r in rows}) == 4
+    for idx, expected_job_group in enumerate([l_ids + n_ids, [c_ids[0]], [c_ids[1]], [c_ids[2]]]):
         bid = spawned[idx]["args"]["task_id"]
         rid = spawned[idx]["run_id"]
         for jid in expected_job_group:

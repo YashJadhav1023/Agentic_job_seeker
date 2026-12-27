@@ -1496,6 +1496,102 @@ def _set_native_checked(scope, loc, checked: bool, why: dict | None = None) -> b
     return False
 
 
+def _parse_chip_items(val) -> list[str]:
+    """Split a JSON array or comma/semicolon/newline list into unique ordered chip items."""
+    import json as _json
+    raw_items: list = []
+    if isinstance(val, list):
+        raw_items = val
+    else:
+        s = str(val or "").strip()
+        if s.startswith("["):
+            try:
+                parsed = _json.loads(s)
+                if isinstance(parsed, list):
+                    raw_items = parsed
+            except (ValueError, TypeError):
+                raw_items = []
+        if not raw_items and s:
+            raw_items = re.split(r"[,;\n]+", s)
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        t = str(item or "").strip()
+        if t and t.casefold() not in seen:
+            seen.add(t.casefold())
+            out.append(t)
+    return out
+
+
+def _fill_chip_list(scope, loc, d: dict, val, why: dict | None = None) -> bool:
+    """Fill a multi-value skill/tag chip widget (e.g. Keka #skills-container / #skillCheck)."""
+    items = _parse_chip_items(val)
+    if not items:
+        return False
+    _box_js = """el => {
+      let best = el.parentElement;
+      for (let w = el.parentElement; w && w !== document.body; w = w.parentElement) {
+        const inputs = [...w.querySelectorAll('input[type=text],input:not([type]),input[type=email],input[type=tel],textarea,select')].filter(x => !x.disabled && x.type !== 'hidden');
+        if (inputs.length > 1) break;
+        if (w.matches('[id*="skills" i],[class*="skill" i],[class*="chip" i],[class*="tag-input" i],[class*="tags-input" i],[class*="token-input" i]')) {
+          best = w;
+          break;
+        }
+      }
+      return best || el.parentElement;
+    }"""
+    _count_js = f"""(el, want) => {{
+      const box = ({_box_js})(el);
+      if (!box) return 0;
+      const list = box.querySelector('[id$="-list"],[class*="skills-list" i],[class*="skill-list" i]') || box;
+      const w = want.toLowerCase();
+      let hits = 0;
+      for (const node of list.querySelectorAll('span,li,div,a,button')) {{
+        if (node.querySelector('input,textarea,select,button')) continue;
+        if (node.children.length > 1) continue;
+        if ((node.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase() === w) hits++;
+      }}
+      return hits;
+    }}"""
+    added = 0
+    for item in items:
+        try:
+            before = int(loc.evaluate(_count_js, item, timeout=2000) or 0)
+            loc.fill(item, timeout=3000)
+            loc.dispatch_event("keyup", timeout=1500)
+            loc.page.wait_for_timeout(120)
+            clicked = loc.evaluate(f"""el => {{
+              const box = ({_box_js})(el);
+              if (!box) return false;
+              const rx = /^(?:\\+|add(?: (?:a |new )?(?:skill|tag|keyword))?)$/i;
+              const triggers = [...box.querySelectorAll('#skillCheck,[onclick*="addNewSkill" i],[aria-label*="add skill" i],[aria-label*="add tag" i],button,span[onclick],a[role=button]')];
+              for (const t of triggers) {{
+                const r = t.getBoundingClientRect();
+                const cs = getComputedStyle(t);
+                if (!(r.width || r.height) || cs.display === 'none' || cs.visibility === 'hidden') continue;
+                const text = (t.textContent || '').replace(/\\s+/g, ' ').trim();
+                const aria = (t.getAttribute('aria-label') || '').trim();
+                const isSkillTrigger = t.id === 'skillCheck' || /addNewSkill/i.test(t.getAttribute('onclick') || '') || /add skill|add tag/i.test(aria);
+                if (isSkillTrigger || rx.test(text) || rx.test(aria)) {{
+                  t.click();
+                  return true;
+                }}
+              }}
+              return false;
+            }}""", timeout=2000)
+            if not clicked:
+                loc.press("Enter", timeout=1500)
+            loc.page.wait_for_timeout(150)
+            after = int(loc.evaluate(_count_js, item, timeout=2000) or 0)
+            if after > before:
+                added += 1
+        except Exception as e:  # noqa: BLE001 - detach/timeout aborts chip loop and reports error type
+            if why is not None:
+                why["error"] = type(e).__name__
+            break
+    return added == len(items)
+
+
 def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
     """Fill one control and verify it. On failure `why` (when given) gets the control kind/role/tag, the action and the
     exception type, never the answer, so a live "could not fill required field" explains itself."""
@@ -1504,6 +1600,8 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
     loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
     try:
         if act == "fill":
+            if d.get("widget") == "chip_list":
+                return _fill_chip_list(scope, loc, d, val, why=why)
             if d.get("role") == "combobox":
                 from career_apply_fields import PHONE_CODE_RX
                 from locale_options import match_locale_option, search_terms
@@ -2615,11 +2713,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                                           job_id=job.get("id"), job_title=job.get("title", ""),
                                                           multi=True)
                                 continue
-                            form_qa.record_unanswered(d.get("label") or d.get("name") or "",
+                            raw_lbl = d.get("label") or d.get("name") or ""
+                            clean_lbl = raw_lbl.split("|")[0].strip() if d.get("widget") == "chip_list" and "|" in raw_lbl else raw_lbl
+                            form_qa.record_unanswered(clean_lbl,
                                                       [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")],
                                                       job.get("company", ""), group=grp,
                                                       location=job.get("location", ""), job_url=job.get("url", ""),
-                                                      job_id=job.get("id"), job_title=job.get("title", ""))
+                                                      job_id=job.get("id"), job_title=job.get("title", ""),
+                                                      multi=bool(d.get("multi")))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
                     res.update(status="unresolved", reason="required fields not answerable: " + "; ".join(bad[:5]) +

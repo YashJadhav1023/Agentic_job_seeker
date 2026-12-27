@@ -37,8 +37,8 @@ def _fake_running(monkeypatch, running: set):
     monkeypatch.setattr(core, "_has_exit_file", fake_exit)
 
 
-def test_default_limit_is_six():
-    assert core.MAX_PARALLEL == 6
+def test_default_limit_is_eight():
+    assert core.MAX_PARALLEL == 8
 
 
 def test_queue_snapshot_counts_a_running_id_once_and_renumbers_waiters(monkeypatch):
@@ -55,16 +55,16 @@ def test_queue_snapshot_counts_a_running_id_once_and_renumbers_waiters(monkeypat
     assert [(q["run_id"], q["position"]) for q in snapshot["queued"]] == [("two", 1)]
 
 
-def test_seventh_and_eighth_run_wait_in_fifo_order(monkeypatch):
+def test_ninth_and_tenth_run_wait_in_fifo_order(monkeypatch):
     running = set()
     _fake_running(monkeypatch, running)
     ids = []
-    for kind in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad"):
+    for kind in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad", "hr-goa", "hr-jaipur"):
         r = _spawn(kind)
         assert "queued" not in r
         running.add(r["run_id"])
         ids.append(r["run_id"])
-    seventh, eighth = _spawn("hr-mumbai"), _spawn("hr-delhi")
+    seventh, eighth = _spawn("hr-mumbai"), _spawn("hr-delhi")  # the 9th and 10th run
     assert seventh["queued"] and seventh["position"] == 1
     assert eighth["queued"] and eighth["position"] == 2
     assert core.run_status(seventh["run_id"])["state"] == "queued"
@@ -84,19 +84,19 @@ def test_seventh_and_eighth_run_wait_in_fifo_order(monkeypatch):
 def test_queue_state_lists_running_and_waiting(monkeypatch):
     running = set()
     _fake_running(monkeypatch, running)
-    for kind in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad"):
+    for kind in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad", "hr-goa", "hr-jaipur"):
         running.add(_spawn(kind)["run_id"])
     waiting = _spawn("hr-mumbai")
     st = core.queue_state()
-    assert st["max_parallel"] == 6
-    assert len(st["running"]) == 6
+    assert st["max_parallel"] == 8
+    assert len(st["running"]) == 8
     assert [q["run_id"] for q in st["queued"]] == [waiting["run_id"]]
 
 
 def test_cancel_removes_a_queued_run(monkeypatch):
     running = set()
     _fake_running(monkeypatch, running)
-    for kind in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad"):
+    for kind in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad", "hr-goa", "hr-jaipur"):
         running.add(_spawn(kind)["run_id"])
     waiting = _spawn("hr-mumbai")
     assert core.cancel_run(waiting["run_id"])["cancelled"] is True

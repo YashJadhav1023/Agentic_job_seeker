@@ -683,7 +683,7 @@ def _demote_answer(question: str, answer: str, qkey: str) -> None:
 
 
 def remember(question: str, answer: str, company: str = "", location: str = "", group: str = "",
-             job_url: str = "", job_id: int | None = None, job_title: str = "") -> None:
+             job_url: str = "", job_id: int | None = None, job_title: str = "", multi: bool = False) -> None:
     """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
     from career_apply_fields import is_captcha_text
     if is_captcha_text(question):
@@ -716,11 +716,13 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
                 c.execute("UPDATE form_qa SET source_job_title=? WHERE qkey=? AND source_job_title=''", (src_title, k))
             if src_url:
                 c.execute("UPDATE form_qa SET source_job_url=? WHERE qkey=? AND source_job_url=''", (src_url, k))
+            if multi:
+                c.execute("UPDATE form_qa SET multi=1 WHERE qkey=?", (k,))
         else:
             c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope,context,location,"
-                      "source_job_id,source_job_title,source_job_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      "source_job_id,source_job_title,source_job_url,multi) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (k, str(question)[:300], "[]", answer, str(company)[:120], core.now_iso(), core.now_iso(), scope,
-                       group, location, src_id, src_title, src_url))
+                       group, location, src_id, src_title, src_url, int(bool(multi))))
     if "@" not in scope:
         _replace_promoted(question, old["answer"] if old else None, answer, k)
     _index_answer(k, question, answer, scope)

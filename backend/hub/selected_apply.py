@@ -1064,7 +1064,7 @@ def normalize_outcome(result, dry):
     return result
 
 
-LANE_ORDER = ("board", "career-1", "career-2")
+LANE_ORDER = ("board", "career-1", "career-2", "career-3")
 _CAP_LOCK = threading.RLock()
 
 
@@ -1306,7 +1306,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 skipped.append({"job_id": jid, "reason": reason, "application_method": chosen["application_method"]})
                 continue
             if chosen["application_method"] == "career":
-                lane = "career-1" if counts["career"] % 2 == 0 else "career-2"
+                lane = ("career-1", "career-2", "career-3")[counts["career"] % 3]
             else:
                 lane = "board"
             batch_id = lane_batches.setdefault(lane, uuid.uuid4().hex)
@@ -1561,13 +1561,13 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
 
 def executor_profile_dir(method: str, lane: str = "") -> Path:
     """Return the browser user-data directory for `method` and `lane`.
-    Two browsers never share a user-data directory: career-1 uses .profiles/career, career-2 .profiles/career-2, and a
+    Two browsers never share a user-data directory: career-1 uses .profiles/career, career-2 .profiles/career-2, career-3 .profiles/career-3, and a
     company-site fallback of the board lane (a LinkedIn or Naukri job that turns out to apply on the employer's site)
     uses .profiles/career-board, so it cannot collide with a company lane running at the same time."""
     lane = (lane or "").strip().lower()
     name = method
     if method == "career":
-        name = {"career-2": "career-2", "board": "career-board"}.get(lane, "career")
+        name = {"career-2": "career-2", "career-3": "career-3", "board": "career-board"}.get(lane, "career")
     return core.ROOT / ".profiles" / name
 
 

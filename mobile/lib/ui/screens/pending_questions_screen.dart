@@ -8,6 +8,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart' show openJobPosting;
+import '../widgets/multi_item_input.dart';
 import '../widgets/nextrole.dart';
 import '../widgets/review_widgets.dart'
     show questionScopeLabel, reviewProvider;
@@ -136,6 +137,8 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
   final _controller = TextEditingController();
   final _country = TextEditingController();
   final _selected = <String>{};
+  List<String> _chipItems = [];
+  bool get _isChipList => _options.isEmpty && isChipListQuestion(widget.question);
   bool get _needsCountry => widget.question['requires_country'] == true;
   bool get _isMulti =>
       widget.question['multi'] == true ||
@@ -145,6 +148,9 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
   @override
   void initState() {
     super.initState();
+    if (_isChipList) {
+      _chipItems = parseMultiItems('${widget.question['answer'] ?? ''}');
+    }
     _controller.addListener(() => setState(() {}));
     _country.addListener(() => setState(() {}));
   }
@@ -162,6 +168,9 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
       ];
 
   String get _effectiveAnswer {
+    if (_isChipList) {
+      return encodeMultiItems(_chipItems, pendingText: _controller.text);
+    }
     if (_isMulti && _options.isNotEmpty) {
       final ordered = [for (final o in _options) if (_selected.contains(o)) o];
       return ordered.isEmpty ? '' : jsonEncode(ordered);
@@ -183,6 +192,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
       if (!mounted) return;
       _controller.clear();
       _selected.clear();
+      _chipItems = [];
       ref.invalidate(pendingQuestionsProvider);
       ref.invalidate(memoryVaultProvider);
       ref.invalidate(reviewProvider);
@@ -263,10 +273,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     final group = '${q['context'] ?? ''}'.trim();
     final location = '${q['location'] ?? ''}'.trim();
     final seen = q['seen'] is num ? (q['seen'] as num).toInt() : 0;
-    final options = [
-      for (final o in (q['options'] as List? ?? const []))
-        if ('$o'.trim().isNotEmpty) '$o'.trim(),
-    ];
+    final options = _options;
     final muted = AppTheme.textMutedOf(context);
     return NrCard(
       leftAccent: AppTheme.warnAccentOf(context),
@@ -382,6 +389,14 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
                     ),
                   ),
               ],
+            ),
+          ] else if (_isChipList) ...[
+            const SizedBox(height: 10),
+            MultiItemChipField(
+              controller: _controller,
+              items: _chipItems,
+              enabled: !_saving,
+              onChanged: (items) => setState(() => _chipItems = items),
             ),
           ] else ...[
             if (options.isNotEmpty) ...[

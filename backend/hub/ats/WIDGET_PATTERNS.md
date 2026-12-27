@@ -1,0 +1,17 @@
+# ATS Form Widget Patterns (Verified Read-Only)
+
+This reference catalogs real-world form controls seen across company career portals so form collection, filling, and mobile question UIs match what applicants actually see.
+
+| ATS | Widget pattern | DOM signal | Correct bot + app behavior |
+| --- | --- | --- | --- |
+| **Keka** (`*.keka.com`) | Multi-skill chip adder (`Skills * \| Add new skill`) | `#skills-container` -> `#skills-list` + `<input id="skills" placeholder="Add new skill" onkeyup="checkSkillHasValue(this)">` + `#skillCheck[onclick="addNewSkill()"]` | Tag `multi: true, widget: "chip_list"`. Type each skill, dispatch `keyup`, click `#skillCheck` (or `+`/Add or `Enter`), and verify each chip appears in `#skills-list`. In app: show removable chips + text box + `+ Add` button, save JSON array. |
+| **Keka** (`*.keka.com`) | Currency select beside salary input | `<select name="currentSalary.currency">` listing 166 ISO currencies (INR selected) | Read only live visible text nodes plus the **selected** option (`SALARY_CONTEXT_JS`). Verify Indian comma grouping (`5,00,000` / `.00`). |
+| **Keka** (`*.keka.com`) | Unlabelled companion dropdown | `<select>` next to `Experience (in years) *` with 12 options (`0..11` months) | Needs explicit label fallback from nearby sibling/unit context when `<label>` is absent. |
+| **Greenhouse** (`job-boards.greenhouse.io`) | Required multi-select checkbox group (salary bands, etc.) | `<fieldset class="checkbox" aria-required="true">` containing multiple `<input type="checkbox" required="">` | Group under `<legend>` as ONE `checkbox_group` (`multi: true`), show multi-select `FilterChip`s in app. Never leak unrelated unscoped `form_qa` rows via loose substring match inside `<legend>` prose. |
+| **Greenhouse / Lever** | Searchable `role="combobox"` dropdown | `<input role="combobox" aria-controls="id1 id2" aria-expanded="false">` | Open briefly to probe visible `[role=option]` choices when empty; split space-separated `aria-controls`; ignore pre-existing visible listboxes; omit `options` if >50 (truncated); press `Escape` only if dropdown actually opened. |
+| **Cardinal Health / Career sites** | Embedded job-alert signup trap | `<form class="af__Form">` with `interestPicker` and `Add job alert` (no resume input or apply button) | Ignore alert forms in `COLLECT_JS` so the bot follows the real ATS link (e.g. Workday). |
+| **LinkedIn Easy Apply** | Hidden native radio/checkbox re-rendered by React | `opacity: 0` `<input>` paired with `<label>` that may replace DOM node on `change` | Bounded timeouts on every step; try label click -> direct input click -> relocate replaced node ONLY when detached (match `name` + `value`, treating omitted `value` as `"on"`). |
+| **Workday / Ashby / SmartRecruiters / iCIMS** | Multi-step wizards & repeaters (Experience, Education, Skills) | "Add" / "Add Another" buttons spawning indexed child inputs inside `role="group"` / `fieldset` | Use `profile.yaml` structured entries step-by-step; wait for DOM stabilization after each `Add` or conditional reveal. |
+
+## Maintenance rule
+Whenever a live application stalls on an unrecognized widget, inspect the **public DOM read-only** (never submit from tests), add its pattern here, add a Chromium regression fixture under `backend/tests/`, and make the app UI mirror the real widget (`ChoiceChip` for single-select, `FilterChip` for multi-select, `MultiItemChipField` with `+ Add` for chip/tag lists).

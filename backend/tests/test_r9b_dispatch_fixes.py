@@ -295,9 +295,9 @@ def test_l7_search_and_post_scan_coordinators_defer_child_dispatch(monkeypatch, 
     assert [c[1].get("JOBHUB_DEFER_DISPATCH") for c in calls] == ["1", "1"]
 
 
-# ---------------------------------------------------------------- L11: two apply browsers at most
-@pytest.mark.parametrize("value,expected", [("3", 2), ("2", 2), ("1", 1)])
-def test_l11_apply_slots_env_is_clamped_to_two(tmp_path, value, expected):
+# ---------------------------------------------------------------- L11: three apply browsers at most
+@pytest.mark.parametrize("value,expected", [("9", 3), ("3", 3), ("2", 2), ("1", 1)])
+def test_l11_apply_slots_env_is_clamped_to_three(tmp_path, value, expected):
     hub = str(Path(core.__file__).resolve().parent)
     env = {**os.environ, "JOBHUB_APPLY_SLOTS": value, "JOBHUB_DB": str(tmp_path / "x.db"),
            "JOBHUB_RUNS_DIR": str(tmp_path / "runs"), "JOBHUB_SECRETS_DIR": str(tmp_path / "sec")}

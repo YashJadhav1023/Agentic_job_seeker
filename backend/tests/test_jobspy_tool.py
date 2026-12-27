@@ -72,17 +72,20 @@ def test_batch_failure_does_not_discard_other_results(monkeypatch):
 
 
 def test_glassdoor_and_google_server_ip_blocks_give_clear_guidance(monkeypatch):
-    import pandas as pd
+    # Direct formatter still translates raw JobSpy block errors cleanly without suggesting proxies.
+    g_msg = jobspy_tool.friendly_provider_error("glassdoor", "response status code 403 (blocked: use a proxy)")
+    assert "server's IP" in g_msg and "proxy" not in g_msg.lower()
+    goog_msg = jobspy_tool.friendly_provider_error("google", "no job data returned")
+    assert "server's IP" in goog_msg and "blocked" in goog_msg.lower()
+
+    # multi_board_search now routes google/glassdoor through job_apis (no blocked JobSpy HTML call).
+    import keys
     monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
-    df = pd.DataFrame()
-    df.attrs = {
-        "errors": {
-            "glassdoor": "response status code 403 (blocked: use a proxy)",
-            "google": "no job data returned",
-        }
-    }
-    out = jobspy_tool.multi_board_search({"sites": ["glassdoor", "google"]}, scrape=lambda **kw: df)
+    monkeypatch.setattr(keys, "get", lambda name: "")
+    monkeypatch.setattr(keys, "present", lambda name: False)
+    scrape_called = []
+    out = jobspy_tool.multi_board_search({"sites": ["glassdoor", "google"]}, scrape=lambda **kw: scrape_called.append(kw))
+    assert not scrape_called
     assert out["search_status"] == "failed"
     by_site = {o["site"]: o["error"] for o in out["errors"]}
-    assert "server's IP" in by_site["glassdoor"] and "proxy" not in by_site["glassdoor"].lower()
-    assert "server's IP" in by_site["google"] and "blocked" in by_site["google"].lower()
+    assert "OpenWeb Ninja" in by_site["glassdoor"] and "OpenWeb Ninja" in by_site["google"]

@@ -11,7 +11,7 @@ import math
 import autopilot
 import core
 
-SITES = ("linkedin", "indeed", "naukri", "glassdoor", "google")
+SITES = ("linkedin", "indeed", "naukri", "glassdoor", "google", "feeds")
 
 
 def provider_message(value):
@@ -73,8 +73,48 @@ def multi_board_search(a: dict, scrape=None) -> dict:
     if "google" in sites:
         kw["google_search_term"] = f"{term} jobs near {location} since yesterday"
     describe = bool(a.get("fetch_description", False))
-    rows, outcomes = [], []
+    rows, outcomes, pre_saved = [], [], 0
     requested = sites
+    if "feeds" in sites:
+        import public_feeds
+        sites = [s for s in sites if s != "feeds"]
+        fres = public_feeds.search(
+            query=term, location=location, profile=p, limit=limit, save=bool(a.get("save")),
+        )
+        outcomes.extend(fres.get("provider_outcomes") or [])
+        pre_saved += int(fres.get("saved_to_hub") or 0)
+        for item in fres.get("jobs") or []:
+            rows.append({**item, "job_url": item.get("url"), "job_url_direct": item.get("apply_url"), "_already_saved": True})
+    api_sites = [s for s in sites if s in ("google", "glassdoor")]
+    if api_sites:
+        import job_apis
+        sites = [s for s in sites if s not in ("google", "glassdoor")]
+        # Call the unified API once per query when both google and glassdoor are selected (saves free quota).
+        primary_site = "glassdoor" if api_sites == ["glassdoor"] else "google"
+        ares = job_apis.search(
+            primary_site, term, location, limit=limit, profile=p, save=bool(a.get("save")),
+        )
+        api_jobs = list(ares.get("jobs") or [])
+        pre_saved += int(ares.get("saved_to_hub") or 0)
+        seen_api_urls = set()
+        for item in api_jobs:
+            u = item.get("url")
+            if u and u not in seen_api_urls:
+                seen_api_urls.add(u)
+                rows.append({**item, "job_url": u, "job_url_direct": item.get("apply_url"), "_already_saved": True})
+        for api_site in api_sites:
+            count = len(api_jobs)
+            outcome = {
+                "site": api_site, "query": term, "location": location,
+                "count": count,
+                "warnings": list(ares.get("warnings") or []) if api_site == api_sites[0] else [],
+                "status": ares.get("status") if ares.get("status") in ("ok", "no_results", "partial", "failed") else "failed",
+            }
+            if ares.get("provider"):
+                outcome["provider"] = ares["provider"]
+            if ares.get("error"):
+                outcome["error"] = friendly_provider_error(api_site, ares["error"])
+            outcomes.append(outcome)
     if "naukri" in sites and (hold := autopilot.naukri_search_hold()):
         sites = [s for s in sites if s != "naukri"]
         outcomes.append({"site": "naukri", "query": term, "location": location, "count": 0,
@@ -110,18 +150,18 @@ def multi_board_search(a: dict, scrape=None) -> dict:
                 outcomes.append({"site": site, "query": term, "location": location,
                                  "status": "failed", "count": 0, "warnings": [],
                                  "error": provider_message(f"jobspy failed: {type(e).__name__}: {e}")})
-    jobs, skipped, saved = [], 0, 0
+    jobs, skipped, saved = [], 0, pre_saved
     for r in rows:
         title = str(r.get("title") or "")
-        if not autopilot.title_ok(p, title):
+        if not r.get("_already_saved") and not autopilot.title_ok(p, title):
             skipped += 1
             continue
         j = {"site": r.get("site"), "title": title, "company": _clean(r.get("company")),
              "location": _clean(r.get("location")), "url": _clean(r.get("job_url")),
-             "posted": _clean(r.get("date_posted")), "is_remote": _clean(r.get("is_remote")),
+             "posted": _clean(r.get("date_posted") or r.get("posted")), "is_remote": _clean(r.get("is_remote")),
              "min_amount": _clean(r.get("min_amount")), "max_amount": _clean(r.get("max_amount")),
              "emails": _clean(r.get("emails"))}
-        if a.get("save") and j["url"]:
+        if a.get("save") and j["url"] and not r.get("_already_saved"):
             direct = _clean(r.get("job_url_direct")) or ""
             site = _clean(r.get("company_url_direct")) or ""
             if autopilot.save_job({"source": f"jobspy-{j['site']}", "ext_id": str(_clean(r.get("id")) or ""),

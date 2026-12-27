@@ -153,7 +153,7 @@ void main() {
         expect(tester.widget<FilterChip>(chip).selected, isFalse);
       }
       expect(
-        find.text('Google Jobs and Glassdoor often block the server.'),
+        find.text('Free Feeds need no key. Google Jobs & Glassdoor use OpenWeb Ninja with SerpApi fallback.'),
         findsOneWidget,
       );
 

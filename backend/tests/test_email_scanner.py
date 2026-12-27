@@ -94,3 +94,55 @@ def test_build_ai_reply_draft_uses_llm_chat_and_guards_ungrounded_facts(monkeypa
     assert "gsk_verysecret" not in caplog.text and caplog.records
 
 
+def test_automated_job_alerts_ignored_and_blocked_from_sending(monkeypatch):
+    from email.message import EmailMessage
+    import core
+
+    prof = {
+        "applicant": {"name": "Yash Patel", "location": {"city": "Pune"}},
+        "hr_outreach": {"gmail_user": "me@example.com"},
+        "safety": {"dry_run_default": False},
+    }
+    monkeypatch.setattr(core, "read_secret", lambda name: "fake-app-pw" if name == "gmail_app_password" else "")
+    monkeypatch.setattr(core, "real_actions_allowed", lambda p: (True, ""))
+    msg = EmailMessage()
+    msg["From"] = "Naukri.com <alerts@example.net>"
+    msg["Subject"] = "You have a new job in your inbox!"
+    msg.set_content("Check out matching roles.")
+    assert es.ignored_message(msg, "alerts@example.net", msg["Subject"], "Check out matching roles.", contacted=False)
+    assert es.ignored_message(msg, "donotreplymail@example.net", "Update", "Your application", contacted=True)
+    assert es.ignored_message(msg, "noreplymailer@example.net", "Update", "Your application", contacted=True)
+    # Genuine recruiter email with "matching" in the subject must NOT be treated as bulk spam.
+    rec_msg = EmailMessage()
+    rec_msg["From"] = "Priya HR <priya@acme.example>"
+    rec_msg["Subject"] = "Job matching your profile - Python Dev"
+    rec_msg.set_content("Your application is shortlisted. Please share availability.")
+    assert not es.ignored_message(rec_msg, "priya@acme.example", rec_msg["Subject"], "Your application is shortlisted.", contacted=False)
+
+    # HTML stripping drops comments, <style>/<script> (even unclosed), and tags, then unescapes entities.
+    html = (
+        "<!--[if mso]><div>x > y</div><![endif]-->"
+        "<style>@media (max-width:479px){.a{width:90%}}</style>"
+        "<script>alert(1)</script><p>Hello <b>recruiter</b> &amp; team</p>"
+    )
+    assert es._html_to_text(html) == "Hello recruiter & team"
+    assert es._html_to_text("<p>Hi</p><style>.x{color:red}") == "Hi"
+
+    # send_approved_reply refuses bulk job-alert subjects even if row existed before scan guards.
+    es._init_db()
+    with core.db() as db:
+        db.execute(
+            "INSERT INTO email_replies(message_id,from_name,from_email,to_email,subject,body,classification,draft_reply,status,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            ("m-alert-1", "Board", "updates@jobboard.example", "me@example.com",
+             "You have a new job in your inbox!", "roles", "ctc_inquiry", "Hi", "pending_review", core.now_iso()),
+        )
+        rid = db.execute("SELECT id FROM email_replies WHERE message_id='m-alert-1'").fetchone()[0]
+    called = []
+    monkeypatch.setattr(core, "send_via_gmail", lambda *a, **kw: called.append(True))
+    res = es.send_approved_reply(rid, profile=prof)
+    assert res["ok"] is False
+    assert "automated" in res["error"].lower() or "job alert" in res["error"].lower()
+    assert not called
+
+

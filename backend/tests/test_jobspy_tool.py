@@ -69,3 +69,20 @@ def test_batch_failure_does_not_discard_other_results(monkeypatch):
     out = jobspy_tool.multi_board_search({"sites": ["linkedin", "naukri"], "fetch_description": True}, scrape=scrape)
     assert out["search_status"] == "partial" and out["count"] == 1
     assert out["errors"][0]["site"] == "naukri"
+
+
+def test_glassdoor_and_google_server_ip_blocks_give_clear_guidance(monkeypatch):
+    import pandas as pd
+    monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
+    df = pd.DataFrame()
+    df.attrs = {
+        "errors": {
+            "glassdoor": "response status code 403 (blocked: use a proxy)",
+            "google": "no job data returned",
+        }
+    }
+    out = jobspy_tool.multi_board_search({"sites": ["glassdoor", "google"]}, scrape=lambda **kw: df)
+    assert out["search_status"] == "failed"
+    by_site = {o["site"]: o["error"] for o in out["errors"]}
+    assert "server's IP" in by_site["glassdoor"] and "proxy" not in by_site["glassdoor"].lower()
+    assert "server's IP" in by_site["google"] and "blocked" in by_site["google"].lower()

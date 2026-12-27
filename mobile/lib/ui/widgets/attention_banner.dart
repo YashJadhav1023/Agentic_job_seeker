@@ -991,6 +991,7 @@ class _AnswerBoxState extends State<_AnswerBox> {
           ],
           TextField(
             controller: _c,
+            scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 110),
             maxLength: 1000,
             maxLines: (widget.numeric || widget.isCaptcha) ? 1 : null,
             buildCounter:

@@ -204,6 +204,10 @@ def _group_option_questions(groups, all_rows, company_key: str, location: str, s
     return out
 
 
+_GROUP_PROMPT_RX = re.compile(r"select at least one option for\s+(.+)", re.I | re.S)
+_WAITED_PROMPT_RX = re.compile(r'waited for your answer to "([^"]+)"', re.I)
+
+
 def _matched_questions(
     pending_rows: list[dict],
     company: str,
@@ -215,6 +219,9 @@ def _matched_questions(
 ) -> list[dict]:
     company_key = form_qa.key(company)
     detail_key = form_qa.key(detail)
+    waited_match = _WAITED_PROMPT_RX.search(str(detail or ""))
+    waited_prompt = waited_match.group(1).strip() if waited_match else ""
+    waited_akey = form_qa.answer_key(waited_prompt) if waited_prompt else ""
     matched = []
     for q in pending_rows:
         if q.get("requires_country"):
@@ -233,15 +240,17 @@ def _matched_questions(
             parts = _detail_parts(detail)
             if len(q_key) < 3:
                 continue
-            if parts:
-                matched_part = any(
-                    p == q_key or (len(p) >= 12 and (p in q_key or q_key.startswith(p)))
-                    for p in parts
-                )
-                if not matched_part and not (len(q_key) >= 12 and q_key in detail_key):
+            waited_hit = bool(waited_akey and form_qa.answer_key(q.get("question") or "") == waited_akey)
+            if not waited_hit:
+                if parts:
+                    matched_part = any(
+                        p == q_key or (len(p) >= 12 and (p in q_key or q_key.startswith(p)))
+                        for p in parts
+                    )
+                    if not matched_part and not (len(q_key) >= 12 and q_key in detail_key):
+                        continue
+                elif len(q_key) < 12 or q_key not in detail_key:
                     continue
-            elif len(q_key) < 12 or q_key not in detail_key:
-                continue
         matched.append(_question_dict(q))
     if matched or need != "answer" or not all_rows:
         return matched
@@ -258,6 +267,27 @@ def _matched_questions(
         if q_key in detail_key or any(len(p) >= 12 and p in q_key for p in parts):
             seen_ids.add(q["id"])
             matched.append(_question_dict(q))
+    if matched:
+        return matched
+    group_match = _GROUP_PROMPT_RX.search(str(detail or ""))
+    prompt_key = form_qa.key(group_match.group(1)) if group_match else ""
+    if len(prompt_key) >= 40:
+        candidates = []
+        for q in all_rows:
+            if q.get("requires_country") or not (q.get("scope") or "") or not _scope_matches(q, company_key, location):
+                continue
+            ctx_key = form_qa.key(q.get("context") or "")
+            if ctx_key == prompt_key or ctx_key.startswith(prompt_key):
+                candidates.append((ctx_key, q))
+        distinct_ctx = {ck for ck, _ in candidates}
+        # Accept prefix matching only when one distinct group prompt matches; otherwise require exact match
+        # so a truncation before "(US Dollars)" never mixes INR and USD options from the same employer.
+        group_rows = [q for _, q in candidates] if len(distinct_ctx) == 1 else [q for ck, q in candidates if ck == prompt_key]
+        group_rows.sort(key=lambda q: q["id"])
+        for q in group_rows:
+            if q["id"] not in seen_ids:
+                seen_ids.add(q["id"])
+                matched.append(_question_dict(q))
     return matched
 
 

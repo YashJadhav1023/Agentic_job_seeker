@@ -73,8 +73,25 @@ BOUNCE_RX = re.compile(
     r"\b(mailer-daemon|postmaster|delivery status notification|undeliverable|returned mail|failure notice)\b",
     re.I,
 )
-AUTOMATED_SENDER_RX = re.compile(r"^(?:no[._-]?reply|do[._-]?not[._-]?reply|donotreply|notifications?|newsletters?|job[._-]?alerts?|marketing|promotions?)(?:[._+\-]|\d|$)", re.I)
-BULK_SUBJECT_RX = re.compile(r"\b(?:job alerts?|job recommendations?|recommended jobs|jobs for you|newsletter|weekly digest|daily digest|unsubscribe)\b", re.I)
+AUTOMATED_SENDER_RX = re.compile(
+    r"^(?:(?:no[._-]?reply|do[._-]?not[._-]?reply|donotreply)(?:[._+\-]?mail(?:er)?)?|"
+    r"notifications?|newsletters?|job[._-]?alerts?|marketing|promotions?)(?:[._+\-]|\d|$)",
+    re.I,
+)
+BULK_SUBJECT_RX = re.compile(
+    r"\b(?:job alerts?|job recommendations?|recommended jobs|jobs for you|"
+    r"new jobs? in your inbox|newsletter|weekly digest|daily digest|unsubscribe)\b",
+    re.I,
+)
+
+
+def _html_to_text(html_text: str) -> str:
+    """Strip HTML comments, style/script blocks, and markup so CSS rules never pollute reply detection."""
+    import html as _html
+    cleaned = re.sub(r"<!--[\s\S]*?-->", " ", html_text or "")
+    cleaned = re.sub(r"<(?:style|script)\b[^>]*>[\s\S]*?(?:</(?:style|script)>|$)", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    return re.sub(r"\s+", " ", _html.unescape(cleaned)).strip()
 RECRUITER_REQUEST_RX = re.compile(
     r"\b(?:your (?:application|candidature|resume|cv|profile)|we (?:would like|want) to (?:invite|interview|schedule|connect)|"
     r"(?:please|kindly|could you|can you) (?:share|provide|confirm|send|reply|let us know)|"
@@ -348,7 +365,7 @@ def scan_inbox(profile: dict | None = None, max_messages: int = 50) -> dict:
                     payload = part.get_payload(decode=True)
                     if payload:
                         html_text = payload.decode("utf-8", errors="replace")
-                        body = re.sub(r"<[^>]+>", " ", html_text)
+                        body = _html_to_text(html_text)
 
             classification = classify_content(subject, body)
             if classification == "bounce":
@@ -514,7 +531,12 @@ def send_approved_reply(reply_id: int, profile: dict | None = None, *, draft: st
         rec_local, _, rec_domain = recipient.partition("@")
         rec_local, rec_domain = rec_local.lower(), rec_domain.lower()
         _placeholder_domains = {"example.com", "domain.com", "email.com", "yourcompany.com", "sentry.io", "wixpress.com", "w3.org", "schema.org"}
-        if AUTOMATED_SENDER_RX.match(rec_local) or contacts.is_junk_local(rec_local) or rec_domain in _placeholder_domains:
+        if (
+            AUTOMATED_SENDER_RX.match(rec_local)
+            or BULK_SUBJECT_RX.search(str(item.get("subject") or ""))
+            or contacts.is_junk_local(rec_local)
+            or rec_domain in _placeholder_domains
+        ):
             return {"ok": False, "error": "This looks like an automated or non-recruiting sender and cannot be replied to."}
         if expected_recipient is not None and (not isinstance(expected_recipient, str) or
                                                expected_recipient.strip().casefold() != recipient.casefold()):

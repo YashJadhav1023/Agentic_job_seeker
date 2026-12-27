@@ -315,7 +315,7 @@ def items() -> list[dict]:
     with core.db() as db:
         rows = db.execute(
             "SELECT t.*, j.title, j.company, j.location, j.url, j.apply_url, j.apply_type, j.resolve_note, "
-            "j.reason AS job_reason, j.description AS job_description "
+            "j.status AS job_status, j.reason AS job_reason, j.description AS job_description "
             "FROM application_tasks t "
             "JOIN jobs j ON j.id = t.job_id "
             "WHERE t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) "
@@ -364,6 +364,14 @@ def items() -> list[dict]:
                 location=row["location"] or "",
                 groups=_waiting_groups(row["run_id"]) if need == "answer" else None,
             )
+            # Older clients could time out before the missing question was saved.
+            # An explicit retry can recapture it, but only before any submission.
+            reopen = (need == "answer" and not questions and not phone and not cool and not manual_link
+                      and row["state"] == "requires_input" and result.get("status") == "unresolved"
+                      and result.get("reason_code") == "answer_pending"
+                      and result.get("submission_attempted") is False
+                      and result.get("submission_confirmed") is False
+                      and row["job_status"] not in ("applied", "emailed", "form_submitted", "form_unconfirmed", "skip", "queued"))
             out.append({
                 "job_id": row["job_id"],
                 "task_id": row["id"],
@@ -377,6 +385,7 @@ def items() -> list[dict]:
                 **({"handoff_url": phone} if phone else {}),
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
+                **({"can_reopen_form": True} if reopen else {}),
                 # B46: the same state, label and next action as Jobs and Runs show for this task.
                 "display": core.application_display(row["state"], result, url=row["target_url"] or ""),
                 "reason": (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))

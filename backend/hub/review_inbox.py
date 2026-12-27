@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import career_apply
 from career_apply_browser import _public_external_url
@@ -119,7 +120,11 @@ def _detail_parts(detail: str) -> list[str]:
         return []
     parts = []
     for raw in text.split(":", 1)[1].split(";"):
-        cleaned = raw.split(" (experience unknown", 1)[0].split(" (answer in the app", 1)[0].strip()
+        cleaned = re.split(
+            r"\s+\((?:experience unknown|answer in the app|needs |checkbox question|radio question|required|no verified|"
+            r"skill |cannot answer|notice period |experience years |calling code |negated or |[^()]*is not in the profile)",
+            raw, maxsplit=1, flags=re.I,
+        )[0].strip()
         pk = form_qa.key(cleaned)
         if len(pk) >= 3:
             parts.append(pk)
@@ -135,14 +140,21 @@ def _location_scope_matches(scope: str, company_key: str, location: str) -> bool
 
 
 def _question_dict(q: dict) -> dict:
+    opts = q.get("options") or []
+    is_multi = bool(q.get("multi"))
+    qtype = str(q.get("qtype") or "")
+    if not qtype and is_multi:
+        qtype = "checkbox_group" if opts else "chip_list"
     return {
         "id": q["id"],
         "question": q["question"],
         "context": q.get("context") or "",
-        "options": q.get("options") or [],
+        "options": opts,
         "answer": q.get("answer") or None,
         "scope": q.get("scope") or "",
         "location": q.get("location") or "",
+        "multi": is_multi,
+        "qtype": qtype,
     }
 
 
@@ -218,7 +230,17 @@ def _matched_questions(
                 continue
         else:
             q_key = form_qa.key(q.get("question") or "")
-            if len(q_key) < 3 or (q_key not in detail_key and not any(len(p) >= 12 and (p in q_key or q_key.startswith(p)) for p in _detail_parts(detail))):
+            parts = _detail_parts(detail)
+            if len(q_key) < 3:
+                continue
+            if parts:
+                matched_part = any(
+                    p == q_key or (len(p) >= 12 and (p in q_key or q_key.startswith(p)))
+                    for p in parts
+                )
+                if not matched_part and not (len(q_key) >= 12 and q_key in detail_key):
+                    continue
+            elif len(q_key) < 12 or q_key not in detail_key:
                 continue
         matched.append(_question_dict(q))
     if matched or need != "answer" or not all_rows:

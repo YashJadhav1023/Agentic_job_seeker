@@ -569,9 +569,11 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         budget["left"] -= 1
         # The request keeps the real question and expected answer, so a late answer from the phone is checked and
         # saved against them, not against the display prompt.
+        is_chip_list = d.get("widget") == "chip_list"
         meta = ({"key": f"Skill experience years: {skill}", "max_value": 50} if skill else
                 {"key": label, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else [],
-                 "qtype": "radio" if d["kind"] == "radio" else ""})
+                 "multi": is_chip_list,
+                 "qtype": "chip_list" if is_chip_list else ("radio" if d["kind"] == "radio" else "")})
         with attention.question_meta(**meta):
             raw_reply = ask_user(label_for_user, opts)
         reply = str(raw_reply if raw_reply is not None else "").strip()
@@ -580,7 +582,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
         form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group,
-                         job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
+                         job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
+                         multi=is_chip_list)
         F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
         n += 1
     return n

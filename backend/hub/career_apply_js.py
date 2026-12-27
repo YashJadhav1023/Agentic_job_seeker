@@ -190,6 +190,7 @@ COLLECT_JS = r"""() => {
     } else {
       el.setAttribute('data-ajs', 'e' + (++n)); d.i = el.getAttribute('data-ajs');
       d.label = type === 'checkbox' ? (labelOf(el) || groupQuestion(el)) : type === 'file' ? fileLabel : labelOf(el);
+      d.placeholder = (el.getAttribute('placeholder') || '').trim();
       // A checkbox that is one option of a "select all that apply" group: remember the group's prompt so the app can
       // show ONE multi-select question instead of separate Yes/No cards. Single boxes (e.g. consent) stay standalone.
       if (type === 'checkbox') {
@@ -207,6 +208,34 @@ COLLECT_JS = r"""() => {
       d.captcha_answered = el.hasAttribute('data-ajs-captcha-answered');
       d.required = el.required || el.getAttribute('aria-required') === 'true' || ((/[*\u2731]/.test(d.label) || reqLabel(el)) && !/optional/i.test(d.label));
       d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
+      // Multi-value skill/tag chip input (e.g. Keka #skills-container with #skillCheck onclick="addNewSkill()").
+      if (d.kind === 'text') {
+        const singleInputBox = el => {
+          let best = el.parentElement;
+          for (let w = el.parentElement; w && w !== root && w !== document.body; w = w.parentElement) {
+            const inputs = [...w.querySelectorAll('input[type=text],input:not([type]),input[type=email],input[type=tel],textarea,select')].filter(x => !x.disabled && x.type !== 'hidden');
+            if (inputs.length > 1) break;
+            if (w.matches('[id*="skills" i],[class*="skill" i],[class*="chip" i],[class*="tag-input" i],[class*="tags-input" i],[class*="token-input" i]')) {
+              best = w;
+              break;
+            }
+          }
+          return (best && best !== root && best !== document.body) ? best : el.parentElement;
+        };
+        const box = singleInputBox(el);
+        const hasSkillAdd = !!(box && box.querySelector('#skillCheck,[onclick*="addNewSkill" i],[aria-label*="add skill" i],[aria-label*="add tag" i]'));
+        const hasAddBtn = !!(box && [...box.querySelectorAll('button,span[onclick],a[role=button]')].some(b => {
+          const t = txt(b).trim();
+          const a = (b.getAttribute('aria-label') || '').trim();
+          const rx = /^(?:\+|add(?: (?:a |new )?(?:skill|tag|keyword))?)$/i;
+          return rx.test(t) || rx.test(a);
+        }));
+        const hasList = !!(box && box.querySelector('[id$="-list"],[class*="skills-list" i],[class*="skill-list" i],[class*="chip" i],[class*="tag-input" i],[class*="tags-input" i],[class*="token-input" i]'));
+        if (hasSkillAdd || /\badd (?:a |new )?(?:skill|tag|keyword)\b/i.test(d.placeholder) || (hasAddBtn && hasList)) {
+          d.multi = true;
+          d.widget = 'chip_list';
+        }
+      }
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
       if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume');
         d.resume_done = el.hasAttribute('data-ajs-resume-done');

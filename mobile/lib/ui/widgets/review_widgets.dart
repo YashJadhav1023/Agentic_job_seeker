@@ -11,6 +11,7 @@ import '../../state/providers.dart';
 import 'common.dart';
 import 'conversion.dart';
 import 'job_widgets.dart';
+import 'multi_item_input.dart';
 
 final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).review(),
@@ -277,6 +278,7 @@ class _ReviewWhatsNeededSectionState
     extends ConsumerState<ReviewWhatsNeededSection> {
   final Map<int, TextEditingController> _controllers = {};
   final Map<int, String> _chipAnswers = {};
+  final Map<int, List<String>> _multiAnswers = {};
   bool _busy = false;
   bool _confirmingNaukri = false;
   bool _confirmingCompanySite = false;
@@ -284,22 +286,53 @@ class _ReviewWhatsNeededSectionState
 
   List<Map<String, dynamic>> get _questions => editableQuestions(widget.job);
 
+  List<String> _optionsFor(Map<String, dynamic> q) =>
+      (q['options'] as List? ?? const [])
+          .map((o) => '$o')
+          .where((o) => o.isNotEmpty)
+          .toList();
+
   @override
   void initState() {
     super.initState();
     _scheduleRetryTimer();
+    _syncAnswerFields();
+  }
+
+  // Refreshes can add questions while the user is still editing a draft.
+  void _syncAnswerFields() {
     for (final q in _questions) {
       final id = int.tryParse('${q['id'] ?? ''}');
       if (id == null) continue;
-      final options = (q['options'] as List? ?? const [])
-          .map((o) => '$o')
-          .where((o) => o.isNotEmpty)
-          .toList();
+      final options = _optionsFor(q);
       final existing = q['answer']?.toString() ?? '';
-      if (options.isNotEmpty) {
-        if (existing.isNotEmpty) _chipAnswers[id] = existing;
+      final multiple = options.isEmpty
+          ? isChipListQuestion(q)
+          : q['multi'] == true || q['qtype'] == 'checkbox_group';
+      if (multiple) {
+        _multiAnswers.putIfAbsent(id, () {
+          if (options.isNotEmpty &&
+              existing.isNotEmpty &&
+              !existing.trimLeft().startsWith('[')) {
+            final exact = options.where(
+              (o) => o.toLowerCase() == existing.trim().toLowerCase(),
+            );
+            if (exact.isNotEmpty) return [exact.first];
+          }
+          return parseMultiItems(existing);
+        });
       } else {
-        _controllers[id] = TextEditingController(text: existing);
+        _multiAnswers.remove(id);
+      }
+      if (options.isEmpty) {
+        _chipAnswers.remove(id);
+        _controllers.putIfAbsent(
+          id,
+          () => TextEditingController(text: multiple ? '' : existing),
+        );
+      } else {
+        _controllers.remove(id)?.dispose();
+        if (!multiple) _chipAnswers.putIfAbsent(id, () => existing);
       }
     }
   }
@@ -320,6 +353,7 @@ class _ReviewWhatsNeededSectionState
   @override
   void didUpdateWidget(covariant ReviewWhatsNeededSection oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncAnswerFields();
     if (jobText(oldWidget.job, 'retry_after') !=
         jobText(widget.job, 'retry_after')) {
       _scheduleRetryTimer();
@@ -335,6 +369,14 @@ class _ReviewWhatsNeededSectionState
     super.dispose();
   }
 
+  String _answerFor(int id) {
+    final items = _multiAnswers[id];
+    final text = _controllers[id]?.text ?? '';
+    return items == null
+        ? (_chipAnswers[id] ?? text).trim()
+        : encodeMultiItems(items, pendingText: text);
+  }
+
   Future<void> _saveAnswersOnly() async {
     if (_busy) return;
     final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
@@ -348,8 +390,7 @@ class _ReviewWhatsNeededSectionState
       for (final q in _questions) {
         final qId = int.tryParse('${q['id'] ?? ''}');
         if (qId == null) continue;
-        final answer = (_chipAnswers[qId] ?? _controllers[qId]?.text ?? '')
-            .trim();
+        final answer = _answerFor(qId);
         if (answer.isNotEmpty) {
           await client.answerFormQuestion(qId, answer);
           saved++;
@@ -408,8 +449,7 @@ class _ReviewWhatsNeededSectionState
         for (final q in _questions) {
           final qId = int.tryParse('${q['id'] ?? ''}');
           if (qId == null) continue;
-          final answer = (_chipAnswers[qId] ?? _controllers[qId]?.text ?? '')
-              .trim();
+          final answer = _answerFor(qId);
           if (answer.isNotEmpty) {
             await client.answerFormQuestion(qId, answer);
           }
@@ -770,46 +810,8 @@ class _ReviewWhatsNeededSectionState
                 final questionText = '${q['question'] ?? ''}'.trim().isEmpty
                     ? 'Question'
                     : questionLabel(q);
-                final options = (q['options'] as List? ?? const [])
-                    .map((o) => '$o')
-                    .where((o) => o.isNotEmpty)
-                    .toList();
-                if (options.isNotEmpty && qId != null) {
-                  final selected = _chipAnswers[qId];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          questionText,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final option in options)
-                              ChoiceChip(
-                                label: Text(option),
-                                selected: selected == option,
-                                onSelected: _busy
-                                    ? null
-                                    : (isSelected) => setState(() {
-                                        if (isSelected) {
-                                          _chipAnswers[qId] = option;
-                                        } else {
-                                          _chipAnswers.remove(qId);
-                                        }
-                                      }),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                }
+                final options = _optionsFor(q);
+                final items = _multiAnswers[qId];
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 14),
                   child: Column(
@@ -820,18 +822,54 @@ class _ReviewWhatsNeededSectionState
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       const SizedBox(height: 8),
-                      TextField(
-                        key: qId != null
-                            ? ValueKey('review-question-answer-$qId')
-                            : null,
-                        controller: qId != null ? _controllers[qId] : null,
-                        enabled: !_busy,
-                        minLines: 1,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                          hintText: 'Type your answer',
+                      if (qId != null && items != null && options.isNotEmpty)
+                        MultiSelectChipGroup(
+                          options: options,
+                          selected: items,
+                          enabled: !_busy,
+                          onChanged: (value) =>
+                              setState(() => _multiAnswers[qId] = value),
+                        )
+                      else if (options.isNotEmpty && qId != null)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final option in options)
+                              ChoiceChip(
+                                label: Text(option),
+                                selected: _chipAnswers[qId] == option,
+                                onSelected: _busy
+                                    ? null
+                                    : (isSelected) => setState(() {
+                                        _chipAnswers[qId] = isSelected
+                                            ? option
+                                            : '';
+                                      }),
+                              ),
+                          ],
+                        )
+                      else if (qId != null && items != null)
+                        MultiItemChipField(
+                          items: items,
+                          controller: _controllers[qId]!,
+                          enabled: !_busy,
+                          onChanged: (value) =>
+                              setState(() => _multiAnswers[qId] = value),
+                        )
+                      else
+                        TextField(
+                          key: qId != null
+                              ? ValueKey('review-question-answer-$qId')
+                              : null,
+                          controller: qId != null ? _controllers[qId] : null,
+                          enabled: !_busy,
+                          minLines: 1,
+                          maxLines: 3,
+                          decoration: const InputDecoration(
+                            hintText: 'Type your answer',
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 );

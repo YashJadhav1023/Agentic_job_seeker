@@ -13,6 +13,7 @@ import '../screens/remote_view_screen.dart';
 import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
 import 'job_widgets.dart' show openJobPosting;
+import 'multi_item_input.dart';
 import 'polling_helper.dart';
 
 /// Interactive Human Interface: prompts the user when a career portal requires
@@ -705,6 +706,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                       key: ValueKey('answer-${r['id']}'),
                       choices: _choices(r),
                       multi: _isMulti(r),
+                      qtype: '${r['qtype'] ?? ''}',
                       isCaptcha: r['qtype'] == 'captcha',
                       reason: '${r['reason'] ?? ''}',
                       numeric: r['kind'] == 'otp',
@@ -853,6 +855,7 @@ class _AnswerBox extends StatefulWidget {
     required this.numeric,
     this.choices = const [],
     this.multi = false,
+    this.qtype = '',
     this.isCaptcha = false,
     required this.onSend,
     required this.onSkip,
@@ -862,6 +865,7 @@ class _AnswerBox extends StatefulWidget {
   final bool numeric;
   final List<String> choices;
   final bool multi;
+  final String qtype;
   final bool isCaptcha;
   final Future<void> Function(String value) onSend;
   final VoidCallback onSkip;
@@ -873,7 +877,18 @@ class _AnswerBox extends StatefulWidget {
 class _AnswerBoxState extends State<_AnswerBox> {
   final _c = TextEditingController();
   final _selected = <String>{};
+  List<String> _chipItems = [];
   bool _busy = false;
+
+  bool get _isChipList =>
+      !widget.isCaptcha &&
+      !widget.numeric &&
+      widget.choices.isEmpty &&
+      isChipListQuestion({
+        'question': widget.reason,
+        'multi': widget.multi,
+        'qtype': widget.qtype,
+      });
 
   @override
   void dispose() {
@@ -884,14 +899,16 @@ class _AnswerBoxState extends State<_AnswerBox> {
   Future<void> _send() async {
     if (_busy) return;
     final String v;
-    if (widget.multi && widget.choices.isNotEmpty) {
+    if (_isChipList) {
+      v = encodeMultiItems(_chipItems, pendingText: _c.text);
+    } else if (widget.multi && widget.choices.isNotEmpty) {
       final ordered = [for (final o in widget.choices) if (_selected.contains(o)) o];
       if (ordered.isEmpty) return;
       v = jsonEncode(ordered);
     } else {
       v = _c.text.trim();
-      if (v.isEmpty) return;
     }
+    if (v.isEmpty) return;
     setState(() => _busy = true);
     try {
       await widget.onSend(v);
@@ -943,6 +960,14 @@ class _AnswerBoxState extends State<_AnswerBox> {
                   }),
                 ),
             ],
+          ),
+          const SizedBox(height: 8),
+        ] else if (_isChipList) ...[
+          MultiItemChipField(
+            items: _chipItems,
+            controller: _c,
+            enabled: !_busy,
+            onChanged: (items) => setState(() => _chipItems = items),
           ),
           const SizedBox(height: 8),
         ] else ...[

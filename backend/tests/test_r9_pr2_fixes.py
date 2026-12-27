@@ -21,8 +21,10 @@ def test_board_lane_company_fallback_never_shares_the_career_1_profile_dir():
     board = selected_apply.executor_profile_dir("career", "board")
     career1 = selected_apply.executor_profile_dir("career", "career-1")
     career2 = selected_apply.executor_profile_dir("career", "career-2")
-    assert len({board, career1, career2}) == 3
+    career3 = selected_apply.executor_profile_dir("career", "career-3")
+    assert len({board, career1, career2, career3}) == 4
     assert board.name == "career-board" and career1.name == "career" and career2.name == "career-2"
+    assert career3.name == "career-3"
     # board sites keep their own saved sign-in profiles
     assert selected_apply.executor_profile_dir("linkedin", "board").name == "linkedin"
     assert selected_apply.executor_profile_dir("naukri", "board").name == "naukri"

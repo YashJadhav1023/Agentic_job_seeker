@@ -221,3 +221,54 @@ def test_query_requires_meaningful_overlap_for_multiword_queries():
     assert public_feeds._query_matches("Marketing Manager", "Marketing Manager")
     assert not public_feeds._query_matches("Marketing Manager", "Engineering Manager")
     assert public_feeds._query_matches("Senior Cloud Platform Engineer", "Cloud Platform Engineer")
+
+
+def test_remote_search_filters_country_restricted_roles_against_profile():
+    india_locs = ["Pune", "Bangalore", "Hyderabad", "Remote"]
+    assert public_feeds.location_matches("Worldwide", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert public_feeds.location_matches("Anywhere in the World", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert public_feeds.location_matches("India", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert public_feeds.location_matches("Pune", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert not public_feeds.location_matches("Poland", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert not public_feeds.location_matches("Spain", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert not public_feeds.location_matches("United States", "Remote", is_remote=True, allowed_locations=india_locs)
+    assert public_feeds.location_matches("United States", "Remote", is_remote=True, allowed_locations=["Austin, TX", "Remote"])
+    assert public_feeds.location_matches("Poland", "Remote", is_remote=True, allowed_locations=["Remote"])
+    assert public_feeds.location_matches("Poland", "Remote", is_remote=True, allowed_locations=None)
+
+
+def test_search_stops_fetching_after_merged_cap_is_reached(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "hub.db")
+    monkeypatch.setattr(core, "load_profile", lambda: MARKETING_PROFILE)
+    calls = []
+
+    def tracking_get(url, **kwargs):
+        calls.append(url)
+        if "himalayas" in url:
+            return _Resp(200, {
+                "jobs": [
+                    {
+                        "title": "Marketing Manager",
+                        "companyName": f"Co{i}",
+                        "locationRestrictions": [],
+                        "applicationLink": f"https://himalayas.app/jobs/{i}",
+                        "guid": f"him-{i}",
+                    }
+                    for i in range(3)
+                ]
+            })
+        raise AssertionError(f"should not fetch {url} after cap is reached")
+
+    out = public_feeds.search(
+        query="Marketing Manager",
+        location="Remote",
+        profile=MARKETING_PROFILE,
+        limit=2,
+        save=False,
+        http_get=tracking_get,
+    )
+    assert out["count"] == 2
+    assert len(calls) == 1
+    assert len(out["provider_outcomes"]) == 1
+    assert out["provider_outcomes"][0]["site"] == "feed-himalayas"
+    assert out["search_status"] == "ok"

@@ -72,7 +72,7 @@ void main() {
             'openwebninja': 'openwebninja credits exhausted',
           },
           'key_env_overrides': {},
-          'llm': {'provider': 'openai', 'model': 'gemini-3.5-flash-lite', 'ready': true},
+          'llm': {'provider': 'openai', 'display_provider': 'gemini', 'model': 'gemini-3.5-flash-lite', 'ready': true},
           'resume': {'exists': true},
           'scheduler': {'alarms': []},
         }),
@@ -86,6 +86,7 @@ void main() {
     expect(find.byKey(const ValueKey('settings-serpapi-key')), findsOneWidget);
     expect(find.text('OpenWeb Ninja API key'), findsOneWidget);
     expect(find.text('SerpApi API key'), findsOneWidget);
+    expect(find.text('Smart assistant: GEMINI'), findsOneWidget);
     expect(find.textContaining('openwebninja credits exhausted'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

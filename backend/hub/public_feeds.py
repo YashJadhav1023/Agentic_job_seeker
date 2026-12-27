@@ -85,11 +85,50 @@ def _loc_phrases(value: str, *, allow_us_states: bool = True) -> set[str]:
     return out
 
 
-def location_matches(job_loc: str, target_loc: str, *, is_remote: bool = False) -> bool:
+def _allowed_location_sets(allowed_locations: list[str] | set[str] | tuple[str, ...] | None) -> tuple[set[str], set[str]]:
+    if not allowed_locations:
+        return set(), set()
+    import form_qa
+    phrases: set[str] = set()
+    countries: set[str] = set()
+    for entry in allowed_locations:
+        raw = str(entry or "").strip()
+        if not raw or _norm_loc(raw) in WORLDWIDE_TERMS:
+            continue
+        phrases.update(_loc_phrases(raw))
+        ck = form_qa.location_country_key(raw)
+        if ck:
+            countries.add(ck)
+        countries.update(form_qa._extract_countries(raw, profile=True))
+    return phrases, countries
+
+
+def location_matches(
+    job_loc: str,
+    target_loc: str,
+    *,
+    is_remote: bool = False,
+    allowed_locations: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> bool:
     """Worldwide remote roles match everywhere; restricted or non-remote roles must match whole city/country phrases."""
     target_norm = _norm_loc(target_loc)
     job_norm = _norm_loc(job_loc)
     if target_norm in WORLDWIDE_TERMS:
+        if job_norm in WORLDWIDE_TERMS or any(p in job_norm for p in ("anywhere", "worldwide", "global")):
+            return bool(is_remote) or job_norm in WORLDWIDE_TERMS or "remote" in job_norm or any(
+                p in job_norm for p in ("anywhere", "worldwide", "global")
+            )
+        allowed_phrases, allowed_countries = _allowed_location_sets(allowed_locations)
+        if allowed_phrases or allowed_countries:
+            import form_qa
+            j_phrases = _loc_phrases(job_loc)
+            if allowed_phrases and (j_phrases & allowed_phrases):
+                return True
+            j_countries = form_qa._extract_countries(job_loc, profile=True)
+            j_ck = form_qa.location_country_key(job_loc)
+            if j_ck:
+                j_countries = set(j_countries) | {j_ck}
+            return bool(allowed_countries and (j_countries & allowed_countries))
         return bool(is_remote) or job_norm in WORLDWIDE_TERMS or "remote" in job_norm
     if job_norm in WORLDWIDE_TERMS:
         return bool(is_remote) or not job_norm
@@ -343,6 +382,8 @@ def search(
 ) -> dict:
     """Fetch all five zero-key public feeds, filter for the current user, and optionally save to hub.db."""
     p = profile if profile is not None else core.load_profile()
+    raw_allowed = (p.get("search") or {}).get("locations")
+    allowed_locs = raw_allowed if isinstance(raw_allowed, list) else None
     getter = http_get or requests.get
     cap = max(1, min(int(limit), 50))
     jobs, outcomes, seen_urls = [], [], set()
@@ -360,9 +401,23 @@ def search(
                     continue
                 if not _passes_profile_title(p, title):
                     continue
-                if not location_matches(item.get("location") or "", location, is_remote=bool(item.get("is_remote"))):
+                if not location_matches(
+                    item.get("location") or "",
+                    location,
+                    is_remote=bool(item.get("is_remote")),
+                    allowed_locations=allowed_locs,
+                ):
                     continue
                 seen_urls.add(url)
+                raw_loc = str(item.get("location") or "").strip()
+                norm_raw = _norm_loc(raw_loc)
+                saved_loc = (
+                    f"Remote ({raw_loc})"
+                    if item.get("is_remote") and raw_loc and norm_raw not in WORLDWIDE_TERMS
+                    and "remote" not in norm_raw
+                    and not any(w in norm_raw for w in ("anywhere", "worldwide", "global"))
+                    else raw_loc
+                )
                 if save:
                     if autopilot.save_job({
                         "source": item["source"],
@@ -370,7 +425,7 @@ def search(
                         "url": url,
                         "title": title,
                         "company": item.get("company") or "",
-                        "location": item.get("location") or "",
+                        "location": saved_loc,
                         "posted": item.get("posted") or "",
                         "description": (item.get("description") or "")[:12000],
                         "apply_type": "external",
@@ -391,7 +446,7 @@ def search(
                 "status": "ok" if kept else "no_results",
             })
             if len(jobs) >= cap:
-                continue
+                break
         except Exception as exc:  # noqa: BLE001 - isolate one failing feed from the others
             outcomes.append({
                 "site": feed_name,

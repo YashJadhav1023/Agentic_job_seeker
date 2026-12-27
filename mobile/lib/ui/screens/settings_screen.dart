@@ -1032,7 +1032,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           : AppTheme.textMutedOf(context),
                     ),
                     title: Text(
-                      'Smart assistant: ${(llm['provider'] ?? 'none').toString().toUpperCase()}',
+                      'Smart assistant: ${(llm['display_provider'] ?? llm['provider'] ?? 'none').toString().toUpperCase()}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,

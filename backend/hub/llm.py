@@ -522,9 +522,26 @@ def chat(prompt: str, c: dict | None = None, retries: int = 1) -> str:
     return _chat(prompt, c, retries, text=True)
 
 
+def _display_provider(c: dict) -> str:
+    """Friendly provider name for UI display while keeping internal provider routing intact."""
+    p = str(c.get("provider") or "none").strip().lower()
+    if p != "openai":
+        return p
+    from urllib.parse import urlsplit
+    host = (urlsplit(str(c.get("base_url") or "")).hostname or "").lower()
+    if host == "generativelanguage.googleapis.com" or host.endswith("-aiplatform.googleapis.com"):
+        return "gemini"
+    if host == "api.groq.com":
+        return "groq"
+    if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
+        return "openrouter"
+    return "openai"
+
+
 def status(profile: dict | None = None) -> dict:
     c = cfg(profile)
     ok, why = available(c)
-    return {"provider": c["provider"], "model": c.get("model") or "(default)", "ready": ok, "reason": why,
+    return {"provider": c["provider"], "display_provider": _display_provider(c), "model": c.get("model") or "(default)",
+            "ready": ok, "reason": why,
             "usage": _usage_read(), "daily": resilience.metrics_today(),
             "breaker": resilience.breaker_state(_breaker_name(c))}

@@ -245,9 +245,19 @@ def _record_naukri_output(stdout: str, profile: dict, budget: int) -> tuple[int,
     return new, blocked
 
 
-def discover_naukri(profile: dict, c: dict, budget: int) -> int:
+def naukri_search_hold() -> str:
+    """Shared by every hosted board search. Existing application holds are separate."""
+    import naukri_alerts
+    if naukri_alerts.enabled():
+        return "Naukri web search blocked while automatic email alerts are enabled."
     if platform_blocked("naukri_search"):
-        log("naukri discovery on cooldown, skipped")
+        return "Naukri web search blocked by the current cooldown."
+    return ""
+
+
+def discover_naukri(profile: dict, c: dict, budget: int) -> int:
+    if hold := naukri_search_hold():
+        log(hold)
         return 0
     s = profile["search"]
     queries = [[kw, loc or preferred_country(profile).lower()] for kw, loc in search_pairs(profile, c, "naukri_pairs")]
@@ -297,7 +307,7 @@ def discover_jobspy(profile: dict, c: dict, budget: int) -> int:
     """No-login boards via JobSpy (LinkedIn guest API, Naukri, Indeed). Optional: autopilot.use_jobspy: true."""
     import jobspy_tool
     sites = c.get("jobspy_sites") or ["linkedin", "naukri", "indeed"]
-    if platform_blocked("naukri_search"):
+    if "naukri" in sites and naukri_search_hold():
         sites = [site for site in sites if site != "naukri"]
         if not sites:
             return 0
@@ -1546,13 +1556,18 @@ def run(opts: dict) -> dict:
         if "linkedin" in platforms:
             found["linkedin"] = discover_linkedin(p, c, budget)
         if "naukri" in platforms and not stopped():
-            found["naukri"] = discover_naukri(p, c, budget)
-            pause = platform_blocked("naukri_search")
-            if pause:
-                summary["naukri_search_paused"] = ("access denied" if "access denied" in pause.lower() else
-                                                   "rate limited" if "rate limited" in pause.lower() else
-                                                   "timed out" if ("timed out" in pause.lower() or "timeout" in pause.lower())
-                                                   else "unavailable")
+            import naukri_alerts
+            if naukri_alerts.enabled():
+                summary["naukri_alerts"] = naukri_alerts.sync(p, budget)
+                found["naukri"] = summary["naukri_alerts"]["saved"]
+            else:
+                found["naukri"] = discover_naukri(p, c, budget)
+                pause = platform_blocked("naukri_search")
+                if pause:
+                    summary["naukri_search_paused"] = ("access denied" if "access denied" in pause.lower() else
+                                                       "rate limited" if "rate limited" in pause.lower() else
+                                                       "timed out" if ("timed out" in pause.lower() or "timeout" in pause.lower())
+                                                       else "unavailable")
         if "indeed" in platforms and not stopped():
             found["indeed"] = discover_indeed(p, c, budget, dry)
         if c.get("use_jobspy") and not stopped():
@@ -1681,6 +1696,11 @@ def _phase_notes(summary: dict, dry: bool) -> list:
     if summary.get("naukri_search_paused"):
         notes.append(f"Naukri search paused ({summary['naukri_search_paused']}). "
                      "Open Naukri alerts in Menu to review direct links.")
+    alerts = summary.get("naukri_alerts")
+    if isinstance(alerts, dict):
+        notes.append(f"Naukri alerts added {_plural(alerts['saved'], 'job')} for phone review.")
+        if alerts["status"] != "ok":
+            notes.append("Naukri alert sync was incomplete. Check Menu → Naukri alerts.")
     for ph in summary.get("platform_apply") or []:
         if not isinstance(ph, dict):
             continue

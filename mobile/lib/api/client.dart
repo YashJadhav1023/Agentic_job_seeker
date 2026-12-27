@@ -322,6 +322,26 @@ class ApiClient {
         ),
       )) as Map<String, dynamic>;
 
+  Future<Map<String, dynamic>> naukriAlertStatus() async => (await _send(
+    () => _http.get(_u('/api/v1/naukri-alerts'), headers: _headers),
+    timeout: _statusTimeout,
+  )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> setNaukriAlerts(bool enabled) async =>
+      (await _send(
+        () => _http.put(
+          _u('/api/v1/naukri-alerts'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'enabled': enabled}),
+        ),
+        timeout: _statusTimeout,
+      )) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> syncNaukriAlerts() async => (await _send(
+    () => _http.post(_u('/api/v1/naukri-alerts/sync'), headers: _headers),
+    timeout: const Duration(seconds: 60),
+  )) as Map<String, dynamic>;
+
   /// Phone alert channels: {ntfy: {configured, server, topic_hint}, telegram: {configured}, last_test}.
   Future<Map<String, dynamic>> notificationStatus() async => (await _send(
     () => _http.get(_u('/api/v1/notifications/status'), headers: _headers),

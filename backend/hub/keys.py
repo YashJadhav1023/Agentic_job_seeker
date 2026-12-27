@@ -26,6 +26,8 @@ KNOWN = {
     "llm": (("JOBHUB_LLM_API_KEY", "LLM_API_KEY"), "llm_api_key"),
     "groq": (("GROQ_API_KEY",), "groq_api_key"),
     "telegram": (("TELEGRAM_BOT_TOKEN",), "telegram_bot_token"),
+    "openwebninja": (("JOBHUB_OPENWEBNINJA_API_KEY", "OPENWEBNINJA_API_KEY"), "openwebninja_api_key"),
+    "serpapi": (("JOBHUB_SERPAPI_API_KEY", "SERPAPI_API_KEY"), "serpapi_api_key"),
 }
 
 # Shapes of keys that could show up in provider error output.
@@ -34,8 +36,8 @@ _KEY_SHAPES = re.compile(r"(jina_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{8,}|ksk_[A-Za-
 _AUTH_RX = re.compile(r"\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]*(api[ _-]*)?(key|token)|expired[ _-]*(api[ _-]*)?(key|token)|"
                       r"authentication (failed|required)|not logged in", re.I)
 _CREDIT_RX = re.compile(r"\b402\b|insufficient[ _-]*(credits?|funds|balance)|out of credits|credits? (exhausted|used up)|"
-                        r"quota|usage limit|limit exceeded|payment required|billing|subscription (required|expired)|"
-                        r"upgrade your plan", re.I)
+                        r"searches?.*(?:exhausted|used|run out)|run out of searches|quota|usage limit|limit exceeded|"
+                        r"payment required|billing|subscription (required|expired)|upgrade your plan", re.I)
 _RATE_LIMIT_RX = re.compile(r"rate[ _-]?limit(?:ed|s|ing)?|too many requests|tokens? per minute|"
                             r"requests? per minute|\btpm\b|\brpm\b", re.I)
 

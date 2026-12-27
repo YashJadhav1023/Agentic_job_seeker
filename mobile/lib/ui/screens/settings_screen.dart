@@ -425,10 +425,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final telegramTokenOnly =
         creds['telegram_ready'] == false && creds['telegram_bot_token'] == true;
     final jinaEnv = keyEnvOverrides['jina'] == true;
+    final openwebninjaEnv = keyEnvOverrides['openwebninja'] == true;
+    final serpapiEnv = keyEnvOverrides['serpapi'] == true;
     final firecrawlCooldown = '${keyCooldowns['firecrawl'] ?? ''}'.trim();
     final jinaCooldown = '${keyCooldowns['jina'] ?? ''}'.trim();
+    final openwebninjaCooldown = '${keyCooldowns['openwebninja'] ?? ''}'.trim();
+    final serpapiCooldown = '${keyCooldowns['serpapi'] ?? ''}'.trim();
     final anyScraperCooldown =
-        firecrawlCooldown.isNotEmpty || jinaCooldown.isNotEmpty;
+        firecrawlCooldown.isNotEmpty ||
+        jinaCooldown.isNotEmpty ||
+        openwebninjaCooldown.isNotEmpty ||
+        serpapiCooldown.isNotEmpty;
     final sessions = ((status?['login_sessions_saved'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final res = ((status?['resume'] as Map?) ?? const {})
@@ -1267,6 +1274,122 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
                           : 'Paste a Jina Reader key (jina_...). When credits run out, swap it here — cooldown lifts automatically.',
                       envOverridden: jinaEnv,
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    key: const ValueKey('settings-openwebninja-key'),
+                    enabled: connected,
+                    leading: Icon(
+                      openwebninjaCooldown.isNotEmpty
+                          ? Icons.warning_amber_rounded
+                          : Icons.public_rounded,
+                      color: openwebninjaCooldown.isNotEmpty
+                          ? AppTheme.warnOf(context)
+                          : creds['openwebninja_api_key'] == true
+                          ? AppTheme.successOf(context)
+                          : AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'OpenWeb Ninja API key',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      openwebninjaEnv
+                          ? (openwebninjaCooldown.isNotEmpty
+                                ? '$openwebninjaCooldown · set in server .env (update .env to replace)'
+                                : 'Set in server .env — update .env to replace')
+                          : openwebninjaCooldown.isNotEmpty
+                          ? '$openwebninjaCooldown · tap to swap key'
+                          : creds['openwebninja_api_key'] == true
+                          ? 'Saved on server · primary for Google Jobs & Glassdoor'
+                          : 'Optional · primary API for Google Jobs & Glassdoor',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: openwebninjaCooldown.isNotEmpty
+                            ? AppTheme.warnOf(context)
+                            : AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    trailing: Text(
+                      creds['openwebninja_api_key'] == true ||
+                              openwebninjaCooldown.isNotEmpty
+                          ? 'Swap'
+                          : 'Add',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryTextOf(context),
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'openwebninja_api_key',
+                      'OpenWeb Ninja API key',
+                      openwebninjaEnv
+                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
+                          : 'Paste your OpenWeb Ninja Real-Time Jobs Data X-API-Key. Used first for Google Jobs and Glassdoor.',
+                      envOverridden: openwebninjaEnv,
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  _SettingsTile(
+                    key: const ValueKey('settings-serpapi-key'),
+                    enabled: connected,
+                    leading: Icon(
+                      serpapiCooldown.isNotEmpty
+                          ? Icons.warning_amber_rounded
+                          : Icons.saved_search_rounded,
+                      color: serpapiCooldown.isNotEmpty
+                          ? AppTheme.warnOf(context)
+                          : creds['serpapi_api_key'] == true
+                          ? AppTheme.successOf(context)
+                          : AppTheme.primaryOf(context),
+                    ),
+                    title: const Text(
+                      'SerpApi API key',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      serpapiEnv
+                          ? (serpapiCooldown.isNotEmpty
+                                ? '$serpapiCooldown · set in server .env (update .env to replace)'
+                                : 'Set in server .env — update .env to replace')
+                          : serpapiCooldown.isNotEmpty
+                          ? '$serpapiCooldown · tap to swap key'
+                          : creds['serpapi_api_key'] == true
+                          ? 'Saved on server · fallback for Google Jobs'
+                          : 'Optional · automatic fallback if OpenWeb Ninja fails',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: serpapiCooldown.isNotEmpty
+                            ? AppTheme.warnOf(context)
+                            : AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                    trailing: Text(
+                      creds['serpapi_api_key'] == true ||
+                              serpapiCooldown.isNotEmpty
+                          ? 'Swap'
+                          : 'Add',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryTextOf(context),
+                      ),
+                    ),
+                    onTap: () => _setSecret(
+                      'serpapi_api_key',
+                      'SerpApi API key',
+                      serpapiEnv
+                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
+                          : 'Paste your SerpApi private API key. Used automatically when OpenWeb Ninja is unset or out of quota.',
+                      envOverridden: serpapiEnv,
                     ),
                   ),
                     ],

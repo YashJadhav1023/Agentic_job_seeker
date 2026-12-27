@@ -1590,6 +1590,21 @@ def run(opts: dict) -> dict:
                                                   "profile": p}, log=log)
         except Exception as e:  # noqa: BLE001 - a scanner failure must not stop scoring / applying
             summary["careerops"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
+    if opts.get("feeds", c.get("public_feeds", True)) and os.environ.get("JOBHUB_PUBLIC_FEEDS", "1") != "0" and not stopped():
+        import public_feeds  # lazy: zero-key global all-industry feeds
+        try:
+            feed_kws = [k for k in (p.get("search", {}).get("keywords") or []) if k]
+            feed_locs = [l for l in (p.get("search", {}).get("locations") or []) if l and str(l).lower() != "all"]
+            if feed_kws:
+                fkw = core.rotate("public_feeds_kw", feed_kws, 1)[0]
+                floc = core.rotate("public_feeds_loc", feed_locs or ["Remote"], 1)[0]
+                fres = public_feeds.search(query=fkw, location=floc, profile=p, limit=15, save=True)
+                summary["public_feeds"] = {
+                    "query": fkw, "location": floc,
+                    "status": fres["search_status"], "saved": fres["saved_to_hub"], "count": fres["count"],
+                }
+        except Exception as e:  # noqa: BLE001 - a feed failure must not stop scoring / applying
+            summary["public_feeds"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
     log("phase: scoring")
     summary["scoring"] = score_new(p, c)
     if max_job_id is not None:  # without a baseline every job would look newly discovered

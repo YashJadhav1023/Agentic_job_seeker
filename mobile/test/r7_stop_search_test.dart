@@ -221,7 +221,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
+    for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
       final chip = find.widgetWithText(FilterChip, name);
       await reveal(tester, chip);
       await tester.tap(chip);
@@ -304,7 +304,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final board in ['Indeed', 'Naukri']) {
+    for (final board in ['Indeed', 'Naukri', 'Free Feeds']) {
       await toggleBoard(board);
     }
     await startSearch();
@@ -402,7 +402,7 @@ void main() {
 
         await tester.tap(find.text('New search'));
         await tester.pumpAndSettle();
-        for (final board in ['Indeed', 'Naukri']) {
+        for (final board in ['Indeed', 'Naukri', 'Free Feeds']) {
           final chip = find.widgetWithText(FilterChip, board);
           await reveal(tester, chip);
           await tester.tap(chip);

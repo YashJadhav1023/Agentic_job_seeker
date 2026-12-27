@@ -19,6 +19,7 @@ const _boards = [
   ('linkedin', 'LinkedIn'),
   ('indeed', 'Indeed'),
   ('naukri', 'Naukri'),
+  ('feeds', 'Free Feeds'),
   ('google', 'Google Jobs'),
   ('glassdoor', 'Glassdoor'),
   ('career', 'Career'),
@@ -61,7 +62,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   final _postLocations = TextEditingController();
   _SearchMode _mode = _SearchMode.boards;
   final _cities = <String>[];
-  final _sites = <String>{'linkedin', 'indeed', 'naukri'};
+  final _sites = <String>{'linkedin', 'indeed', 'naukri', 'feeds'};
   bool _autoApply = false;
   bool _preview = true;
   bool _applying = false;
@@ -771,7 +772,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               ],
             ),
             const SizedBox(height: 6),
-            _helper('Google Jobs and Glassdoor often block the server.'),
+            _helper('Free Feeds need no key. Google Jobs & Glassdoor use OpenWeb Ninja with SerpApi fallback.'),
             if (_sites.contains('career')) ...[
               const SizedBox(height: 14),
               Text(

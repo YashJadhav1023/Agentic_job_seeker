@@ -170,7 +170,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
+      for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
         final chip = find.widgetWithText(FilterChip, name);
         await reveal(tester, chip);
         expect(tester.widget<FilterChip>(chip).selected, isTrue);

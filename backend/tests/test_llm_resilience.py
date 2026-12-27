@@ -455,6 +455,20 @@ def test_telemetry_never_stores_prompts_responses_or_secrets(net):
     assert PRIMARY_KEY not in json.dumps(st) and "PROMPT-MARKER" not in json.dumps(st)
 
 
+def test_status_display_provider_distinguishes_gemini_groq_and_openai():
+    cases = [
+        ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini"),
+        ("https://api.groq.com/openai/v1", "groq"),
+        ("https://openrouter.ai/api/v1", "openrouter"),
+        ("https://api.openai.com/v1", "openai"),
+        ("", "openai"),
+    ]
+    for url, expected in cases:
+        st = llm.status({"llm": {"provider": "openai", "base_url": url, "model": "test-model"}})
+        assert st["provider"] == "openai"
+        assert st["display_provider"] == expected
+
+
 @pytest.mark.parametrize("status,calls_per_scan", [(429, 2), (500, 4), (None, 4)])
 def test_post_scan_stops_calling_llm_only_after_429(monkeypatch, status, calls_per_scan):
     calls, logs = [], []

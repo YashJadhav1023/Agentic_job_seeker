@@ -23,13 +23,13 @@ KNOWN = {
     "jina": (("JOBHUB_JINA_API_KEY", "JINA_API_KEY"), "jina_api_key"),
     "firecrawl": (("JOBHUB_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY"), "firecrawl_api_key"),
     "kiro": (("KIRO_API_KEY",), "kiro_api_key"),
-    "llm": (("JOBHUB_LLM_API_KEY", "GROQ_API_KEY", "LLM_API_KEY"), "llm_api_key"),
+    "llm": (("JOBHUB_LLM_API_KEY", "LLM_API_KEY"), "llm_api_key"),
     "groq": (("GROQ_API_KEY",), "groq_api_key"),
     "telegram": (("TELEGRAM_BOT_TOKEN",), "telegram_bot_token"),
 }
 
 # Shapes of keys that could show up in provider error output.
-_KEY_SHAPES = re.compile(r"(jina_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{8,}|ksk_[A-Za-z0-9]{8,}|fc-[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{12,}|\b\d{6,}:[A-Za-z0-9_\-]{20,}|"
+_KEY_SHAPES = re.compile(r"(jina_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{8,}|ksk_[A-Za-z0-9]{8,}|fc-[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{12,}|AQ\.[A-Za-z0-9._\-]{20,}|\b\d{6,}:[A-Za-z0-9_\-]{20,}|"
                          r"Bearer\s+[A-Za-z0-9._\-]{12,})")
 _AUTH_RX = re.compile(r"\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]*(api[ _-]*)?(key|token)|expired[ _-]*(api[ _-]*)?(key|token)|"
                       r"authentication (failed|required)|not logged in", re.I)
@@ -45,20 +45,25 @@ def _clean(v) -> str:
     return "" if v.lower() in PLACEHOLDERS else v
 
 
-def get(name: str) -> str:
-    """The key for a logical name ("firecrawl", "kiro", "llm", "telegram"), or "" when it is missing or a placeholder."""
+def _own(name: str) -> str:
+    """The key configured directly for `name` (no cross-fallback from `llm` to `groq`)."""
     envs, secret = KNOWN[name]
     for e in envs:
         v = _clean(os.environ.get(e))
         if v:
             return v
     try:
-        own = _clean(core.read_secret(secret))
+        return _clean(core.read_secret(secret))
     except PermissionError:  # the secret file has loose permissions: refuse it rather than use or print it
         return ""
+
+
+def get(name: str) -> str:
+    """The key for a logical name ("firecrawl", "kiro", "llm", "groq", "telegram"), or "" when missing."""
+    own = _own(name)
     if own:
         return own
-    if name == "llm":  # Groq's key is the default LLM key, even when only the secret file is set
+    if name == "llm":  # Groq's key is the default LLM key when no separate llm key is set
         return get("groq")
     return ""
 
@@ -132,8 +137,13 @@ def failed(name: str) -> str:
 
 
 def _names(name: str) -> list:
-    """Groq and the generic LLM key are one operational credential: cooldowns and clears stay in sync."""
-    return ["llm", "groq"] if name in ("llm", "groq") else [name]
+    """Link cooldowns only when `llm` and `groq` share the same credential; unrelated keys cool down independently."""
+    if name in ("llm", "groq"):
+        own_llm, own_groq = _own("llm"), _own("groq")
+        if own_llm and own_llm != own_groq:
+            return [name]
+        return ["llm", "groq"]
+    return [name]
 
 
 def mark_failed(name: str, kind: str, hours: float = 6.0, profile: dict | None = None) -> None:

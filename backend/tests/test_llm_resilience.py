@@ -518,3 +518,114 @@ def test_both_fail_raises_429_when_primary_other_error_and_fallback_429(net):
     with pytest.raises(llm.LLMError) as ei:
         llm.chat_json(PROMPT, conf(), retries=0)
     assert ei.value.status == 429
+
+
+def test_gemini_primary_fails_over_to_groq_with_separate_keys(monkeypatch):
+    gemini_key = "AQ.GeminiPrimaryTestKey_0123456789abcdef"
+    groq_key = "gsk_GroqFallbackOnly_0123456789abcdef"
+    for var in ("JOBHUB_LLM_API_KEY", "LLM_API_KEY", "GROQ_API_KEY", "JOBHUB_FALLBACK_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("JOBHUB_LLM_API_KEY", gemini_key)
+    monkeypatch.setenv("GROQ_API_KEY", groq_key)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    seen = []
+
+    def fake(req, timeout=None):
+        seen.append((req.full_url, {k.lower(): v for k, v in req.header_items()}, json.loads(req.data)))
+        if "generativelanguage.googleapis.com" in req.full_url:
+            raise http_error(req.full_url, 429)
+        return groq_ok(json.dumps({"who": "groq-fb"}))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    c = {
+        "provider": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-3.5-flash-lite",
+        "fallback_provider": "openai",
+        "fallback_base_url": "https://api.groq.com/openai/v1",
+        "fallback_model": "openai/gpt-oss-20b",
+        "timeout_sec": 5,
+        "breaker_threshold": 2,
+        "breaker_cooldown_sec": 60,
+    }
+    assert llm.chat_json(PROMPT, c, retries=0) == {"who": "groq-fb"}
+    assert "generativelanguage.googleapis.com" in seen[0][0]
+    assert seen[0][1]["authorization"] == "Bearer " + gemini_key
+    assert "api.groq.com" in seen[1][0]
+    assert seen[1][1]["authorization"] == "Bearer " + groq_key
+    assert seen[1][2]["model"] == "openai/gpt-oss-20b"
+    assert gemini_key not in json.dumps(seen[1][1])
+
+
+def test_gemini_auth_failure_does_not_cooldown_groq_fallback(monkeypatch):
+    gemini_key = "AQ.GeminiAuthBadTestKey_0123456789abcdef"
+    groq_key = "gsk_GroqStillGood_0123456789abcdef"
+    for var in ("JOBHUB_LLM_API_KEY", "LLM_API_KEY", "GROQ_API_KEY", "JOBHUB_FALLBACK_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("JOBHUB_LLM_API_KEY", gemini_key)
+    monkeypatch.setenv("GROQ_API_KEY", groq_key)
+    keys.clear("llm")
+    keys.clear("groq")
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+
+    def fake(req, timeout=None):
+        if "generativelanguage.googleapis.com" in req.full_url:
+            raise http_error(req.full_url, 401)
+        return groq_ok(json.dumps({"who": "groq-alive"}))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    c = {
+        "provider": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-3.5-flash-lite",
+        "fallback_provider": "openai",
+        "fallback_base_url": "https://api.groq.com/openai/v1",
+        "fallback_model": "openai/gpt-oss-20b",
+        "timeout_sec": 5,
+    }
+    assert llm.chat_json(PROMPT, c, retries=0) == {"who": "groq-alive"}
+    assert keys.failed("llm")
+    assert not keys.failed("groq")
+    assert gemini_key not in keys.redact(f"bad key {gemini_key}")
+
+
+def test_llm_secret_file_not_shadowed_by_groq_env(monkeypatch):
+    gemini_key = "AQ.GeminiSecretFileKey_0123456789abcdef"
+    groq_key = "gsk_GroqEnvKey_0123456789abcdef"
+    for var in ("JOBHUB_LLM_API_KEY", "LLM_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", groq_key)
+    monkeypatch.setattr(core, "read_secret", lambda name: gemini_key if name == "llm_api_key" else "")
+    assert keys.get("llm") == gemini_key
+    assert keys.get("groq") == groq_key
+
+
+def test_is_groq_rejects_spoofed_urls_and_plain_http():
+    assert llm._is_groq({"base_url": "https://api.groq.com/openai/v1"}) is True
+    assert llm._is_groq({"base_url": "https://API.GROQ.COM/openai/v1"}) is True
+    assert llm._is_groq({"base_url": "http://api.groq.com/openai/v1"}) is False
+    assert llm._is_groq({"base_url": "https://evil.example/api.groq.com/v1"}) is False
+    assert llm._is_groq({"base_url": "https://api.groq.com.evil.example/v1"}) is False
+    assert llm._is_groq({"base_url": "https://evil.example/?ref=api.groq.com"}) is False
+
+
+def test_cross_host_keys_never_leak_between_gemini_and_groq(monkeypatch):
+    gemini_key = "AQ.GeminiOnlyTestKey_0123456789abcdef"
+    groq_key = "gsk_GroqOnlyTestKey_0123456789abcdef"
+    for var in ("JOBHUB_LLM_API_KEY", "LLM_API_KEY", "GROQ_API_KEY", "JOBHUB_FALLBACK_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", groq_key)
+    gemini_cfg = {"provider": "openai", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-3.5-flash-lite"}
+    assert llm._openai_key(gemini_cfg) == ""
+    spoof_fb = {"provider": "openai", "base_url": "https://evil.example/?x=api.groq.com", "_isolated": True}
+    assert llm._openai_key(spoof_fb) == ""
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("JOBHUB_LLM_API_KEY", gemini_key)
+    groq_cfg = {"provider": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-20b"}
+    assert llm._openai_key(groq_cfg) == ""
+    keys.clear("llm")
+    keys.clear("groq")
+    keys.mark_failed("llm", "invalid", hours=1, profile={})
+    assert keys.failed("llm")
+    assert not keys.failed("groq")

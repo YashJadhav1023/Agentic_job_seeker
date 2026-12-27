@@ -121,7 +121,13 @@ def login_platform(a):
 
 
 def _cooldown_display(name: str, reason: str) -> str:
-    if reason.endswith("human_check not answered"):
+    if name == "naukri_search":
+        import naukri_alerts
+        if naukri_alerts.enabled():
+            return "Web search is paused. Gmail is selected for discovery. Check Menu → Naukri alerts."
+    if name == "naukri_search" and any(s in reason.lower() for s in ("timeout", "timed out")):
+        prefix = "The page took too long to load. Review direct links in Menu → Naukri alerts."
+    elif reason.endswith("human_check not answered"):
         prefix = "'Are you human?' check was not solved."
     elif reason.endswith("login not answered"):
         prefix = "Sign-in was not finished."
@@ -264,6 +270,8 @@ def apply_jobs(a):
         ids = naukri_routes.employer_jobs(p, autopilot.cfg(p), dry, limit)
         if ids:
             return selected_apply.enqueue(p, ids, dry)
+        if hold := autopilot.naukri_search_hold():
+            return {"error": hold, "hint": "Open Naukri alerts in Menu to review direct links."}
     if platform == "indeed":
         indeed_blocked = autopilot.platform_blocked("indeed_search")
         if indeed_blocked and not a.get("ignore_cooldown"):

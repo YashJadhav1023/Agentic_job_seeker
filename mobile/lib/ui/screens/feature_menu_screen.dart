@@ -88,11 +88,11 @@ const featureGroups = <String, List<FeatureEntry>>{
     fullAutopilot,
     FeatureEntry(
       'Naukri alerts',
-      'Open job links from your alert emails on this device.',
+      'Import direct links from Gmail or paste them on this device.',
       Icons.mark_email_read_outlined,
       '/naukri-alerts',
       lucide: 'inbox',
-      keywords: 'paste job listings direct link',
+      keywords: 'paste job listings direct link automatic gmail import',
     ),
   ],
   'HR contacts & email': [

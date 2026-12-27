@@ -6,7 +6,7 @@ Usage: naukri_discover.py '<json params>'   params: queries [[keyword, location]
        experience (candidate years), pages (result pages per query, default 2)
 Output: one line per job:  JOB {json}
 """
-import json, os, random, re, subprocess, sys
+import json, os, random, re, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,6 +38,15 @@ def log(msg):
 
 NAVIGATION_TIMEOUT_MS = 25_000
 
+# A deferred script can stall DOMContentLoaded after the actual listing is readable.
+# Keep waiting on empty shells and share a single deadline with the initial response.
+_READY = """() => document.readyState === 'complete'
+    || performance.getEntriesByType('navigation')[0]?.domContentLoadedEventStart > 0
+    || /access denied/i.test(document.title)
+    || !!document.querySelector(
+        'div.srp-jobtuple-wrapper a.title, article.jobTuple a.title, [class*="dang-inner-html"], [class*="job-desc"]'
+    )?.textContent.trim()"""
+
 
 def _network_failure(exc):
     """Return a safe, low-detail reason for a failed Naukri navigation that should stop this batch."""
@@ -54,7 +63,8 @@ def _network_failure(exc):
 def _visit(page, url, settle_ms):
     """One navigation only. A timeout or transport failure is not evidence of a 403 or an expired login."""
     try:
-        response = page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+        start = time.monotonic()
+        response = page.goto(url, wait_until="commit", timeout=NAVIGATION_TIMEOUT_MS)
         if response is not None:
             if response.status == 403:
                 return "access denied"
@@ -62,6 +72,10 @@ def _visit(page, url, settle_ms):
                 return "rate limited"
             if response.status >= 500:
                 return "service unavailable"
+        remaining = NAVIGATION_TIMEOUT_MS - int((time.monotonic() - start) * 1000)
+        if remaining <= 0:
+            return "navigation timeout"
+        page.wait_for_function(_READY, timeout=remaining)
         page.wait_for_timeout(settle_ms)
         return "access denied" if "access denied" in page.title().casefold() else ""
     except (BrowserTimeout, TimeoutError):

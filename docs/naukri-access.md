@@ -23,8 +23,43 @@ The authenticated endpoints are `GET /api/v1/conversion` and
 ## Use job alerts during a search pause
 
 Naukri offers [free job alerts by email](https://resume.naukri.com/frequently-asked-questions-faq/how-to-create-free-job-alerts/).
-Set an alert for the roles and locations you want. Copy direct job links from
-an alert into **Menu → Naukri alerts**. For tracking links, open the job in
+Set an alert for the roles and locations you want.
+
+### Automatic discovery with Gmail
+
+1. Send the alerts to the Gmail inbox linked under **Settings & Linked Accounts**.
+2. Open **Menu → Naukri alerts → Automatic alerts** and turn on **Use Gmail for Naukri discovery**.
+3. Tap **Import now** or wait for the next Autopilot discovery run with Naukri selected.
+   Open **Review** to verify the employer and apply on your phone.
+
+This setting persists across runs. It replaces hosted Naukri searches, including
+JobSpy and the legacy board scanner, even after the cooldown ends. LinkedIn,
+career sites and verified employer links continue independently. An unavailable
+inbox never triggers a web retry. Turning the setting off restores hosted search
+once any active cooldown expires. Changing Gmail accounts requires fresh consent.
+The switch does not change application permissions or sign in to Naukri.
+
+The server uses the existing Gmail connection in read-only mode. It checks up
+to 20 recent inbox messages from the last three days using
+[Gmail IMAP search](https://developers.google.com/workspace/gmail/imap/imap-extensions).
+It accepts direct HTTPS job links only when Gmail reports a matching Naukri
+sender domain and a passing DMARC result. Messages over 512 KiB, attachments
+and redirects are skipped. It preserves read status and stores no email body.
+It derives the preview from the listing address, removes tracking parameters,
+checks the title filters and company blocklist against that text and skips
+known job IDs. A URL can omit details, so verify the actual role and company.
+Each import adds at most 30 jobs within the discovery budget, for phone review
+only. It never opens a listing, contacts an employer or submits an application.
+
+The authenticated settings endpoints are `GET /api/v1/naukri-alerts` and
+`PUT /api/v1/naukri-alerts` with `{"enabled": true}` or `{"enabled": false}`.
+The authenticated `POST /api/v1/naukri-alerts/sync` requires prior opt-in.
+Status contains counts and configuration flags. It excludes addresses and credentials.
+
+### Manual review on the phone
+
+Copy direct job links from an alert into **Menu → Naukri alerts**.
+For tracking links, open the job in
 your usual browser and copy the final listing address. Only paste job links.
 
 NextRole extracts direct HTTPS listing addresses on the device, removes query
@@ -34,9 +69,11 @@ mailbox, save a job, update conversion counts or start an application. Existing
 Phone apply handoffs remain available in Review.
 
 The server already uses [Playwright](https://github.com/microsoft/playwright-python).
-Discovery uses the configured display when present. On an access denial,
+Browser discovery uses the configured display when present. It checks the first
+HTTP response and can use readable listings while deferred scripts are still
+loading, within a single 25-second navigation budget. On an access denial,
 rate limit, server error or navigation failure it stops the search and pauses
-the source for six hours. The optional JobSpy search respects that pause.
+the source for six hours. Mixed searches skip Naukri and keep the other boards.
 An HTTP/2 stream failure or timeout alone cannot establish why access failed.
 Changing HTML parsers cannot recover a page the server never returned.
 

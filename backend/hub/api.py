@@ -465,6 +465,26 @@ def create_app() -> FastAPI:
             raise HTTPException(429, str(exc)) from exc
         return {"queued": True, "type": cmd["type"]}
 
+    @app.get("/api/v1/naukri-alerts", dependencies=auth)
+    def naukri_alert_status():
+        import naukri_alerts
+        return naukri_alerts.status(core.load_profile())
+
+    @app.put("/api/v1/naukri-alerts", dependencies=auth)
+    def set_naukri_alerts(body: dict = Body(...)):
+        import naukri_alerts
+        try:
+            return naukri_alerts.configure(core.load_profile(), body.get("enabled"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/v1/naukri-alerts/sync", dependencies=auth)
+    def sync_naukri_alerts():
+        import autopilot
+        import naukri_alerts
+        profile = core.load_profile()
+        return naukri_alerts.sync(profile, int(autopilot.cfg(profile)["max_discover"]))
+
     @app.post("/api/v1/notifications/ntfy/setup", dependencies=auth)
     def ntfy_setup(body: dict | None = Body(default=None)):
         """Create (or with {"rotate": true} replace) the ntfy topic and save it through the profile save path.

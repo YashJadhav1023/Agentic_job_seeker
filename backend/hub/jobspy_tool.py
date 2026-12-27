@@ -62,13 +62,18 @@ def multi_board_search(a: dict, scrape=None) -> dict:
     if "google" in sites:
         kw["google_search_term"] = f"{term} jobs near {location} since yesterday"
     describe = bool(a.get("fetch_description", False))
+    rows, outcomes = [], []
+    requested = sites
+    if "naukri" in sites and (hold := autopilot.naukri_search_hold()):
+        sites = [s for s in sites if s != "naukri"]
+        outcomes.append({"site": "naukri", "query": term, "location": location, "count": 0,
+                         "warnings": [], "status": "failed", "error": hold})
     # Naukri answers 406 "rate limited" to the per-job page JobSpy fetches for a description, so Naukri is
     # searched without descriptions; the other boards still get them when asked.
-    batches = [(sites, describe)]
+    batches = [(sites, describe)] if sites else []  # An empty list can select all boards in JobSpy.
     if describe and "naukri" in sites:
         others = [s for s in sites if s != "naukri"]
         batches = ([(others, True)] if others else []) + [(["naukri"], False)]
-    rows, outcomes = [], []
     for batch, fetch in batches:
         try:
             df = scrape(site_name=batch, linkedin_fetch_description=fetch, **kw)
@@ -116,7 +121,7 @@ def multi_board_search(a: dict, scrape=None) -> dict:
                 saved += 1
         jobs.append(j)
     status = search_status(outcomes, len(jobs))
-    result = {"query": term, "location": location, "sites": sites, "count": len(jobs),
+    result = {"query": term, "location": location, "sites": requested, "count": len(jobs),
               "filtered_out_by_title": skipped, "saved_to_hub": saved, "jobs": jobs,
               "search_status": status, "provider_outcomes": outcomes,
               "errors": [o for o in outcomes if o.get("error")],

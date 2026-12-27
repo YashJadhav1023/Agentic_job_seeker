@@ -641,6 +641,7 @@ void main() {
                       'need': 'answer',
                       'reason': 'The bot needs your answers to finish this form.',
                       'detail': timeoutDetail,
+                      'can_reopen_form': true,
                       'questions': <Map<String, dynamic>>[],
                       'screenshot': null,
                       'updated_at': '2026-12-18T17:55:00+05:30',
@@ -661,6 +662,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open job 701: full question must be a Text widget above the TextField (not labelText).
+      expect(find.text('Answer questions (1)'), findsOneWidget);
+      expect(find.text('Apply on company site (1)'), findsOneWidget);
       await tester.tap(find.text('Cloud Engineer'));
       await tester.pumpAndSettle();
       expect(find.text(longQ), findsOneWidget);
@@ -675,6 +678,11 @@ void main() {
       await tester.tap(find.text('SRE'));
       await tester.pumpAndSettle();
       expect(find.text(timeoutDetail), findsOneWidget);
+      expect(find.text('Reopen form'), findsOneWidget);
+      await tester.ensureVisible(find.text('Reopen form'));
+      await tester.tap(find.text('Reopen form'));
+      await tester.pumpAndSettle();
+      expect(find.text('Apply to this job'), findsOneWidget);
     },
   );
 

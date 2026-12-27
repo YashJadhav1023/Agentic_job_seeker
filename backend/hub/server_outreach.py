@@ -100,6 +100,13 @@ def send_hr_emails(a):
     except ValueError as exc:
         return {"error": str(exc)}
     limit = a.get("limit", 5)
+    only_emails = None
+    if "post_recipients" in a:
+        scope = a["post_recipients"]
+        if (not isinstance(scope, list) or not scope or len(scope) > 100
+                or any(not isinstance(x, str) or not x.strip() for x in scope)):
+            return {"error": "Invalid post recipient selection"}
+        only_emails = {x.strip().lower() for x in scope}
     if type(limit) is not int or not 1 <= limit <= 100:
         return {"error": "limit must be a whole number from 1 to 100"}
     h = p["hr_outreach"]
@@ -130,7 +137,8 @@ def send_hr_emails(a):
             return r
     n = min(limit, max(remaining, 0)) if not dry else limit
     eligibility = {}
-    recipients = core.eligible_contacts(p, n, eligibility)
+    recipients = (core.eligible_contacts(p, n, eligibility) if only_emails is None else
+                  core.eligible_contacts(p, n, eligibility, only_emails=only_emails))
     out = []
     skipped = 0
 

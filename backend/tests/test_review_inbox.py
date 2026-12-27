@@ -69,6 +69,18 @@ def _add_task(job_id: int, *, state: str, result: dict, method: str = "career",
         return cur.lastrowid
 
 
+def test_reopen_only_for_a_missing_timeout_question_with_proof_of_no_submission():
+    for i, attempted in enumerate((False, True, None)):
+        job = _add_job(i, company=f"Employer{i}")
+        _add_task(job, state="requires_input", method="linkedin",
+                  result={"status": "unresolved", "reason_code": "answer_pending",
+                          "submission_attempted": attempted, "submission_confirmed": False,
+                          "reason": 'The form waited for your answer to "SaaS experience?" past the job limit.'})
+    items = review_inbox.items()
+    assert len(items) == 3
+    assert [item["company"] for item in items if item.get("can_reopen_form")] == ["Employer0"]
+
+
 def test_need_categories_priority_sorting_and_latest_task_only():
     # Job 1: earlier task was failed, latest task is applied -> excluded from inbox
     j1 = _add_job(1)

@@ -536,6 +536,8 @@ void main() {
                 'links': ['https://beta.test/job'],
                 'apply_channel': 'link',
                 'apply_status': 'no_link',
+                'apply_reason': 'No verified role on the directory page.',
+                'application_run_id': 'applications-selected-child-2',
               },
             ],
           },
@@ -577,6 +579,8 @@ void main() {
       expect(find.text('Dry-run preview'), findsOneWidget);
       expect(find.text('Queued'), findsOneWidget);
       expect(find.text('No link'), findsOneWidget);
+      expect(find.text('No verified role on the directory page.'), findsOneWidget);
+      expect(find.text('View application progress'), findsOneWidget);
       expect(find.text('jobs@acme.test'), findsOneWidget);
       expect(find.text('https://acme.test/careers/sre'), findsOneWidget);
       expect(tester.takeException(), isNull);

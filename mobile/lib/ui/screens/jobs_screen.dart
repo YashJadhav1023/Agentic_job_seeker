@@ -532,6 +532,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ? 'naukri_phone'
       : indeedPhoneUrl(item) != null
       ? 'indeed_phone'
+      : jobText(item, 'need') == 'answer' && editableQuestions(item).isEmpty
+      ? 'company_site'
       : jobText(item, 'need', 'error');
 
   List<Map<String, dynamic>> _visibleReviewJobs(
@@ -671,10 +673,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 Builder(
                   builder: (context) {
                     final groupItems = grouped[need]!;
-                    final splitCompanyGroup = need == 'company_site' &&
-                        (allGrouped.containsKey('naukri_phone') ||
-                            allGrouped.containsKey('indeed_phone'));
-                    final count = query.isEmpty && !splitCompanyGroup && counts[need] is num
+                    final regrouped = need == 'company_site' || need == 'answer';
+                    final count = query.isEmpty && !regrouped && counts[need] is num
                         ? (counts[need] as num).toInt()
                         : groupItems.length;
                     final collapsed = _collapsedReviewGroups.contains(need);

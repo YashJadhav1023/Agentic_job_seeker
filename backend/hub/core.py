@@ -1210,7 +1210,7 @@ def _alive(pid: int, log_path: str = "") -> bool:
 NOT_SENT_CODES = ("resume_upload_failed",)
 
 # B46: the one state, label and next action every screen (Jobs, Review, Runs) shows for an application.
-_COMPANY_SITE_CODES = ("manual_review", "account_required", "company_site_manual", "route_unverified", "external_route",
+_COMPANY_SITE_CODES = ("manual_review", "account_required", "ambiguous_posting", "company_site_manual", "route_unverified", "external_route",
                        "external_route_unresolved", "unverified_redirect", "apply_yourself", "unsupported_control")
 _ANSWER_CODES = ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
 DISPLAY = {
@@ -1384,7 +1384,9 @@ def _sanitize_run_details(raw) -> dict | None:
     out["phase_notes"] = [_dtext(n) for n in [n for n in notes if isinstance(n, str)][:10]] if isinstance(notes, list) else []
     if "post_findings" in raw:
         out["post_findings"] = [
-            {**str_keys(f, ("role", "company", "author", "location", "apply_channel", "apply_status")),
+            {**str_keys(f, ("role", "company", "author", "location", "apply_channel", "apply_status",
+                            "application_run_id", "apply_reason", "email_status")),
+             "job_id": _dint(f.get("job_id"), True),
              "emails": [_dtext(e) for e in f.get("emails", []) if isinstance(e, str)][:5] if isinstance(f.get("emails"), list) else [],
              "links": [redact_url(_dtext(u)) for u in f.get("links", []) if isinstance(u, str)][:3] if isinstance(f.get("links"), list) else []}
             for f in _dlist(raw.get("post_findings"), 30)]
@@ -1422,6 +1424,95 @@ def _details_from_autopilot_log(log_path: str) -> dict | None:
         return None
 
 
+def outreach_notes(result: dict) -> list[str]:
+    """Explain a zero-send run without exposing candidate names or addresses."""
+    diag = result.get("eligibility") or {}
+    if not diag:
+        return []
+    notes = [f"Checked {diag.get('examined', 0)} contacts · {diag.get('eligible', 0)} eligible · "
+             f"{result.get('emails_sent', 0)} sent"]
+    counts = diag.get("excluded") or {}
+    labels = {"below_confidence": "below confidence threshold", "recently_emailed": "recently emailed",
+              "non_recruiting": "non-recruiting", "duplicate_domain": "duplicate company",
+              "verification_unknown": "mailbox unverified", "verification_no_mx": "no mail server"}
+    if counts:
+        notes.append("Excluded " + ", ".join(f"{n} {labels.get(k, k.replace('_', ' '))}" for k, n in counts.items()))
+    if diag.get("smtp_port_25") == "blocked":
+        notes.append("Port 25 is blocked. Some mailbox checks are unavailable. Other eligibility rules still apply.")
+    return notes
+
+
+def _legacy_post_lanes(findings, log_path):
+    """Old scans saved only the first lane in their UI. Recover exact, unique matches from their own log."""
+    try:
+        with open(log_path, "rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - _POSTS_LOG_BYTES))
+            lines = stream.read().decode("utf-8", errors="replace").splitlines()
+        raw = next((s[11:] for s in reversed(lines) if s.startswith("AUTO-APPLY {")), "")
+        lanes = json.loads(raw)["jobs"]["job_run_ids"]
+        if not isinstance(lanes, dict) or not 1 <= len(lanes) <= 10:
+            return
+    except (OSError, ValueError, TypeError, KeyError):
+        return
+    with db() as c:
+        for jid, rid in lanes.items():
+            if not isinstance(rid, str) or not rid.startswith("applications-selected-") or not jid.isdecimal():
+                continue
+            job = c.execute("SELECT j.title,j.company,j.url FROM jobs j JOIN application_tasks t ON t.job_id=j.id "
+                            "WHERE j.id=? AND t.run_id=? AND j.source='post'", (jid, rid)).fetchone()
+            if not job or not job["title"]:
+                continue
+            matches = [f for f in findings if f.get("apply_status") == "queued"
+                       and f.get("role") == job["title"] and (f.get("company") or "") == (job["company"] or "")]
+            if len(matches) == 1:
+                matches[0].setdefault("_matches", []).append((jid, rid, job["url"]))
+    for f in findings:
+        matches = f.pop("_matches", [])
+        if len(matches) == 1:
+            jid, rid, url = matches[0]
+            f.update(job_id=int(jid), application_run_id=rid, links=[redact_url(url)] if url else [])
+
+
+def _refresh_post_findings(details: dict, log_path=None) -> None:
+    """Join each scan result to its exact child task, even with parallel career lanes."""
+    findings = details.get("post_findings") or []
+    if log_path and any(f.get("apply_status") == "queued" and not f.get("application_run_id") for f in findings):
+        _legacy_post_lanes(findings, log_path)
+    ids = {f["job_id"] for f in findings if f.get("application_run_id") and f.get("job_id")}
+    if not ids:
+        return
+    with db() as c:
+        rows = c.execute("SELECT job_id,run_id,state,dry_run,result FROM application_tasks WHERE job_id IN ("
+                         + ",".join("?" for _ in ids) + ") ORDER BY id", tuple(ids))
+        tasks = {(row["job_id"], row["run_id"]): row for row in rows}
+    for finding in findings:
+        key = finding.get("job_id"), finding.get("application_run_id")
+        if not all(key):
+            continue
+        task = tasks.get(key)
+        if not task:
+            finding.update(apply_status="needs_review", apply_reason="Application status unavailable. Check the run.")
+            continue
+        state = task["state"]
+        try:
+            result = json.loads(task["result"] or "{}")
+        except ValueError:
+            result = {}
+        if not isinstance(result, dict):
+            result = {}
+        if state in ("queued", "running"):
+            status = state
+        elif task["dry_run"]:
+            status = "dry_run" if state == "previewed" else "needs_review"
+        elif state == "applied" and result.get("submission_confirmed") is True and result.get("status") == "applied":
+            status = "applied"
+        elif state in ("already_applied", "closed", "failed", "cancelled", "form_unconfirmed"):
+            status = state
+        else:
+            status = "needs_review"
+        finding.update(apply_status=status, apply_reason=_dtext(result.get("reason")) or "")
+
+
 def posts_phase_notes(queries: int, scanned: int, new: int, summary: dict, apply: dict | None) -> list[str]:
     """Plain-English account of a posts run; shared by the worker and the log fallback."""
     notes = [f"Scanned {scanned} posts ({new} new) across {queries} queries"]
@@ -1433,8 +1524,12 @@ def posts_phase_notes(queries: int, scanned: int, new: int, summary: dict, apply
         for key, label in (("jobs", "links"), ("emails", "emails")):
             res = apply.get(key)
             if isinstance(res, dict):
+                if key == "jobs" and res.get("run_ids"):
+                    parts.append(f"{len(res['run_ids'])} application runs")
+                    continue
                 parts.append(f"{label}: {redact(str(res.get('error') or res.get('run_id') or 'handled'))[:80]}")
         notes.append(f"Auto-apply mode: {mode} (" + ("; ".join(parts) if parts else "no matching links or emails to send") + ")")
+        notes.extend(outreach_notes(apply.get("emails") or {}))
     return [_dtext(n) for n in notes]
 
 
@@ -1572,6 +1667,8 @@ def run_status(rid: str, tail: int = 40, *, include_details: bool | None = None)
             logged = _details_from_posts_log(r["log"])
             if logged is not None:
                 summary = {**summary, "details": logged}
+        if r["kind"] == "posts" and load_details and isinstance(summary.get("details"), dict):
+            _refresh_post_findings(summary["details"], r["log"])
         result["outcome_summary"] = summary
     elif load_details and not alive and r["kind"] == "posts" and (logged := _details_from_posts_log(r["log"])) is not None:
         result["outcome_summary"] = {"details": logged}
@@ -1678,7 +1775,7 @@ sys.exit(code if code >= 0 else 128 - code)  # killed by a signal: an exit statu
 CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
-def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> list:
+def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, only_emails=None) -> list:
     import autopilot
     import contacts
     if diagnostics is not None:
@@ -1698,6 +1795,9 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None) -> l
     with db() as c:
         rows = c.execute("SELECT * FROM hr_contacts WHERE status IN ('new','queued') ORDER BY "
                          "CASE confidence WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, id").fetchall()
+        if only_emails is not None:
+            # A hiring post is never permission to drain the global outreach queue.
+            rows = [r for r in rows if r["email"].lower() in only_emails]
         if diagnostics is not None:
             diagnostics["candidates"] = len(rows)
         for r in rows:

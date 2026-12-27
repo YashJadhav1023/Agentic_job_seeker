@@ -791,7 +791,20 @@ class _ReviewWhatsNeededSectionState
           const SizedBox(height: 16),
         ],
         if (need == 'answer' && questions.isEmpty) ...[
-          if (!reason.toLowerCase().contains('waited for your answer')) ...[
+          if (widget.job['can_reopen_form'] == true &&
+              retryBlocked.isEmpty &&
+              !manualEmployer) ...[
+            const InfoNotice(
+              message: 'The form timed out before submission. Reopen it to review the question again.',
+            ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _runAction('retry'),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reopen form'),
+            ),
+          ],
+          if (widget.job['can_reopen_form'] != true &&
+              !reason.toLowerCase().contains('waited for your answer')) ...[
             const InfoNotice(
               message: 'No question could be read from this form. Open the company site to finish applying.',
             ),

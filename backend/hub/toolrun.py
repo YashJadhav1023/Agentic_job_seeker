@@ -19,6 +19,7 @@ if __name__ == "__main__":
         results = res.get("results") or []
         dry = res.get("dry_run", args.get("dry_run", True))
         core.save_run_summary({"emails_sent": 0 if dry else sum(x.get("result") == "sent" for x in results),
+                               "details": {"phase_notes": core.outreach_notes(res)},
                                "drafts": len(results) if dry else 0,
                                "email_failures": 0 if dry else sum(str(x.get("result", "")).startswith("error:") for x in results)})
     print("RESULT " + json.dumps(res, indent=2, default=str), flush=True)

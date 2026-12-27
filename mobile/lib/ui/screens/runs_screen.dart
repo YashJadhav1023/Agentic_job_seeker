@@ -1461,7 +1461,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
       final run = value.value;
       if (!value.isLoading &&
           (value.hasError ||
-              run != null && (runIsRunning(run) || runIsQueued(run)))) {
+              run != null && (runIsRunning(run) || runIsQueued(run) ||
+                  _hasActivePostApplications(run)))) {
         ref.invalidate(runDetailProvider(widget.runId));
       }
     });
@@ -1927,6 +1928,15 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
   }
 }
 
+bool _hasActivePostApplications(Map<String, dynamic> run) {
+  final summary = run['outcome_summary'];
+  final details = summary is Map ? summary['details'] : null;
+  if (details is! Map) return false;
+  return _detailMaps(details['post_findings']).any((finding) =>
+      (finding['application_run_id'] ?? '').toString().isNotEmpty &&
+      const {'queued', 'running'}.contains(finding['apply_status']));
+}
+
 List<Map<String, dynamic>> _detailMaps(Object? value) => value is List
     ? value.whereType<Map>().map((m) => m.cast<String, dynamic>()).toList()
     : const [];
@@ -2000,6 +2010,13 @@ class _PostFindingsCard extends StatelessWidget {
 
   static String _status(String raw) => switch (raw) {
     'applied' => 'Applied',
+    'already_applied' => 'Applied earlier',
+    'running' => 'Applying…',
+    'emailed' => 'Emailed HR',
+    'form_unconfirmed' => 'Check if sent',
+    'closed' => 'Job closed',
+    'cancelled' => 'Cancelled',
+    'failed' => 'Failed',
     'dry_run' => 'Dry-run preview',
     'queued' || 'email_queued' => 'Queued',
     'needs_review' => 'Needs review',
@@ -2037,6 +2054,8 @@ class _PostFindingsCard extends StatelessWidget {
     final where = s('location');
     final channel = _channel(s('apply_channel'));
     final status = _status(s('apply_status'));
+    final childRun = s('application_run_id');
+    final reason = s('apply_reason');
     final emails = [
       for (final e in (f['emails'] as List? ?? const []))
         if ('$e'.trim().isNotEmpty) '$e'.trim(),
@@ -2082,6 +2101,21 @@ class _PostFindingsCard extends StatelessWidget {
               ],
             ),
           ],
+          if (reason.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(reason, style: theme.textTheme.bodyMedium),
+            ),
+          if (s('email_status') == 'not_sent')
+            const Text('Email delivery was not confirmed.'),
+          if (s('email_status') == 'sent' && s('apply_status') != 'emailed')
+            const Text('HR email sent'),
+          if (childRun.isNotEmpty)
+            TextButton.icon(
+              icon: const Icon(Icons.open_in_new, size: 18),
+              onPressed: () => context.push('/runs/${Uri.encodeComponent(childRun)}'),
+              label: const Text('View application progress'),
+            ),
           for (final e in emails)
             Padding(
               padding: const EdgeInsets.only(top: 4),

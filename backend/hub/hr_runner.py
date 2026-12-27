@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hub"))
 sys.path.insert(0, str(ROOT / "tools" / "lead-finder"))
 import core  # noqa: E402
+import contacts  # noqa: E402
 import finder  # noqa: E402
 
 def log(msg):
@@ -29,6 +30,9 @@ def store_contacts(row, location):
                             " VALUES(?,?,?,?,?,?,?,?,?,?)",
                             (email.lower(), name, role, row["company"], row["domain"], location, conf, note, kind, core.now_iso()))
             stored += cur.rowcount
+            if not cur.rowcount and kind == "hr_inbox" and contacts.is_same_or_subdomain(
+                    contacts.domain_of(email), row["domain"]):
+                contacts.record_publication(c, email.lower(), row["company"], kind, note)
     log(f"[stored] {row['company']} ({row['domain']}): {stored} new / {len(cands)} HR candidates")
     return stored
 

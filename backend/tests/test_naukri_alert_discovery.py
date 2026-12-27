@@ -236,8 +236,28 @@ def test_stop_in_flight_prevents_writes_and_more_reads(monkeypatch):
     m = mailbox(alert(LINK), alert(LINK))
     monkeypatch.setattr(autopilot, "stopped", lambda: m.uid.call_count >= 2)
     result = alerts.sync(PROFILE, 4, factory=lambda: m)
-    assert result["saved"] == 0 and result["checked"] == 1
+    assert result["saved"] == 0 and result["checked"] == 1 and result["status"] == "paused"
     m.logout.assert_called_once()
+
+
+def test_each_digest_builds_one_index_and_budgets_only_new_matches(monkeypatch):
+    import naukri_alerts as alerts
+    import naukri_routes
+    alerts.configure(PROFILE, True)
+    assert alerts.sync(PROFILE, 1, factory=lambda: mailbox(alert(LINK)))["saved"] == 1
+    index = MagicMock(wraps=naukri_routes.PostingIndex)
+    monkeypatch.setattr(naukri_routes, "PostingIndex", index)
+    body = "\n".join([LINK, LINK.replace("devops", "senior-devops").replace("12345", "1111"),
+                      *(LINK.replace("12345", str(i)) for i in range(2001, 2031))])
+    m = mailbox(alert(body))
+    result = alerts.sync(PROFILE, 3, factory=lambda: m)
+    assert result["saved"] == 3 and result["links"] == 32
+    index.assert_called_once()
+    with core.db() as db:
+        assert [r[0] for r in db.execute("SELECT ext_id FROM jobs ORDER BY id")] == [
+            "12345", "2001", "2002", "2003"]
+        assert db.execute("SELECT COUNT(*) FROM application_tasks WHERE dry_run=1").fetchone()[0] == 4
+        assert not db.execute("SELECT 1 FROM applications").fetchone()
 
 
 def test_legacy_scanner_honours_search_hold_but_keeps_employer_route(monkeypatch):

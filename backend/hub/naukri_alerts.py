@@ -131,6 +131,7 @@ def sync(profile: dict, budget: int, *, factory=None) -> dict:
         return autopilot.stopped() or core.kv_get(_CONSENT) != account
 
     deadline = time.monotonic() + 25
+    limit = min(budget, 30)
     seen = set()
     mail = None
     try:
@@ -144,7 +145,7 @@ def sync(profile: dict, budget: int, *, factory=None) -> dict:
             raise imaplib.IMAP4.error()
         result["status"] = "ok"
         for uid in reversed(data[0].split()[-_MAX_MESSAGES:]):
-            if result["saved"] >= min(budget, 30) or len(seen) >= 100:
+            if result["saved"] >= limit or len(seen) >= 100:
                 break
             if paused() or time.monotonic() >= deadline:
                 result["status"] = "paused" if paused() else "partial"
@@ -158,15 +159,21 @@ def sync(profile: dict, budget: int, *, factory=None) -> dict:
                 cards = list(_cards(parts[0][1]))
             except (ValueError, LookupError, AttributeError, TypeError, RecursionError):
                 continue  # A malformed message must not block later alerts.
+            if paused():
+                result["status"] = "paused"
+                break
+            batch = []
             for identifier, card in cards:
-                if result["saved"] >= min(budget, 30) or len(seen) >= 100 or paused():
+                if len(seen) >= 100:
                     break
                 if identifier in seen:
                     continue
                 seen.add(identifier)
                 result["links"] += 1
-                if naukri_routes.save_for_review(card, profile, from_alert=True):
-                    result["saved"] += 1
+                batch.append(card)
+            if batch:
+                result["saved"] += naukri_routes.save_review_batch(
+                    batch, profile, limit - result["saved"], from_alert=True)
     except Exception:  # Isolate mail and parsing failures from all other discovery providers.
         result["status"] = "partial" if result["checked"] else "unavailable"
     finally:

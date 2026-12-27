@@ -661,6 +661,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open job 701: full question must be a Text widget above the TextField (not labelText).
+      expect(find.text('Answer questions (1)'), findsOneWidget);
+      expect(find.text('Apply on company site (1)'), findsOneWidget);
       await tester.tap(find.text('Cloud Engineer'));
       await tester.pumpAndSettle();
       expect(find.text(longQ), findsOneWidget);

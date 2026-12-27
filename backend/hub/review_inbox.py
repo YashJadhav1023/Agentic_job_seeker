@@ -67,6 +67,8 @@ def _parse_result(raw: str | None) -> dict:
 
 
 def _need_for(state: str, result: dict) -> str:
+    if state == "form_unconfirmed" or result.get("status") == "unconfirmed":
+        return "check_sent"
     if state == "login_required":
         return "sign_in"
     code = result.get("reason_code")
@@ -76,12 +78,10 @@ def _need_for(state: str, result: dict) -> str:
         return "company_site"
     if code in ("step_stuck", "resume_not_selected") + core.NOT_SENT_CODES:  # R-24: nothing to answer; the reason says what to check
         return "error"
+    if core.application_display(state, result)["state"] == "company_site":
+        return "company_site"
     if result.get("status") == "unresolved" or code in ("ats_unanswered", "input_required"):
         return "answer"
-    if state == "form_unconfirmed" or result.get("status") == "unconfirmed":
-        return "check_sent"
-    if result.get("status") == "no_form":
-        return "company_site"
     return "error"
 
 

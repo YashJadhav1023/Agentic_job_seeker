@@ -368,7 +368,14 @@ BUTTONS_JS = r"""() => {
     const t = ((el.innerText || el.value || aria) + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
+      const card = el.closest('article,li,[data-job-id],[itemtype$="/JobPosting"],.job-card,.job-listing');
+      const single = selector => {
+        const found = card?.querySelectorAll(selector);
+        return found?.length === 1 && vis(found[0]) ? txt(found[0]).slice(0,250) : '';
+      };
     out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
+        card_title: single('[itemprop="title"],[data-job-title],.job-title') || single('h2,h3,h4'),
+        card_company: single('[itemprop="hiringOrganization"],[data-company-name],.company-name,.job-company'),
       type: el.type || '', form: !!el.form, id:el.id || '',
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']

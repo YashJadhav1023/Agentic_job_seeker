@@ -8,9 +8,9 @@ Runs headless on the saved LinkedIn session. For each run:
      or profile rules alone when no LLM is configured;
   4. store published HR emails in hr_contacts (kind='post'; 'high' confidence when the post asks for CVs by email)
      and apply links in data/post_leads.jsonl, and send a Telegram alert per match if configured.
-Nothing is emailed from here.
+Only explicit auto-apply runs may request outreach, scoped to the matched posts.
 """
-import asyncio, hashlib, json, os, re, sys, urllib.parse
+import asyncio, hashlib, html, json, os, re, sys, urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,7 +29,7 @@ ASKS_EMAIL = re.compile(
     r"email\s+(their\s+)?(cv|resume|profile)s?|"
     r"(write|reach\s*out)\s+to\s+us\s+at\b|"
     r"interested\s+candidates?\s+(can\s+)?(share|send|email|mail|drop|reach|write)|"
-    r"drop\s+(your\s+)?profiles?\s+to\b",
+    r"drop\s+(your\s+)?profiles?\s+to\b|(?:e-?mail|contact|reach)\s+(?:me|us)\s+(?:at|on)\b",
     re.I,
 )
 EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
@@ -44,26 +44,72 @@ def clean_link(url: str, http=None) -> str:
     """Real target of a link in a post: unwrap linkedin.com/safety/go/?url=..., open lnkd.in short links, and return ""
     for links that cannot be an application page (WhatsApp channel, LinkedIn group, "http://B.Tech", ...)."""
     from urllib.parse import parse_qs, urlparse
-    for _ in range(3):
-        u = urlparse(url or "")
+    for _ in range(5):
+        url = html.unescape(url or "").strip()
+        try:
+            u = urlparse(url)
+            if u.scheme != "https" or u.username is not None or u.password is not None or u.port not in (None, 443):
+                return ""
+        except ValueError:
+            return ""
         host = (u.hostname or "").lower()
-        if host.endswith("linkedin.com") and u.path.startswith("/safety/go"):
+        if (host == "linkedin.com" or host.endswith(".linkedin.com")) and u.path.startswith("/safety/go"):
             url = (parse_qs(u.query).get("url") or [""])[0]
             continue
         if host == "lnkd.in" and len(u.path) > 2:
             try:
-                r = (http or requests.get)(url, headers={"User-Agent": "Mozilla/5.0 Chrome/130"}, timeout=10, allow_redirects=True)
-                m = re.search(r'<a[^>]+class="[^"]*artdeco-button[^"]*"[^>]+href="([^"]+)"', r.text or "")
-                url = m.group(1) if m else (r.url if "lnkd.in" not in str(r.url) else "")
+                from bs4 import BeautifulSoup
+                r = (http or requests.get)(url, headers={"User-Agent": "Mozilla/5.0 Chrome/130"}, timeout=10, allow_redirects=False)
+                redirect = (getattr(r, "headers", {}) or {}).get("Location")
+                if redirect:
+                    url = urllib.parse.urljoin(url, redirect)
+                else:
+                    anchors = BeautifulSoup(r.text or "", "html.parser").select("a.artdeco-button[href]")
+                    links = {a["href"] for a in anchors}
+                    url = links.pop() if len(links) == 1 else ""
             except Exception:  # noqa: BLE001 - shortener unreachable: drop the link
                 return ""
             continue
         break
-    u = urlparse(url or "")
-    host = (u.hostname or "").lower()
-    if not url.startswith("http") or "." not in host or NOT_A_DOMAIN.match(host) or NOT_JOB_HOST.search(host):
+    else:
+        return ""
+    from selected_apply import _web_url
+    if not _web_url(url):
+        return ""
+    if host in ("linkedin.com", "www.linkedin.com") and re.fullmatch(r"/jobs/view/\d+/?", u.path):
+        return _web_url(url)
+    if NOT_A_DOMAIN.match(host) or NOT_JOB_HOST.search(host):
         return ""
     return url
+
+
+def _post_mail(text, links, owner, asks):
+    emails = set(contacts.extract_emails(text))
+    for link in links:
+        if not link.lower().startswith("mailto:"):
+            continue
+        path = urllib.parse.unquote(link[7:].split("?", 1)[0])
+        for raw in re.split("[,;]", path):
+            addr = raw.strip().lower()
+            if contacts.EMAIL_RE.fullmatch(addr) and not contacts.is_junk_email(addr):
+                emails.add(addr)
+    return sorted(e for e in emails if e != owner and (asks or not contacts.is_personal(e)))
+
+
+def _post_target(links):
+    """Choose an individual posting, never the first of several different job destinations."""
+    import career_resolve
+    from posting_identity import canonical_posting_url
+    choices = {}
+    for raw in links:
+        target = clean_link(raw)
+        if not target or not career_resolve.names_one_posting(target):
+            continue
+        parsed = urllib.parse.urlsplit(target)
+        if re.search(r"/(?:register|login|subscribe|about|contact|privacy|terms|job-categories)(?:/|$)", parsed.path, re.I):
+            continue
+        choices.setdefault(canonical_posting_url(target), target)
+    return list(choices.values())
 PERSONAL = ("gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "rediffmail.com", "icloud.com", "proton.me")
 DEFAULTS = {"max_queries": 12, "scrolls": 30, "max_posts_per_query": 80, "include_feed": False, "feed_scrolls": 12,
             "date_posted": "past-week",
@@ -139,8 +185,13 @@ def mark_seen(fp: str, verdict: str) -> None:
 
 
 EXTRACT_JS = r"""() => [...document.querySelectorAll('h2')].filter(h => h.innerText.trim() === 'Feed post').map(h => {
-  let c = h.parentElement; while (c && c.innerText.length < 200) c = c.parentElement;
-  if (!c) return null;
+  // A short post must never inherit another recruiter's email or application link.
+  const single = node => [...node.querySelectorAll('h2')].filter(t => t.innerText.trim() === 'Feed post').length === 1;
+  const card = h.closest('article, [data-urn^="urn:li:activity"], .feed-shared-update-v2, li');
+  let c = card && single(card) ? card : h.parentElement;
+  if (!c || !single(c)) return null;
+  while (c !== card && c.innerText.length < 200 && c.parentElement &&
+         c.parentElement !== document.body && single(c.parentElement)) c = c.parentElement;
   const links = [...c.querySelectorAll('a[href]')].map(a => a.href);
   const author = (c.innerText.split('\n').map(s => s.trim()).filter(Boolean)[1] || '').slice(0, 80);
   return {text: c.innerText.slice(0, 4000), links: [...new Set(links)], author};
@@ -242,23 +293,19 @@ def process(p: dict, posts: list, sc: dict) -> dict:
     LAST_LEADS.clear()
     me = p["applicant"]["email"].lower()
     for post, v in zip(posts, verdicts):
-        mark_seen(post.get("fp") or fingerprint(post["text"]), ("match " if v["match"] else "skip ") + v["reason"])
+        fp = post.get("fp") or fingerprint(post["text"])
         if not v["match"]:
+            mark_seen(fp, "skip " + v["reason"])
             continue
         kept += 1
         role = v.get("role") or role_of(post["text"], p)
         clean_text = contacts.deobfuscate(post["text"])
-        mails = {m.lower().rstrip(".") for m in EMAIL.findall(clean_text)}
-        mails |= {l[7:].split("?")[0].lower() for l in post.get("links", []) if l.lower().startswith("mailto:")}
-        mails = {m for m in mails if not m.endswith((".png", ".jpg")) and m != me}
         asks = bool(ASKS_EMAIL.search(clean_text)) or bool(v.get("asks_email"))
+        mails = _post_mail(clean_text, post.get("links", []), me, asks)
         print(f"  ✔ match [{role}] via {v['via']} by {post.get('author', '')}: {v['reason'][:100]}", flush=True)
         src = f"linkedin post by {post.get('author', '')} ({post.get('source', '')})"
-        stored_here = []
         for m in sorted(mails):
             dom = m.split("@")[1]
-            if dom in PERSONAL and not asks:
-                continue
             name = post.get("author", "").strip()
             company = v.get("company") or company_of(post["text"], name, dom)
             ver = contacts.verify_email(m)
@@ -269,11 +316,13 @@ def process(p: dict, posts: list, sc: dict) -> dict:
                     (m, name, role, company, dom, v.get("location") or city_of(post["text"], p),
                      "high" if (asks or ver in ("valid", "catch_all")) else "medium",
                      "public hiring post: " + src[:200], "post", core.now_iso()))
+                if not cur.rowcount and asks:
+                    contacts.record_publication(c, m, company, "post", "public hiring post: " + src[:200])
             if cur.rowcount:
                 stored += 1
-                stored_here.append(m)
                 print(f"  ✉️  {m}  [{role}]  asks_for_resume={asks}", flush=True)
-        ext = [l for l in post.get("links", []) if l.startswith("http") and not SKIP_LINK.search(l)]
+        ext = [l for l in post.get("links", []) if l.startswith("https://") and not SKIP_LINK.search(l)
+               and not re.fullmatch(r"https://(?:www\.)?linkedin\.com/?(?:\?.*)?", l, re.I)]
         if ext or mails:
             lead = {"role": role, "company": v.get("company", ""), "location": v.get("location", ""), "author": post.get("author", ""),
                     "links": ext[:5], "emails": sorted(mails), "query": post.get("source", ""), "via": v["via"],
@@ -282,6 +331,7 @@ def process(p: dict, posts: list, sc: dict) -> dict:
             LAST_LEADS.append(lead)
             with open(lead_file, "a") as f:
                 f.write(json.dumps(lead, ensure_ascii=False) + "\n")
+        mark_seen(fp, "match " + v["reason"])
         if sc.get("alert_telegram", True) and notify.post_alert(p, {**v, "role": role}, post.get("author", ""),
                                                                  post["text"], sorted(mails), ext):
             alerts += 1
@@ -308,28 +358,48 @@ def auto_apply(p: dict, leads: list, dry: bool, log=print) -> dict:
     """Act on what the scan found: email the HR addresses the posts published, and apply through their company links."""
     import autopilot
     import server  # lazy: server imports the other hub modules
-    out = {"dry_run": dry}
+    out = {"dry_run": dry, "destinations": []}
     ids = []
     for lead in leads:
-        link = next((u for u in (clean_link(l) for l in lead.get("links", []) if l.startswith("http")) if u), "")
-        if not link:
-            continue  # no application page in the post: the HR email below (if any) is the channel
+        links = _post_target(lead.get("links", []))
+        dest = {"links": links}
+        out["destinations"].append(dest)
+        if len(links) != 1:
+            if links:
+                dest["reason"] = "Multiple different job links. Choose the exact posting."
+            elif lead.get("links"):
+                dest["reason"] = "No direct job link found. A directory or social link cannot identify this job."
+            continue
+        link = links[0]
         autopilot.save_job({"source": "post", "ext_id": "", "url": link, "title": lead.get("role") or "Hiring post",
                             "company": lead.get("company", ""), "location": lead.get("location", ""),
                             "posted": lead.get("found_at", ""), "description": lead.get("excerpt", ""), "apply_type": "external"})
         with core.db() as c:
-            row = c.execute("SELECT id, status FROM jobs WHERE url=?", (link,)).fetchone()
-            if row and row["status"] in ("new", "skip", "no_contact"):
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT id, status, title, company FROM jobs WHERE url=?", (link,)).fetchone()
+            if row and ((row["title"] or "").casefold() != (lead.get("role") or "Hiring post").casefold()
+                        or (row["company"] or "").casefold() != (lead.get("company") or "").casefold()):
+                dest["reason"] = "This link belongs to a different saved role. Check the posting."
+                continue
+            if row and row["status"] in ("new", "no_contact"):
                 c.execute("UPDATE jobs SET status='scored', score=MAX(COALESCE(score,0),70), reason='matched a hiring post' WHERE id=?",
                           (row["id"],))
-        if row:
+        if not row or row["status"] not in ("new", "scored", "no_contact"):
+            dest["reason"] = "Duplicate or already handled job. Check its existing application."
+        elif row["id"] in ids:
+            dest["reason"] = "Duplicate link in this scan."
+        elif len(ids) >= 10:
+            dest["reason"] = "The post application limit for this scan was reached."
+        else:
+            dest["job_id"] = row["id"]
             ids.append(row["id"])
     if ids:
         out["jobs"] = server.apply_to_jobs({"job_ids": ids[:10], "dry_run": dry})
         log(f"[auto-apply] {len(ids)} post links -> {out['jobs'].get('run_id') or out['jobs'].get('error')}")
-    if any(l.get("emails") for l in leads):
-        out["emails"] = server.send_hr_emails({"dry_run": dry, "limit": 10})
-        log(f"[auto-apply] HR emails: {json.dumps(out['emails'], default=str)[:300]}")
+    recipients = list(dict.fromkeys(e.lower() for lead in leads for e in lead.get("emails", []) if EMAIL.fullmatch(e)))
+    if recipients:
+        out["emails"] = server.send_hr_emails({"dry_run": dry, "limit": 10, "post_recipients": recipients[:100]})
+        log(f"[auto-apply] HR emails sent: {out['emails'].get('emails_sent', 0)}")
     return out
 
 
@@ -338,19 +408,47 @@ def build_post_details(summary: dict, leads: list, apply: dict | None, stats: di
     stats = stats or SCAN_STATS
     jobs_res = apply.get("jobs") if isinstance(apply, dict) else None
     emails_res = apply.get("emails") if isinstance(apply, dict) else None
+    destinations = (apply or {}).get("destinations")
+    run_ids = (jobs_res or {}).get("job_run_ids") or {}
+    refused = {s.get("job_id"): s.get("reason") for s in (jobs_res or {}).get("skipped", [])}
+    sent = {r["to"].lower() for r in (emails_res or {}).get("results", []) if r.get("to") and r.get("result") == "sent"}
     jobs_ok = isinstance(jobs_res, dict) and not jobs_res.get("error")
     emails_ok = isinstance(emails_res, dict) and not emails_res.get("error")
     link_slot = 0
     findings = []
-    for lead in leads[:30]:
-        links = [u for u in (lead.get("links") or []) if isinstance(u, str) and u.startswith("https://")]
+    for index, lead in enumerate(leads[:30]):
+        dest = destinations[index] if destinations is not None and index < len(destinations) else {}
+        links = [u for u in dest.get("links", lead.get("links") or []) if isinstance(u, str) and u.startswith("https://")]
         emails = [e for e in (lead.get("emails") or []) if isinstance(e, str)]
         channel = "both" if links and emails else "email" if emails else "link" if links else "none"
         link_queued = False
         if channel in ("link", "both"):
             link_queued = jobs_ok and link_slot < 10
             link_slot += 1
-        if apply is None:
+        extra = {}
+        if destinations is not None:
+            jid = dest.get("job_id")
+            rid = run_ids.get(str(jid)) if jid else None
+            reason = dest.get("reason") or refused.get(jid)
+            emailed = any(e.lower() in sent for e in emails)
+            if emails:
+                extra["email_status"] = "sent" if emailed else "preview" if apply.get("dry_run") else "not_sent"
+            if rid:
+                extra.update(job_id=jid, application_run_id=rid)
+                status = "dry_run" if apply.get("dry_run") else "queued"
+            elif emailed:
+                status = "emailed"
+            elif apply.get("dry_run") and not reason and not (jobs_res or {}).get("error") and not (emails_res or {}).get("error"):
+                status = "dry_run"
+            else:
+                status = "needs_review" if links or emails else "no_link"
+                if jid:
+                    reason = reason or (jobs_res or {}).get("error")
+                if emails:
+                    reason = reason or (emails_res or {}).get("error") or "No confirmed email send. Check recipient eligibility."
+            if reason:
+                extra["apply_reason"] = str(reason)[:280]
+        elif apply is None:
             status = "not_requested"
         elif channel == "none":
             status = "no_link"
@@ -362,7 +460,7 @@ def build_post_details(summary: dict, leads: list, apply: dict | None, stats: di
             status = "queued" if link_queued else "needs_review"
         else:
             status = "queued" if (link_queued or emails_ok) else "needs_review"
-        findings.append({"role": lead.get("role", ""), "company": lead.get("company", ""), "author": lead.get("author", ""),
+        findings.append({**extra, "role": lead.get("role", ""), "company": lead.get("company", ""), "author": lead.get("author", ""),
                          "location": lead.get("location", ""), "emails": emails[:5],
                          "links": [core.redact_url(u) for u in links[:3]], "apply_channel": channel, "apply_status": status})
     return {"phase_notes": core.posts_phase_notes(stats["queries"], stats["posts"], stats["new"], summary, apply),
@@ -381,5 +479,8 @@ if __name__ == "__main__":
     applied = None
     if opts.get("auto_apply"):
         applied = auto_apply(prof, list(LAST_LEADS), bool(opts.get("dry_run", True)))
-        print("AUTO-APPLY " + json.dumps(applied, default=str), flush=True)
+        # The detail view stores only redacted links. Keep resolved URLs and email bodies out of logs.
+        print("AUTO-APPLY " + json.dumps({k: ({key: v[key] for key in ("run_id", "error", "emails_sent") if key in v}
+                                             if isinstance(v, dict) else v)
+                                           for k, v in applied.items() if k != "destinations"}, default=str), flush=True)
     core.save_run_summary({"details": build_post_details(summary, list(LAST_LEADS), applied)}, kind="posts")

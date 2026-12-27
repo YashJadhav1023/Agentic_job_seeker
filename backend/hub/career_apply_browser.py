@@ -1246,6 +1246,38 @@ def _dismiss_cookies(page):
         pass
 
 
+def _workday_manual(cands):
+    """A same-page Workday chooser is a second step, never retry its original Apply."""
+    return [b for b in cands if b.get("tag") == "button" and not b.get("form")
+            and not b.get("href") and not b.get("data_urls")
+            and any(re.fullmatch(r"apply manually", (b.get(k) or "").strip(), re.I)
+                    for k in ("text", "aria"))]
+
+
+def _matching_listing(page, job, cands):
+    """Narrow a list only when one job card binds an exact title and employer to a single link."""
+    from urllib.parse import urljoin
+    import career_resolve
+
+    def key(s):
+        return " ".join((s or "").casefold().split())
+
+    title, company = key(job.get("title")), key(job.get("company"))
+    if not title or not company:
+        return []
+    matches = []
+    for b in cands:
+        if b.get("tag") != "a" or not b.get("href") or b.get("data_urls") or b.get("form"):
+            continue
+        if key(b.get("card_title")) != title or key(b.get("card_company")) != company:
+            continue
+        target = urljoin(page.url, b["href"])
+        if (_same_application_origin(page.url, target) and career_resolve.names_one_posting(target)
+                and target.split("#")[0] != page.url.split("#")[0]):
+            matches.append(b)
+    return matches if len(matches) == 1 else []
+
+
 def _unique_apply(cands):
     if len(cands) > 1 and len({b["href"] for b in cands}) != 1:
         return None
@@ -1907,6 +1939,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         scope, descs = _find_form(page)
     hops = 0
     link_hop = False
+    manual_ready = False
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
@@ -1932,6 +1965,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         cands = _apply_candidates(page, platform, allowed_publication=job.get("_smartrecruiters_publication"))
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
+            if res.get("ats") == "workday" and manual_ready:
+                cands = _workday_manual(cands)
+                if len(cands) != 1:
+                    res.update(status="no_form", reason="The Workday application chooser changed. Check the posting.")
+                    return page, None, []
+            elif len(cands) > 1 and not res.get("ats") and _unique_apply(cands) is None:
+                cands = _matching_listing(page, job, cands) or cands
         if not cands:
             # An ATS Apply (Workday / Greenhouse / Lever / Ashby) only opens its form and submits with an explicit
             # Submit, so no form after it means nothing was sent: needs_review, not form_unconfirmed.
@@ -1985,7 +2025,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             return page, None, []
         if _unique_apply(cands) is None:
-            res.update(status="no_form", reason="several Apply buttons: this is a job list or an ambiguous application route")
+            res.update(status="no_form", reason_code="ambiguous_posting",
+                       reason="Several Apply buttons. No single verified match for this job. Open the exact job listing.")
             return page, None, []
         if (ROOT / "data" / "STOP").exists():
             res.update(status="stopped", reason="kill switch requested before application action")
@@ -2102,6 +2143,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             # sign-in wall seconds later. Wait for it read-only, but never repeat the initial Apply action.
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
             seen_url = page.url
+            manual_ready = False
             while time.monotonic() < deadline:
                 if _blocked(page, res):
                     return page, None, []
@@ -2123,9 +2165,14 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 scope, descs = _find_form(page, in_progress=True)
                 if scope is not None:
                     break
+                if (platform == "career" and res.get("ats") == "workday" and hops == 1
+                        and not _workday_manual(cands) and not res.get("submission_attempted")
+                        and len(_workday_manual(_apply_candidates(page, platform))) == 1):
+                    manual_ready = True
+                    break
             if scope is None and page.url != seen_url and _route_changed(job, res, page, after_click=entry_click):
                 return page, None, []
-            if scope is None and page.url == entry_url:
+            if scope is None and page.url == entry_url and not manual_ready:
                 break
         if scope is not None and not one_click and res["submission_attempted"]:
             if _route_changed(job, res, page, scope, after_click=entry_click):

@@ -127,6 +127,20 @@ def company_owns_domain(company: str, domain: str) -> bool:
     )
 
 
+def record_publication(db, email, company, kind, note):
+    """A later, explicit publication can supersede a weak lead for the same employer."""
+    domain = domain_of(email)
+    if kind not in ("hr_inbox", "post") or is_personal(email) or is_junk_email(email):
+        return
+    if not company_owns_domain(company, domain):
+        return
+    db.execute("UPDATE hr_contacts SET confidence='high',kind=?,note=?,found_at=? "
+               "WHERE email=? AND lower(domain)=? AND lower(trim(company))=lower(trim(?)) "
+               "AND confidence IN ('low','medium') AND status='new' "
+               "AND NOT EXISTS (SELECT 1 FROM suppression WHERE key IN (?,?))",
+               (kind, note, core.now_iso(), email, domain, company, email, domain))
+
+
 def is_published_contact(kind: str, note: str = "") -> bool:
     """True for an employer-published address or public hiring post work email, never for one the hub guessed."""
     note = note or ""

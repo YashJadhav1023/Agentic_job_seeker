@@ -441,6 +441,54 @@ def test_greenhouse_postal_code_is_not_a_security_code_step(browser, F, tmp_path
     assert res.get("security_code") is None and res["status"] != "applied", (res, events)
 
 
+def test_short_hiring_posts_do_not_merge_contacts_or_links(browser):
+    import post_scanner
+    page = browser.new_page()
+    try:
+        page.set_content("""<section>
+          <article><h2>Feed post</h2>Alice: Hiring. Email jobs@alpha.test</article>
+          <article><h2>Feed post</h2>Bob: Hiring. <a href="https://beta.test/jobs/1">Apply</a></article>
+        </section>""")
+        posts = page.evaluate(post_scanner.EXTRACT_JS)
+        assert len(posts) == 2 and not posts[0]["links"] and "alpha.test" not in posts[1]["text"]
+        assert posts[1]["links"] == ["https://beta.test/jobs/1"]
+    finally:
+        page.close()
+
+
+def test_workday_same_page_manual_chooser_advances_without_reclick(browser, F, tmp_path):
+    pages = workday_pages()
+    # First click opens a chooser without changing the URL. Keep the original
+    # Apply visible to catch retrying it rather than selecting Apply Manually.
+    pages[WD_JOB] = f"""<h2>DevOps Engineer</h2><p>Acme - Pune</p>
+      <button onclick="fetch('/__event/entry');document.getElementById('manual').hidden=false">Apply</button>
+      <button id=manual hidden onclick="location.href='{WD_JOB}/apply'">Apply Manually</button>"""
+    pages[WD_JOB + "/apply"] = "<h2>Thank you for applying</h2><p>Your application has been received.</p>"
+    res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert events.count("entry") == 1
+    assert res.get("submission_confirmed") is True, res
+
+
+def test_list_uses_only_the_matching_job_card(browser, F, tmp_path):
+    url = "https://careers.acme.test/jobs"
+    cards = """<article><h2>Cloud Engineer</h2><span class=company-name>Acme</span>
+        <a href="/apply-now/?job_id=1">Apply Now</a></article>
+        <article><h2>DevOps Engineer</h2><span class=company-name>Acme</span>
+        <a href="/apply-now/?job_id=2">Apply Now</a></article>"""
+    pages = {url: cards,
+             "https://careers.acme.test/apply-now/?job_id=1": "<p>Wrong job</p>",
+             "https://careers.acme.test/apply-now/?job_id=2": """<h1>DevOps Engineer</h1>
+             <form><label>First name<input name="firstName" required></label>
+             <label>Last name<input name="lastName" required></label>
+             <label>Email<input name="email" type="email" required></label>
+             <button type=submit>Submit application</button></form>"""}
+    result, _ = run(browser, F, tmp_path, url, pages, dry=True)
+    assert result["status"] == "dry_filled" and result["filled"] >= 3, result
+    pages[url] = cards.replace("Cloud Engineer", "DevOps Engineer")
+    result, _ = run(browser, F, tmp_path, url, pages, dry=True)
+    assert result.get("reason_code") == "ambiguous_posting" and not result.get("submission_attempted"), result
+
+
 def test_workday_apply_that_opens_no_form_is_needs_review_not_unconfirmed(browser, F, tmp_path):
     pages = {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": "<title>Acme Careers</title><p>Loading</p>"}
     res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)

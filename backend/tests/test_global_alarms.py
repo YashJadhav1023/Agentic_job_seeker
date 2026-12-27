@@ -426,11 +426,11 @@ def test_queue_endpoint_and_runs_list_show_waiting_runs(client, monkeypatch):
 
     monkeypatch.setattr(core, "run_status", fake)
     monkeypatch.setattr(core, "_has_exit_file", fake_exit)
-    for k in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad"):
+    for k in ("career", "hr-pune", "verify", "hr-chennai", "hr-kolkata", "hr-hyderabad", "hr-delhi", "hr-jaipur"):
         running.add(core.spawn(k, [_s.executable, "-c", "pass"], core.ROOT, {}, True, {})["run_id"])
     waiting = core.spawn("hr-mumbai", [_s.executable, "-c", "pass"], core.ROOT, {}, True, {})
     q = client.get("/api/v1/queue", headers=H).json()
-    assert q["max_parallel"] == 6 and len(q["running"]) == 6 and q["queued"][0]["run_id"] == waiting["run_id"]
+    assert q["max_parallel"] == 8 and len(q["running"]) == 8 and q["queued"][0]["run_id"] == waiting["run_id"]
     runs = client.get("/api/v1/runs", headers=H).json()["runs"]
     assert runs[0]["run_id"] == waiting["run_id"] and runs[0]["state"] == "queued"
 

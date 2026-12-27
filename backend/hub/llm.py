@@ -62,7 +62,15 @@ class LLMError(RuntimeError):
 
 
 def _is_groq(c: dict | None) -> bool:
-    return "api.groq.com" in str((c or {}).get("base_url") or "").lower()
+    from urllib.parse import urlsplit
+    raw = str((c or {}).get("base_url") or "").strip()
+    if not raw:
+        return False
+    try:
+        u = urlsplit(raw)
+    except ValueError:
+        return False
+    return u.scheme.lower() == "https" and (u.hostname or "").lower() == "api.groq.com"
 
 
 def _usage_date() -> str:
@@ -143,20 +151,34 @@ def available(c: dict) -> tuple:
     if p == "openai":
         if not _openai_key(c):
             return False, "LLM_API_KEY / GROQ_API_KEY is not set (Settings > Secrets > llm_api_key, or the server .env)"
-        if not c.get("_isolated"):
-            cooling = keys.failed("llm") or (keys.failed("groq") if _is_groq(c) else "")
-            if cooling:
-                return False, cooling
+        if c.get("_isolated"):
+            cooling = (keys.failed("groq")
+                       if _is_groq(c) and not keys._clean(os.environ.get("JOBHUB_FALLBACK_API_KEY")) else "")
+        elif _is_groq(c) and keys._own("groq"):
+            cooling = keys.failed("groq")
+        else:
+            cooling = keys.failed("llm")
+        if cooling:
+            return False, cooling
         return (True, "") if (c.get("model") or c.get("fallback_model")) else (False, "llm.model is empty")
     return False, f"unknown llm.provider {p!r} (kiro | ollama | openai | none)"
 
 
 def _openai_key(c: dict | None = None) -> str:
     if c is not None and c.get("_isolated"):  # a fallback on another host never receives the primary provider's key
-        return keys._clean(os.environ.get("JOBHUB_FALLBACK_API_KEY"))
+        env_fb = keys._clean(os.environ.get("JOBHUB_FALLBACK_API_KEY"))
+        if env_fb:
+            return env_fb
+        if _is_groq(c):
+            return keys.get("groq")
+        return ""
     if c is not None and _is_groq(c):
-        return keys.get("groq") or keys.get("llm")
-    return keys.get("llm")
+        own_groq = keys.get("groq")
+        if own_groq:
+            return own_groq
+        own_llm = keys._own("llm")
+        return own_llm if own_llm and not own_llm.startswith(("AQ.", "AIza")) else ""
+    return keys._own("llm")
 
 
 def parse_json(text: str):
@@ -337,7 +359,11 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
         raise LLMError(why)
     provider = c["provider"]
     fn = PROVIDERS[provider]
-    key_name = None if c.get("_isolated") else ("groq" if provider == "openai" and _is_groq(c) else {"kiro": "kiro", "openai": "llm"}.get(provider))
+    key_name = (
+        ("groq" if _is_groq(c) and not keys._clean(os.environ.get("JOBHUB_FALLBACK_API_KEY")) else None)
+        if c.get("_isolated")
+        else ("groq" if provider == "openai" and _is_groq(c) else {"kiro": "kiro", "openai": "llm"}.get(provider))
+    )
     retries_left = max(0, int(retries))
     switched = False
     last = None

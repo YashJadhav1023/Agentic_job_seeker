@@ -874,9 +874,11 @@ def _refine_roles_with_ollama(
     c = llm.cfg(profile or {})
     ollama_url = (
         os.environ.get("JOBHUB_OLLAMA_URL")
-        or c.get("ollama_url")
-        or llm.DEFAULTS["ollama_url"]
-    )
+        or ((profile or {}).get("llm") or {}).get("ollama_url")
+        or ""
+    ).strip()
+    if not ollama_url:
+        return rule_roles, "rules"
     model = (
         os.environ.get("JOBHUB_ATS_MODEL")
         or c.get("ats_model")

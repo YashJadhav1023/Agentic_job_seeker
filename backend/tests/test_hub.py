@@ -88,13 +88,15 @@ def test_polish_routes_through_llm_chat_and_respects_config(monkeypatch):
     assert composer.polish(orig, model="qwen2.5:0.5b") == orig
 
 
-def test_docker_compose_ollama_profile_and_groq_env():
+def test_docker_compose_ollama_removed_and_llm_env():
     import yaml
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent.parent
     dc = yaml.safe_load((root / "deploy" / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert dc["services"]["ollama"]["profiles"] == ["ollama"]
+    assert "ollama" not in dc["services"]
+    assert "ollama-data" not in (dc.get("volumes") or {})
     env = dc["services"]["jobhub"]["environment"]
+    assert "JOBHUB_OLLAMA_URL" not in env
     for var in ("GROQ_API_KEY", "JOBHUB_LLM_API_KEY", "JOBHUB_LLM_BASE_URL", "JOBHUB_FALLBACK_MODEL"):
         assert var in env
     env_example = (root / "deploy" / ".env.example").read_text(encoding="utf-8")

@@ -61,7 +61,7 @@ def settle(page, ms: int = 5000, extra: int = 400) -> None:
 
 def _scopes(page):
     scopes = [page]
-    for frame in page.frames:
+    for frame in getattr(page, "frames", ()):
         if frame == page.main_frame:
             continue
         try:

@@ -344,12 +344,13 @@ COLLECT_JS = r"""() => {
   // Tier 2: generic Yes/No two-button pairs on any career site (not only Ashby).
   const seenYN = new Set();
   for (const yes of queryDeep(root, 'button')) {
-    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn]')) continue;
+    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn],[role=radiogroup]')) continue;
+    if (yes.getAttribute('role') === 'radio' || yes.hasAttribute('data-ajs')) continue;
     const box = yes.parentElement;
     if (!box || seenYN.has(box)) continue;
     const btns = [...box.querySelectorAll(':scope > button')];
     if (btns.length !== 2 || btns[0] !== yes || txt(btns[1]) !== 'No') continue;
-    if (box.querySelector('input[type=radio]')) continue;
+    if (box.querySelector('input[type=radio],[role=radio]')) continue;
     seenYN.add(box);
     const entry = box.closest('[class*=fieldEntry],[class*=field-entry],fieldset,[role=group]') || box.parentElement;
     const lab = entry && (entry.querySelector('label,legend') || null);
@@ -515,43 +516,6 @@ BUTTONS_JS = r"""() => {
         : el.matches('[data-easy-apply-submit-button],[data-live-test-easy-apply-submit-button]') ? 'submit' : '',
       cookie:!!el.closest('[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk'),
       disabled: !!el.disabled || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true' || !!(shadowCtrl && shadowCtrl.disabled)});
-  }
-  for (const el of queryDeep(root, '[contenteditable="true"],[role="textbox"]')) {
-    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.closest('[data-ajs-skip]')) continue;
-    if (!vis(el) || el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
-    if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') continue;
-    el.setAttribute('data-ajs', 'e' + (++n));
-    const label = labelOf(el);
-    out.push({kind:'textarea', type:'textarea', widget:'contenteditable', tag:el.tagName.toLowerCase(),
-      role:el.getAttribute('role') || 'textbox', i:el.getAttribute('data-ajs'), label, name:el.id || '', id:el.id || '',
-      value: cleanTxt(el), checked:false, maxlength:0, autocomplete:'', options:[],
-      required: el.getAttribute('aria-required') === 'true' || (/[*\u2731]/.test(label) && !/optional/i.test(label)) || reqLabel(el)});
-  }
-  // Tier 2: generic Yes/No two-button pairs on any career site (not only Ashby).
-  const seenYN = new Set();
-  for (const yes of queryDeep(root, 'button')) {
-    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn]')) continue;
-    const box = yes.parentElement;
-    if (!box || seenYN.has(box)) continue;
-    const btns = [...box.querySelectorAll(':scope > button')];
-    if (btns.length !== 2 || btns[0] !== yes || txt(btns[1]) !== 'No') continue;
-    if (box.querySelector('input[type=radio]')) continue;
-    seenYN.add(box);
-    const entry = box.closest('[class*=fieldEntry],[class*=field-entry],fieldset,[role=group]') || box.parentElement;
-    const lab = entry && (entry.querySelector('label,legend') || null);
-    const label = (entry && entry.getAttribute('aria-label')) || txt(lab) || groupQuestion(yes);
-    const sel = b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true'
-      || b.getAttribute('data-selected') === 'true' || b.getAttribute('data-active') === 'true'
-      || /^(?:active|selected|checked)$/i.test(b.getAttribute('data-state') || '')
-      || /(?:^|[\s_-])(?:active|selected|pressed|checked)(?:$|[\s_-])/i.test(typeof b.className === 'string' ? b.className : '');
-    const options = btns.map(b => {
-      b.setAttribute('data-ajs', 'o' + (++n));
-      return {i: b.getAttribute('data-ajs'), text: txt(b), value: txt(b), checked: sel(b)};
-    });
-    out.push({kind:'radio', type:'radio', widget:'yesno_buttons', label, options, i:options[0].i,
-      checked: options.some(o => o.checked),
-      required: (entry && entry.getAttribute('aria-required') === 'true') || /[*\u2731]|required/i.test(label) || (lab ? isReqEl(lab) : false),
-      value:'', name:(entry && entry.id) || ''});
   }
   return out;
 }

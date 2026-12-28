@@ -184,6 +184,126 @@ def _stub_public_dns(monkeypatch):
     )
 
 
+WRAPPER = "https://freehire.me/api/v1/go/devops-engineer-acme-example?src=web"
+POSTING = "https://acme.wd5.myworkdayjobs.com/External/job/Pune/DevOps-Engineer_R-12345"
+FREEHIRE_JOB = {"company": "Acme", "title": "DevOps Engineer", "location": "Pune, India",
+                "external_id": "12345", "url": "", "apply_url": WRAPPER}
+
+
+@pytest.fixture
+def freehire(monkeypatch):
+    import career_discovery as cd
+    from types import SimpleNamespace
+
+    _stub_public_dns(monkeypatch)
+    profile = {"search": {"keywords": ["DevOps Engineer"], "locations": ["Pune"],
+                          "title_include": "devops", "title_exclude": "intern"}}
+    response = SimpleNamespace(status_code=302, headers={"Location": POSTING}, calls=[])
+
+    def head(url, **kw):
+        assert url == WRAPPER and kw["allow_redirects"] is False and kw["timeout"] <= 5
+        response.calls.append(url)
+        return response
+
+    monkeypatch.setattr(cd.requests, "head", head)
+
+    def record(state=None):
+        return cd._record_job(profile, profile, "DevOps Engineer", FREEHIRE_JOB, "career-freehire", state or cd.new_state())
+
+    return profile, response, record
+
+
+def test_freehire_discovery_rescores_only_untouched_system_skips(freehire):
+    import career_discovery as cd
+    import selected_apply
+
+    _, response, record = freehire
+    response.status_code = 403
+    assert not record()["auto_eligible"]
+    with core.db() as db:
+        original = db.execute("SELECT * FROM jobs").fetchone()
+    assert original["status"] == "skip" and original["url"] == WRAPPER
+    response.status_code = 302
+    state = cd.new_state()
+    assert record(state)["saved"]
+    assert record(state) is None and len(response.calls) == 2
+    with core.db() as db:
+        rows = list(db.execute("SELECT * FROM jobs"))
+    assert len(rows) == 1 and rows[0]["id"] == original["id"]
+    assert rows[0]["status"] == "new" and rows[0]["reason"] == ""
+    assert rows[0]["url"] == rows[0]["apply_url"] == POSTING
+    assert selected_apply.route(dict(rows[0]))["target_url"] == POSTING
+    assert record()["url"] == POSTING and len(response.calls) == 2
+
+
+@pytest.mark.parametrize("history", ["owner_skip", "attempt", "task", "legacy", "already_applied"])
+def test_freehire_never_reopens_user_decisions_or_attempts(freehire, history):
+    _, response, record = freehire
+    response.status_code = 403
+    record()
+    with core.db() as db:
+        if history == "attempt":
+            db.execute("INSERT INTO form_attempts(job_id,status) SELECT id,'unconfirmed' FROM jobs")
+        elif history == "task":
+            db.execute("""INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,
+                          previous_status,created_at,updated_at)
+                          SELECT 'batch',id,'career',url,0,'needs_review','new','','' FROM jobs""")
+        elif history == "legacy":
+            db.execute("INSERT INTO applications(url,status) VALUES(?, 'applied')", (POSTING,))
+        elif history == "owner_skip":
+            db.execute("UPDATE jobs SET reason='skipped by user'")
+        else:
+            db.execute("UPDATE jobs SET status='applied'")
+    response.status_code = 302
+    assert not record()["saved"]
+    with core.db() as db:
+        assert [row["url"] for row in db.execute("SELECT url FROM jobs")] == [WRAPPER]
+
+
+@pytest.mark.parametrize("target", [
+    "https://127.0.0.1/jobs/123", "https://user@jobs.acme.com/123", "https://freehire.me/api/v1/go/second",
+    "https://jobs.lever.co/other/12345", "https://acme.com/careers", "http://acme.com/jobs/123",
+])
+def test_freehire_does_not_follow_or_queue_unverified_destinations(freehire, target):
+    _, response, record = freehire
+    response.headers["Location"] = target
+    assert not record()["auto_eligible"]
+    assert response.calls == [WRAPPER]
+    with core.db() as db:
+        assert db.execute("SELECT status FROM jobs").fetchone()["status"] == "skip"
+
+
+def test_autopilot_accepts_empty_freehire_url_with_verified_apply_link(freehire, monkeypatch):
+    import careerops
+
+    profile, response, _ = freehire
+    monkeypatch.setattr(careerops, "freehire_search", lambda *args, **kw: [FREEHIRE_JOB])
+    assert careerops.freehire_run(profile)["saved"] == 1
+    assert response.calls == [WRAPPER]
+    with core.db() as db:
+        assert db.execute("SELECT apply_url FROM jobs").fetchone()["apply_url"] == POSTING
+
+
+def test_auto_apply_explains_skipped_search_results(freehire, monkeypatch):
+    import autopilot
+    import globalsearch
+
+    profile, response, record = freehire
+    response.status_code = 403
+    record()
+    monkeypatch.setattr(core, "load_profile", lambda: profile)
+    monkeypatch.setattr(autopilot, "score_new", lambda *_: {})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda *_: pytest.fail("no eligible jobs"))
+    monkeypatch.setenv("JOBHUB_RUN_ID", "skipped-search")
+    monkeypatch.setattr(globalsearch, "collect", lambda *args, **kwargs: [WRAPPER])
+    result = globalsearch.run({"auto_apply": True}, search=lambda _: {})
+    assert result["good"] == 0 and result["found"] == 1
+    saved = json.loads((globalsearch.RESULTS / "skipped-search.json").read_text())
+    assert saved["auto_apply"]["reason_code"] == "no_eligible_matches"
+    assert "skipped" in saved["auto_apply"]["note"] and "run_id" not in saved["auto_apply"]
+    assert "auto_apply" not in globalsearch.run({}, search=lambda _: {})
+
+
 def test_discover_order_caps_freehire_apply_url_and_no_status_overwrite(monkeypatch):
     import career_discovery as cd
     import career_page_finder as cpf

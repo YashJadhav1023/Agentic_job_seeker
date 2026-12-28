@@ -146,6 +146,46 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('search shows why auto-apply started no applications', (tester) async {
+    phoneSize(tester);
+    const note = 'Auto-apply started no applications. All results were already marked as skipped.';
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'search-fixture') {
+              return http.Response('{"state":"ok","running":false,"queued":false}', 200);
+            }
+            if (tool == 'global_search') {
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            return response('search_results', {
+              'search_status': 'ok',
+              'jobs': [
+                {'id': 1, 'title': 'Cloud Engineer', 'status': 'skip'},
+              ],
+              'auto_apply': {'reason_code': 'no_eligible_matches', 'note': note},
+            });
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final auto = find.text('Apply to matching jobs automatically');
+    await reveal(tester, auto);
+    await tester.tap(auto);
+    await tester.pumpAndSettle();
+    final start = find.text('Search and prepare previews');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.text(note).hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('failed search and apply shows provider failure and STOP refusal', (
     tester,
   ) async {

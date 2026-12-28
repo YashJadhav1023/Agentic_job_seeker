@@ -230,6 +230,53 @@ def workday_pages(wall=False, saved=""):
     return {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": WD_APP.replace("__WALL__", "true" if wall else "false").replace("__SAVED__", saved)}
 
 
+@pytest.mark.parametrize("html", [
+    "<h1>Security Check</h1><p>Support ID: example-123 – Client IP: 192.0.2.1</p>",
+    "<h1>Security Check</h1><p>Please wait</p><div>Support ID: example</div>",
+    "<title> Security Check </title><p>Please wait</p>",
+])
+def test_workday_security_check_stops_before_title_or_form(browser, F, tmp_path, html):
+    import selected_apply
+
+    res, events = run(browser, F, tmp_path, WD_JOB, {WD_JOB: html}, dry=True)
+    assert res["status"] == "captcha" and res["reason_code"] == "human_verification", res
+    assert res["filled"] == 0 and not res["submission_attempted"] and not events
+    reviewed = selected_apply.review_reason(res, "career", WD_JOB)
+    assert selected_apply.result_state(reviewed) == "human_check"
+    assert reviewed["reason_code"] == "human_verification"
+
+
+def test_security_check_in_job_copy_is_not_a_challenge(browser):
+    page = browser.new_page()
+    try:
+        for html in (
+            "<title>Security Check Engineer</title><p>Must pass a background/security check.</p>",
+            "<h1>Security Check</h1><p>Background screening is required.</p>",
+            "<h1>DevOps Engineer</h1><p>Security Check</p><p>Support ID: 123</p>",
+            "<p>Security Check is required.</p><p>Support ID: 123</p>",
+            "<h1>Security Check</h1><p>Support ID required for this role.</p>",
+        ):
+            page.set_content(html)
+            assert not cb._blockers(page)["challenge"], html
+    finally:
+        page.close()
+
+
+def test_workday_human_check_does_not_survive_a_successful_handoff(browser, F, tmp_path):
+    pages = workday_pages()
+    pages[WD_JOB] = "<title>Security Check</title>"
+
+    def human(page, kind, reason):
+        if kind != "human_check":
+            return False
+        page.goto(WD_JOB + "/apply")
+        return True
+
+    res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=True, human=human)
+    assert res["status"] == "dry_filled" and not res.get("reason_code"), res
+    assert not res["submission_attempted"] and "submitted" not in events
+
+
 def test_workday_wizard_fills_pages_and_stops_at_review_in_dry_run(browser, F, tmp_path):
     res, events = run(browser, F, tmp_path, WD_JOB, workday_pages(), dry=True)
     assert res["status"] == "dry_filled" and res["ats"] == "workday", (res, events)

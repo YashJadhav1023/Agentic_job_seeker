@@ -2672,6 +2672,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if ok:
                 settle(page)
                 _dismiss_cookies(page)
+                if res.get("reason_code") == "human_verification":
+                    res.pop("reason_code")
                 res.update(status="error", reason="")
                 page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                 if page not in opened_pages:

@@ -248,6 +248,21 @@ def _employment_target(label, job, current=False):
 _AFFILIATE_RX = re.compile(r"\b(?:subsidiar\w*|affiliat\w*|group compan\w*|sister compan\w*|parent compan\w*)\b")
 
 
+def _device_type_choice(d: dict) -> bool:
+    """A number or dial code cannot establish a phone's device type."""
+    if d.get("kind") not in ("select", "radio"):
+        return False
+    label = fold((d.get("label") or "").split("|")[0])
+    return label in {"device type", "phone device type", "phone type", "telephone type", "type of phone"}
+
+
+def _device_option(options, answer):
+    # In particular, "Mobile" is not a choice between Personal Mobile and Work Mobile.
+    matches = [i for i, opt in enumerate(options) if not opt.get("placeholder")
+               and norm(opt.get("text")) == norm(answer)]
+    return matches[0] if norm(answer) and len(matches) == 1 else None
+
+
 def _decision_intent(d: dict) -> str | None:
     it = intent(d)
     if d.get("kind") not in ("file", "checkbox") and it in (None, "skills", "language_skill"):
@@ -422,6 +437,15 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     import form_qa
     label = d.get("label", "")
     ans = (F.get("qa") or {}).get(form_qa.answer_key(label))
+    if _device_type_choice(d):
+        # Use only an explicit answer to this question. Leave missing choices
+        # for the in-app prompt rather than semantic matching or a model guess.
+        # _ask_missing uses the visible label before any appended DOM hints.
+        answer = (F.get("qa") or {}).get(form_qa.answer_key(label.split("|")[0].strip()))
+        index = _device_option(d.get("options") or [], answer)
+        if index is None:
+            return out
+        return ("select" if d["kind"] == "select" else "choose", index, "saved answer")
     scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover", "demographic"}
     if it == "skills" and ans and job.get("company") and form_qa.scope_for(label, job["company"]):
         scoped_override = True  # F["qa"] was loaded for this employer only.
@@ -577,7 +601,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         with attention.question_meta(**meta):
             raw_reply = ask_user(label_for_user, opts)
         reply = str(raw_reply if raw_reply is not None else "").strip()
-        if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and match_option(d["options"], reply) is None):
+        option_match = _device_option if _device_type_choice(d) else match_option
+        if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and option_match(d["options"], reply) is None):
             continue
         if d["kind"] == "checkbox" and explicit_bool(reply) is None:
             continue
@@ -628,6 +653,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return ("skip", None, "prefilled")
     if kind == "select" and d.get("value") and not any(o.get("placeholder") and o["value"] == d["value"] for o in opts):
         return ("skip", None, "prefilled")
+    if _device_type_choice(d):
+        return unresolved("choose the phone device type in the app")
     if kind == "checkbox" and d.get("checked"):
         return ("skip", None, "prefilled")
 

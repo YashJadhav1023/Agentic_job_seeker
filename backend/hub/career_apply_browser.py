@@ -144,49 +144,111 @@ def _nav_kind(b, platform="career", kind=None):
     return None
 
 
-def _match_posting_seq_links(url: str, cands: list[dict]) -> list[dict]:
-    """On Phenom-style detail pages (/job/<req_id>), collapse Apply links to those matching ?jobSeqNo=<req_id>."""
-    if not url or len(cands) <= 1:
-        return cands
-    from urllib.parse import parse_qs, urljoin
+def _job_req_id(url: str) -> str:
+    """The <req_id> of a /job/<req_id> detail URL, else ""."""
     try:
-        parsed = urlparse(url)
-        segs = [s for s in parsed.path.split("/") if s]
-        job_idx = next((i for i, s in enumerate(segs) if s.lower() == "job"), -1)
-        if job_idx < 0 or job_idx + 1 >= len(segs):
-            return cands
-        req_id = segs[job_idx + 1].strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", req_id):
-            return cands
-        req_cf = req_id.casefold()
-        req_num_rx = re.compile(rf"(?<!\d){re.escape(req_id)}(?!\d)") if req_id.isdigit() and len(req_id) >= 6 else None
-        exact_matched = []
-        num_matched = []
-        seq_seen = False
-        for b in cands:
-            href = (b.get("href") or "").strip()
-            if not href:
-                continue
+        segs = [s for s in urlparse(url or "").path.split("/") if s]
+    except ValueError:
+        return ""
+    job_idx = next((i for i, s in enumerate(segs) if s.lower() == "job"), -1)
+    req_id = segs[job_idx + 1].strip() if 0 <= job_idx < len(segs) - 1 else ""
+    return req_id if re.fullmatch(r"[A-Za-z0-9_-]{6,80}", req_id) else ""
+
+
+def _seq_values(url: str) -> set[str]:
+    """The distinct jobSeqNo values in a URL's query, casefolded; an empty one is kept as ""."""
+    from urllib.parse import parse_qs
+    qs = parse_qs(urlparse(url).query, keep_blank_values=True)
+    return {v.strip().casefold() for k, vs in qs.items() if k.lower() == "jobseqno" for v in vs}
+
+
+def _seq_rank(req_id: str, seq: str) -> int:
+    """2: jobSeqNo is the req id. 1: it holds a numeric req id between non-digits (HPE). 0: another posting."""
+    if not req_id or not re.fullmatch(r"[a-z0-9_-]{1,160}", seq):
+        return 0
+    if seq == req_id.casefold():
+        return 2
+    return 1 if req_id.isdigit() and re.search(rf"(?<!\d){req_id}(?!\d)", seq) else 0
+
+
+def _scan_posting_seq_links(url: str, cands: list[dict]) -> tuple[bool, list[dict]]:
+    """-> (a same-origin link on a /job/<req_id> page names a jobSeqNo, the links that name this posting)."""
+    from urllib.parse import urljoin
+    req_id = _job_req_id(url)
+    seen, exact, numeric = False, [], []
+    if not req_id:
+        return False, []
+    for b in cands:
+        href = (b.get("href") or "").strip()
+        if not href:
+            continue
+        try:
             target = urljoin(url, href)
             if not _same_application_origin(url, target):
                 continue
-            qs = parse_qs(urlparse(target).query, keep_blank_values=False)
-            seq_vals = [v.strip() for k, vs in qs.items() if k.lower() == "jobseqno" for v in vs if v.strip()]
-            if seq_vals:
-                seq_seen = True
-                if len(set(v.casefold() for v in seq_vals)) == 1:
-                    seq = seq_vals[0]
-                    if seq.casefold() == req_cf:
-                        exact_matched.append(b)
-                    elif req_num_rx is not None and req_num_rx.search(seq):
-                        num_matched.append(b)
-        if seq_seen and exact_matched:
-            return exact_matched
-        if seq_seen and num_matched:
-            return num_matched
-        return cands
-    except ValueError:
-        return cands
+            seqs = _seq_values(target)
+        except ValueError:
+            continue
+        if not seqs:
+            continue
+        seen = True
+        rank = _seq_rank(req_id, next(iter(seqs))) if len(seqs) == 1 else 0
+        if rank:
+            (exact if rank == 2 else numeric).append(b)
+    return seen, exact or numeric
+
+
+def _match_posting_seq_links(url: str, cands: list[dict], *, result=None) -> list[dict]:
+    """On Phenom-style detail pages (/job/<req_id>), keep only the Apply links whose ?jobSeqNo= names this posting.
+    Empty when such links exist and none match; unchanged when no link has a jobSeqNo."""
+    seen, matches = _scan_posting_seq_links(url, cands)
+    if seen and not matches and result is not None:
+        _stop_posting_seq(result)
+    return matches if seen else cands
+
+
+def _pin_posting_seq(job: dict, url: str, cand: dict) -> None:
+    """Remember the verified jobSeqNo of the link about to be clicked, so a redirect cannot swap it."""
+    from urllib.parse import urljoin
+    _, matches = _scan_posting_seq_links(url, [cand])
+    if matches:
+        job["_posting_seq"] = next(iter(_seq_values(urljoin(url, matches[0]["href"].strip()))))
+
+
+def _posting_seq_switched(job: dict, *urls: str) -> bool:
+    """Keep a verified Phenom sequence across redirects, including redirects back to a detail URL."""
+    origin = job.get("_verified_origin") or job.get("url") or ""
+    pinned, req_id = job.get("_posting_seq"), _job_req_id(origin)
+    if not pinned and not req_id:
+        # A saved link may open the application directly without a detail page.
+        try:
+            original = _seq_values(origin)
+        except ValueError:
+            return True
+        if original:
+            if len(original) != 1 or "" in original:
+                return True
+            pinned = next(iter(original))
+    if not pinned and not req_id:
+        return False
+    for url in urls:
+        try:
+            seqs = _seq_values(url)
+        except ValueError:
+            return True
+        if pinned and (target_id := _job_req_id(url)) and not _seq_rank(target_id, pinned):
+            return True
+        if not seqs:
+            continue
+        seq = next(iter(seqs))
+        if len(seqs) != 1 or not (seq == pinned if pinned else _seq_rank(req_id, seq)):
+            return True
+    return False
+
+
+def _stop_posting_seq(res: dict) -> None:
+    res.update(status="unconfirmed" if res.get("submission_attempted") else "no_form", reason_code="posting_mismatch",
+               reason="The application link does not match this posting. Check the job before continuing.")
 
 
 def _aria_fallback_hints(page) -> list[str]:
@@ -212,7 +274,7 @@ def _aria_fallback_hints(page) -> list[str]:
     return hits
 
 
-def _apply_candidates(page, platform="career", allowed_publication=None):
+def _apply_candidates(page, platform="career", allowed_publication=None, *, result=None):
     from ats import portals
     buttons = _buttons(page)
     url = getattr(page, "url", "") or ""
@@ -244,7 +306,7 @@ def _apply_candidates(page, platform="career", allowed_publication=None):
                 allowed_publication = portals.capture_publication("smartrecruiters", page)
             cands = portals.entry_buttons(portal, url, buttons, cands, allowed_publication=allowed_publication)
         else:
-            cands = _match_posting_seq_links(url, cands)
+            cands = _match_posting_seq_links(url, cands, result=result)
     return cands
 
 
@@ -437,11 +499,27 @@ def _comeet_destination(job, page, scope):
         return ""
 
 
+def _ukg_sign_in(origin: str, target: str) -> bool:
+    """Identify the sign-in wall, without trusting it as a form, login or redirect destination."""
+    from ats import portals
+    from urllib.parse import urlsplit
+    try:
+        dest = urlsplit(target)
+        return (dest.scheme == "https" and dest.netloc.lower() in {"signin-us.ukg.net", "signin-us.ukg.net:443"}
+                and dest.path in {"/u/login", "/u/login/"} and portals.identity("ukg", origin) is not None)
+    except ValueError:
+        return False
+
+
 def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
     (after_click: an Apply click on a non-ATS page, a Next click): the live run refuses that move, so a preview must
     refuse it too and never report a form ready that the live run would stop on."""
+    if (res.get("application_method", "career") == "career"
+            and _posting_seq_switched(job, page.url, scope.url if scope is not None else "")):
+        _stop_posting_seq(res)
+        return True
     origin = job.get("_verified_origin") or job["url"]
     scope_origin = job.get("_verified_scope") or origin
     page_ok = _same_application_origin(origin, page.url)
@@ -462,6 +540,18 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
                                reason="The application changed employer or posting. Check the job before continuing.")
                     return True
         return False
+
+    if (not page_ok and res.get("application_method", "career") == "career"
+            and not res.get("submission_attempted") and _ukg_sign_in(origin, page.url)):
+        blockers = _blockers(page)
+        if blockers["challenge"]:
+            res.update(status="no_form", reason_code="human_verification", reason="UKG requires a human check on its sign-in page.")
+        elif blockers.get("denied"):
+            res.update(status="error", reason_code="access_denied", reason="UKG denied access. Check the posting directly.")
+        else:
+            res.update(status="no_form", reason_code="account_required",
+                       reason="UKG requires sign-in. Open the original posting and sign in on the company site.")
+        return True
 
     def allowed_ats(url: str) -> bool:
         import ats
@@ -2184,9 +2274,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             mark("form_scan")
         if _blocked(page, res):
             return page, None, []
-        cands = _apply_candidates(page, platform, allowed_publication=job.get("_smartrecruiters_publication"))
+        cands = _apply_candidates(page, platform, allowed_publication=job.get("_smartrecruiters_publication"), result=res)
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
+            if not cands and res.get("reason_code") == "posting_mismatch":  # never fall back to another posting
+                return page, None, []
             if res.get("ats") == "workday" and manual_ready:
                 cands = _workday_manual(cands, page.url)
                 if len(cands) != 1:
@@ -2267,7 +2359,11 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                         except Exception:  # noqa: BLE001
                             href = ""
                         from urllib.parse import urljoin
+                        if href and not _match_posting_seq_links(page.url, [{"href": href}]):
+                            _stop_posting_seq(res)
+                            return page, None, []
                         if not href or _same_application_origin(page.url, urljoin(page.url, href)):
+                            _pin_posting_seq(job, page.url, {"href": href})
                             entry_url = page.url
                             before_apply = _body_text(page)
                             entry_click = True
@@ -2342,6 +2438,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         mark("apply_click")
         if entry_btn_used is None and cands:
             entry_btn_used = cands[0]
+        _pin_posting_seq(job, page.url, cands[0])
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")

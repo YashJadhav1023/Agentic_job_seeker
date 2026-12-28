@@ -348,8 +348,12 @@ BLOCKERS_JS = r"""
       || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,.geetest_widget,.geetest_panel,.nc_wrapper')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
   const body = (document.body && document.body.innerText || '').slice(0, 20000);
+  // Workday can return a plain-text security wall with HTTP 200. A screening
+  // requirement in the job description is not a challenge.
+  const securityWall = /^\s*security check[ \t]*\r?\n/i.test(body)
+    && /^[ \t]*support id[ \t]*:/im.test(body.slice(0, 500));
   const humanPrompt = /(?:verify (?:that )?you(?: are|'re) (?:a )?human|confirm (?:that )?you are human|checking your browser|complete the captcha|drag (?:the )?(?:slider|puzzle)|slide to (?:verify|unlock|complete)|complete the puzzle)/i.test(body.slice(0,1500))
-    || /^(?:security verification|human verification|captcha challenge)$/i.test((document.title || '').trim());
+    || securityWall || /^(?:security check|security verification|human verification|captcha challenge)$/i.test((document.title || '').trim());
   const denied = /^(?:access denied|403 forbidden|request blocked|forbidden)(?:\b|\s|$)/i.test(body.trim()) ||
     /^(?:access denied|403 forbidden|request blocked|forbidden)$/i.test((document.title || '').trim());
   return {challenge: challenge || humanPrompt, denied, password, body};

@@ -12,6 +12,8 @@ import math
 import re
 from urllib.parse import urlparse
 
+import requests
+
 import autopilot
 import career_apply_decide
 import career_apply_select
@@ -29,6 +31,8 @@ import selected_apply
 UNSAFE_SKIP_REASON = "Apply on the company site yourself"
 
 MAX_FREEHIRE_PER_PAIR = 25
+MAX_FREEHIRE_REDIRECTS = 25  # per run, after title, location and duplicate filters
+_FREEHIRE_GO = re.compile(r"https://freehire\.me/api/v1/go/[A-Za-z0-9_-]+(?:\?src=web)?")
 MAX_FIRECRAWL_QUERIES_PER_RUN = 2
 MAX_FIRECRAWL_SCRAPES_PER_RUN = 4
 MAX_BOARDS_PER_RUN = 6
@@ -128,7 +132,7 @@ def _company_matches_host(company: str, url: str) -> bool:
 def is_safe_career_job(job: dict, *, target_url: str = "", target_kind: str = "page", target_info: dict | None = None) -> bool:
     """Build 46 safety check: public address AND (company's own domain OR known ATS posting for that company)."""
     link = str(job.get("apply_url") or job.get("url") or "").strip()
-    if not link or is_aggregator_url(link):
+    if not link or is_aggregator_url(link) or (urlparse(link).hostname or "").lower() in ("freehire.me", "www.freehire.me"):
         return False
     ip, _err = career_page_finder.validate_public_url(link)
     if not ip:
@@ -179,6 +183,7 @@ def new_state(total_pairs: int = 1) -> dict:
         "seen_boards": set(),
         "board_cache": {},
         "seen_urls": set(),
+        "freehire_checks": 0,
         "career_urls_done": False,
         "career_url_cache": [],
         "unsafe_urls": set(),
@@ -247,6 +252,73 @@ def _save_unsafe_job(j: dict, reason: str = UNSAFE_SKIP_REASON) -> bool:
         return cur.rowcount > 0
 
 
+def _freehire_destination(job: dict, state: dict) -> str:
+    """Read one Location from the fixed FreeHire endpoint. Never request the redirect target here."""
+    wrapper, company = job["url"], job["company"]
+    if not company or not _FREEHIRE_GO.fullmatch(wrapper):
+        return ""
+    # Repeated searches should not spend the redirect budget on known postings.
+    if job["ext_id"]:
+        with core.db() as db:
+            known = db.execute(
+                """SELECT url FROM jobs WHERE source='career-freehire' AND ext_id=? AND company=?
+                   AND title=? AND location=? AND url=apply_url AND url NOT LIKE 'https://freehire.me/%' LIMIT 2""",
+                (job["ext_id"], company, job["title"], job["location"]),
+            ).fetchall()
+        if len(known) == 1:
+            target = known[0]["url"]
+            if target.startswith("https://") and is_safe_career_job({"company": company, "url": target}):
+                return target
+    if state["freehire_checks"] >= MAX_FREEHIRE_REDIRECTS:
+        return ""
+    state["freehire_checks"] += 1
+    try:
+        r = requests.head(wrapper, allow_redirects=False, timeout=3)
+        if r.status_code not in (301, 302, 303, 307, 308):
+            return ""
+        target = r.headers.get("Location", "")
+        if not target.startswith("https://") or career_page_finder._url_refusal(target)[2]:
+            return ""
+        target = careerops.untrack(target)
+        if not career_resolve.names_one_posting(target) or not selected_apply._is_single_no_endpoint_posting(target, career_resolve):
+            return ""
+        if is_safe_career_job({"company": company, "url": target, "source": "career-freehire"}):
+            return target
+    except (requests.RequestException, ValueError):
+        pass
+    return ""
+
+
+def _save_freehire_destination(wrapper: str, job: dict) -> bool:
+    """Keep the ID of an untouched system skip. Never replace a decision or attempt."""
+    with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        base = wrapper.split("?")[0]
+        previous = db.execute("SELECT id,url FROM jobs WHERE url IN (?,?)", (base, base + "?src=web")).fetchall()
+        if len(previous) > 1:
+            return False
+        old = previous[0] if previous else None
+        if old:
+            if not job["ext_id"] or selected_apply._matching_history(db, dict(old), job["url"]):
+                return False
+            target = canonical_posting_url(job["url"])
+            for row in db.execute("SELECT url,apply_url FROM jobs WHERE id<>?", (old["id"],)):
+                if any(canonical_posting_url(value) == target for value in row if value):
+                    return False
+            cur = db.execute(
+                """UPDATE jobs SET url=?, apply_url=?, status='new', reason='', updated_at=?
+                   WHERE id=? AND source='career-freehire' AND apply_url=url AND ext_id=? AND company=? AND title=?
+                   AND location=? AND status='skip' AND reason=? AND score IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM application_tasks WHERE job_id=jobs.id)
+                   AND NOT EXISTS (SELECT 1 FROM form_attempts WHERE job_id=jobs.id)
+                   AND NOT EXISTS (SELECT 1 FROM phone_handoffs WHERE job_id=jobs.id)""",
+                (job["url"], job["apply_url"], core.now_iso(), old["id"], job["ext_id"], job["company"],
+                 job["title"], job["location"], UNSAFE_SKIP_REASON),
+            )
+            return cur.rowcount == 1
+    return autopilot.save_job(job)
+
+
 def _record_job(
     profile: dict,
     eff_profile: dict,
@@ -296,12 +368,27 @@ def _record_job(
         "company_site": site,
         "apply_type": "external",
     }
-    safe = is_safe_career_job(job_payload, target_url=target_url, target_kind=target_kind, target_info=target_info)
+    wrapper = ""
+    if source == "career-freehire" and _FREEHIRE_GO.fullmatch(url):
+        destination = _freehire_destination(job_payload, state)
+        safe = bool(destination)
+        if safe:
+            wrapper, url = url, destination
+            direct = canonical_posting_url(url)
+            if direct in state["seen_urls"]:
+                return None
+            state["seen_urls"].add(direct)
+            job_payload.update(url=url, apply_url=url, company_site="")
+    else:
+        safe = is_safe_career_job(job_payload, target_url=target_url, target_kind=target_kind, target_info=target_info)
+    saved = False
     if not safe:
         state["unsafe_urls"].add(url)
         _save_unsafe_job(job_payload, UNSAFE_SKIP_REASON)
+    elif wrapper:
+        saved = _save_freehire_destination(wrapper, job_payload)
     else:
-        autopilot.save_job(job_payload)
+        saved = autopilot.save_job(job_payload)
     return {
         "url": url,
         "apply_url": url,
@@ -310,6 +397,7 @@ def _record_job(
         "company": company,
         "location": loc,
         "auto_eligible": safe,
+        "saved": saved,
     }
 
 

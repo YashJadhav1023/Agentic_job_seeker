@@ -201,6 +201,7 @@ def location_ok(profile: dict, job: dict) -> bool:
 
 def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> dict:
     import career_discovery
+    discovery = career_discovery.new_state()
     out, seen = {"queries": 0, "found": 0, "closed": 0, "saved": 0, "dead": 0}, set()
     pref_country = career_discovery.freehire_country(autopilot.preferred_country(profile))
     for kw in [k for k in (profile.get("search") or {}).get("keywords") or [] if k]:
@@ -214,7 +215,7 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
         for j in rows:
             if autopilot.stopped():
                 break
-            url = untrack(str(j.get("url") or ""))
+            url = untrack(str(j.get("url") or j.get("apply_url") or ""))
             if url in seen or not url.startswith("http") or not title_matches(profile, j.get("title", "")) \
                     or not location_ok(profile, j):
                 continue
@@ -222,6 +223,13 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
             out["found"] += 1
             if j.get("closed_at"):
                 out["closed"] += 1
+                continue
+            # FreeHire now often returns an empty url and only a tracking apply_url.
+            # Use the same verified employer route as Search before scoring it.
+            if not j.get("url") or url.startswith("https://freehire.me/"):
+                recorded = career_discovery._record_job(profile, profile, "", j, "career-freehire", discovery)
+                if recorded and recorded["saved"]:
+                    saved += 1
                 continue
             if is_live(url, http) is False:
                 out["dead"] += 1

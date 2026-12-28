@@ -244,9 +244,16 @@ def run(opts: dict, search=None, log=print) -> dict:
                 ids = [j["id"] for j in eligible_good[: int(opts.get("apply_limit", 10))]]
                 res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")})
             else:
-                res = None
+                res = {"reason_code": "unverified_career_links",
+                       "note": "Auto-apply started no applications. The employer links could not be verified."}
         else:
-            res = None
+            if jobs and all(j["status"] == "skip" for j in jobs):
+                why = "All results were already marked as skipped. Open a job to see why."
+            elif jobs:
+                why = "No result met both the match score and eligibility rules."
+            else:
+                why = "No jobs were found."
+            res = {"reason_code": "no_eligible_matches", "note": "Auto-apply started no applications. " + why}
         if res is not None:
             out["auto_apply"] = res
             log(f"[apply] {res.get('note') or res.get('error')} run={res.get('run_id')}")

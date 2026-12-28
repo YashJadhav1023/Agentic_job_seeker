@@ -344,10 +344,18 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       _picked.retainAll(_jobs.where(canSelectJob).map(jobId).whereType<int>());
       _phase = _Phase.results;
       _error = refusalMessage;
-      _searchWarning = status == 'partial'
-          ? 'Partial search results. Some boards could not complete the search.'
-                '${details.isEmpty ? '' : ' $details'}'
-          : null;
+      final warnings = [
+        if (status == 'partial')
+          'Partial search results. Some boards could not complete the search.'
+              '${details.isEmpty ? '' : ' $details'}',
+        if (refusalMessage == null &&
+            autoRunIds.isEmpty &&
+            const {'no_eligible_matches', 'unverified_career_links'}
+                .contains(automatic?['reason_code']) &&
+            automatic?['note'] is String)
+          automatic!['note'] as String,
+      ];
+      _searchWarning = warnings.isEmpty ? null : warnings.join('\n');
       if (_applyRuns.isEmpty && autoRunIds.isNotEmpty) {
         _applyRuns = autoRunIds;
       }

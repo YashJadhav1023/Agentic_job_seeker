@@ -310,6 +310,14 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
     # A detail page can render the same non-submit action above and below the description.
     # Collapse only two explicitly identified copies with matching tag, aria, no independent
     # routing metadata, and identical text.
+    if (kind == "zohorecruit" and len(choices) == 2
+            and {b.get("zoho_entry") for b in choices} == {"header", "footer"}
+            and all(b.get("tag") == "button" and b.get("type") == "button" and not b.get("form")
+                    and not b.get("data_urls") and not b.get("href")
+                    and re.fullmatch(LABELS[kind], b["text"].strip(), re.I) for b in choices)
+            and choices[0]["text"].strip().casefold() == choices[1]["text"].strip().casefold()
+            and choices[0].get("aria") == choices[1].get("aria")):
+        return [b for b in choices if b["zoho_entry"] == "header"]
     if (kind == "smartrecruiters" and len(choices) == 2
             and all(b.get("smart_entry") and not b.get("form") and b.get("tag") in ("button", "a")
                     and not b.get("data_urls") for b in choices)
@@ -343,20 +351,8 @@ def _pick(scope, control, label, required, facts, job, ask):
     return actual.strip().casefold() == labels[index].casefold()
 
 
-def _keka_phone(scope, facts):
-    """Keka renders a Select2 dial code beside a separate national number."""
+def _international_parts(facts):
     from locale_options import calling_code
-
-    prefix = 'select.select2-hidden-accessible[name="mobilePhone.countryCode"]'
-    number = 'input[name="mobilePhone.number"]:visible'
-    group = scope.locator(f'.form-group:has({prefix}):has({number})')
-    if not group.count():
-        return True  # other layouts stay with the generic filler
-    select = group.locator(prefix)
-    rendered = group.locator(prefix + ' + .select2-container .select2-selection__rendered:visible')
-    field = group.locator(number)
-    if group.count() != 1 or select.count() != 1 or rendered.count() != 1 or field.count() != 1:
-        return False
     phone = str(facts.get("phone") or "").strip()
     # Do not infer a calling code from residence or guess whether local digits
     # already include a prefix. Ask for international format instead.
@@ -370,6 +366,25 @@ def _keka_phone(scope, facts):
     dial = "+" + code
     if len(national) < 6 or len(digits) > 15 or (code == "91" and len(national) != 10):
         return False
+    return dial, national
+
+
+def _keka_phone(scope, facts):
+    """Keka renders a Select2 dial code beside a separate national number."""
+    prefix = 'select.select2-hidden-accessible[name="mobilePhone.countryCode"]'
+    number = 'input[name="mobilePhone.number"]:visible'
+    group = scope.locator(f'.form-group:has({prefix}):has({number})')
+    if not group.count():
+        return True  # other layouts stay with the generic filler
+    select = group.locator(prefix)
+    rendered = group.locator(prefix + ' + .select2-container .select2-selection__rendered:visible')
+    field = group.locator(number)
+    if group.count() != 1 or select.count() != 1 or rendered.count() != 1 or field.count() != 1:
+        return False
+    parts = _international_parts(facts)
+    if not parts:
+        return False
+    dial, national = parts
     existing = re.sub(r"\D", "", field.input_value())
     if existing and existing != national:
         return False
@@ -388,9 +403,100 @@ def _keka_phone(scope, facts):
     return True
 
 
+def _zoho_options(scope, control):
+    # Lyte renders a floating menu outside the row. Associate it only if
+    # opening this control created the sole visible list.
+    if scope.locator("lyte-drop-item:visible").count():
+        raise ValueError("another picker is open")
+    control.click(timeout=2200)
+    items = scope.locator("lyte-drop-item:visible")
+    items.first.wait_for(timeout=2000)
+    if items.evaluate_all("items => new Set(items.map(e => e.closest('lyte-drop-box') || e.parentElement)).size") != 1:
+        raise ValueError("ambiguous dropdown")
+    return items
+
+
+def _zoho_phone(scope, facts):
+    group = scope.locator('form crux-phone-component:has(input[name^="rec-form_"]:visible)')
+    if not group.count():
+        return True
+    field = group.locator('input[name^="rec-form_"]:visible')
+    control = group.locator("lyte-drop-button:visible")
+    parts = _international_parts(facts)
+    if not parts or field.count() != 1 or control.count() != 1 or not field.is_editable():
+        return False
+    dial, national = parts
+    expected = f"({dial})"
+    existing = re.sub(r"\D", "", field.input_value())
+    if existing and (existing != national or control.inner_text().strip() != expected):
+        return False
+    if control.inner_text().strip() != expected:
+        items = _zoho_options(scope, control)
+        # Lyte separates the country and dial code visually, but textContent
+        # can concatenate them ("India+91"). Check the rendered line too.
+        match = items.filter(has_text=re.compile(re.escape(dial) + r"\s*$"))
+        if match.count() != 1 or match.inner_text().split()[-1:] != [dial]:
+            return False
+        match.click(timeout=2000)
+        if control.inner_text().strip() != expected:
+            return False
+    field.fill(national, timeout=2000)
+    field.blur()
+    if control.inner_text().strip() != expected or re.sub(r"\D", "", field.input_value()) != national:
+        return False
+    kit.mark(field)
+    return True
+
+
+def _zoho_pickers(scope, facts, job):
+    import form_qa
+
+    missing = []
+    controls = scope.locator("form lyte-dropdown.mandatoryField lyte-drop-button:visible").all()
+    names = [(loc.evaluate("e => e.closest('.crc-form-row')?.querySelector(':scope > label.crm-from-label')?.innerText")
+              or "").strip(" *\n") for loc in controls]
+    keys = [form_qa.answer_key(name) for name in names]
+    for control, label, key in zip(controls, names, keys):
+        if control.inner_text().strip() not in ("", "-None-"):
+            continue
+        if not key or keys.count(key) != 1:
+            missing.append("Unidentified or repeated Zoho menu (review on company site)")
+            continue
+        # Keep a special menu answer (e.g. 'None') out of generic profile facts.
+        question = f"Zoho job {job.get('id')}: {label or 'required selection'}"
+        try:
+            items = _zoho_options(scope, control)
+            labels = [s.strip() for s in items.all_inner_texts()]
+            choices = [s for s in labels if s and s != "-None-"]
+            job.setdefault("_missing_options", {})[question] = choices[:50]
+            answer = (facts.get("qa") or {}).get(form_qa.answer_key(question)) if job.get("id") else None
+            if not answer and label.casefold() == "current job title":
+                answer = facts.get("title")
+            if answer in choices and choices.count(answer) == 1:
+                choice = items.nth(labels.index(answer))
+                if choice.inner_text().strip() == answer and choice.get_attribute("aria-disabled") != "true":
+                    choice.click(timeout=2000)
+                    if control.inner_text().strip() == answer:
+                        continue
+        except Exception:  # noqa: BLE001 - keep the required field unresolved
+            pass
+        kit.escape(scope)
+        missing.append(question)
+    return missing
+
+
 def prepare(kind, scope, F, job, ask=None):
     """Handle portal-specific controls before generic native inputs."""
     missing = []
+    if kind == "zohorecruit":
+        try:
+            if not _zoho_phone(scope, F):
+                kit.escape(scope)
+                missing.append("Mobile phone with country code")
+            missing.extend(_zoho_pickers(scope, F, job))
+        except Exception:  # noqa: BLE001 - a changed widget needs review
+            kit.escape(scope)
+            missing.append("Zoho application fields")
     if kind == "keka":
         try:
             if not _keka_phone(scope, F):

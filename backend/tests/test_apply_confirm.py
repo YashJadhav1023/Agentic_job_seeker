@@ -88,6 +88,33 @@ def _state(jid):
     return t["state"], json.loads(t["result"]), j["status"], a["status"] if a else None
 
 
+def test_keka_receipt_matches_only_the_correct_live_employer_and_role():
+    import apply_confirm
+    jid = _task("Platform Engineer", "Acme", "https://acme.keka.com/careers/jobdetails/101")
+    other = _task("Platform Engineer", "Beta", "https://beta.keka.com/careers/jobdetails/102")
+    subject = "Application for Platform Engineer received - Thank you"
+    invalid = [
+        _mail("jobs@kekamail.com.invalid", subject, "Application received by Acme", T0 + 10),
+        _mail("jobs@kekamail.com", subject, "Application received by Example", T0 + 20),
+        _mail("jobs@kekamail.com", subject.replace("Platform", "Cloud"), "Application received by Acme", T0 + 30),
+        _mail("jobs@kekamail.com", subject, "Application received by Acme. Unfortunately declined.", T0 + 40),
+    ]
+    assert not apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap(invalid))["confirmed"]
+    receipt = _mail("Acme <jobs@kekamail.com>", subject, "Application received by Acme", T0 + 60)
+    assert apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([receipt]))["confirmed"] == [jid]
+    assert _state(jid)[1]["confirmed_by"] == "email"
+    assert _state(other)[0] == "form_unconfirmed"
+
+
+def test_keka_receipt_ambiguous_across_two_requisitions():
+    import apply_confirm
+    for number in (101, 102):
+        _task("Platform Engineer", "Acme", f"https://acme.keka.com/careers/jobdetails/{number}")
+    receipt = _mail("jobs@kekamail.com", "Application for Platform Engineer received",
+                    "Application received by Acme", T0 + 60)
+    assert not apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([receipt]))["confirmed"]
+
+
 def test_confirmation_mail_marks_unconfirmed_applied():
     import apply_confirm
     jid = _task("DevOps Engineer", "Acme", "https://careers.acme.com/jobs/1")

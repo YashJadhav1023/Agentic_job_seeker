@@ -16,7 +16,6 @@ _SURFACE_HELPERS = r"""
   };
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
   const known = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[data-test-modal-id="easy-apply-modal"],.apply-form,#apply-form,#application-form,.application-form,.application-modal,.apply-modal';
-  const surfaces = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true],' + known)].filter(vis);
   const application = e => {
     if (!e || e === document) return false;
     const headings = [e.getAttribute('aria-label') || '', ...[...e.querySelectorAll('h1,h2,h3,legend,[role=heading]')].filter(vis).map(txt)].join(' ');
@@ -24,7 +23,43 @@ _SURFACE_HELPERS = r"""
     // LinkedIn's Easy Apply screen marker holds in every UI language (live markup, 15 Dec 2026)
     return e.matches(known) || !!e.querySelector('[data-sdui-screen*=".easyapply." i]') || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
   };
-  const appSurfaces = surfaces.filter(application);
+  // Cookie/privacy popups are never the application surface, and their toggles are not application fields.
+  const cookieNamed = '[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk';
+  const dialogSel = '[role=dialog],[role=alertdialog],dialog,[aria-modal=true]';
+  const cookiePopup = e => {
+    if (e === document.body || e === document.documentElement) return false;
+    if (e.matches('#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk')) return true;
+    const named = e.matches(cookieNamed), dialog = e.matches(dialogSel);
+    if (!named && !dialog) return false;
+    // A page or form wrapper whose class merely mentions cookies is not a popup.
+    if (e.matches(known) || e.querySelector('textarea,select,input:not([type]),input[type=text],input[type=email],input[type=tel],input[type=file],' + known)
+        || !dialog && e.querySelector('main,[role=main],h1,input[type=radio]')) return false;
+    if (named && (e.querySelector('button,[role=button],input[type=button],input[type=submit]')
+        || !e.closest('form') && e.querySelector('a[href]'))) return true;
+    if (!dialog || application(e)) return false;
+    const title = [e.getAttribute('aria-label') || '', ...(e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => txt(document.getElementById(id))),
+      ...[...e.querySelectorAll('h1,h2,h3,[role=heading]')].map(txt)].join(' ');
+    if (/\bcookies?\b/i.test(title)) return true;
+    const actions = [...e.querySelectorAll('button,[role=button],a[href],input[type=button],input[type=submit]')]
+      .map(b => (txt(b) || b.value || b.getAttribute('aria-label') || '').trim()).filter(Boolean);
+    // Toggle-style consent dialogs: a cookie-specific action plus cookie text.
+    if (/\bcookies?\b/i.test(txt(e)) && actions.some(a => /^(?:(?:accept|allow|reject|decline) (?:all(?: cookies)?|cookies)|(?:save|confirm) (?:my )?(?:choices|cookie (?:preferences|settings)))$/i.test(a))) return true;
+    if (e.querySelector('input:not([type=hidden]):not([type=button]):not([type=submit])')
+        || actions.some(a => /^(?:(?:easy )?apply(?: now| for (?:this )?(?:job|position|role))?|(?:save (?:and|&) )?(?:next|continue)|review(?: (?:your )?application)?|(?:submit|send)(?: (?:your )?application)?|finish|confirm)$/i.test(a))) return false;
+    const privacy = /^(?:(?:view |read )?(?:our )?(?:privacy|cookies?) (?:statement|policy|notice|settings|preferences)|(?:accept|allow|reject|decline) (?:all(?: cookies)?|cookies))$/i;
+    const body = txt(e);
+    return (body.length < 2000 && /\bcookies?\b/i.test(body))
+      || actions.some(a => privacy.test(a)) && actions.every(a => privacy.test(a) || /^(?:close(?: dialog)?|dismiss|got it|ok(?:ay)?|[×✕x])$/i.test(a));
+  };
+  // Reuse the classification during this scan only. Re-evaluate after any page update.
+  const popupCache = new WeakMap();
+  const inCookie = el => {
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement || e.getRootNode().host) {
+      if (!popupCache.has(e)) popupCache.set(e, cookiePopup(e));
+      if (popupCache.get(e)) return true;
+    }
+    return false;
+  };
   // Tier 2: bounded, cycle-safe traversal into open Shadow DOM trees so custom web components
   // (Stencil, Lit, UKG, Salesforce LWC) expose their labels, inputs, and buttons transparently.
   const queryDeep = (start, selector, maxDepth = 6) => {
@@ -50,19 +85,33 @@ _SURFACE_HELPERS = r"""
     }
     return '';
   };
-  // Outermost application wrapper contains both content and its navigation footer.
-  let root = appSurfaces.find(e => !appSurfaces.some(other => other !== e && other.contains(e)))
-      || surfaces[surfaces.length - 1] || document;
+  // One root for fields, buttons, errors and surface info. A modal stays the root even while empty, so
+  // nothing behind it is ever filled or submitted.
+  // A non-modal popup counts only if it has fields or a form action, so a chat widget never hides a page form.
+  const modal = e => e.matches('[aria-modal=true],:modal');
+  const usable = e => modal(e) || (application(e) && !!e.querySelector('button,[role=button],input[type=submit]'))
+    || queryDeep(e, 'input:not([type=hidden]):not([type=button]):not([type=submit]),textarea,select,[role=radiogroup],[role=checkbox],[role=listbox],[contenteditable="true"],[role="textbox"]')
+      .some(x => !unrelated(x))
+    || queryDeep(e, 'button,a[href],[role=button],input[type=submit],input[type=button],ukg-button')
+      .some(x => !unrelated(x) && /\b(?:apply|next|continue|review|submit|finish|confirm|done)\b|^ok(?:ay)?$/i.test(txt(x) || x.value || x.getAttribute('aria-label') || ''));
+  // Phenom's chat composer can ask for a name. Its Send button is not
+  // an application submission. Keep a real form usable beside the chat.
+  const inChat = e => !!e.closest('#PhenomChatbotWidgetWindow,.chatbot-widget-window');
+  const unrelated = e => inCookie(e) || inChat(e);
+  const surfaces = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true],' + known)]
+      .filter(e => vis(e) && !unrelated(e) && usable(e));
+  // Prefer a dialog to a full-page form behind it. Keep the outer wrapper so
+  // that a navigation footer outside the inner form remains reachable.
+  const dialogs = surfaces.filter(e => e.matches(dialogSel));
+  const entry = e => [...e.querySelectorAll('button,[role=button],a[href]')].some(x =>
+    vis(x) && !unrelated(x) && /^(?:easy )?apply(?: now| manually| for this job)?$/i.test(txt(x)));
+  const root = dialogs.filter(modal).pop() || dialogs.filter(application).pop()
+      || dialogs.filter(entry).pop() || surfaces.find(application) || dialogs.pop() || document;
 """
 
 # ---------------------------------------------------------------- page-side scripts
 COLLECT_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
-  const _ctrlSel = 'input:not([type=hidden]),textarea,select,[role=radiogroup],[role=checkbox],[role=listbox],[contenteditable="true"],[role="textbox"]';
-  if (root !== document && !queryDeep(root, _ctrlSel).length) {
-    const withCtrls = surfaces.filter(e => queryDeep(e, _ctrlSel).length > 0);
-    root = withCtrls[withCtrls.length - 1] || document;
-  }
   queryDeep(document, '[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
   const out = [], seenGroup = new Set();
   let n = 0;
@@ -188,7 +237,7 @@ COLLECT_JS = r"""() => {
   };
   for (const el of queryDeep(root, 'input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
-    if (el.closest('[data-ajs-skip]')) continue;   // filled by an ATS adapter (hub/ats)
+    if (el.closest('[data-ajs-skip]') || unrelated(el)) continue;
     // Zoho exposes both a parser and the actual resume attachment. Only attach
     // to the latter so autofill cannot overwrite reviewed answers.
     if (el.matches('input[type=file][name="rec-easyresume_file"]')
@@ -292,7 +341,7 @@ COLLECT_JS = r"""() => {
     out.push(d);
   }
   for (const group of root.querySelectorAll('[role=radiogroup]')) {
-    if (!vis(group) || group.querySelector('input[type=radio]') || group.closest('[data-ajs-skip]')) continue;
+    if (!vis(group) || group.querySelector('input[type=radio]') || group.closest('[data-ajs-skip]') || unrelated(group)) continue;
     const radios = [...group.querySelectorAll('[role=radio]')].filter(r => vis(r) && r.getAttribute('aria-disabled') !== 'true');
     if (!radios.length) continue;
     const label = group.getAttribute('aria-label') || (group.getAttribute('aria-labelledby') || '').split(/\s+/)
@@ -306,7 +355,7 @@ COLLECT_JS = r"""() => {
   }
   for (const el of root.querySelectorAll('[role=checkbox]')) {
     if (!vis(el) || el.tagName === 'INPUT' || el.querySelector('input') || el.getAttribute('aria-disabled') === 'true'
-        || el.closest('[data-ajs-skip]')) continue;
+        || el.closest('[data-ajs-skip]') || unrelated(el)) continue;
     el.setAttribute('data-ajs', 'e' + (++n));
     const label = labelOf(el) || txt(el);
     const cd = {kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
@@ -322,7 +371,7 @@ COLLECT_JS = r"""() => {
   // Google Forms dropdowns: a div[role=listbox] that is not an ATS combobox menu (those are referenced by aria-controls).
   const cleanTxt = e => (e.textContent || '').replace(/\s+/g, ' ').trim();
   for (const el of root.querySelectorAll('[role=listbox]')) {
-    if (!vis(el) || el.tagName === 'SELECT' || el.querySelector('input,select,textarea') || el.closest('[data-ajs-skip]') || el.getAttribute('aria-disabled') === 'true') continue;
+    if (!vis(el) || el.tagName === 'SELECT' || el.querySelector('input,select,textarea') || el.closest('[data-ajs-skip]') || el.getAttribute('aria-disabled') === 'true' || unrelated(el)) continue;
     if (el.id && document.querySelector('[aria-controls~="' + CSS.escape(el.id) + '"],[aria-owns~="' + CSS.escape(el.id) + '"]')) continue;
     const opts = [...el.querySelectorAll('[role=option]')];
     if (!opts.length) continue;
@@ -336,7 +385,7 @@ COLLECT_JS = r"""() => {
         return {text, value, placeholder: value === '' || /^(select|choose|please|--|—)/i.test(text)}; })});
   }
   for (const el of queryDeep(root, '[contenteditable="true"],[role="textbox"]')) {
-    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.closest('[data-ajs-skip]')) continue;
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.closest('[data-ajs-skip]') || unrelated(el)) continue;
     if (!vis(el) || el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') continue;
     el.setAttribute('data-ajs', 'e' + (++n));
@@ -349,7 +398,7 @@ COLLECT_JS = r"""() => {
   // Tier 2: generic Yes/No two-button pairs on any career site (not only Ashby).
   const seenYN = new Set();
   for (const yes of queryDeep(root, 'button')) {
-    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn],[role=radiogroup]')) continue;
+    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn],[role=radiogroup]') || unrelated(yes)) continue;
     if (yes.getAttribute('role') === 'radio' || yes.hasAttribute('data-ajs')) continue;
     const box = yes.parentElement;
     if (!box || seenYN.has(box)) continue;
@@ -419,6 +468,8 @@ SALARY_CONTEXT_JS = r"""() => {
   return parts.join(' ') + (selected.length ? '\n' + selected.join('\n') : '');
 }"""
 
+# Keep security checks and login walls document-wide, even over a form or
+# cookie dialog. Field-level validation uses the shared root in FIELD_ERRORS_JS.
 BLOCKERS_JS = r"""
 () => {
   const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
@@ -456,11 +507,6 @@ BLOCKERS_JS = r"""
 
 BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
-  const _btnAnySel = 'button,a[href],[role=button],input[type=submit],input[type=button],ukg-button';
-  if (root !== document && !queryDeep(root, _btnAnySel).length) {
-    const withBtns = surfaces.filter(e => queryDeep(e, _btnAnySel).length > 0);
-    root = withBtns[withBtns.length - 1] || document;
-  }
   queryDeep(document, '[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
   const btnSel = 'button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';
@@ -485,8 +531,17 @@ BUTTONS_JS = r"""() => {
     candidates.push(el);
     seenEls.add(el);
   }
+  // Cookie popup actions outside the root are kept too, tagged cookie, so they can still be dismissed.
+  if (root !== document) {
+    for (const el of queryDeep(document, btnSel)) if (!seenEls.has(el) && inCookie(el)) candidates.push(el);
+  }
   for (const el of candidates) {
-    if (!vis(el) || el.getAttribute('aria-hidden') === 'true' || el.closest('nav,[role=search]') || (root === document && el.closest('header,footer'))) continue;
+    // Phenom renders steps (including Review) as clickable carousel items.
+    // They jump between steps and are not the form's Next/Submit action.
+    if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el)) continue;
+    const cookie = el.matches(cookieNamed) || inCookie(el);
+    if (!vis(el) || el.getAttribute('aria-hidden') === 'true'
+        || !cookie && (el.closest('nav,[role=search]') || (root === document && el.closest('header,footer')))) continue;
     if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
     const shadowCtrl = el.shadowRoot ? el.shadowRoot.querySelector('button,[role=button],a[href]') : null;
     const isShadow = !!(el.tagName.includes('-') && shadowCtrl);
@@ -524,7 +579,7 @@ BUTTONS_JS = r"""() => {
       li: el.matches('[data-easy-apply-next-button],[data-live-test-easy-apply-next-button]') ? 'next'
         : el.matches('[data-easy-apply-review-button],[data-live-test-easy-apply-review-button]') ? 'review'
         : el.matches('[data-easy-apply-submit-button],[data-live-test-easy-apply-submit-button]') ? 'submit' : '',
-      cookie:!!el.closest('[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk'),
+      cookie,
       disabled: !!el.disabled || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true' || !!(shadowCtrl && shadowCtrl.disabled)});
   }
   return out;
@@ -534,7 +589,7 @@ BUTTONS_JS = r"""() => {
 SURFACE_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   const heading = [...root.querySelectorAll('h1,h2,h3,legend,[role=heading],[role=progressbar],[aria-current=step]')]
-    .filter(vis).map(e => txt(e) + ' ' + (e.getAttribute('aria-valuenow') || '')).join(' ').slice(0,1500);
+    .filter(e => vis(e) && !inCookie(e)).map(e => txt(e) + ' ' + (e.getAttribute('aria-valuenow') || '')).join(' ').slice(0,1500);
   // Workday's application wizard is a full page with a step progress bar, not a dialog.
   const wizard = !!document.querySelector('[data-automation-id=progressBarActiveStep]');
   return {dialog:root !== document, application:application(root) || wizard,
@@ -571,7 +626,7 @@ FIELD_ERRORS_JS = r"""() => {
     return null;
   };
   return [...root.querySelectorAll('input,select,textarea,[aria-invalid=true]')]
-    .filter(e => !e.disabled && (vis(e) || e.type === 'file' && e.hasAttribute('data-ajs'))
+    .filter(e => !e.disabled && !unrelated(e) && (vis(e) || e.type === 'file' && e.hasAttribute('data-ajs'))
       && (e.getAttribute('aria-invalid') === 'true' || e.validity?.valid === false))
     .map(e => {
       // Required checkbox group ("at least one"): once any box in the group is checked, unchecked siblings'

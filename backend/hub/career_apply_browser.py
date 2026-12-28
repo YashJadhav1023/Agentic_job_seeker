@@ -131,6 +131,8 @@ def _button_match(b, rx) -> bool:
 
 def _nav_kind(b, platform="career", kind=None):
     """'next' (Next/Review), 'submit' or None. On LinkedIn: its data attributes first, then the label in any UI language."""
+    if b.get("cookie"):
+        return None
     if platform == "linkedin" and b.get("li"):
         return "submit" if b["li"] == "submit" else "next"
     if _button_match(b, NEXT_RX) or (platform == "linkedin" and _button_match(b, LI_NEXT_RX)):

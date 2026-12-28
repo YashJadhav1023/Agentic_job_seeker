@@ -25,10 +25,12 @@ def test_empty_visible_dialog_does_not_hide_full_page_application():
           <div role="dialog" style="position:fixed;bottom:0;left:0;width:588px;height:120px;display:block">
             <p>Cookie preferences notice</p>
           </div>
+          <ul><li class="slide slick-slide slick-active" role="button">Review</li></ul>
           <form>
             <input id="cntryFields.firstName" type="text" aria-label="Legal Given Name(s)" style="width:200px;height:32px;display:block">
             <input id="cntryFields.lastName" type="text" aria-label="Legal Family Name" style="width:200px;height:32px;display:block">
             <input id="email" type="text" aria-label="Email Address" style="width:200px;height:32px;display:block">
+            <button type="submit">Next</button>
           </form>
         </body></html>
         """)
@@ -39,6 +41,11 @@ def test_empty_visible_dialog_does_not_hide_full_page_application():
         assert "Legal Given Name(s)" in labels
         assert "Legal Family Name" in labels
         assert "Email Address" in labels
+        for popup in ("", "<a href='/privacy'>Privacy Statement</a><button>Close</button>"):
+            page.locator('[role=dialog]').evaluate("(e, html) => e.innerHTML = html", popup)
+            nav = [b for b in cab._buttons(page) if cab._nav_kind(b)]
+            assert [(b["text"], b["form"], b["disabled"]) for b in nav] == [("Next", True, False)]
+            assert len(cab._collect(page)) == 3
     finally:
         ctx.close()
         try:

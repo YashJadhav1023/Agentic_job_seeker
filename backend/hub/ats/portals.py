@@ -1,4 +1,10 @@
-"""Hosted career portals. Reuse the normal guarded navigation and decision engine."""
+"""Hosted career portals. Reuse the normal guarded navigation and decision engine.
+
+Config-driven portal registry architecture informed by MIT-licensed patterns in
+AbhishekMandapmalvi/AutoApply and michaeldinhmai/job-agent (unified multi-ATS schema,
+strict readback verification, human-in-the-loop guardrails). Zero code copied from
+unlicensed or copyleft repositories.
+"""
 from __future__ import annotations
 
 import re
@@ -13,13 +19,51 @@ HOSTS = {
     "icims": re.compile(r"(?:careers?|jobs?|recruiting)(?:-[a-z0-9-]+)?\.icims\.com"),
     "successfactors": re.compile(r"career\d*\.successfactors\.(?:com|eu)"),
     "bamboohr": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.bamboohr\.com"),
+    "oracle": re.compile(r"[a-z0-9][a-z0-9-]*\.fa(?:\.[a-z0-9-]+)?\.oraclecloud\.com"),
+    "taleo": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.taleo\.net"),
+    "jobvite": re.compile(r"jobs\.jobvite\.com"),
+    "rippling": re.compile(r"ats\.rippling\.com"),
+    "teamtailor": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.teamtailor\.com"),
+    "recruitee": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.recruitee\.com"),
+    "breezy": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.breezy\.hr"),
+    "jazzhr": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.applytojob\.com"),
+    "pinpoint": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.pinpointhq\.com"),
+    "personio": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.jobs\.personio\.(?:com|de)"),
+    "darwinbox": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.darwinbox\.(?:in|com)"),
+    "keka": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.keka\.com"),
+    "freshteam": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.freshteam\.com"),
+    "gem": re.compile(r"jobs\.gem\.com"),
 }
+DISPLAY_NAMES = {
+    "workday": "Workday", "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
+    "workable": "Workable", "smartrecruiters": "SmartRecruiters", "zohorecruit": "Zoho Recruit",
+    "icims": "iCIMS", "successfactors": "SuccessFactors", "bamboohr": "BambooHR",
+    "oracle": "Oracle Recruiting Cloud", "taleo": "Taleo", "jobvite": "Jobvite",
+    "rippling": "Rippling", "teamtailor": "Teamtailor", "recruitee": "Recruitee",
+    "breezy": "Breezy HR", "jazzhr": "JazzHR", "pinpoint": "Pinpoint", "personio": "Personio",
+    "darwinbox": "Darwinbox", "keka": "Keka", "freshteam": "Freshteam", "gem": "Gem",
+}
+_DEFAULT_APPLY_LABEL = r"apply(?: now| for this (?:job|position|role|opening)| online)?|i(?:['’]m| am) interested"
 LABELS = {
     "smartrecruiters": r"i(?:['’]m| am) interested|apply for this job",
     "zohorecruit": r"i(?:['’]m| am) interested|apply for this (?:opening|job)",
     "icims": r"apply for this job online|apply for this position online",
     "successfactors": r"apply (?:now|for job)|apply using my profile",
     "bamboohr": r"apply for this opening|apply for this position",
+    "oracle": r"apply now|apply for this job",
+    "taleo": r"apply online|apply now|apply for this job",
+    "jobvite": r"apply|apply now|apply for this job",
+    "rippling": r"apply now|apply for this job|apply",
+    "teamtailor": r"apply for this job|apply now|express interest|apply",
+    "recruitee": r"apply for this job|apply now|apply",
+    "breezy": r"apply to position|apply now|apply",
+    "jazzhr": r"apply for this position|apply now|apply",
+    "pinpoint": r"apply now|apply for this job|apply",
+    "personio": r"apply for this job|apply now|apply",
+    "darwinbox": r"apply now|apply for this job|apply",
+    "keka": r"apply now|apply for this job|apply",
+    "freshteam": r"apply now|apply for this job|apply",
+    "gem": r"apply now|apply for this job|apply",
 }
 
 
@@ -72,6 +116,59 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
         ids = req_ids or job_ids
         if len(set(tenants)) == 1 and len(set(ids)) == 1 and ids[0].isdigit():
             return tenants[0], ids[0]
+    if kind == "oracle":
+        lower_segs = [part.lower() for part in segments]
+        site_idxs = [i for i, part in enumerate(lower_segs) if part == "sites"]
+        job_idxs = [i for i, part in enumerate(lower_segs) if part == "job"]
+        if len(site_idxs) == 1 and len(job_idxs) == 1 and site_idxs[0] + 1 < job_idxs[0] and job_idxs[0] + 1 < len(segments):
+            site_code = segments[site_idxs[0] + 1].lower()
+            req_id = segments[job_idxs[0] + 1]
+            if re.fullmatch(r"[a-z0-9_-]{1,64}", site_code) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", req_id):
+                return f"{host}:{site_code}", req_id.lower()
+    if kind == "taleo" and len(segments) >= 3 and segments[0].lower() == "careersection":
+        cs = segments[1].lower()
+        page_name = segments[2].lower()
+        if page_name in {"jobdetail.ftl", "jobapply.ftl"} and re.fullmatch(r"[a-z0-9_-]{1,40}", cs):
+            jobs = [x.strip().lower() for x in _ci_query(u.query).get("job", []) if x.strip()]
+            if len(set(jobs)) == 1 and re.fullmatch(r"[a-z0-9_-]{1,40}", jobs[0]):
+                return f"{host}:{cs}", jobs[0]
+    if kind == "jobvite" and len(segments) >= 3 and segments[1].lower() == "job":
+        if re.fullmatch(r"[A-Za-z0-9_-]{3,40}", segments[2]):
+            return segments[0].lower(), segments[2].lower()
+    if kind == "rippling" and len(segments) >= 3 and segments[1].lower() == "jobs":
+        if re.fullmatch(r"[A-Za-z0-9-]{6,64}", segments[2]):
+            return segments[0].lower(), segments[2].lower()
+    if kind == "teamtailor" and len(segments) >= 2 and segments[0].lower() == "jobs":
+        if (job := re.fullmatch(r"(\d+)(?:-.*)?", segments[1])):
+            return host, job[1]
+    if kind == "recruitee" and len(segments) >= 2 and segments[0].lower() == "o" and segments[1]:
+        return host, segments[1].lower()
+    if kind == "breezy" and len(segments) >= 2 and segments[0].lower() == "p":
+        if re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
+            return host, segments[1].lower()
+    if kind == "jazzhr" and len(segments) >= 2 and segments[0].lower() == "apply":
+        if re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
+            return host, segments[1].lower()
+    if kind == "pinpoint" and len(segments) >= 2 and segments[0].lower() == "postings":
+        if re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
+            return host, segments[1].lower()
+    if kind == "personio" and len(segments) >= 2 and segments[0].lower() == "job" and segments[1].isdigit():
+        return host, segments[1]
+    if kind == "darwinbox":
+        lower_segs = [part.lower() for part in segments]
+        if len(segments) >= 4 and lower_segs[:3] == ["ms", "candidate", "careers"] and re.fullmatch(r"[A-Za-z0-9_-]{6,64}", segments[3]):
+            return host, segments[3].lower()
+        if len(segments) >= 2 and lower_segs[0] == "careers" and re.fullmatch(r"[A-Za-z0-9_-]{6,64}", segments[1]):
+            if lower_segs[1] not in {"home", "jobs", "search", "login", "apply"}:
+                return host, segments[1].lower()
+    if kind == "keka" and len(segments) >= 3 and segments[0].lower() == "careers":
+        if segments[1].lower() in {"jobdetails", "applyjob"} and segments[2].isdigit():
+            return host, segments[2]
+    if kind == "freshteam" and len(segments) >= 2 and segments[0].lower() == "jobs":
+        if re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
+            return host, segments[1].lower()
+    if kind == "gem" and len(segments) >= 2 and re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
+        return segments[0].lower(), segments[1].lower()
     return None
 
 
@@ -133,9 +230,16 @@ def consistent(source: str, target: str, allowed_publication: str | None = None)
             companies = [t.strip().lower() for t in query.get("company", []) if t.strip()]
             return ((not companies or companies == [before[0]])
                     and not any(key in query for key in ("jobid", "career_job_req_id")))
+        if kind == "taleo":
+            query = _ci_query(dest.query)
+            jobs = [x.strip().lower() for x in query.get("job", []) if x.strip()]
+            segs = [p.lower() for p in decoded_path.split("/") if p]
+            cs = segs[1] if len(segs) >= 2 and segs[0] == "careersection" else ""
+            orig_cs = before[0].split(":", 1)[1] if ":" in before[0] else ""
+            return (not cs or cs == orig_cs) and not jobs
         if kind == "smartrecruiters":
             return decoded_path.rstrip("/") in ("/login", "/sign-in")
-        return not re.search(r"(?:^|[/\\])(?:jobs|careers)(?:[/\\]|$)", decoded_path, re.I)
+        return not re.search(r"(?:^|[/\\])(?:jobs|careers|job|postings|o|p|apply|sites|careersection)(?:[/\\]|$)", decoded_path, re.I)
     except (TypeError, ValueError):
         return False
 
@@ -188,7 +292,7 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
         if b.get("cookie") or b.get("disabled") or (b.get("form") and b.get("type") == "submit"):
             continue
         if b not in generic and not any(
-            re.fullmatch("(?:" + LABELS[kind] + r")\W*", b.get(key, ""), re.I)
+            re.fullmatch("(?:" + LABELS.get(kind, _DEFAULT_APPLY_LABEL) + r")\W*", b.get(key, ""), re.I)
             for key in ("text", "aria")
         ):
             continue
@@ -234,13 +338,15 @@ def _pick(scope, control, label, required, facts, job, ask):
     if chosen.get_attribute("aria-disabled") == "true" or chosen.inner_text().strip() != labels[index]:
         return False
     chosen.click(timeout=2000)
-    return control.inner_text(timeout=1500).strip().casefold() == labels[index].casefold()
+    is_input = bool(control.evaluate("e => e.tagName === 'INPUT'"))
+    actual = control.input_value(timeout=1500) if is_input else control.inner_text(timeout=1500)
+    return actual.strip().casefold() == labels[index].casefold()
 
 
 def prepare(kind, scope, F, job, ask=None):
-    """Native inputs stay with the generic filler. Only handle linked listbox buttons."""
+    """Native inputs stay with the generic filler. Only handle linked listbox buttons and comboboxes."""
     missing = []
-    for w in kit.widgets(scope, 'button[role="combobox"][aria-controls][type="button"]'):
+    for w in kit.widgets(scope, 'button[role="combobox"][aria-controls]:not([type="submit"]), input[role="combobox"][aria-controls]'):
         loc = kit.at(scope, w)
         label = w["label"].strip()
         val = w["value"].strip()

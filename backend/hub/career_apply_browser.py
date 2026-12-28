@@ -2193,11 +2193,6 @@ _SIGN_IN_ONLY_RX = re.compile(
     r"^(?:sign[ -]?in|log[ -]?in|candidate (?:sign|log)[ -]?in|create (?:an |your )?account)\W*$",
     re.I,
 )
-_ATS_SITE_NAMES = {
-    "workday": "Workday", "smartrecruiters": "SmartRecruiters", "zohorecruit": "Zoho Recruit",
-    "icims": "iCIMS", "successfactors": "SuccessFactors", "bamboohr": "BambooHR",
-    "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
-}
 
 
 def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
@@ -2219,7 +2214,8 @@ def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
         )
     if not sign_in_only:
         return False
-    site_name = _ATS_SITE_NAMES.get((res.get("ats") or "").lower(), "company")
+    from ats import portals
+    site_name = portals.DISPLAY_NAMES.get((res.get("ats") or "").lower(), "company")
     res.update(
         status="no_form",
         reason_code="account_required",

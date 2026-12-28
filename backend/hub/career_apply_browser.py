@@ -154,10 +154,12 @@ def _match_posting_seq_links(url: str, cands: list[dict]) -> list[dict]:
         if job_idx < 0 or job_idx + 1 >= len(segs):
             return cands
         req_id = segs[job_idx + 1].strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", req_id):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", req_id):
             return cands
         req_cf = req_id.casefold()
-        matched = []
+        req_num_rx = re.compile(rf"(?<!\d){re.escape(req_id)}(?!\d)") if req_id.isdigit() and len(req_id) >= 6 else None
+        exact_matched = []
+        num_matched = []
         seq_seen = False
         for b in cands:
             href = (b.get("href") or "").strip()
@@ -170,9 +172,17 @@ def _match_posting_seq_links(url: str, cands: list[dict]) -> list[dict]:
             seq_vals = [v.strip() for k, vs in qs.items() if k.lower() == "jobseqno" for v in vs if v.strip()]
             if seq_vals:
                 seq_seen = True
-                if len(set(v.casefold() for v in seq_vals)) == 1 and seq_vals[0].casefold() == req_cf:
-                    matched.append(b)
-        return matched if seq_seen and matched else cands
+                if len(set(v.casefold() for v in seq_vals)) == 1:
+                    seq = seq_vals[0]
+                    if seq.casefold() == req_cf:
+                        exact_matched.append(b)
+                    elif req_num_rx is not None and req_num_rx.search(seq):
+                        num_matched.append(b)
+        if seq_seen and exact_matched:
+            return exact_matched
+        if seq_seen and num_matched:
+            return num_matched
+        return cands
     except ValueError:
         return cands
 
@@ -1400,16 +1410,19 @@ def _workday_manual_link(source, href):
             return False
         if src_segs and src_segs[-1] == "apply":
             src_segs = src_segs[:-1]
-        if len(src_segs) < 4 or src_segs[1] != "job" or not WORKDAY_REQ_RX.search(src_segs[-1]):
+        if "job" not in src_segs:
+            return False
+        job_idx = src_segs.index("job")
+        if job_idx < 1 or job_idx + 2 >= len(src_segs) or not WORKDAY_REQ_RX.search(src_segs[-1]):
             return False
         if dst_segs[-2:] != ["apply", "applyManually"]:
             return False
         dst_core = dst_segs[:-2]
         if len(dst_core) != len(src_segs):
             return False
-        if dst_core[0] != src_segs[0] or dst_core[1] != "job" or dst_core[-1] != src_segs[-1]:
+        if dst_core[:job_idx + 1] != src_segs[:job_idx + 1] or dst_core[-1] != src_segs[-1]:
             return False
-        return all(a.replace(",", "") == b.replace(",", "") for a, b in zip(src_segs[2:-1], dst_core[2:-1]))
+        return all(a.replace(",", "") == b.replace(",", "") for a, b in zip(src_segs[job_idx + 1:-1], dst_core[job_idx + 1:-1]))
     except (TypeError, ValueError):
         return False
 
@@ -3516,6 +3529,8 @@ def make_human(profile: dict, job: dict):
             b = _blockers(page)
             if kind == "human_check":
                 return not b["challenge"]
+            if re.search(r"/(?:authwall|checkpoint|login|signin|nlogin|applicationmethods)(?:[/.?]|$)", urlparse(page.url).path, re.I):
+                return False
             return (not b["password"] and not _login_required(page, b)
                     and not account_step.VERIFY_TEXT_RX.search(b["body"])
                     and not account_step.EMAIL_LOGIN_WALL_RX.search(b["body"])

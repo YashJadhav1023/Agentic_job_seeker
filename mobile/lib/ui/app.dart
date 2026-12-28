@@ -329,6 +329,7 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
             location.contains('stage=review')) {
           ref.invalidate(reviewProvider);
         }
+        _dismissRootPopups();
         _router.go(location);
       }
     },
@@ -368,8 +369,35 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
   bool _scheduled = false;
   bool _started = false;
   bool _openSettingsOnError = false;
+  Uri? _lastRouteUri;
   late final _light = AppTheme.lightTheme;
   late final _dark = AppTheme.darkTheme;
+
+  void _dismissRootPopups() {
+    final nav = _router.routerDelegate.navigatorKey.currentState;
+    if (nav != null && nav.mounted) {
+      nav.popUntil((r) => r is! PopupRoute);
+    }
+  }
+
+  void _onRouteChanged() {
+    final uri = _router.routerDelegate.currentConfiguration.uri;
+    if (_lastRouteUri == null) {
+      _lastRouteUri = uri;
+      return;
+    }
+    if (uri != _lastRouteUri) {
+      _lastRouteUri = uri;
+      _dismissRootPopups();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastRouteUri = _router.routerDelegate.currentConfiguration.uri;
+    _router.routerDelegate.addListener(_onRouteChanged);
+  }
 
   void _startAlerts() {
     if (_scheduled) return;
@@ -385,10 +413,11 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
 
   @override
   void dispose() {
+    _router.routerDelegate.removeListener(_onRouteChanged);
     if (_scheduled) {
       _fcm.dispose();
-      if (widget.router == null) _router.dispose();
     }
+    if (widget.router == null) _router.dispose();
     super.dispose();
   }
 

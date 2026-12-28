@@ -1292,11 +1292,91 @@ def _navigate_initial(page, url, res):
     return False
 
 
+_LOGIN_PATH_RX = re.compile(r"/(?:authwall|checkpoint|login|signin|nlogin)(?:[/.]|$)", re.I)
+_HARD_LOGIN_WALL_RX = re.compile(
+    r"you (?:must|need to) (?:be )?(?:logged|signed) ?in|"
+    r"verify your (?:e-?mail|account|phone|mobile)(?: address)? (?:before|to (?:apply|continue|proceed|submit))\b|"
+    r"enter (?:the |your )?(?:otp|verification code|one[- ]time (?:code|passcode|password))\b|"
+    r"(?:sign|log)[ -]?in (?:with|using) [^\n.]{0,60}?(?:one[- ]time (?:code|passcode|password)|magic link)\b|"
+    r"enter your e-?mail to (?:sign[ -]?in|log[ -]?in|continue|get a (?:code|link)|receive a (?:code|link))",
+    re.I,
+)
+_VERIFICATION_FIELD_RX = re.compile(
+    r"\b(?:otp|one[- ]?time(?:[ _-]?(?:code|passcode|password|pin))?|passcode|2fa|mfa|"
+    r"(?:verification|verify|auth(?:entication)?|login|sign[ _-]?in|security)[ _-]?(?:code|pin|token))\b",
+    re.I,
+)
+_CANDIDATE_ID_INTENTS = frozenset({"email", "first", "last", "name", "phone"})
+_CANDIDATE_EXTRA_INTENTS = frozenset({
+    "city", "state", "country", "postal_code", "linkedin", "github", "website",
+    "current_company", "current_title", "years", "notice", "expected_ctc",
+    "current_ctc", "degree", "degree_level", "university", "branch", "grad_year",
+    "gpa", "skills", "cover", "work_auth", "sponsorship", "relocate",
+})
+
+
+def _strong_candidate_form(descs: list) -> bool:
+    """Strong evidence of a visible candidate form: resume upload plus 2+ distinct candidate fields
+    (including identity), with no password, captcha, or verification-code field."""
+    if not any(d.get("kind") == "file" and intent(d) == "resume" for d in descs):
+        return False
+    id_intents, cand_intents = set(), set()
+    for d in descs:
+        if d.get("kind") in ("file", "checkbox"):
+            continue
+        if (d.get("type") or "").lower() == "password":
+            return False
+        fi = intent(d)
+        if fi == "captcha":
+            return False
+        raw_meta = " ".join(str(d.get(k) or "") for k in ("label", "name", "id", "autocomplete"))
+        if fi not in ("postal_code", "country", "city", "state") and _VERIFICATION_FIELD_RX.search(raw_meta):
+            return False
+        if fi in _CANDIDATE_ID_INTENTS:
+            id_intents.add(fi)
+            cand_intents.add(fi)
+        elif fi in _CANDIDATE_EXTRA_INTENTS:
+            cand_intents.add(fi)
+    return bool(id_intents) and len(cand_intents) >= 2
+
+
+def _candidate_form_scope(page):
+    """-> (scope, descs) of the first visible frame holding strong candidate-form evidence, else (None, [])."""
+    for sc in _scopes(page):
+        descs = _collect(sc)
+        if _strong_candidate_form(descs):
+            return sc, descs
+    return None, []
+
+
+def _hard_login_blocker(page, blockers) -> bool:
+    url = urlparse(getattr(page, "url", "") or "")
+    if (blockers.get("password") or blockers.get("challenge") or blockers.get("denied")
+            or re.search(r"/applicationmethods(?:[/.]|$)", url.path, re.I)
+            or bool(_LOGIN_PATH_RX.search(url.path))
+            or (url.hostname or "").lower() == "login.naukri.com"):
+        return True
+    body = blockers.get("body", "")
+    if _HARD_LOGIN_WALL_RX.search(body):
+        return True
+    import account_step
+    return bool(account_step.VERIFY_TEXT_RX.search(body) or account_step.EMAIL_LOGIN_WALL_RX.search(body))
+
+
+def _fillable_candidate_form(page, blockers) -> bool:
+    return not _hard_login_blocker(page, blockers) and _candidate_form_scope(page)[0] is not None
+
+
 def _login_required(page, blockers):
     url = urlparse(page.url)
-    return (blockers["password"] or bool(LOGIN_WALL_RX.search(blockers["body"]))
-            or bool(re.search(r"/(?:authwall|checkpoint|login|signin|nlogin)(?:[/.]|$)", url.path, re.I))
-            or (url.hostname or "").lower() == "login.naukri.com")
+    if (blockers["password"]
+            or bool(_HARD_LOGIN_WALL_RX.search(blockers["body"]))
+            or bool(_LOGIN_PATH_RX.search(url.path))
+            or (url.hostname or "").lower() == "login.naukri.com"):
+        return True
+    if not LOGIN_WALL_RX.search(blockers["body"]):
+        return False
+    return not _fillable_candidate_form(page, blockers)
 
 
 _CAPTCHA_CLIP_JS = r"""(id) => {
@@ -2618,6 +2698,8 @@ def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
         )
     if not sign_in_only:
         return False
+    if _fillable_candidate_form(page, _blockers(page)):
+        return False
     from ats import portals
     site_name = portals.DISPLAY_NAMES.get((res.get("ats") or "").lower(), "company")
     res.update(
@@ -3663,11 +3745,18 @@ def make_user_asker(profile: dict, job: dict):
     import attention
     label = " @ ".join(x for x in (job.get("title", ""), job.get("company", "")) if x)
     site = job.get("company") or "A company"
+    skipped = set()
 
     def ask_user(question, options, image: bytes | None = None):
         meta = attention._QUESTION_META.get() or {}
         qtype = str(meta.get("qtype") or "")
         img = image if image is not None else meta.get("image")
+        # A reply to another question causes a replan. Don't immediately ask
+        # again for a field the owner already skipped in this application.
+        key = (question, tuple(str(o) for o in options or ()))
+        ordinary = not img and qtype != "captcha"
+        if ordinary and key in skipped:
+            return None
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
         job["_awaiting_answer"] = question
@@ -3677,6 +3766,8 @@ def make_user_asker(profile: dict, job: dict):
                                           stop=_stop_requested, location=str(job.get("location") or ""),
                                           image=img, qtype=qtype)
         job.pop("_awaiting_answer", None)
+        if ordinary and not answer:
+            skipped.add(key)
         return answer
     ask_user.accepts_image = True
     return ask_user
@@ -3700,10 +3791,17 @@ def make_human(profile: dict, job: dict):
                 return not b["challenge"]
             if re.search(r"/(?:authwall|checkpoint|login|signin|nlogin|applicationmethods)(?:[/.?]|$)", urlparse(page.url).path, re.I):
                 return False
+            if _fillable_candidate_form(page, b):
+                return True
             return (not b["password"] and not _login_required(page, b)
                     and not account_step.VERIFY_TEXT_RX.search(b["body"])
                     and not account_step.EMAIL_LOGIN_WALL_RX.search(b["body"])
                     and account_step._email_only_scope(page)[0] is None)
+        # The page can finish loading while the account helper is returning.
+        # Rescan a real form before opening a login alert, then let _reach_form
+        # check its origin and identity again before any input.
+        if kind == "login" and _fillable_candidate_form(page, _blockers(page)):
+            return True
         try:
             page.bring_to_front()
         except Exception:  # noqa: BLE001 - best-effort focus before opening remote browser

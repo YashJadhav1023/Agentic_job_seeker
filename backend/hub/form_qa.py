@@ -599,6 +599,33 @@ def pending() -> list:
     return [_public_question(r) for r in rows]
 
 
+def pending_for_display() -> list:
+    """Render English alongside the original, without changing matching keys or choices."""
+    import question_english
+    rows = pending()
+    cached = {}
+    if rows:
+        with _db() as c:
+            if {"qkey", "expect"} <= {r[1] for r in c.execute("PRAGMA table_info(attention)")}:
+                for key, raw in c.execute(
+                    "SELECT qkey,expect FROM attention WHERE kind='question' AND expect LIKE '%\"english\"%' "
+                    "ORDER BY id DESC LIMIT 300"
+                ):
+                    try:
+                        en = json.loads(raw).get("english")
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+                    if key and en:
+                        cached.setdefault(key, en)
+    for row in rows:
+        original = row.get("question") or ""
+        en = question_english.english(original) or cached.get(original)
+        if en:
+            row["original_question"] = original
+            row["question"] = question_english.display(original, en)
+    return rows
+
+
 def all_questions() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa ORDER BY id DESC").fetchall()

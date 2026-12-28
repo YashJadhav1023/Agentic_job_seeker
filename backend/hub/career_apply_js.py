@@ -296,7 +296,9 @@ COLLECT_JS = r"""() => {
         const inFieldsetGroup = cg && cg.querySelectorAll('input[type=checkbox]').length > 1;
         if (inFieldsetGroup || sameName.length > 1) {
           const gq = groupQuestion(el);
-          if (gq && gq !== d.label) {
+          // Phenom wraps notification opt-ins and a separate data agreement
+          // in one fieldset headed "You are applying for - <role>".
+          if (gq && gq !== d.label && !/^you are applying for\b/i.test(gq)) {
             d.group = gq;
             d.group_key = el.name || gq;
           }
@@ -364,7 +366,7 @@ COLLECT_JS = r"""() => {
     const cg = el.closest('fieldset,[role=group]');
     if (cg && cg.querySelectorAll('input[type=checkbox],[role=checkbox]').length > 1) {
       const gq = groupQuestion(el);
-      if (gq && gq !== label) { cd.group = gq; cd.group_key = gq; }
+      if (gq && gq !== label && !/^you are applying for\b/i.test(gq)) { cd.group = gq; cd.group_key = gq; }
     }
     out.push(cd);
   }

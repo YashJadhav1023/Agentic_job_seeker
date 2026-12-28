@@ -746,6 +746,23 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         value = F.get("portfolio") or F.get("github") or F.get("linkedin") or None
     elif it == "phone":
         p = F.get("phone", "")
+        if kind == "text" and not opts and "tel-national" in norm(d.get("autocomplete")).split() and p:
+            # This field excludes the separately selected international prefix.
+            # Never infer a country prefix from the first digits of a local number.
+            raw = str(p).strip()
+            national = digits(raw)
+            if not re.fullmatch(r"\+?[\d ()-]+", raw):
+                return unresolved("national phone format unknown")
+            if raw.startswith(("+", "00")):
+                if raw.startswith("00"):
+                    national = national[2:]
+                code = calling_code("+" + national, "")
+                if not code or not national.startswith(code):
+                    return unresolved("calling code unknown")
+                national = national[len(code):]
+            if len(national) < 5 or (d.get("maxlength") and len(national) > d["maxlength"]):
+                return unresolved("national phone number does not fit")
+            return ("fill", national, it)
         if has_calling_code_autocomplete(d) or (not opts and kind in ("text", "textarea") and _code_only_label(norm(label))):
             code = calling_code(p, F.get("country"))
             if code is None:

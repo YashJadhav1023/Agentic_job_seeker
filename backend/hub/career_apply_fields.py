@@ -389,10 +389,15 @@ def intent(d: dict) -> str | None:
             return "cover_file"
         if re.search(r"\b(passport|identity|certificate|transcript|photograph|photo|portfolio)\b", b):
             return None
+        from question_english import field_intent
+        if field_intent(d.get("label")) == "resume":
+            return "resume"
         if re.search(r"resume|résumé|\bcv\b|curriculum", b):
             return "resume"
         return None
     if d.get("kind") == "checkbox":
+        if re.fullmatch(r"send (?:emails?|sms messages?|whatsapp(?: messages?)?)", norm(d.get("label")).strip("* ")):
+            return "marketing"
         if MARKETING_RX.search(b):
             return "marketing"
         if CONSENT_RX.search(b):
@@ -404,6 +409,11 @@ def intent(d: dict) -> str | None:
     label = norm(d.get("label") or d.get("name"))
     if is_captcha_text(b) or is_captcha_text(label):
         return "captcha"
+    if d.get("kind") == "text":
+        from question_english import field_intent
+        localized = field_intent(label)
+        if localized in {"name", "first", "last", "email", "phone"}:
+            return localized
     if d.get("kind") == "text" and (re.search(r"\bmiddle[\s_-]*(?:name|initial)s?\b", b)
                                     or "additional-name" in str(d.get("autocomplete") or "").lower().split()):
         return "middle"  # optional: leave blank; required: ask instead of inventing a name

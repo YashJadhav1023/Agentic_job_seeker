@@ -180,3 +180,17 @@ def confirm(host: str) -> bool:
 def hosts() -> list:
     """Sites with a saved account (names only)."""
     return sorted(_load())
+
+
+def status_list() -> list[dict]:
+    """Read-only account metadata (host, status, created). Never exposes email, password, or owner."""
+    data = _load()
+    out = []
+    for host in sorted(data):
+        acct = data.get(host) or {}
+        out.append({
+            "host": host,
+            "status": "pending" if acct.get("pending") else "confirmed",
+            "created": str(acct.get("created") or ""),
+        })
+    return out

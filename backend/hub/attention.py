@@ -6,8 +6,10 @@ The bot never tries to get past such a check itself. Instead it:
      window is waiting on the page that needs the user;
   3. the bot polls the page; once the login / check is gone it continues, else it gives up after the timeout.
 
+Form questions asked through ask_value are shown one at a time across all processes (FIFO queue in the same DB).
+
 Settings (profile.yaml):
-  human_help: {enabled: true, wait_minutes: 15}
+  human_help: {enabled: true, wait_minutes: 15, question_grace_seconds: 3, question_queue_seconds: 600}
   notifications: {ntfy_topic: "<long random topic>", ntfy_server: "https://ntfy.sh", telegram_chat_id: ...}
 """
 from __future__ import annotations
@@ -32,6 +34,12 @@ _PURPOSE_KINDS = {"answer": VALUE_KINDS, "browser": BROWSER_KINDS}
 _SIG_RX = re.compile(r"[0-9a-f]{64}")
 # The canonical question key and expected answer of the form question being asked right now (set by _ask_missing).
 _QUESTION_META = contextvars.ContextVar("attention_question_meta", default=None)
+# The queue ticket of the caller whose turn it is (set by _question_turn, read by request).
+_TICKET = contextvars.ContextVar("attention_queue_ticket", default=None)
+QUESTION_GRACE_SEC = 3.0  # pause between a displayed question closing and the next one opening
+QUESTION_QUEUE_SEC = 600.0  # longest wait for a turn (owner_wait pauses the job deadline for up to 600s)
+QUEUE_POLL_SEC = 0.5
+QUEUE_STALE_SEC = 90.0  # no heartbeat for this long: the worker is gone
 MAX_NOTIFY_ATTEMPTS = 10
 NOTIFY_BACKOFF_BASE = 5.0
 NOTIFY_BACKOFF_MAX = 60.0
@@ -46,6 +54,16 @@ _TABLE = """CREATE TABLE IF NOT EXISTS attention(
   id INTEGER PRIMARY KEY, kind TEXT, site TEXT, url TEXT, job TEXT, reason TEXT, status TEXT DEFAULT 'open',
   created REAL, expires REAL, resolved_at TEXT, notified INTEGER DEFAULT 0, value TEXT,
   notify_state TEXT DEFAULT '', notify_attempts INTEGER DEFAULT 0, notify_next REAL DEFAULT 0, notify_started REAL DEFAULT 0)"""
+# Question queue: no question text, job or answer is stored here. AUTOINCREMENT: a removed ticket id is never reused.
+_QUEUE_TABLES = (
+    "CREATE TABLE IF NOT EXISTS attention_queue("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT DEFAULT '', heartbeat REAL, rid INTEGER DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS attention_gate(id INTEGER PRIMARY KEY, closed REAL)",
+)
+
+
+class _TurnLost(Exception):
+    """This caller's queue ticket was removed before its question could be opened."""
 
 
 def cfg(profile: dict | None = None) -> dict:
@@ -63,6 +81,8 @@ def available(profile: dict | None = None) -> bool:
 def _db():
     c = core.db()
     c.execute(_TABLE)
+    for ddl in _QUEUE_TABLES:
+        c.execute(ddl)
     cols = {r[1] for r in c.execute("PRAGMA table_info(attention)")}
     for col, ddl in (
         ("value", "TEXT"),  # DBs created before answers existed
@@ -254,7 +274,23 @@ def pending() -> list:
         rows = [dict(r) for r in c.execute("SELECT * FROM attention WHERE status='open' ORDER BY id DESC")]
     for rid in expired_ids:
         delete_image(rid)
+    for row in rows:
+        row["reason"] = _display_reason(row)
     return rows
+
+
+def _display_reason(row):
+    """Original labels are kept in the database for late answers and exact option matching."""
+    if row.get("kind") == "question" and row.get("expect"):
+        import question_english
+        try:
+            data = json.loads(row["expect"])
+            en = data.get("english")
+        except (ValueError, AttributeError, TypeError):
+            en = ""
+        if en:
+            return question_english.display(data.get("original") or row["reason"], en)
+    return row["reason"]
 
 
 def history(hours: float = 24) -> dict:
@@ -381,19 +417,34 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     p = profile if profile is not None else core.load_profile()
     wm = cfg(p).get("wait_minutes")
     minutes = float(15 if wm is None else wm)
-    now = time.time()
     meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
     effective_qtype = str(qtype or meta.get("qtype") or "")[:40]
     effective_image = image if image is not None else (meta.get("image") if kind == "question" else None)
     expect = {k: meta[k] for k in ("max", "choices") if meta.get(k) not in (None, [], ())}
     if meta.get("multi"):
         expect["multi"] = True
+    if kind == "question" and not effective_image and effective_qtype != "captcha":
+        import question_english
+        original = reason.partition(" Options: ")[0]
+        english = question_english.english(original, allow_model=bool(meta.get("key") or _TICKET.get()))
+        if english:
+            expect["english"] = english
+            if len(original) > 300:
+                expect["original"] = original[:1200]
+    now = time.time()
+    ticket = _TICKET.get() if kind == "question" else None
     with _db() as c:
+        if ticket is not None:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM attention_queue WHERE id=?", (ticket,)).fetchone():
+                raise _TurnLost
         rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
                          str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
                          str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype)).lastrowid
+        if ticket is not None:  # same transaction: a crash cannot leave an open question the queue does not know about
+            c.execute("UPDATE attention_queue SET rid=?, heartbeat=? WHERE id=?", (rid, now, ticket))
     if effective_image:
         save_image(rid, effective_image)
     try:
@@ -442,7 +493,7 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
     p = profile if profile is not None else core.load_profile()
     minutes = max(1, int((r["expires"] - t) // 60))
     what = {"login": f"Sign in to {r['site']}", "human_check": f"{r['site']} wants to check you are human",
-            "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {r['reason']}"}.get(
+            "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {_display_reason(r)}"}.get(
         r["kind"], f"{r['site']} needs you")
     if r["kind"] in VALUE_KINDS:
         link = answer_link(rid)
@@ -485,12 +536,16 @@ def notify_pending(now=time.time) -> int:
     return sum(1 for rid in ids if _notify(rid, now=lambda: t))
 
 
+def _stop_on(stop) -> bool:
+    try:
+        return bool(stop and stop())
+    except Exception:  # noqa: BLE001 - a broken check must not end a wait
+        return False
+
+
 def _stopped(rid: int, stop) -> bool:
     """True when the STOP switch is on: the open request is closed as expired so the app stops asking."""
-    try:
-        on = bool(stop and stop())
-    except Exception:  # noqa: BLE001 - a broken check must not end a wait
-        on = False
+    on = _stop_on(stop)
     if on:
         resolve(rid, "expired")
     return on
@@ -575,6 +630,8 @@ def expire_run_requests(run_id: str) -> int:
             (core.now_iso(), rid),
         ).rowcount
         c.execute("UPDATE attention SET value=NULL WHERE run_id=? AND value IS NOT NULL", (rid,))
+        for row in c.execute("SELECT id FROM attention_queue WHERE run_id=?", (rid[:100],)).fetchall():
+            _drop_ticket(c, row[0])  # the run is gone: it must not hold up the question queue
     for att_id in img_ids:
         delete_image(att_id)
     return int(n or 0)
@@ -609,19 +666,140 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, sto
         raise
 
 
+def _seconds(settings: dict, key: str, default: float, cap: float) -> float:
+    try:
+        v = float(settings.get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return min(v, cap) if v >= 0 else default
+
+
+def _drop_ticket(c, tid: int) -> int:
+    """Remove a queue ticket inside c's write transaction. A question it displayed is closed if still open, and the
+    grace period starts. -> that question's request id, or 0 if the ticket never displayed one."""
+    row = c.execute("SELECT rid FROM attention_queue WHERE id=?", (tid,)).fetchone()
+    if not row:
+        return 0
+    c.execute("DELETE FROM attention_queue WHERE id=?", (tid,))
+    rid = row[0] or 0
+    if rid:
+        c.execute("UPDATE attention SET status='expired', resolved_at=?, value=NULL "
+                  "WHERE id=? AND (status='open' OR value IS NOT NULL)", (core.now_iso(), rid))
+        c.execute("INSERT OR REPLACE INTO attention_gate(id, closed) VALUES(1, ?)", (time.time(),))
+    return rid
+
+
+def _poll_turn(tid: int, grace: float) -> str:
+    """One short transaction: heartbeat, clear dead tickets, check the head. -> go | wait | lost."""
+    dead = []
+    with _db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        if not c.execute("UPDATE attention_queue SET heartbeat=? WHERE id=?", (now, tid)).rowcount:
+            return "lost"
+        for row in c.execute("SELECT id FROM attention_queue WHERE heartbeat<? AND id<>?",
+                             (now - QUEUE_STALE_SEC, tid)).fetchall():
+            dead.append(_drop_ticket(c, row[0]))
+        head = c.execute("SELECT MIN(id) FROM attention_queue").fetchone()[0]
+        gate = c.execute("SELECT closed FROM attention_gate WHERE id=1").fetchone()
+        now = time.time()  # read again: the cleanup above may have just restarted the grace period
+    for rid in dead:
+        delete_image(rid)
+    if head != tid or (gate and 0 <= now - gate[0] < grace):
+        return "wait"
+    return "go"
+
+
+def _beat(tid: int) -> None:
+    try:
+        with _db() as c:
+            c.execute("UPDATE attention_queue SET heartbeat=? WHERE id=?", (time.time(), tid))
+    except sqlite3.OperationalError:  # busy: the next poll beats again, well inside QUEUE_STALE_SEC
+        pass
+
+
+def _leave_queue(tid: int) -> None:
+    try:
+        with _db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rid = _drop_ticket(c, tid)
+        delete_image(rid)
+    except sqlite3.Error:  # the heartbeat has stopped, so another waiter clears the ticket after QUEUE_STALE_SEC
+        pass
+
+
+@contextlib.contextmanager
+def _question_turn(profile: dict | None, run_id: str, sleep, stop):
+    """Wait in the cross-process FIFO. Yields the sleep function to use while the question is shown, or None to give
+    up (STOP, queue timeout, ticket removed). The ticket is released on every exit."""
+    if _stop_on(stop):
+        yield None
+        return
+    settings = cfg(profile)
+    grace = _seconds(settings, "question_grace_seconds", QUESTION_GRACE_SEC, 60.0)
+    give_up = time.monotonic() + _seconds(settings, "question_queue_seconds", QUESTION_QUEUE_SEC, QUESTION_QUEUE_SEC)
+    with _db() as c:
+        tid = c.execute("INSERT INTO attention_queue(run_id, heartbeat) VALUES(?,?)",
+                        (str(run_id or "").strip()[:100], time.time())).lastrowid
+    token = None
+
+    def beating_sleep(seconds):
+        sleep(seconds)
+        _beat(tid)
+
+    try:
+        while True:
+            if _stop_on(stop):
+                yield None
+                return
+            try:
+                turn = _poll_turn(tid, grace)
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() and "busy" not in str(e).lower():
+                    raise
+                turn = "wait"
+            if turn == "go":
+                break
+            left = give_up - time.monotonic()
+            if turn == "lost" or left <= 0:
+                yield None
+                return
+            sleep(min(QUEUE_POLL_SEC, left))
+        token = _TICKET.set(tid)
+        yield beating_sleep
+    finally:
+        if token is not None:
+            _TICKET.reset(token)
+        _leave_queue(tid)
+
+
 def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
               sleep=time.sleep, stop=None, run_id: str | None = None, location: str = "",
               image: bytes | None = None, qtype: str = "") -> str | None:
-    """Ask the user to type something in the app (kind otp | question). Works without the remote browser."""
+    """Ask the user to type something in the app (kind otp | question). Works without the remote browser.
+
+    Questions wait their turn first: no request, notification or expiry clock exists until then. OTPs and captchas
+    are security checks and are never queued."""
     if not cfg(profile).get("enabled"):
         return None
     rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
-    rid = request(kind, site, url, reason, job, profile, run_id=rid_run, location=location, image=image, qtype=qtype)
+
+    def show(nap):
+        rid = request(kind, site, url, reason, job, profile, run_id=rid_run, location=location, image=image,
+                      qtype=qtype)
+        try:
+            return wait_value(rid, sleep=nap, stop=stop)
+        except BaseException:
+            _abandon(rid)
+            raise
+
+    if kind != "question" or (qtype or (_QUESTION_META.get() or {}).get("qtype")) == "captcha":
+        return show(sleep)
     try:
-        return wait_value(rid, sleep=sleep, stop=stop)
-    except BaseException:
-        _abandon(rid)
-        raise
+        with _question_turn(profile, rid_run, sleep, stop) as turn_sleep:
+            return show(turn_sleep) if turn_sleep else None
+    except _TurnLost:
+        return None
 
 
 def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str = "", log=print,

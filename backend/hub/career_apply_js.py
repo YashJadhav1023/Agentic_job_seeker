@@ -51,13 +51,18 @@ _SURFACE_HELPERS = r"""
     return '';
   };
   // Outermost application wrapper contains both content and its navigation footer.
-  const root = appSurfaces.find(e => !appSurfaces.some(other => other !== e && other.contains(e)))
+  let root = appSurfaces.find(e => !appSurfaces.some(other => other !== e && other.contains(e)))
       || surfaces[surfaces.length - 1] || document;
 """
 
 # ---------------------------------------------------------------- page-side scripts
 COLLECT_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
+  const _ctrlSel = 'input:not([type=hidden]),textarea,select,[role=radiogroup],[role=checkbox],[role=listbox],[contenteditable="true"],[role="textbox"]';
+  if (root !== document && !queryDeep(root, _ctrlSel).length) {
+    const withCtrls = surfaces.filter(e => queryDeep(e, _ctrlSel).length > 0);
+    root = withCtrls[withCtrls.length - 1] || document;
+  }
   queryDeep(document, '[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
   const out = [], seenGroup = new Set();
   let n = 0;
@@ -451,6 +456,11 @@ BLOCKERS_JS = r"""
 
 BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
+  const _btnAnySel = 'button,a[href],[role=button],input[type=submit],input[type=button],ukg-button';
+  if (root !== document && !queryDeep(root, _btnAnySel).length) {
+    const withBtns = surfaces.filter(e => queryDeep(e, _btnAnySel).length > 0);
+    root = withBtns[withBtns.length - 1] || document;
+  }
   queryDeep(document, '[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
   const btnSel = 'button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';

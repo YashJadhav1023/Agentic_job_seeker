@@ -252,6 +252,25 @@ class ApiClient {
     return res['deleted'] == true;
   }
 
+  /// Learned structural form layouts (GET /api/v1/form-layouts — no PII or answers).
+  Future<List<dynamic>> formLayouts({int limit = 100}) async {
+    final res = (await _send(
+      () => _http.get(
+        _u('/api/v1/form-layouts', {'limit': '$limit'}),
+        headers: _headers,
+      ),
+    )) as Map<String, dynamic>;
+    return (res['layouts'] as List?) ?? const [];
+  }
+
+  /// Saved career-site login metadata only (GET /api/v1/site-accounts — host, status, created).
+  Future<List<dynamic>> siteAccounts() async {
+    final res = (await _send(
+      () => _http.get(_u('/api/v1/site-accounts'), headers: _headers),
+    )) as Map<String, dynamic>;
+    return (res['accounts'] as List?) ?? const [];
+  }
+
   /// Upload the resume. By default the server refreshes profile skills from it; [replaceSearch] also lets it pick
   /// the job titles to search, [syncNaukri] pushes it to the Naukri profile.
   Future<Map<String, dynamic>> uploadResume(

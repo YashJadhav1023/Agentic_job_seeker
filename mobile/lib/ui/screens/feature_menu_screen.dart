@@ -332,6 +332,10 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 const SizedBox(height: nrBlockGap),
                 const _GuardrailsCard(),
                 const SizedBox(height: nrBlockGap),
+                const _LayoutMemoryCard(),
+                const SizedBox(height: nrBlockGap),
+                const _SiteAccountsCard(),
+                const SizedBox(height: nrBlockGap),
               ] else ...[
                 const NotConnectedCard(
                   message:
@@ -706,6 +710,218 @@ class _VaultCard extends ConsumerWidget {
                       ),
                     ),
                   ],
+                ),
+              ),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LayoutMemoryCard extends ConsumerWidget {
+  const _LayoutMemoryCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final layouts = ref.watch(formLayoutsProvider);
+    final rows = layouts.value ?? const <Map<String, dynamic>>[];
+    final muted = AppTheme.textMutedOf(context);
+    return NrCard(
+      key: const ValueKey('menu-layouts'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              NrIconTile(
+                'layout-grid',
+                background: AppTheme.primarySoftOf(context),
+                foreground: AppTheme.primaryTextOf(context),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Saved layouts',
+                      style: nrText(context, size: 13.5, weight: FontWeight.w800),
+                    ),
+                    Text(
+                      'Reused across companies on the same ATS · no answers stored',
+                      style: nrText(context, size: 10.5, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (layouts.hasValue)
+                NrBadge(
+                  '${rows.length} learned',
+                  fontSize: 10.5,
+                  background: AppTheme.primarySoftOf(context),
+                  foreground: AppTheme.primaryTextOf(context),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (layouts.isLoading && !layouts.hasValue)
+            const LinearProgressIndicator(minHeight: 2)
+          else if (layouts.hasError)
+            NrSoftRow(
+              onTap: () => ref.invalidate(formLayoutsProvider),
+              trailing: Text(
+                'Retry',
+                style: nrText(
+                  context,
+                  size: 11,
+                  weight: FontWeight.w700,
+                  color: AppTheme.primaryTextOf(context),
+                ),
+              ),
+              child: Text(
+                'Saved layouts could not be loaded.',
+                style: nrText(context, size: 12, color: muted),
+              ),
+            )
+          else if (rows.isEmpty)
+            NrSoftRow(
+              child: Text(
+                'No layouts learned yet. Each verified form saves its structure here automatically.',
+                style: nrText(context, size: 12, color: muted),
+              ),
+            )
+          else
+            for (final (i, item) in rows.take(3).indexed) ...[
+              if (i > 0) const SizedBox(height: 6),
+              NrSoftRow(
+                key: ValueKey('layout-row:${item['id']}'),
+                trailing: Text(
+                  '${item['success_count'] ?? 0}✓ / ${item['fail_count'] ?? 0}✗',
+                  style: nrText(
+                    context,
+                    size: 10.5,
+                    weight: FontWeight.w700,
+                    color: AppTheme.successOf(context),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${(item['ats'] ?? '').toString().isNotEmpty ? item['ats'] : (item['host'] ?? 'site')} · ${item['step_kind'] ?? 'form'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(context, size: 12.5, weight: FontWeight.w700),
+                    ),
+                    Text(
+                      '${item['last_status'] ?? 'verified'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(context, size: 10.5, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SiteAccountsCard extends ConsumerWidget {
+  const _SiteAccountsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accounts = ref.watch(siteAccountsProvider);
+    final rows = accounts.value ?? const <Map<String, dynamic>>[];
+    final muted = AppTheme.textMutedOf(context);
+    return NrCard(
+      key: const ValueKey('menu-site-accounts'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              NrIconTile(
+                'log-in',
+                background: AppTheme.successSoftOf(context),
+                foreground: AppTheme.successOf(context),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Saved site logins',
+                      style: nrText(context, size: 13.5, weight: FontWeight.w800),
+                    ),
+                    Text(
+                      'Status only · passwords stay in server secrets',
+                      style: nrText(context, size: 10.5, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (accounts.hasValue)
+                NrBadge(
+                  '${rows.length} sites',
+                  fontSize: 10.5,
+                  background: AppTheme.successSoftOf(context),
+                  foreground: AppTheme.successOf(context),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (accounts.isLoading && !accounts.hasValue)
+            const LinearProgressIndicator(minHeight: 2)
+          else if (accounts.hasError)
+            NrSoftRow(
+              onTap: () => ref.invalidate(siteAccountsProvider),
+              trailing: Text(
+                'Retry',
+                style: nrText(
+                  context,
+                  size: 11,
+                  weight: FontWeight.w700,
+                  color: AppTheme.primaryTextOf(context),
+                ),
+              ),
+              child: Text(
+                'Saved site logins could not be loaded.',
+                style: nrText(context, size: 12, color: muted),
+              ),
+            )
+          else if (rows.isEmpty)
+            NrSoftRow(
+              child: Text(
+                'No career-site accounts created yet.',
+                style: nrText(context, size: 12, color: muted),
+              ),
+            )
+          else
+            for (final (i, item) in rows.take(4).indexed) ...[
+              if (i > 0) const SizedBox(height: 6),
+              NrSoftRow(
+                key: ValueKey('site-account:${item['host']}'),
+                trailing: NrBadge(
+                  item['status'] == 'confirmed' ? 'Confirmed' : 'Pending',
+                  fontSize: 10,
+                  background: item['status'] == 'confirmed'
+                      ? AppTheme.successSoftOf(context)
+                      : AppTheme.warnSoftOf(context),
+                  foreground: item['status'] == 'confirmed'
+                      ? AppTheme.successOf(context)
+                      : AppTheme.warnOf(context),
+                ),
+                child: Text(
+                  '${item['host'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrText(context, size: 12, weight: FontWeight.w700),
                 ),
               ),
             ],

@@ -281,6 +281,26 @@ final memoryVaultProvider =
           .toList();
     });
 
+/// Learned structural form layouts (GET /api/v1/form-layouts — zero PII/answers).
+final formLayoutsProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+      final rows = await requireClient(ref).formLayouts();
+      return rows
+          .whereType<Map>()
+          .map((r) => r.cast<String, dynamic>())
+          .toList();
+    });
+
+/// Saved career-site login status list (GET /api/v1/site-accounts — never passwords/emails).
+final siteAccountsProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+      final rows = await requireClient(ref).siteAccounts();
+      return rows
+          .whereType<Map>()
+          .map((r) => r.cast<String, dynamic>())
+          .toList();
+    });
+
 /// Filters for the Jobs tab.
 class JobFilter {
   const JobFilter({

@@ -34,6 +34,7 @@ HOSTS = {
     "freshteam": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.freshteam\.com"),
     "gem": re.compile(r"jobs\.gem\.com"),
     "talentsoft": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.talent-soft\.com"),
+    "ukg": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.rec\.pro\.ukg\.net"),
 }
 DISPLAY_NAMES = {
     "workday": "Workday", "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
@@ -43,7 +44,7 @@ DISPLAY_NAMES = {
     "rippling": "Rippling", "teamtailor": "Teamtailor", "recruitee": "Recruitee",
     "breezy": "Breezy HR", "jazzhr": "JazzHR", "pinpoint": "Pinpoint", "personio": "Personio",
     "darwinbox": "Darwinbox", "keka": "Keka", "freshteam": "Freshteam", "gem": "Gem",
-    "talentsoft": "TalentSoft",
+    "talentsoft": "TalentSoft", "ukg": "UKG",
 }
 _DEFAULT_APPLY_LABEL = r"apply(?: now| for this (?:job|position|role|opening)| online)?|i(?:['’]m| am) interested"
 LABELS = {
@@ -67,6 +68,7 @@ LABELS = {
     "freshteam": r"apply now|apply for this job|apply",
     "gem": r"apply now|apply for this job|apply",
     "talentsoft": r"apply for (?:this |the )?vacancy|apply now|apply",
+    "ukg": r"apply now|apply for this (?:job|opportunity|position)|apply",
 }
 
 
@@ -175,6 +177,14 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
     if kind == "talentsoft" and len(segments) >= 2 and segments[0].lower() == "job":
         if (m := re.search(r"_(\d+)\.aspx$", segments[1], re.I)):
             return host, m[1]
+    if kind == "ukg":
+        lower_segs = [part.lower() for part in segments]
+        if "jobboard" in lower_segs:
+            idx = lower_segs.index("jobboard")
+            if idx + 1 < len(segments) and re.fullmatch(r"[0-9a-f-]{8,64}", segments[idx + 1], re.I):
+                opps = [x.strip().lower() for x in _ci_query(u.query).get("opportunityid", []) if x.strip()]
+                if len(set(opps)) == 1 and re.fullmatch(r"[0-9a-f-]{8,64}", opps[0], re.I):
+                    return f"{host}:{segments[idx + 1].lower()}", opps[0]
     return None
 
 

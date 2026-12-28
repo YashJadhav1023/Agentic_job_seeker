@@ -142,6 +142,64 @@ def _nav_kind(b, platform="career", kind=None):
     return None
 
 
+def _match_posting_seq_links(url: str, cands: list[dict]) -> list[dict]:
+    """On Phenom-style detail pages (/job/<req_id>), collapse Apply links to those matching ?jobSeqNo=<req_id>."""
+    if not url or len(cands) <= 1:
+        return cands
+    from urllib.parse import parse_qs, urljoin
+    try:
+        parsed = urlparse(url)
+        segs = [s for s in parsed.path.split("/") if s]
+        job_idx = next((i for i, s in enumerate(segs) if s.lower() == "job"), -1)
+        if job_idx < 0 or job_idx + 1 >= len(segs):
+            return cands
+        req_id = segs[job_idx + 1].strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", req_id):
+            return cands
+        req_cf = req_id.casefold()
+        matched = []
+        seq_seen = False
+        for b in cands:
+            href = (b.get("href") or "").strip()
+            if not href:
+                continue
+            target = urljoin(url, href)
+            if not _same_application_origin(url, target):
+                continue
+            qs = parse_qs(urlparse(target).query, keep_blank_values=False)
+            seq_vals = [v.strip() for k, vs in qs.items() if k.lower() == "jobseqno" for v in vs if v.strip()]
+            if seq_vals:
+                seq_seen = True
+                if len(set(v.casefold() for v in seq_vals)) == 1 and seq_vals[0].casefold() == req_cf:
+                    matched.append(b)
+        return matched if seq_seen and matched else cands
+    except ValueError:
+        return cands
+
+
+def _aria_fallback_hints(page) -> list[str]:
+    """Read-only aria_snapshot() fallback (MIT idea adapted from sentient-engineering/jobber).
+
+    Captures only structural interactive role labels when regular DOM queries find nothing,
+    with emails/long numbers scrubbed so diagnostics never leak PII.
+    """
+    try:
+        snap = page.locator("body").aria_snapshot(timeout=2000) or ""
+    except Exception:  # noqa: BLE001
+        return []
+    hits = []
+    for raw in snap.splitlines():
+        line = raw.strip()
+        if re.match(r"^- (?:button|link|textbox|combobox|searchbox)\b", line, re.I):
+            cleaned = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "<email>", line)
+            cleaned = re.sub(r"\d{6,}", "<num>", cleaned)[:120]
+            if re.search(r"apply|submit|next|continue|sign in|log in|resume|email|phone|name", cleaned, re.I):
+                hits.append(cleaned)
+        if len(hits) >= 12:
+            break
+    return hits
+
+
 def _apply_candidates(page, platform="career", allowed_publication=None):
     from ats import portals
     buttons = _buttons(page)
@@ -172,7 +230,9 @@ def _apply_candidates(page, platform="career", allowed_publication=None):
         if portal:
             if portal == "smartrecruiters" and allowed_publication is None:
                 allowed_publication = portals.capture_publication("smartrecruiters", page)
-            return portals.entry_buttons(portal, url, buttons, cands, allowed_publication=allowed_publication)
+            cands = portals.entry_buttons(portal, url, buttons, cands, allowed_publication=allowed_publication)
+        else:
+            cands = _match_posting_seq_links(url, cands)
     return cands
 
 
@@ -1315,9 +1375,17 @@ def _dismiss_cookies(page):
 
 
 def _workday_manual_link(source, href):
-    """Workday inserts a locale before the same tenant, job path and requisition."""
-    from urllib.parse import urljoin
+    """Workday inserts a locale and may percent-encode commas in the location segment."""
+    from urllib.parse import unquote, urljoin
     from ats_preflight import WORKDAY_REQ_RX, _safe_segments, is_workday_host
+
+    def _wd_segments(raw_path: str) -> list[str] | None:
+        segs = [unquote(s) for s in raw_path.split("/") if s]
+        if any(s in {".", ".."} or "/" in s or "\\" in s for s in segs):
+            return None
+        if segs and re.fullmatch(r"[a-z]{2}-[A-Z]{2}", segs[0]):
+            segs = segs[1:]
+        return segs
 
     try:
         src, dst = urlparse(source), urlparse(urljoin(source, href))
@@ -1326,10 +1394,22 @@ def _workday_manual_link(source, href):
                 or src.params or dst.params or dst.query or dst.fragment
                 or not _safe_segments(src.path) or not _safe_segments(dst.path)):
             return False
-        path = re.sub(r"^/[a-z]{2}-[A-Z]{2}/", "/", src.path).rstrip("/").removesuffix("/apply")
-        target = re.sub(r"^/[a-z]{2}-[A-Z]{2}/", "/", dst.path).rstrip("/")
-        return bool("/job/" in path and WORKDAY_REQ_RX.search(path)
-                    and target == path + "/apply/applyManually")
+        src_segs = _wd_segments(src.path)
+        dst_segs = _wd_segments(dst.path)
+        if not src_segs or not dst_segs:
+            return False
+        if src_segs and src_segs[-1] == "apply":
+            src_segs = src_segs[:-1]
+        if len(src_segs) < 4 or src_segs[1] != "job" or not WORKDAY_REQ_RX.search(src_segs[-1]):
+            return False
+        if dst_segs[-2:] != ["apply", "applyManually"]:
+            return False
+        dst_core = dst_segs[:-2]
+        if len(dst_core) != len(src_segs):
+            return False
+        if dst_core[0] != src_segs[0] or dst_core[1] != "job" or dst_core[-1] != src_segs[-1]:
+            return False
+        return all(a.replace(",", "") == b.replace(",", "") for a, b in zip(src_segs[2:-1], dst_core[2:-1]))
     except (TypeError, ValueError):
         return False
 
@@ -2046,6 +2126,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     hops = 0
     link_hop = False
     manual_ready = False
+    entry_hash = ""
+    entry_btn_used = None
+    entry_manual_used = False
+    entry_host = urlparse(page.url).hostname or ""
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
@@ -2076,8 +2160,20 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 if len(cands) != 1:
                     res.update(status="no_form", reason="The Workday application chooser changed. Check the posting.")
                     return page, None, []
+                entry_manual_used = True
             elif len(cands) > 1 and not res.get("ats") and _unique_apply(cands) is None:
                 cands = _matching_listing(page, job, cands) or cands
+        if platform == "career" and cands:
+            import form_layouts
+            cur_host = form_layouts.normalize_host(page.url)
+            cur_hash = form_layouts.entry_fingerprint(res.get("ats") or "", cur_host, cands)
+            entry_recipe = form_layouts.lookup(res.get("ats") or "", cur_host, cur_hash, step_kind="entry")
+            if entry_recipe:
+                cands = form_layouts.prefer_by_recipe(cands, entry_recipe)
+                res["layout_entry_hint"] = True
+            if not entry_hash:
+                entry_hash = cur_hash
+                entry_host = cur_host
         if not cands:
             # An ATS Apply (Workday / Greenhouse / Lever / Ashby) only opens its form and submits with an explicit
             # Submit, so no form after it means nothing was sent: needs_review, not form_unconfirmed.
@@ -2125,6 +2221,9 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             elif any(_button_match(x, APPLY_RX) for x in buttons):
                 res.update(status="no_form", reason="application control is disabled or requires manual review")
             elif not _set_sign_in_only(page, platform, res, buttons):
+                hints = _aria_fallback_hints(page)
+                if hints:
+                    res["aria_hints"] = hints
                 res.update(status="no_form", reason_code="unsupported_control", reason="no supported Apply control or application form found")
             return page, None, []
         if res["submission_attempted"]:
@@ -2159,6 +2258,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if pub:
                 job["_smartrecruiters_publication"] = pub
         mark("apply_click")
+        if entry_btn_used is None and cands:
+            entry_btn_used = cands[0]
         nxt = _open_apply(ctx, page, cands)
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")
@@ -2291,9 +2392,20 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     if scope is None:
         if not _blocked(page, res):
             if not _set_sign_in_only(page, platform, res):
+                hints = _aria_fallback_hints(page)
+                if hints:
+                    res["aria_hints"] = hints
                 res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
+    elif platform == "career" and hops > 0 and entry_hash:
+        import form_layouts
+        seq_param = "jobSeqNo" if "jobseqno=" in (entry_btn_used or {}).get("href", "").lower() else ""
+        form_layouts.record_entry(
+            res.get("ats") or "", entry_host, entry_hash,
+            form_layouts.build_entry_recipe(entry_btn_used, hops=hops, manual_link=entry_manual_used, seq_param=seq_param),
+            status="form_opened",
+        )
     return page, scope, descs
 
 
@@ -2869,6 +2981,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if resume_step is False:
                 return res
             descs = _collect(scope)
+            import form_layouts
+            step_host = form_layouts.normalize_host(page.url)
+            step_hash = form_layouts.form_fingerprint(kind or "", step_host, descs) if platform == "career" else ""
+            step_recipe_hit = None
+            if platform == "career" and step_hash:
+                step_recipe_hit = form_layouts.lookup(kind or "", step_host, step_hash, step_kind="form")
+                if step_recipe_hit:
+                    res["layout_cache_hit"] = True
+            filled_items = []
             plan, bad, missing = [], [], []
             preview_upload = False
             if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
@@ -2990,10 +3111,18 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 why: dict = {}
                 if _apply_action(scope, d, act, val, F, why=why):
                     res["filled"] += 1
+                    vmode = ("sibling_count" if d.get("widget") == "chip_list"
+                             else "upload" if act == "upload"
+                             else "checked" if act in ("check", "radio")
+                             else "readback")
+                    filled_items.append({"desc": d, "act": act, "verified": True, "verify_mode": vmode})
                     if act == "upload" and intent(d) == "resume":
                         _mark_resume_done(scope, d)
                         _tag_resume_box(scope)
                 else:
+                    filled_items.append({"desc": d, "act": act, "verified": False, "verify_mode": "failed"})
+                    if platform == "career" and step_recipe_hit and d.get("required"):
+                        form_layouts.record_failure(kind or "", step_host, step_hash, "form", status="field_failed")
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
                     why["error"] = why.get("error") or why.get("first_error") or "not_verified"
                     why["required"] = bool(d.get("required"))
@@ -3111,6 +3240,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     pass
 
             if dry and final:
+                if platform == "career" and step_hash and filled_items:
+                    form_layouts.record_step(
+                        kind or "", step_host, step_hash,
+                        form_layouts.build_form_recipe(descs, filled_items, submit, nav_kind="submit"),
+                        status="dry_filled",
+                    )
                 res.update(status="dry_filled", reason="DRY-RUN: reached final review, form filled, not submitted")
                 return res
             if final:
@@ -3143,6 +3278,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         after = _body_text(page)
                         evidence = submission_evidence(before, after)
                         if evidence:
+                            if platform == "career" and step_hash and filled_items:
+                                form_layouts.record_step(
+                                    kind or "", step_host, step_hash,
+                                    form_layouts.build_form_recipe(descs, filled_items, submit, nav_kind="submit"),
+                                    status="applied",
+                                )
                             res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
                                        evidence=evidence, confirmation_url=page.url)
                             return res
@@ -3204,6 +3345,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         scope = sc2
                         if _route_changed(job, res, page, scope, after_click=True):
                             return res
+                        if platform == "career" and step_hash and filled_items:
+                            form_layouts.record_step(
+                                kind or "", step_host, step_hash,
+                                form_layouts.build_form_recipe(descs, filled_items, nxt, nav_kind="next"),
+                                status="step_advanced",
+                            )
                         res["submission_attempted"] = prior_attempt
                         step += 1
                         replans = 0

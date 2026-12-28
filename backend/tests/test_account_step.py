@@ -45,6 +45,38 @@ LOGIN = """<!doctype html><title>Sign in</title><h1>Sign in</h1>
 <label for=em>Email</label><input id=em type=email><label for=pw>Password</label><input id=pw type=password>
 <button onclick="sessionStorage.setItem('login', JSON.stringify({email: em.value, pw: pw.value})); location.href='/done.html'">Sign In</button>
 <a href='/signup.html'>Create an account</a>"""
+LOGIN_BTN = """<!doctype html><title>Sign in</title><h1>Sign in</h1>
+<form onsubmit="event.preventDefault(); sessionStorage.setItem('login', JSON.stringify({email: em.value, pw: pw.value})); location.href='/done.html';">
+ <label for=em>Email</label><input id=em type=email><label for=pw>Password</label><input id=pw type=password>
+ <button type=submit>Sign In</button>
+ <button type=button onclick="location.href='/signup.html'">Create Account</button></form>"""
+LOGIN_NOFORM_BTN = """<!doctype html><title>Sign in</title><h1>Sign in</h1>
+<label for=em>Email</label><input id=em type=email><label for=pw>Password</label><input id=pw type=password>
+<button onclick="sessionStorage.setItem('login', JSON.stringify({email: em.value, pw: pw.value})); location.href='/done.html'">Sign In</button>
+<button onclick="location.href='/signup.html'">Create Account</button>"""
+SIGNUP_ONEPW_BTN = """<!doctype html><title>Create account</title><h1>Create your account</h1>
+<form onsubmit="event.preventDefault(); sessionStorage.setItem('signup', JSON.stringify({email: em.value, pw: pw.value})); location.href='/done.html';">
+ <label for=em>Email</label><input id=em type=email><label for=pw>Password</label><input id=pw type=password>
+ <button type=submit>Create Account</button>
+ <button type=button onclick="location.href='/login.html'">Sign In</button></form>"""
+EMAIL_OTP = """<!doctype html><title>Sign in</title><h1>Sign in to apply</h1>
+<form onsubmit="event.preventDefault(); sessionStorage.setItem('email_sent', em.value); location.href='/verify.html';">
+ <label for=em>Email</label><input id=em type=email>
+ {extra}<button type=submit>Send code</button></form>"""
+EMAIL_MAGIC = """<!doctype html><title>Sign in</title><h1>Sign in with your email</h1>
+<form onsubmit="event.preventDefault(); sessionStorage.setItem('email_sent', em.value); location.href='/check_mail.html';">
+ <label for=em>Email</label><input id=em type=email><button type=submit>Email me a link</button></form>"""
+CHECK_MAIL = """<!doctype html><title>Check your inbox</title><h1>Check your email</h1>
+<p>We sent you a magic link to sign in.</p>"""
+EMAIL_TWOSTEP = """<!doctype html><title>Sign in</title><h1>Sign in to apply</h1>
+<form onsubmit="event.preventDefault(); sessionStorage.setItem('email_sent', em.value); location.href='/login.html';">
+ <label for=em>Email</label><input id=em type=email><button type=submit>Continue</button></form>"""
+EMAIL_STUCK = """<!doctype html><title>Sign in</title><h1>Sign in to apply</h1>
+<form onsubmit="event.preventDefault(); err.textContent='Unable to send code';">
+ <label for=em>Email</label><input id=em type=email><p id=err></p><button type=submit>Send code</button></form>"""
+NEWSLETTER = """<!doctype html><title>Updates</title><h1>Job alerts</h1>
+<form onsubmit="event.preventDefault(); sessionStorage.setItem('newsletter', em.value); location.href='/done.html';">
+ <label for=em>Email</label><input id=em type=email><button type=submit>Continue</button></form>"""
 CAPTCHA_EXTRA = '<div class="g-recaptcha" style="width:300px;height:80px;border:1px solid #ccc"></div>'
 
 
@@ -55,7 +87,14 @@ def _pages():
             "/captcha.html": SIGNUP.format(title="Create your account", check="", next="/done.html", extra=CAPTCHA_EXTRA),
             "/exists.html": SIGNUP.format(title="Create your account", check=EXISTS, next="/done.html", extra=""),
             "/rejected.html": SIGNUP.format(title="Create your account", check=REJECTED, next="/done.html", extra=""),
-            "/verify.html": VERIFY, "/done.html": DONE, "/login.html": LOGIN, "/apply.html": APPLY}
+            "/verify.html": VERIFY, "/done.html": DONE, "/login.html": LOGIN, "/apply.html": APPLY,
+            "/login_btn.html": LOGIN_BTN, "/login_noform_btn.html": LOGIN_NOFORM_BTN,
+            "/signup_onepw_btn.html": SIGNUP_ONEPW_BTN,
+            "/email_otp.html": EMAIL_OTP.format(extra=""),
+            "/email_captcha.html": EMAIL_OTP.format(extra=CAPTCHA_EXTRA),
+            "/email_magic.html": EMAIL_MAGIC, "/check_mail.html": CHECK_MAIL,
+            "/email_twostep.html": EMAIL_TWOSTEP, "/email_stuck.html": EMAIL_STUCK,
+            "/newsletter.html": NEWSLETTER}
 
 
 @pytest.fixture
@@ -250,3 +289,168 @@ def test_make_account_wires_the_app_and_gmail(monkeypatch):
     assert acc(Pg()) == "ok"
     assert seen["host"] == "acme.wd5.myworkdayjobs.com" and seen["dry"] is False and seen["email"] == "me@example.com"
     assert seen["ask"] == ("otp", "acme.wd5.myworkdayjobs.com", "SRE @ Acme") and seen["mail"] == ("acme.wd5.myworkdayjobs.com", 1.0)
+
+
+def test_kind_handles_login_and_signup_with_button_controls(page, site):
+    base, _ = site
+    _go(page, base + "/login_btn.html")
+    assert account_step.kind(page) == "login"
+    _go(page, base + "/login_noform_btn.html")
+    assert account_step.kind(page) == "login"
+    _go(page, base + "/signup_onepw_btn.html")
+    assert account_step.kind(page) == "signup"
+
+
+def test_saved_account_signs_in_when_login_has_create_account_button(page, site, monkeypatch):
+    base, _ = site
+    pw = site_accounts.create("127.0.0.1", "me@example.com")
+    monkeypatch.setattr(site_accounts, "create", lambda *a, **k: pytest.fail("must not create a second account"))
+    _go(page, base + "/login_btn.html")
+    st = account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {})
+    assert st == "ok" and _stored(page, "login") == {"email": "me@example.com", "pw": pw}
+
+
+def test_passwordless_email_otp_signs_in_without_saving_password(page, site):
+    base, _ = site
+    _go(page, base + "/email_otp.html")
+    ask = Asked()
+    st = account_step.run(page, F, "127.0.0.1", False, ask_value=ask, wait_mail=lambda *a, **k: {"code": "778899", "link": None})
+    assert st == "ok"
+    assert page.evaluate("sessionStorage.getItem('email_sent')") == "me@example.com"
+    assert str(_stored(page, "code")) == "778899"
+    assert ask.calls == [] and site_accounts.hosts() == []
+
+
+def test_passwordless_magic_link_follows_emailed_link(page, site):
+    base, _ = site
+    _go(page, base + "/email_magic.html")
+    st = account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(),
+                          wait_mail=lambda *a, **k: {"code": None, "link": base + "/done.html"})
+    assert st == "ok" and page.url.endswith("/done.html") and site_accounts.hosts() == []
+
+
+def test_email_only_two_step_reveals_password_and_signs_in(page, site, monkeypatch):
+    base, _ = site
+    pw = site_accounts.create("127.0.0.1", "me@example.com")
+    monkeypatch.setattr(site_accounts, "create", lambda *a, **k: pytest.fail("must not create a second account"))
+    _go(page, base + "/email_twostep.html")
+    st = account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {})
+    assert st == "ok" and _stored(page, "login") == {"email": "me@example.com", "pw": pw}
+
+
+def test_email_only_wall_refuses_non_login_pages_and_stuck_submits(page, site):
+    base, _ = site
+    _go(page, base + "/newsletter.html")
+    assert account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {}) == "failed"
+    assert page.evaluate("sessionStorage.getItem('newsletter')") is None
+    _go(page, base + "/apply.html")
+    assert account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {}) == "failed"
+    _go(page, base + "/email_stuck.html")
+    assert account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {}) == "failed"
+    assert site_accounts.hosts() == []
+
+
+def test_passwordless_respects_stop_and_captcha(page, site, tmp_path, monkeypatch):
+    base, _ = site
+    _go(page, base + "/email_captcha.html")
+    assert account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {}) == "captcha"
+    assert page.evaluate("sessionStorage.getItem('email_sent')") is None
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data" / "STOP").write_text("1")
+    monkeypatch.setattr(ca, "ROOT", tmp_path)
+    _go(page, base + "/email_otp.html")
+    assert account_step.run(page, F, "127.0.0.1", False, ask_value=Asked(), wait_mail=lambda *a, **k: {}) == "skipped"
+    assert page.evaluate("sessionStorage.getItem('email_sent')") is None
+
+
+def test_workday_and_all_other_ats_login_review_reason_reflects_auto_account_attempt():
+    import selected_apply
+    for ats_name, expected in [
+        ("workday", "this Workday site"),
+        ("greenhouse", "this Greenhouse site"),
+        ("smartrecruiters", "this SmartRecruiters site"),
+        ("zohorecruit", "this Zoho Recruit site"),
+        ("bamboohr", "this BambooHR site"),
+        ("icims", "this iCIMS site"),
+        ("successfactors", "this SuccessFactors site"),
+        ("lever", "this Lever site"),
+        ("ashby", "this Ashby site"),
+        ("workable", "this Workable site"),
+        ("oracle", "this Oracle site"),
+        ("", "this company site"),
+    ]:
+        url = f"https://careers.example.com/jobs/{ats_name or 'generic'}/1"
+        out = selected_apply.review_reason(
+            {"status": "login", "ats": ats_name, "reason": "needs account", "submission_attempted": False},
+            "career",
+            url,
+        )
+        assert out["status"] == "no_form"
+        assert out["reason_code"] == "account_required"
+        assert url in out["reason"]
+        assert expected in out["reason"]
+        assert "never created" not in out["reason"].lower()
+        assert "automatic sign-up/sign-in could not finish" in out["reason"].lower()
+    # Job boards (LinkedIn / Naukri) keep status="login" untouched.
+    board = selected_apply.review_reason({"status": "login", "reason": "login"}, "naukri", "https://www.naukri.com/job/1")
+    assert board["status"] == "login"
+
+
+def test_verify_mail_accepts_all_ats_senders_and_magic_links():
+    import verify_mail
+    for host, sender in [
+        ("jobs.smartrecruiters.com", "SR <noreply@smartrecruitersmail.com>"),
+        ("apply.workable.com", "Workable <noreply@workablemail.com>"),
+        ("acme.oraclecloud.com", "Oracle <noreply@oracle.com>"),
+        ("acme.teamtailor.com", "TT <noreply@teamtailor-mail.com>"),
+        ("acme.recruitee.com", "RC <noreply@recruitee-mail.com>"),
+        ("acme.zohorecruit.in", "Zoho <noreply@zoho.in>"),
+        ("acme.darwinbox.in", "DB <noreply@darwinbox.com>"),
+    ]:
+        got = verify_mail.extract("Sign-in code", "Your one-time code is 654321.", host, sender=sender)
+        assert got["code"] == "654321", (host, sender, got)
+    assert verify_mail.extract(
+        "Magic link", "Open https://jobs.ashbyhq.com/sign-in?k=abc123", "jobs.ashbyhq.com",
+        sender="no-reply@ashbyhq.com",
+    )["link"] == "https://jobs.ashbyhq.com/sign-in?k=abc123"
+    assert verify_mail.extract(
+        "Magic link", "Open https://jobs.lever.co/magic-link/xyz", "jobs.lever.co",
+        sender="no-reply@lever.co",
+    )["link"] == "https://jobs.lever.co/magic-link/xyz"
+    assert verify_mail.extract(
+        "Updates", "Footer: https://jobs.ashbyhq.com/login", "jobs.ashbyhq.com",
+        sender="no-reply@ashbyhq.com",
+    )["link"] is None
+
+
+def test_login_wall_rx_covers_common_portal_prompts_without_false_positives():
+    from career_apply_fields import LOGIN_WALL_RX
+    assert LOGIN_WALL_RX.search("Enter your email to get a code")
+    assert LOGIN_WALL_RX.search("Create your account or sign in to continue")
+    assert LOGIN_WALL_RX.search("Sign in to proceed")
+    assert not LOGIN_WALL_RX.search("Sign in to view saved jobs")
+    assert not LOGIN_WALL_RX.search("Subscribe to our newsletter")
+
+
+def test_reach_form_detects_sign_in_only_on_non_workday_portals(page, site, tmp_path):
+    (tmp_path / "signin_only.html").write_text(
+        "<!doctype html><title>DevOps Engineer</title><h1>DevOps Engineer</h1>"
+        "<main><button type='button'>Sign In</button></main>"
+    )
+    import functools
+    import http.server
+    import threading
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/signin_only.html"
+        _go(page, url)
+        res = {"status": "error", "reason": "", "ats": "smartrecruiters", "submission_attempted": False}
+        _, scope, _ = ca._reach_form(page.context, page, {"id": 9, "url": url, "title": "DevOps Engineer"}, res)
+        assert scope is None
+        assert res["status"] == "no_form"
+        assert res["reason_code"] == "account_required"
+        assert "SmartRecruiters" in res["reason"]
+    finally:
+        srv.shutdown()

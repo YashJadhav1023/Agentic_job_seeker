@@ -22,8 +22,15 @@ SUCCESS_RX = re.compile(r"thanks for applying|thank you for (applying|your appli
                         r"(?:your )?application (?:has been |was |is )?(?:successfully )?(?:received|submitted|sent|complete(?:d)?)\b|"
                         r"(?:successfully applied|applied successfully)|(?:we(?:'ve| have)|has been) received your application|"
                         r"(?:you(?:'ve| have) (?:successfully )?applied|application (?:is )?under review)|your response has been recorded", re.I)
-LOGIN_WALL_RX = re.compile(r"(sign|log)[ -]?in to (apply|continue)|create (an )?account to apply|register to apply|"
-                           r"you (must|need to) (be )?(?:logged|signed) ?in|sign in or register to apply", re.I)
+LOGIN_WALL_RX = re.compile(
+    r"(?:sign|log)[ -]?in to (?:apply|continue|proceed|submit|start)|"
+    r"create (?:an |your )?account (?:or sign[ -]?in )?to (?:apply|continue|proceed)|"
+    r"(?:sign|log)[ -]?in or (?:create (?:an |your )?account|register) to (?:apply|continue)|"
+    r"register to (?:apply|continue)|"
+    r"you (?:must|need to) (?:be )?(?:logged|signed) ?in|"
+    r"enter your e-?mail to (?:sign[ -]?in|log[ -]?in|continue|get a (?:code|link)|receive a (?:code|link))",
+    re.I,
+)
 CLOSED_RX = re.compile(r"no longer (accepting|available|open|active)|not currently accepting applications|position (has been |is )?(filled|closed)|job (is |has been )?(closed|expired|removed)|"
                        r"this (job|position|role|posting) (is|has) (closed|expired|been (filled|removed))|(page|job) not found|"
                        r"(?:\b(?:http|error|status)\s*404\b|\b404\s*(?:error|not found|page not found)\b|\A\s*404\s*\Z)", re.I)

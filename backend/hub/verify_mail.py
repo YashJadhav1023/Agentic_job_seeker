@@ -23,13 +23,40 @@ CODE_RX = re.compile(r"(?:code|otp|passcode|pin|verification|one[- ]time)\D{0,40
 SECURITY_SUBJECT_RX = re.compile(r"security code for your application", re.I)
 SECURITY_CODE_RX = re.compile(r"#\s*([A-Za-z0-9]{8})\b")
 LINK_RX = re.compile(r"https://[^\s\"'<>]+")
-ACTION_RX = re.compile(r"verif|confirm|activat|token", re.I)
+ACTION_RX = re.compile(r"verif|confirm|activat|token|magic[-_]?link|one[-_]?time|(?:sign[-_]?in|log[-_]?in|auth)\?|\bcode=", re.I)
 SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu"}
 BOXES = ("INBOX", "[Gmail]/Spam")
 # ATS sites whose mail comes from another domain of the same vendor (site -> sender domains)
-ATS_SENDERS = {"myworkdayjobs.com": {"myworkday.com", "workday.com"}, "icims.com": {"icims.com"},
-               "greenhouse.io": {"greenhouse.io", "greenhouse-mail.io"},
-               "successfactors.com": {"successfactors.com", "sap.com"}, "taleo.net": {"taleo.net", "oracle.com"}}
+ATS_SENDERS = {
+    "myworkdayjobs.com": {"myworkday.com", "workday.com"},
+    "icims.com": {"icims.com"},
+    "greenhouse.io": {"greenhouse.io", "greenhouse-mail.io"},
+    "lever.co": {"lever.co"},
+    "ashbyhq.com": {"ashbyhq.com"},
+    "workable.com": {"workable.com", "workablemail.com"},
+    "smartrecruiters.com": {"smartrecruiters.com", "smartrecruitersmail.com"},
+    "bamboohr.com": {"bamboohr.com"},
+    "jobvite.com": {"jobvite.com"},
+    "successfactors.com": {"successfactors.com", "sap.com"},
+    "successfactors.eu": {"successfactors.eu", "successfactors.com", "sap.com"},
+    "taleo.net": {"taleo.net", "oracle.com"},
+    "oraclecloud.com": {"oraclecloud.com", "oracle.com"},
+    "rippling.com": {"rippling.com"},
+    "teamtailor.com": {"teamtailor.com", "teamtailor-mail.com"},
+    "recruitee.com": {"recruitee.com", "recruitee-mail.com"},
+    "breezy.hr": {"breezy.hr"},
+    "applytojob.com": {"applytojob.com", "jazzhr.com"},
+    "zohorecruit.com": {"zohorecruit.com", "zoho.com"},
+    "zohorecruit.in": {"zohorecruit.in", "zohorecruit.com", "zoho.in", "zoho.com"},
+    "zohorecruit.eu": {"zohorecruit.eu", "zohorecruit.com", "zoho.eu", "zoho.com"},
+    "zohorecruit.com.au": {"zohorecruit.com.au", "zohorecruit.com", "zoho.com.au", "zoho.com"},
+    "darwinbox.in": {"darwinbox.in", "darwinbox.com"},
+    "keka.com": {"keka.com"},
+    "freshteam.com": {"freshteam.com", "freshworks.com"},
+    "avature.net": {"avature.net"},
+    "eightfold.ai": {"eightfold.ai"},
+    "phenom.com": {"phenom.com", "phenompeople.com"},
+}
 GENERIC_LABEL_RX = re.compile(r"^(www|careers?|jobs?|apply|boards?|login|my|hr|recruit\w*|talent|portal|app|en|wd\d+|\d+)$", re.I)
 
 

@@ -31,9 +31,25 @@ FIELDS_JS = r"""
 
 SIGNUP_BTN_RX = re.compile(r"create( an| your)? account|sign ?up|register|join|get started", re.I)
 SIGNIN_BTN_RX = re.compile(r"sign ?in|log ?in|continue|next", re.I)
+SIGNIN_SUBMIT_RX = re.compile(r"sign ?in|log ?in", re.I)
+EMAIL_LOGIN_BTN_RX = re.compile(
+    r"continue with e-?mail|e-?mail me (?:a |the )?(?:code|link|magic link|one[- ]time)|"
+    r"send (?:me )?(?:a |the )?(?:code|otp|link|magic link|verification|pin)|"
+    r"get (?:a )?(?:code|link)|sign ?in|log ?in|continue|next|verify",
+    re.I,
+)
+EMAIL_LOGIN_WALL_RX = re.compile(
+    r"(?:sign|log)[ -]?in (?:with|using) (?:your )?e-?mail|one[- ]time (?:code|passcode|password|link)|"
+    r"magic link|email (?:me )?(?:a |your )?(?:sign[- ]?in|verification|login) (?:code|link)",
+    re.I,
+)
 VERIFY_BTN_RX = re.compile(r"verify|confirm|submit|continue|next|activate", re.I)
-SIGNUP_LINK_RX = re.compile(r"create (an |your )?account|sign ?up|register|new user|join now", re.I)
+SIGNUP_LINK_RX = re.compile(r"create (?:an |your )?account|create one|sign ?up|register|new (?:user|candidate|applicant)|join now", re.I)
 SIGNIN_LINK_RX = re.compile(r"sign ?in|log ?in|already have an account", re.I)
+SIGNIN_HEADING_RX = re.compile(r"\b(?:sign|log)[ -]?in\b", re.I)
+SIGNUP_HEADING_RX = re.compile(r"\b(?:create (?:an |your )?account|sign[ -]?up|register)\b", re.I)
+LOGIN_PATH_RX = re.compile(r"/(?:authwall|checkpoint|login|signin|nlogin|sso|auth)(?:[/.]|$)", re.I)
+APP_FORM_ROLES = {"first", "last", "name", "phone", "linkedin", "country", "state", "city", "postal_code"}
 PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?)|special characters?|invalid password|password (is )?(too|not)",
                         re.I)
 EXISTS_RX = re.compile(r"already (exists|registered|in use|have an account)|account with (this|that) e-?mail", re.I)
@@ -142,12 +158,81 @@ def _submit(scope, rx) -> bool:
     return True
 
 
+def _is_submit_btn(b: dict) -> bool:
+    return bool(b.get("form")) and (b.get("type") or "").lower() == "submit"
+
+
+def _heading_text(scope) -> str:
+    try:
+        return str(scope.evaluate(
+            "() => [document.title || '', ...[...document.querySelectorAll('h1,h2,[role=heading]')]"
+            ".filter(e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length))"
+            ".slice(0, 6).map(e => e.innerText || '')].join(' ')"
+        ) or "")
+    except Exception:  # noqa: BLE001 - frame navigated away
+        return ""
+
+
+def _has_file_input(scope) -> bool:
+    try:
+        return scope.locator("input[type=file]").count() > 0
+    except Exception:  # noqa: BLE001 - frame navigated away
+        return True
+
+
+def _email_only_scope(page):
+    """-> (scope, fields, button) for a passwordless / email-first auth wall, else (None, [], None)."""
+    from urllib.parse import urlparse
+    from career_apply_fields import LOGIN_WALL_RX
+    if _scope(page, "password")[0] is not None:
+        return None, [], None
+    sc, fields = _scope(page, "email")
+    if sc is None:
+        return None, [], None
+    body = _blockers(page)["body"]
+    path = urlparse(getattr(page, "url", "") or "").path
+    if not (LOGIN_WALL_RX.search(body) or EMAIL_LOGIN_WALL_RX.search(body)
+            or VERIFY_TEXT_RX.search(body) or LOGIN_PATH_RX.search(path)):
+        return None, [], None
+    if _has_file_input(sc):
+        return None, [], None
+    if any(_role(f) in APP_FORM_ROLES or f.get("tag") in ("textarea", "select") for f in fields):
+        return None, [], None
+    if sum(_role(f) == "email" for f in fields) > 2:
+        return None, [], None
+    btns = _buttons(sc, EMAIL_LOGIN_BTN_RX)
+    if not btns:
+        return None, [], None
+    return sc, fields, btns[0]
+
+
 def kind(page) -> str | None:
-    """'signup' (two password fields, or a create-account button), 'login' (one password field), or None."""
+    """'signup' (two password fields, or a signup submit control), 'login' (one password field), or None."""
     sc, fields = _scope(page)
     if sc is None:
         return None
-    if sum(_role(f) == "password" for f in fields) >= 2 or _buttons(sc, SIGNUP_BTN_RX):
+    if sum(_role(f) == "password" for f in fields) >= 2:
+        return "signup"
+    signup_btns = _buttons(sc, SIGNUP_BTN_RX)
+    signin_btns = _buttons(sc, SIGNIN_SUBMIT_RX)
+    if not signup_btns:
+        return "login"
+    if not signin_btns:
+        return "signup"
+    submit_in = [b for b in signin_btns if _is_submit_btn(b)]
+    submit_up = [b for b in signup_btns if _is_submit_btn(b)]
+    if submit_in and not submit_up:
+        return "login"
+    if submit_up and not submit_in:
+        return "signup"
+    non_btn_in = [b for b in signin_btns if (b.get("type") or "").lower() != "button"]
+    non_btn_up = [b for b in signup_btns if (b.get("type") or "").lower() != "button"]
+    if non_btn_in and not non_btn_up:
+        return "login"
+    if non_btn_up and not non_btn_in:
+        return "signup"
+    heading = _heading_text(sc)
+    if SIGNUP_HEADING_RX.search(heading) and not SIGNIN_HEADING_RX.search(heading):
         return "signup"
     return "login"
 
@@ -268,6 +353,66 @@ def _verify(page, host: str, since: float, ask_value, wait_mail) -> str:
     return "ok"
 
 
+def _password_step(page, F: dict, host: str, acct: dict | None, k: str, log) -> str:
+    if acct and acct.get("password"):
+        if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and kind(page) == "login"):
+            return "failed"
+        return _sign_in(page, acct)
+    if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and kind(page) == "signup"):
+        return "captcha" if _blockers(page)["challenge"] else "failed"
+    if _blockers(page)["challenge"]:
+        return "captcha"
+    return _sign_up(page, F, host, log)
+
+
+def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, ask_value, wait_mail, log) -> str:
+    """Handle passwordless email OTP/magic-link walls and 2-step email-first password walls without saving a fake password."""
+    import career_apply as ca
+    sc, fields, btn = _email_only_scope(page)
+    if sc is None:
+        return "failed"
+    if any(_role(f) == "captcha" for f in fields):
+        return "captcha"
+    email = (acct.get("email") if acct and acct.get("email") else F.get("email")) or ""
+    if not email:
+        return "failed"
+    if _stopped():
+        return "skipped"
+    for f in fields:
+        role = _role(f)
+        if role == "email":
+            _fill(sc, f, email)
+        elif role == "checkbox" and not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
+            sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
+    _click(sc, btn)
+    _settle(page)
+    if _stopped():
+        return "skipped"
+    if _blockers(page)["challenge"]:
+        return "captcha"
+    k2 = kind(page)
+    if k2 is not None:  # 2-step email-first portal revealed a password field
+        st = _password_step(page, F, host, acct, k2, log)
+        if st != "ok":
+            return st
+        if _blockers(page)["challenge"]:
+            return "captcha"
+        st = _verify(page, host, since, ask_value, wait_mail)
+        if st != "ok":
+            return st
+        return "failed" if _blockers(page)["password"] else "ok"
+    code_sc, _ = _scope(page, "code")
+    if code_sc is None and not VERIFY_TEXT_RX.search(_blockers(page)["body"]):
+        return "failed" if _email_only_scope(page)[0] is not None else "ok"
+    st = _verify(page, host, since, ask_value, wait_mail)
+    if st != "ok":
+        return st
+    if _blockers(page)["password"] or _email_only_scope(page)[0] is not None or _scope(page, "code")[0] is not None:
+        return "failed"
+    log(f"  signed in with email verification on {host}")
+    return "ok"
+
+
 def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
     """-> 'ok' (past the wall: look for the form again) | 'captcha' (caller hands it to the user) | 'failed' | 'skipped'.
 
@@ -286,23 +431,16 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     since = time.time()
     k = kind(page)
     acct = site_accounts.get(host)
+    ask = ask_value or (lambda *a, **k: None)
+    mail = wait_mail or (lambda *a, **k: {})
     if k is None:
-        return "failed"
-    if acct and acct.get("password"):
-        if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and kind(page) == "login"):
-            return "failed"
-        st = _sign_in(page, acct)
-    else:
-        if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and kind(page) == "signup"):
-            return "captcha" if _blockers(page)["challenge"] else "failed"
-        if _blockers(page)["challenge"]:
-            return "captcha"
-        st = _sign_up(page, F, host, log)
+        return _email_only_step(page, F, host, since, acct, ask, mail, log)
+    st = _password_step(page, F, host, acct, k, log)
     if st != "ok":
         return st
     if _blockers(page)["challenge"]:
         return "captcha"
-    st = _verify(page, host, since, ask_value or (lambda *a, **k: None), wait_mail or (lambda *a, **k: {}))
+    st = _verify(page, host, since, ask, mail)
     if st != "ok":
         return st
     return "failed" if _blockers(page)["password"] else "ok"

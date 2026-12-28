@@ -2018,7 +2018,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 )
             elif any(_button_match(x, APPLY_RX) for x in buttons):
                 res.update(status="no_form", reason="application control is disabled or requires manual review")
-            else:
+            elif not _set_sign_in_only(page, platform, res, buttons):
                 res.update(status="no_form", reason_code="unsupported_control", reason="no supported Apply control or application form found")
             return page, None, []
         if res["submission_attempted"]:
@@ -2182,26 +2182,50 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res["submission_attempted"] = False
     if scope is None:
         if not _blocked(page, res):
-            # Workday tenants that render only the top "Sign In" utility button (no Apply button) either need an
-            # account or the role is no longer open; report that specifically instead of a vague failure.
-            if res.get("ats") == "workday":
-                try:
-                    sign_in_only = page.locator("[data-automation-id='utilityButtonSignIn']").count() > 0
-                except Exception:  # noqa: BLE001
-                    sign_in_only = False
-                if sign_in_only and not res.get("submission_attempted"):
-                    res.update(
-                        status="no_form",
-                        reason_code="account_required",
-                        reason="This Workday portal shows Sign In only with no open Apply button (closed or account-required). Apply on the company site if still open.",
-                    )
-                else:
-                    res.update(status="no_form", reason="no application form found")
-            else:
+            if not _set_sign_in_only(page, platform, res):
                 res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
     return page, scope, descs
+
+
+_SIGN_IN_ONLY_RX = re.compile(
+    r"^(?:sign[ -]?in|log[ -]?in|candidate (?:sign|log)[ -]?in|create (?:an |your )?account)\W*$",
+    re.I,
+)
+_ATS_SITE_NAMES = {
+    "workday": "Workday", "smartrecruiters": "SmartRecruiters", "zohorecruit": "Zoho Recruit",
+    "icims": "iCIMS", "successfactors": "SuccessFactors", "bamboohr": "BambooHR",
+    "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "workable": "Workable",
+}
+
+
+def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
+    """Detect career portals showing only Sign In / Create Account with no open Apply button."""
+    if platform != "career" or res.get("submission_attempted"):
+        return False
+    sign_in_only = False
+    if res.get("ats") == "workday":
+        try:
+            sign_in_only = page.locator("[data-automation-id='utilityButtonSignIn']").count() > 0
+        except Exception:  # noqa: BLE001
+            sign_in_only = False
+    if not sign_in_only and not _apply_candidates(page, platform):
+        btns = buttons if buttons is not None else _buttons(page)
+        sign_in_only = any(
+            not b.get("disabled") and not b.get("cookie")
+            and _SIGN_IN_ONLY_RX.match((b.get("text") or b.get("aria") or "").strip())
+            for b in btns
+        )
+    if not sign_in_only:
+        return False
+    site_name = _ATS_SITE_NAMES.get((res.get("ats") or "").lower(), "company")
+    res.update(
+        status="no_form",
+        reason_code="account_required",
+        reason=f"This {site_name} portal shows Sign In only with no open Apply button (closed or account-required). Apply on the company site if still open.",
+    )
+    return True
 
 
 def _resume_option(index: int, card: dict) -> str:

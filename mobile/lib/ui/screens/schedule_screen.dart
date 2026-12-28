@@ -38,7 +38,7 @@ class _ScheduleSummary extends ConsumerWidget {
             Text('${summary.state} · Default · ${summary.mode()}',
                 style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 6),
-            Text(summary.next),
+            Text(summary.nextForHero),
             for (final interval in summary.intervals) Text(interval),
             if (caps.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -675,7 +675,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     ];
     final saved = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (_) => _AlarmEditor(al: al, tasks: tasks, existing: existing),
     );
@@ -866,7 +868,17 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Switch(value: enabled, onChanged: _toggling ? null : _toggle),
+                MergeSemantics(
+                  child: Semantics(
+                    toggled: enabled,
+                    label:
+                        'Enable alarm ${al['label'] ?? 'Alarm'} at ${alarmClock(al['time'])}',
+                    child: Switch(
+                      value: enabled,
+                      onChanged: _toggling ? null : _toggle,
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),

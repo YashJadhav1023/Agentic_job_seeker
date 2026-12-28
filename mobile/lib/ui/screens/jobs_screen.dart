@@ -71,6 +71,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   final _selected = <int, Map<String, dynamic>>{};
   final _requested = <int, String>{};
   List<String> _lastRuns = const [];
+  final Map<String, int> _lastStageTotals = {};
   final Set<String> _collapsedReviewGroups = {};
   final Map<String, int> _reviewGroupLimits = {};
 
@@ -98,13 +99,26 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     },
   );
 
-  /// Server total for one stage (list_jobs `total`), null until loaded.
-  int? _stageTotal(JobFilter filter) {
+  /// Server total for one stage (list_jobs `total`), keeping the last known count while re-sorting.
+  int? _stageTotal(String key, JobFilter filter) {
+    final cacheKey = '${_runId ?? ''}|$key';
     final total = ref.watch(jobsProvider(filter)).value?['total'];
-    return total is num ? total.toInt() : null;
+    if (total is num) {
+      final n = total.toInt();
+      _lastStageTotals[cacheKey] = n;
+      return n;
+    }
+    return _lastStageTotals[cacheKey];
   }
 
-  int? _reviewTotal() => reviewNeedsCount(ref.watch(reviewProvider).value);
+  int? _reviewTotal() {
+    final count = reviewNeedsCount(ref.watch(reviewProvider).value);
+    if (count != null) {
+      _lastStageTotals['review'] = count;
+      return count;
+    }
+    return _lastStageTotals['review'];
+  }
 
   Widget _stagePills() {
     final stages = <(String, String, String?, int?, Color)>[
@@ -113,6 +127,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'To apply',
         jobsToApplyGroup,
         _stageTotal(
+          'to_apply',
           JobFilter(status: jobsToApplyGroup, runId: _runId, sort: _sort),
         ),
         AppTheme.nextRoleBlue,
@@ -129,6 +144,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'Applied',
         jobsAppliedGroup,
         _stageTotal(
+          'applied',
           JobFilter(status: jobsAppliedGroup, runId: _runId, sort: _sort),
         ),
         AppTheme.successOf(context),
@@ -138,6 +154,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         'Skipped',
         jobsArchivedGroup,
         _stageTotal(
+          'skipped',
           JobFilter(status: jobsArchivedGroup, runId: _runId, sort: _sort),
         ),
         AppTheme.textSecondaryOf(context),
@@ -164,6 +181,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         onPressed: _busy ? null : () async {
           final picked = await showModalBottomSheet<String>(
             context: context,
+            useRootNavigator: true,
             showDragHandle: true,
             builder: (context) => SafeArea(
               child: ListView(

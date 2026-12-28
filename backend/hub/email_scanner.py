@@ -80,9 +80,20 @@ AUTOMATED_SENDER_RX = re.compile(
 )
 BULK_SUBJECT_RX = re.compile(
     r"\b(?:job alerts?|job recommendations?|recommended jobs|jobs for you|"
-    r"new jobs? in your inbox|newsletter|weekly digest|daily digest|unsubscribe)\b",
+    r"new jobs? in your inbox|you have a new job|see what employees have to say|"
+    r"rate your (?:interview|employer|company)|newsletter|weekly digest|daily digest|unsubscribe)\b",
     re.I,
 )
+_PROMO_DOMAINS = {
+    "ambitionbox.com", "naukri.com", "glassdoor.com", "glassdoor.co.in", "indeed.com",
+    "linkedin.com", "foundit.in", "shine.com", "timesjobs.com", "monster.com",
+    "instahyre.com", "cutshort.io", "wellfound.com", "hirist.tech", "iimjobs.com",
+}
+
+
+def _is_promo_domain(sender: str) -> bool:
+    dom = (sender or "").rpartition("@")[2].strip().lower().rstrip(".")
+    return bool(dom) and any(dom == p or dom.endswith("." + p) for p in _PROMO_DOMAINS)
 
 
 def _html_to_text(html_text: str) -> str:
@@ -100,7 +111,7 @@ RECRUITER_REQUEST_RX = re.compile(
 
 def ignored_message(msg, sender, subject, body, contacted=False):
     local = sender.partition("@")[0]
-    if not sender or AUTOMATED_SENDER_RX.match(local):
+    if not sender or AUTOMATED_SENDER_RX.match(local) or _is_promo_domain(sender):
         return True
     if msg.get("List-Unsubscribe") or msg.get("List-Id") or (msg.get("Precedence") or "").lower() in {"bulk", "list", "junk"}:
         return True

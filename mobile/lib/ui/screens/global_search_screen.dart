@@ -1284,38 +1284,46 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   );
 
   Widget _softAction(Key key, String icon, String label, VoidCallback onTap) =>
-      Material(
-        key: key,
-        color: AppTheme.primarySoftOf(context),
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: SizedBox(
-            height: 40,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                LucideIcon(
-                  icon,
-                  size: 14,
-                  color: AppTheme.primaryTextOf(context),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: nrText(
-                      context,
-                      size: 12,
-                      weight: FontWeight.w700,
+      Semantics(
+        container: true,
+        button: true,
+        label: label,
+        onTap: onTap,
+        child: ExcludeSemantics(
+          child: Material(
+            key: key,
+            color: AppTheme.primarySoftOf(context),
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: SizedBox(
+                height: 40,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    LucideIcon(
+                      icon,
+                      size: 14,
                       color: AppTheme.primaryTextOf(context),
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: nrText(
+                          context,
+                          size: 12,
+                          weight: FontWeight.w700,
+                          color: AppTheme.primaryTextOf(context),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

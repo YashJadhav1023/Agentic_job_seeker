@@ -63,6 +63,7 @@ class _NaukriAlertsScreenState extends State<NaukriAlertsScreen> {
               label: const Text('Automatic alerts'),
               onPressed: () => showModalBottomSheet<void>(
                 context: context,
+                useRootNavigator: true,
                 isScrollControlled: true,
                 useSafeArea: true,
                 builder: (_) => const _AlertSettings(),

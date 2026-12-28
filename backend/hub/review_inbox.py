@@ -68,7 +68,7 @@ def _parse_result(raw: str | None) -> dict:
 
 def _need_for(state: str, result: dict) -> str:
     if state == "form_unconfirmed" or result.get("status") == "unconfirmed":
-        return "check_sent"
+        return "check_sent" if result.get("submission_attempted") is not False else "error"
     if state == "login_required":
         return "sign_in"
     code = result.get("reason_code")
@@ -108,6 +108,8 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
         if not n:
             return "The bot needs your answers to finish this form."
         return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
+    if _need_for(state, result) == "check_sent" and code == "unsupported_control":
+        return "The bot hit an unsupported control and may have submitted — check on the employer site."
     for key in (code, status, state):
         if key in _PLAIN_REASONS:
             return _PLAIN_REASONS[key]

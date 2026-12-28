@@ -259,28 +259,39 @@ class _Shell extends ConsumerWidget {
         body: Row(
           children: [
             SafeArea(
-              child: NavigationRail(
-                selectedIndex: shell.currentIndex,
-                onDestinationSelected: select,
-                extended: width >= 1120 && !largeText,
-                labelType: width >= 1120 && !largeText
-                    ? NavigationRailLabelType.none
-                    : NavigationRailLabelType.all,
-                leading: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: LucideIcon(
-                    'sparkles',
-                    color: AppTheme.primaryOf(context),
-                    size: 26,
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: IntrinsicHeight(
+                      child: NavigationRail(
+                        selectedIndex: shell.currentIndex,
+                        onDestinationSelected: select,
+                        extended: width >= 1120 && !largeText,
+                        labelType: width >= 1120 && !largeText
+                            ? NavigationRailLabelType.none
+                            : NavigationRailLabelType.all,
+                        leading: Padding(
+                          padding: EdgeInsets.symmetric(
+                            vertical: constraints.maxHeight < 520 ? 8 : 20,
+                          ),
+                          child: LucideIcon(
+                            'sparkles',
+                            color: AppTheme.primaryOf(context),
+                            size: 26,
+                          ),
+                        ),
+                        destinations: [
+                          for (final item in nextRoleNavItems)
+                            NavigationRailDestination(
+                              icon: LucideIcon(item.icon, size: 20),
+                              label: Text(item.label),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                destinations: [
-                  for (final item in nextRoleNavItems)
-                    NavigationRailDestination(
-                      icon: LucideIcon(item.icon, size: 20),
-                      label: Text(item.label),
-                    ),
-                ],
               ),
             ),
             const VerticalDivider(width: 1),

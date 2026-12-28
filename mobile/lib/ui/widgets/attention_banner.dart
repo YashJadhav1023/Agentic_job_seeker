@@ -228,6 +228,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
 
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppTheme.surfaceOf(context),

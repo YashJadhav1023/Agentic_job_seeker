@@ -343,9 +343,60 @@ def _pick(scope, control, label, required, facts, job, ask):
     return actual.strip().casefold() == labels[index].casefold()
 
 
+def _keka_phone(scope, facts):
+    """Keka renders a Select2 dial code beside a separate national number."""
+    from locale_options import calling_code
+
+    prefix = 'select.select2-hidden-accessible[name="mobilePhone.countryCode"]'
+    number = 'input[name="mobilePhone.number"]:visible'
+    group = scope.locator(f'.form-group:has({prefix}):has({number})')
+    if not group.count():
+        return True  # other layouts stay with the generic filler
+    select = group.locator(prefix)
+    rendered = group.locator(prefix + ' + .select2-container .select2-selection__rendered:visible')
+    field = group.locator(number)
+    if group.count() != 1 or select.count() != 1 or rendered.count() != 1 or field.count() != 1:
+        return False
+    phone = str(facts.get("phone") or "").strip()
+    # Do not infer a calling code from residence or guess whether local digits
+    # already include a prefix. Ask for international format instead.
+    if not re.fullmatch(r"\+[1-9][0-9 ()-]+", phone) or "(0)" in phone:
+        return False
+    code = calling_code(phone)
+    digits = re.sub(r"\D", "", phone)
+    if not code or not digits.startswith(code):
+        return False
+    national = digits[len(code):]
+    dial = "+" + code
+    if len(national) < 6 or len(digits) > 15 or (code == "91" and len(national) != 10):
+        return False
+    existing = re.sub(r"\D", "", field.input_value())
+    if existing and existing != national:
+        return False
+    if select.is_disabled() or not field.is_editable() or (existing and select.input_value() not in ("", dial)):
+        return False
+    if select.locator(f'option[value="{dial}"]:enabled').count() != 1:
+        return False
+    # The accessible Select2 display is visible, the backing select has aria-hidden.
+    select.select_option(value=dial, force=True, timeout=2000)
+    field.fill(national, timeout=2000)
+    field.blur()
+    if (select.input_value() != dial or rendered.inner_text().strip() != dial
+            or re.sub(r"\D", "", field.input_value()) != national):
+        return False
+    kit.mark(field)
+    return True
+
+
 def prepare(kind, scope, F, job, ask=None):
-    """Native inputs stay with the generic filler. Only handle linked listbox buttons and comboboxes."""
+    """Handle portal-specific controls before generic native inputs."""
     missing = []
+    if kind == "keka":
+        try:
+            if not _keka_phone(scope, F):
+                missing.append("Mobile phone with country code")
+        except Exception:  # noqa: BLE001 - a changed widget needs review before submission
+            missing.append("Mobile phone with country code")
     for w in kit.widgets(scope, 'button[role="combobox"][aria-controls]:not([type="submit"]), input[role="combobox"][aria-controls]'):
         loc = kit.at(scope, w)
         label = w["label"].strip()

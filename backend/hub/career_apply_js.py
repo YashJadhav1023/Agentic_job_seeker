@@ -333,6 +333,28 @@ COLLECT_JS = r"""() => {
         if (hasSkillAdd || /\badd (?:a |new )?(?:skill|tag|keyword)\b/i.test(d.placeholder) || (hasAddBtn && hasList)) {
           d.multi = true;
           d.widget = 'chip_list';
+          if (!d.value && box) {
+            const chips = [...box.querySelectorAll('[id^="skill-"]:not([id$="-input-field"]),[class*="chip-label" i],[class*="tag-label" i]')]
+              .map(node => {
+                const clone = node.cloneNode(true);
+                clone.querySelectorAll('input,textarea,select,button,[onclick*="remove" i],[class*="close" i]').forEach(x => x.remove());
+                return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+              })
+              .filter(Boolean);
+            if (chips.length) d.value = [...new Set(chips)].join(', ');
+          }
+        }
+      }
+      if (d.role === 'combobox' && !d.value) {
+        // React Select and similar comboboxes clear <input>.value after selection and render the chosen label in a sibling single-value element.
+        const box = el.closest('[class*="valueContainer" i],[class*="value-container" i],[class*="ValueContainer"],[class*="control" i],[class*="selectBox" i],[class*="select-box" i]');
+        if (box && box !== root && box !== document.body) {
+          const boxInputs = [...box.querySelectorAll('input:not([type=hidden]),[role=combobox]')].filter(x => !x.disabled);
+          if (boxInputs.length === 1) {
+            const vals = [...box.querySelectorAll('[class*="singleValue" i],[class*="single-value" i],[class*="selectedValue" i],[class*="selected-value" i]')]
+              .filter(vis).map(txt).filter(Boolean);
+            if (vals.length === 1 && !/^(?:select|choose|please)\b/i.test(vals[0])) d.value = vals[0];
+          }
         }
       }
       if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));

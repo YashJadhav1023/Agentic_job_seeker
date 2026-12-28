@@ -1951,31 +1951,40 @@ def _fill_chip_list(scope, loc, d: dict, val, why: dict | None = None) -> bool:
     for item in items:
         try:
             before = int(loc.evaluate(_count_js, item, timeout=2000) or 0)
+            if before > 0:
+                # Chip already present in the widget (e.g. Keka rejects duplicate skills on re-pass).
+                added += 1
+                continue
             loc.fill(item, timeout=3000)
+            loc.dispatch_event("input", timeout=1500)
             loc.dispatch_event("keyup", timeout=1500)
-            loc.page.wait_for_timeout(120)
-            clicked = loc.evaluate(f"""el => {{
-              const box = ({_box_js})(el);
-              if (!box) return false;
-              const rx = /^(?:\\+|add(?: (?:a |new )?(?:skill|tag|keyword))?)$/i;
-              const triggers = [...box.querySelectorAll('#skillCheck,[onclick*="addNewSkill" i],[aria-label*="add skill" i],[aria-label*="add tag" i],button,span[onclick],a[role=button]')];
-              for (const t of triggers) {{
-                const r = t.getBoundingClientRect();
-                const cs = getComputedStyle(t);
-                if (!(r.width || r.height) || cs.display === 'none' || cs.visibility === 'hidden') continue;
-                const text = (t.textContent || '').replace(/\\s+/g, ' ').trim();
-                const aria = (t.getAttribute('aria-label') || '').trim();
-                const isSkillTrigger = t.id === 'skillCheck' || /addNewSkill/i.test(t.getAttribute('onclick') || '') || /add skill|add tag/i.test(aria);
-                if (isSkillTrigger || rx.test(text) || rx.test(aria)) {{
-                  t.click();
-                  return true;
-                }}
-              }}
-              return false;
-            }}""", timeout=2000)
+            clicked = False
+            for _ in range(2):
+                loc.page.wait_for_timeout(150)
+                clicked = loc.evaluate(f"""el => {{
+                  const box = ({_box_js})(el);
+                  if (!box) return false;
+                  const rx = /^(?:\\+|add(?: (?:a |new )?(?:skill|tag|keyword))?)$/i;
+                  const triggers = [...box.querySelectorAll('#skillCheck,[onclick*="addNewSkill" i],[aria-label*="add skill" i],[aria-label*="add tag" i],button,span[onclick],a[role=button]')];
+                  for (const t of triggers) {{
+                    const r = t.getBoundingClientRect();
+                    const cs = getComputedStyle(t);
+                    if (!(r.width || r.height) || cs.display === 'none' || cs.visibility === 'hidden') continue;
+                    const text = (t.textContent || '').replace(/\\s+/g, ' ').trim();
+                    const aria = (t.getAttribute('aria-label') || '').trim();
+                    const isSkillTrigger = t.id === 'skillCheck' || /addNewSkill/i.test(t.getAttribute('onclick') || '') || /add skill|add tag/i.test(aria);
+                    if (isSkillTrigger || rx.test(text) || rx.test(aria)) {{
+                      t.click();
+                      return true;
+                    }}
+                  }}
+                  return false;
+                }}""", timeout=2000)
+                if clicked:
+                    break
             if not clicked:
                 loc.press("Enter", timeout=1500)
-            loc.page.wait_for_timeout(150)
+            loc.page.wait_for_timeout(180)
             after = int(loc.evaluate(_count_js, item, timeout=2000) or 0)
             if after > before:
                 added += 1
@@ -1984,6 +1993,27 @@ def _fill_chip_list(scope, loc, d: dict, val, why: dict | None = None) -> bool:
                 why["error"] = type(e).__name__
             break
     return added == len(items)
+
+
+def _combobox_value(loc) -> str:
+    """Read a combobox's value, falling back to an unambiguous sibling single-value label (e.g. React Select)."""
+    raw = loc.input_value()
+    if raw and raw.strip():
+        return raw
+    try:
+        shown = loc.evaluate("""el => {
+          const vis = n => !!(n && (n.offsetWidth || n.offsetHeight || n.getClientRects().length) && getComputedStyle(n).visibility !== 'hidden' && getComputedStyle(n).display !== 'none');
+          const box = el.closest('[class*="valueContainer" i],[class*="value-container" i],[class*="ValueContainer"],[class*="control" i],[class*="selectBox" i],[class*="select-box" i]');
+          if (!box || box === document.body) return '';
+          const inputs = [...box.querySelectorAll('input:not([type=hidden]),[role=combobox]')].filter(x => !x.disabled);
+          if (inputs.length !== 1) return '';
+          const vals = [...box.querySelectorAll('[class*="singleValue" i],[class*="single-value" i],[class*="selectedValue" i],[class*="selected-value" i]')]
+            .filter(vis).map(n => (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+          return vals.length === 1 ? vals[0] : '';
+        }""", timeout=2000)
+        return str(shown or "")
+    except Exception:  # noqa: BLE001 - detached/custom element falls back to empty
+        return raw or ""
 
 
 def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
@@ -2025,7 +2055,7 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                         if not handled or index is None:
                             continue
                         visible[index].click(timeout=3000)
-                        actual = loc.input_value()
+                        actual = _combobox_value(loc)
                         return bool(actual.strip()) and match_locale_option([{"text": actual}], choices[index]["text"]) == (True, 0)
                     loc.fill("", timeout=3000)
                     return False
@@ -2048,14 +2078,14 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                                 return False  # ambiguous: never guess
                             visible[hits[0]].click(timeout=3000)
                             chosen = texts[hits[0]]
-                            actual = loc.input_value()
+                            actual = _combobox_value(loc)
                             return bool(actual.strip()) and (norm(actual) in (norm(val), norm(chosen))
                                                              or any(re.search(p2, actual, re.I) for p2 in pats))
                     return False
                 if len(matches) != 1:
                     return False
                 matches[0].click(timeout=3000)
-            actual = loc.input_value()
+            actual = _combobox_value(loc) if d.get("role") == "combobox" else loc.input_value()
             if intent(d) == "phone" and actual.strip() and digits(actual) != digits(val):
                 return _iti_phone_ok(loc, actual, val)
             matches_value = digits(actual) == digits(val) if intent(d) == "phone" else norm(actual) == norm(val)
@@ -3156,7 +3186,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if scope is None and res["status"] in ("login", "captcha") and not res["submission_attempted"]:
             ok = past_login(res["reason"]) if res["status"] == "login" else hand_over("human_check", res["reason"])
             if ok:
-                settle(page)
+                settle(page, 6000, 700)
                 _dismiss_cookies(page)
                 if res.get("reason_code") == "human_verification":
                     res.pop("reason_code")
@@ -3164,6 +3194,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                 if page not in opened_pages:
                     opened_pages.add(page)
+                if scope is None:
+                    b_after = _blockers(page)
+                    print(
+                        f"ACCOUNT_POST_LOGIN kind={ok} status={res.get('status')} "
+                        f"reason_code={res.get('reason_code') or ''} has_pw={bool(b_after.get('password'))}",
+                        flush=True,
+                    )
         if scope is None:
             return res
 
@@ -3193,11 +3230,18 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 how = past_login("the form asks to create an account / log in")
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
+                    settle(page, 6000, 700)
                     res.update(status="error", reason="")
                     page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                     if page not in opened_pages:
                         opened_pages.add(page)
                     if scope is None:
+                        b_after = _blockers(page)
+                        print(
+                            f"ACCOUNT_POST_LOGIN kind=account status={res.get('status')} "
+                            f"reason_code={res.get('reason_code') or ''} has_pw={bool(b_after.get('password'))}",
+                            flush=True,
+                        )
                         return res
                     continue
                 if how == "human":

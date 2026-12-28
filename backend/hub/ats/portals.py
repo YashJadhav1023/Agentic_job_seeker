@@ -33,6 +33,7 @@ HOSTS = {
     "keka": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.keka\.com"),
     "freshteam": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.freshteam\.com"),
     "gem": re.compile(r"jobs\.gem\.com"),
+    "talentsoft": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.talent-soft\.com"),
 }
 DISPLAY_NAMES = {
     "workday": "Workday", "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
@@ -42,6 +43,7 @@ DISPLAY_NAMES = {
     "rippling": "Rippling", "teamtailor": "Teamtailor", "recruitee": "Recruitee",
     "breezy": "Breezy HR", "jazzhr": "JazzHR", "pinpoint": "Pinpoint", "personio": "Personio",
     "darwinbox": "Darwinbox", "keka": "Keka", "freshteam": "Freshteam", "gem": "Gem",
+    "talentsoft": "TalentSoft",
 }
 _DEFAULT_APPLY_LABEL = r"apply(?: now| for this (?:job|position|role|opening)| online)?|i(?:['’]m| am) interested"
 LABELS = {
@@ -64,6 +66,7 @@ LABELS = {
     "keka": r"apply now|apply for this job|apply",
     "freshteam": r"apply now|apply for this job|apply",
     "gem": r"apply now|apply for this job|apply",
+    "talentsoft": r"apply for (?:this |the )?vacancy|apply now|apply",
 }
 
 
@@ -169,6 +172,9 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
             return host, segments[1].lower()
     if kind == "gem" and len(segments) >= 2 and re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
         return segments[0].lower(), segments[1].lower()
+    if kind == "talentsoft" and len(segments) >= 2 and segments[0].lower() == "job":
+        if (m := re.search(r"_(\d+)\.aspx$", segments[1], re.I)):
+            return host, m[1]
     return None
 
 
@@ -289,7 +295,11 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
         return []
     choices = []
     for b in buttons:
-        if b.get("cookie") or b.get("disabled") or (b.get("form") and b.get("type") == "submit"):
+        is_ts_entry = (
+            kind == "talentsoft" and b.get("tag") == "input"
+            and re.fullmatch(r"apply for (?:this |the )?vacancy\W*", (b.get("text") or b.get("aria") or "").strip(), re.I)
+        )
+        if b.get("cookie") or b.get("disabled") or (b.get("form") and b.get("type") == "submit" and not is_ts_entry):
             continue
         if b not in generic and not any(
             re.fullmatch("(?:" + LABELS.get(kind, _DEFAULT_APPLY_LABEL) + r")\W*", b.get(key, ""), re.I)

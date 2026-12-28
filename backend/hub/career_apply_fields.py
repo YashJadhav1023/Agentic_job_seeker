@@ -11,7 +11,7 @@ from screening_answers import BOOL_FIELDS, skill_key, skill_question, number
 ALREADY_APPLIED_RX = re.compile(r"\b(?:you(?:'ve| have)? already applied|already applied to this (?:job|position|role)|"
                                 r"application (?:was |has been )?already (?:submitted|received)|you applied (?:on|for this))\b", re.I)
 
-APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for (this |the )?(job|position|role)| to this (job|position|role)| online| with resume)?|i'?m interested|"
+APPLY_RX = re.compile(r"^(apply( now| here| today| manually| for (this |the )?(job|position|role|vacancy)| to (this |the )?(job|position|role|vacancy)| online| with resume)?|i'?m interested|"
                       r"start (your )?application|quick apply|easy apply(?: (?:to|for) .{1,200})?|apply on (the )?(company|employer)(?:'s)? (site|website)|external apply|apply externally)\W*$", re.I)
 NEXT_RX = re.compile(r"^(next( step)?|continue( to (review|application|next step))?|save (and|&) (continue|next)|"
                      r"proceed( to (review|next step))?|review( (your )?application)?)\W*$", re.I)

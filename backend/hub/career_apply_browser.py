@@ -143,9 +143,14 @@ def _nav_kind(b, platform="career", kind=None):
 
 
 def _apply_candidates(page, platform="career", allowed_publication=None):
+    from ats import portals
     buttons = _buttons(page)
+    url = getattr(page, "url", "") or ""
+    portal = portals.detect(urlparse(url)) if platform == "career" else None
     cands = [b for b in buttons if not b["disabled"] and _button_match(b, APPLY_RX)
-             and not (b.get("form") and b.get("type") == "submit")]
+             and (not (b.get("form") and b.get("type") == "submit")
+                  or (portal == "talentsoft" and b.get("tag") == "input"
+                      and re.fullmatch(r"apply for (?:this |the )?vacancy\W*", (b.get("text") or b.get("aria") or "").strip(), re.I)))]
     if platform == "linkedin":
         easy = [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)
                 and any(re.match(r"^easy apply\b", t, re.I) for t in (b.get("text", ""), b.get("aria", "")))]
@@ -155,9 +160,6 @@ def _apply_candidates(page, platform="career", allowed_publication=None):
     if platform == "naukri":
         return [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)]
     if platform == "career":
-        from ats import portals
-        url = getattr(page, "url", "") or ""
-        portal = portals.detect(urlparse(url))
         # Some layouts (including Ashby) wrap a visual button in its actual
         # link. Collapse the child only when both describe the same action.
         links = {b["i"]: b for b in cands if b.get("tag") == "a" and b.get("href") and b.get("i")}
@@ -1669,7 +1671,8 @@ def _fill_chip_list(scope, loc, d: dict, val, why: dict | None = None) -> bool:
     _count_js = f"""(el, want) => {{
       const box = ({_box_js})(el);
       if (!box) return 0;
-      const list = box.querySelector('[id$="-list"],[class*="skills-list" i],[class*="skill-list" i]') || box;
+      const candidate = box.querySelector('[id$="-list"],[class*="skills-list" i],[class*="skill-list" i]');
+      const list = (candidate && candidate.children.length > 0) ? candidate : box;
       const w = want.toLowerCase();
       let hits = 0;
       for (const node of list.querySelectorAll('span,li,div,a,button')) {{

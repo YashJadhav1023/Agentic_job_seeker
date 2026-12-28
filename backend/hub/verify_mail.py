@@ -60,6 +60,7 @@ ATS_SENDERS = {
     "personio.com": {"personio.com"},
     "personio.de": {"personio.de", "personio.com"},
     "gem.com": {"gem.com"},
+    "talent-soft.com": {"talent-soft.com"},
 }
 GENERIC_LABEL_RX = re.compile(r"^(www|careers?|jobs?|apply|boards?|login|my|hr|recruit\w*|talent|portal|app|en|wd\d+|\d+)$", re.I)
 

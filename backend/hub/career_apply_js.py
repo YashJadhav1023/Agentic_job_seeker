@@ -389,12 +389,25 @@ BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   document.querySelectorAll('[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  for (const el of root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply')) {
+  const candidates = [...root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]')];
+  const seenEls = new Set(candidates);
+  for (const el of root.querySelectorAll('*')) {
+    if (seenEls.has(el) || !el.tagName || !el.tagName.includes('-')) continue;
+    const tn = el.tagName.toLowerCase();
+    if (!/(?:button|btn)$/.test(tn) && !tn.includes('button')) continue;
+    if (el.shadowRoot && el.shadowRoot.querySelector('button,[role=button],a[href]')) {
+      candidates.push(el);
+      seenEls.add(el);
+    }
+  }
+  for (const el of candidates) {
     if (!vis(el) || el.getAttribute('aria-hidden') === 'true' || el.closest('nav,[role=search]') || (root === document && el.closest('header,footer'))) continue;
     if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
+    const shadowCtrl = el.shadowRoot ? el.shadowRoot.querySelector('button,[role=button],a[href]') : null;
+    const isShadow = !!(el.tagName.includes('-') && shadowCtrl);
     const aria = (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/)
-      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || '').trim().slice(0,250);
-    const t = ((el.innerText || el.value || aria) + '').replace(/\s+/g, ' ').trim();
+      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label') || '').trim().slice(0,250);
+    const t = ((el.innerText || el.value || (isShadow ? el.textContent : '') || aria) + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
       const card = el.closest('article,li,[data-job-id],[itemtype$="/JobPosting"],.job-card,.job-listing');
@@ -402,25 +415,32 @@ BUTTONS_JS = r"""() => {
         const found = card?.querySelectorAll(selector);
         return found?.length === 1 && vis(found[0]) ? txt(found[0]).slice(0,250) : '';
       };
+    const autoAttr = (el.getAttribute('data-automation') || '').trim();
+    const phAttr = (el.getAttribute('data-ph-at-id') || '').trim();
+    const selHint = autoAttr && /^[a-z0-9_.:-]{1,60}$/i.test(autoAttr) ? 'data-automation=' + autoAttr
+      : phAttr && /^[a-z0-9_.:-]{1,60}$/i.test(phAttr) ? 'data-ph-at-id=' + phAttr
+      : (el.id && /^[a-z0-9_.:-]{1,50}$/i.test(el.id) && !/\d{6,}/.test(el.id) ? 'id=' + el.id : '');
     out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
+        role: el.getAttribute('role') || (isShadow ? (shadowCtrl.getAttribute('role') || shadowCtrl.tagName.toLowerCase()) : ''),
+        shadow: isShadow, selector_hint: selHint,
         enclosing_link: el.parentElement?.closest('a[href]')?.getAttribute('data-ajsb') || '',
         card_title: single('[itemprop="title"],[data-job-title],.job-title') || single('h2,h3,h4'),
         card_company: single('[itemprop="hiringOrganization"],[data-company-name],.company-name,.job-company'),
         card_location: single('[itemprop="jobLocation"],[data-job-location],.job-location'),
-      type: el.type || '', form: !!el.form, id:el.id || '',
+      type: el.type || (isShadow ? (shadowCtrl.type || 'button') : ''), form: !!el.form, id:el.id || '',
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
         .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
       smart_entry: el.matches('button[data-test="apply-button"],button[data-testid="apply-button"],a.js-oneclick[data-sr-track="apply"],#st-apply'),
       zoho_entry: el.matches('lyte-button#detail-page-applybtn > button') ? 'header'
         : el.matches('.cw-footer-action lyte-button > button.cw-aply-job-action') ? 'footer' : '',
-      portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message'),
+      portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message,.apply-now-button,[data-automation="apply-now-button"]'),
       // LinkedIn Easy Apply's own navigation attributes, independent of the UI language
       li: el.matches('[data-easy-apply-next-button],[data-live-test-easy-apply-next-button]') ? 'next'
         : el.matches('[data-easy-apply-review-button],[data-live-test-easy-apply-review-button]') ? 'review'
         : el.matches('[data-easy-apply-submit-button],[data-live-test-easy-apply-submit-button]') ? 'submit' : '',
       cookie:!!el.closest('[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk'),
-      disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true'});
+      disabled: !!el.disabled || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true' || !!(shadowCtrl && shadowCtrl.disabled)});
   }
   return out;
 }

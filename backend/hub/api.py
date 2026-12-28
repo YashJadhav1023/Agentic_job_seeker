@@ -625,6 +625,11 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "id must be a positive SQLite integer")
         return {"deleted": form_qa.delete_question(qid)}
 
+    @app.get("/api/v1/form-layouts", dependencies=auth)
+    def get_form_layouts(limit: int = 100, ats: str = "", host: str = ""):
+        import form_layouts
+        return {"layouts": form_layouts.list_layouts(limit=limit, ats=ats, host=host)}
+
     @app.get("/api/v1/conversion", dependencies=auth)
     def get_conversion():
         return conversion.report()

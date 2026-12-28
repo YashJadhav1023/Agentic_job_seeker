@@ -2003,6 +2003,15 @@ def _published_by_preflight(page, res: dict) -> bool:
         return False
 
 
+def _reset_login_attempt(page, platform: str, res: dict, before_apply: str) -> None:
+    """Clicking Apply on a generic career page can redirect straight to a login/sign-up wall (nothing filled or sent).
+    Clear submission_attempted so apply_one runs account_step instead of reporting form_unconfirmed."""
+    if (platform == "career" and res.get("status") == "login"
+            and not res.get("filled") and not res.get("steps")
+            and not submission_evidence(before_apply, _body_text(page))):
+        res["submission_attempted"] = False
+
+
 def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawer=None, on_stage=None):
     """Open the application form from where `page` is. -> (page, scope, descs); scope None = res says why.
     drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
@@ -2161,6 +2170,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             return page, None, []
         _dismiss_cookies(page)
         if _blocked(page, res):
+            _reset_login_attempt(page, platform, res, before_apply)
             return page, None, []
         scope, descs = _find_form(page, in_progress=True)
         if not one_click and (res["submission_attempted"] or ats_clicked):
@@ -2240,6 +2250,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             manual_ready = False
             while time.monotonic() < deadline:
                 if _blocked(page, res):
+                    _reset_login_attempt(page, platform, res, before_apply)
                     return page, None, []
                 if page.url != seen_url:
                     seen_url = page.url
@@ -3351,10 +3362,14 @@ def make_human(profile: dict, job: dict):
         site = "Workday" if "myworkdayjobs" in site else site
 
         def cleared():
+            import account_step
             b = _blockers(page)
             if kind == "human_check":
                 return not b["challenge"]
-            return not b["password"] and not LOGIN_WALL_RX.search(b["body"])
+            return (not b["password"] and not _login_required(page, b)
+                    and not account_step.VERIFY_TEXT_RX.search(b["body"])
+                    and not account_step.EMAIL_LOGIN_WALL_RX.search(b["body"])
+                    and account_step._email_only_scope(page)[0] is None)
         try:
             page.bring_to_front()
         except Exception:  # noqa: BLE001 - best-effort focus before opening remote browser

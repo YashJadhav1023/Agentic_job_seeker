@@ -240,7 +240,7 @@ def is_captcha_text(text) -> bool:
     return bool(_SECURITY_CHECK_RX.search(s) and not _SECURITY_CHECK_CONTEXT_RX.search(s))
 
 
-NO_LLM = {"captcha", "first", "last", "name", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
+NO_LLM = {"captcha", "first", "last", "name", "middle", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
           "gpa", "state", "country", "city", "postal_code", "current_company", "current_title", "university", "degree", "degree_level", "branch",
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
@@ -404,6 +404,9 @@ def intent(d: dict) -> str | None:
     label = norm(d.get("label") or d.get("name"))
     if is_captcha_text(b) or is_captcha_text(label):
         return "captcha"
+    if d.get("kind") == "text" and (re.search(r"\bmiddle[\s_-]*(?:name|initial)s?\b", b)
+                                    or "additional-name" in str(d.get("autocomplete") or "").lower().split()):
+        return "middle"  # optional: leave blank; required: ask instead of inventing a name
     if re.search(r"\b(?:security|verification|one[- ]time|access)\s+pin\b", label):
         return None
     if re.fullmatch(r"zip\s*[:*]?", label):

@@ -37,7 +37,7 @@ REJECT_RX = re.compile(
 ATS_SENDERS = {"myworkday.com", "workday.com", "myworkdayjobs.com", "greenhouse.io", "greenhouse-mail.io", "lever.co",
                "ashbyhq.com", "smartrecruiters.com", "smartrecruitersmail.com", "icims.com", "taleo.net",
                "successfactors.com", "naukri.com", "linkedin.com", "indeed.com", "indeedemail.com"}
-ATS_HOSTS = {s for s in ATS_SENDERS} | {"jobs.lever.co", "ashbyhq.com", "jobvite.com", "workable.com"}
+ATS_HOSTS = {s for s in ATS_SENDERS} | {"jobs.lever.co", "ashbyhq.com", "jobvite.com", "workable.com", "keka.com", "kekamail.com"}
 COMPANY_SUFFIX_RX = re.compile(r"\b(pvt|private|ltd|limited|inc|llc|llp|plc|corp|corporation|co|company|gmbh)\b\.?", re.I)
 TITLE_RX = re.compile(
     r"(?:application|applying|applied)\s+(?:for|to)\s+(?:the\s+)?(?:(?:position|role|job|post|opening)\s+(?:of\s+)?)?[:\-]?\s*"
@@ -103,6 +103,20 @@ def _pick(cands: list, mail: dict) -> dict | None:
     text = f"{mail['subject']}\n{re.sub(r'<[^>]+>', ' ', mail['body'])}"
     if not CONFIRM_RX.search(text) or REJECT_RX.search(text):
         return None
+    if verify_mail._sender_site(mail["sender"]) == "kekamail.com":
+        # Keka redirects away from the numbered posting after Submit. Its
+        # receipt names the role in the subject and employer in the message.
+        match = re.match(r"^\s*application for (.+?) received\b", mail["subject"], re.I)
+        if not match:
+            return None
+        title = " ".join(match[1].casefold().split())
+        matches = [c for c in cands if mail["sent_at"] >= c["attempt_at"] - SKEW
+                   and c.get("method") == "career"
+                   and re.match(r"^https://[a-z0-9-]+\.keka\.com/careers/jobdetails/\d+(?:[/?#]|$)",
+                                c.get("target_url", ""), re.I)
+                   and _names_company(c["company"], text)
+                   and " ".join(c["title"].casefold().split()) == title]
+        return matches[0] if len(matches) == 1 else None
     fits = [c for c in cands if mail["sent_at"] >= c["attempt_at"] - SKEW and _from_employer(c, mail["sender"], text)]
     if not fits:
         return None
@@ -152,6 +166,7 @@ def _confirm(c: dict, mail: dict) -> bool:
               "confirmation_at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds"),
               "confirmation_ref": hashlib.sha256(mail["message_id"].encode()).hexdigest()[:12] if mail["message_id"] else "",
               "reason": "Confirmed by the employer's application email."}
+    result.pop("reason_code", None)  # a pre-confirmation stop is no longer the current outcome
     # A mail confirmation never makes an assisted attempt hands-free. Rows written before the owner_help fix in
     # career_apply.run_batch still say owner_help False after an interrupted assisted retry; its reason marks them.
     # shortcut: the reason text is the only marker on those old rows; drop this once they are past the report window.

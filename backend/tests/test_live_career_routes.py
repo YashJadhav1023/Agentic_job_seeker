@@ -47,6 +47,13 @@ ENTRY = """<h1>DevOps Engineer</h1>
 """
 
 
+def test_middle_name_never_falls_back_to_full_name_or_model(F):
+    for field in ({"label": "Middle Name"}, {"name": "middleName"}, {"autocomplete": "additional-name"}):
+        desc = dict(kind="text", required=False, **field)
+        assert cb.decide(desc, F, {}, ask=lambda *_: "invented")[0] == "skip"
+        assert cb.decide(dict(desc, required=True), F, {}, ask=lambda *_: "invented")[0] == "unresolved"
+
+
 def test_nested_ashby_button_and_autofill_are_not_second_actions(browser):
     from career_apply_fields import is_captcha_text
     p = browser.new_page()

@@ -232,8 +232,8 @@ TOOLS = {
                          "(autopilot.schedule_every_hours / post_scan.schedule_every_hours in the profile).", _s("")),
     "global_search": ("GLOBAL SEARCH: every profile keyword x location (or your own query) across LinkedIn, Indeed, Naukri and Google Jobs; "
                       "matches are filtered by your title rules, saved, scored against the resume and ranked. Read the ranked list with "
-                      "search_results(run_id). auto_apply=true then applies to the good ones (company form, else a tailored email to the "
-                      "verified contact) within your caps. Background run.",
+                      "search_results(run_id). auto_apply=true queues eligible applications within your caps. Check the linked "
+                      "application run for confirmed submissions. Email outreach is separate. Background run.",
                       _s("", query={"type": "string", "description": "one job title; default: all profile keywords"},
                          location={"type": "string", "description": "one city or Remote (or several, comma separated)"},
                          locations={"type": "array", "items": {"type": "string"}, "maxItems": 25,

@@ -226,7 +226,7 @@ CAPTCHA_RX = re.compile(
 )
 _SECURITY_CHECK_RX = re.compile(r"\bsecurity\s+check\b", re.I)
 _SECURITY_CHECK_CONTEXT_RX = re.compile(
-    r"\b(?:background|pre[- ]?employment|employment|criminal|reference|security\s+clearance|"
+    r"\b(?:background|pre[- ]?employment|employment|criminal|reference|security\s+(?:check\s+(?:\(sc\)\s+)?)?clearance|"
     r"vetting|screening|undergo|consent|willing\s+to|agree\s+to|authori[sz]e)\b",
     re.I,
 )

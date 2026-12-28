@@ -158,6 +158,15 @@ def _apply_candidates(page, platform="career", allowed_publication=None):
         from ats import portals
         url = getattr(page, "url", "") or ""
         portal = portals.detect(urlparse(url))
+        # Some layouts (including Ashby) wrap a visual button in its actual
+        # link. Collapse the child only when both describe the same action.
+        links = {b["i"]: b for b in cands if b.get("tag") == "a" and b.get("href") and b.get("i")}
+        if links:
+            cands = [b for b in cands if not (
+                b.get("tag") == "button" and not b.get("form") and not b.get("data_urls")
+                and (parent := links.get(b.get("enclosing_link")))
+                and b.get("text") == parent.get("text") and b.get("aria") == parent.get("aria")
+                and not parent.get("data_urls"))]
         if portal:
             if portal == "smartrecruiters" and allowed_publication is None:
                 allowed_publication = portals.capture_publication("smartrecruiters", page)
@@ -312,6 +321,44 @@ def _employer_own_domain(url: str, company: str) -> bool:
         return False
 
 
+def _comeet_destination(job, page, scope):
+    """Tie one direct Comeet form to the employer page, without retaining its token."""
+    from urllib.parse import parse_qs, unquote
+
+    company = (job.get("company") or "").strip()
+    if scope is None or scope is page or not _employer_own_domain(page.url, company):
+        return ""
+    try:
+        parent, frame = urlparse(page.url), urlparse(scope.url)
+        if (frame.scheme != "https" or frame.netloc != "www.comeet.co" or frame.params or frame.fragment
+                or scope.parent_frame != page.main_frame or page.url != job["url"]):
+            return ""
+        match = re.fullmatch(r"/jobs/([A-Za-z0-9]+\.[0-9]+)/([A-Za-z0-9]+\.[0-9]+)/apply", frame.path)
+        if not match or parent.path.split("/").count(match[2]) != 1:
+            return ""
+        args = parse_qs(frame.query, keep_blank_values=True, max_num_fields=80)
+        if (args.get("embedded") != ["true"] or args.get("company-uid") != [match[1]]
+                or args.get("position-uid") != [match[2]] or args.get("company-name") != [company]
+                or len(args.get("pageUrl", [])) != 1 or unquote(args["pageUrl"][0]) != page.url):
+            return ""
+        title = " ".join((job.get("title") or "").casefold().split())
+        if not title or [" ".join(x.casefold().split()) for x in page.locator("h1:visible").all_inner_texts()] != [title]:
+            return ""
+        # The browser can normalize query escaping during navigation. Require
+        # identical decoded parameters, including the opaque embed token.
+        src = urlparse(scope.frame_element().evaluate(r"""el => {
+          const forms = [...document.querySelectorAll('iframe')].filter(f =>
+            /^https:\/\/www\.comeet\.co\/jobs\/[^/]+\/[^/]+\/apply(?:[?#]|$)/.test(f.src));
+          return forms.length === 1 && forms[0] === el ? el.src : '';
+        }"""))
+        if (src._replace(query="") != frame._replace(query="")
+                or parse_qs(src.query, keep_blank_values=True, max_num_fields=80) != args):
+            return ""
+        return frame._replace(query="").geturl()
+    except Exception:  # noqa: BLE001 - a detached frame cannot be verified
+        return ""
+
+
 def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
@@ -321,6 +368,11 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
     scope_origin = job.get("_verified_scope") or origin
     page_ok = _same_application_origin(origin, page.url)
     scope_ok = scope is None or _same_application_origin(origin, scope.url) or _same_application_origin(scope_origin, scope.url)
+    if scope is not None and job.get("_comeet_destination"):
+        if _comeet_destination(job, page, scope) != job["_comeet_destination"]:
+            res.update(status="unconfirmed" if res.get("submission_attempted") else "no_form",
+                       reason_code="posting_mismatch", reason="The embedded application changed posting.")
+            return True
     if page_ok and scope_ok:
         from ats import portals
         if res.get("application_method", "career") == "career":
@@ -468,15 +520,16 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
         title = (job.get("title") or "").strip()
         blockers = _blockers(page)
         cross_scope = scope is not None and not scope_ok and not _same_application_origin(page.url, scope.url)
+        comeet = _comeet_destination(job, page, scope) if cross_scope and page_ok else ""
         if (title and not blockers["challenge"] and not blockers.get("denied")
                 and not _login_required(page, blockers)
                 and exact_title_shown(title, page)
-                and (not cross_scope or exact_title_shown(title, scope))):
+                and (not cross_scope or comeet or exact_title_shown(title, scope))):
             company = job.get("company", "")
             urls_ok = (page_ok or allowed_ats(page.url) or _same_brand_subdomain(origin, page.url, company)
                        or (scope is None and _employer_own_domain(page.url, company))) and (
                 scope is None or scope_ok or _same_application_origin(page.url, scope.url)
-                or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url, company)
+                or comeet or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url, company)
             )
             if urls_ok:
                 import ats
@@ -495,13 +548,15 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
                         res["ats"] = detected_ats  # verified ATS page switches to its adapter (apply_one reads it)
                     res["verified_url"] = dest
                 if cross_scope:
-                    dest_scope = canonical_posting_url(scope.url) or scope.url
+                    dest_scope = canonical_posting_url(comeet or scope.url) or comeet or scope.url
                     blocked = selected_apply.reserve_redirect(job, dest_scope, dry=bool(res.get("dry_run")))
                     if blocked:
                         res["verified_url"] = dest_scope
                         res.update(blocked)
                         return True
-                    job["_verified_scope"] = scope.url
+                    if comeet:
+                        job["_comeet_destination"] = comeet
+                    job["_verified_scope"] = comeet or scope.url
                     res["verified_url"] = dest_scope
                 return False
     from posting_identity import canonical_posting_url
@@ -1237,7 +1292,14 @@ def _click_button(scope, b):
 
 def _dismiss_cookies(page):
     try:
-        for b in _buttons(page):
+        buttons = _buttons(page)
+        for b in buttons:
+            if (b.get("cookie") and b["tag"] == "button" and not b.get("form")
+                    and b["text"].strip().casefold() == "decline non-essential"):
+                _click_button(page, b)
+                page.wait_for_timeout(500)
+                return
+        for b in buttons:
             if b.get("cookie") and COOKIE_RX.match(b["text"]) and b["tag"] != "a":
                 _click_button(page, b)
                 page.wait_for_timeout(500)
@@ -1246,10 +1308,31 @@ def _dismiss_cookies(page):
         pass
 
 
-def _workday_manual(cands):
+def _workday_manual_link(source, href):
+    """Workday inserts a locale before the same tenant, job path and requisition."""
+    from urllib.parse import urljoin
+    from ats_preflight import WORKDAY_REQ_RX, _safe_segments, is_workday_host
+
+    try:
+        src, dst = urlparse(source), urlparse(urljoin(source, href))
+        if (not is_workday_host(src.hostname) or src.scheme != "https" or dst.scheme != "https"
+                or src.netloc != dst.netloc or dst.username is not None or dst.port not in (None, 443)
+                or src.params or dst.params or dst.query or dst.fragment
+                or not _safe_segments(src.path) or not _safe_segments(dst.path)):
+            return False
+        path = re.sub(r"^/[a-z]{2}-[A-Z]{2}/", "/", src.path).rstrip("/").removesuffix("/apply")
+        target = re.sub(r"^/[a-z]{2}-[A-Z]{2}/", "/", dst.path).rstrip("/")
+        return bool("/job/" in path and WORKDAY_REQ_RX.search(path)
+                    and target == path + "/apply/applyManually")
+    except (TypeError, ValueError):
+        return False
+
+
+def _workday_manual(cands, source=""):
     """A same-page Workday chooser is a second step, never retry its original Apply."""
-    return [b for b in cands if b.get("tag") == "button" and not b.get("form")
-            and not b.get("href") and not b.get("data_urls")
+    return [b for b in cands if not b.get("form") and not b.get("data_urls")
+            and ((b.get("tag") == "button" and not b.get("href"))
+                 or (b.get("tag") == "a" and b.get("href") and _workday_manual_link(source, b["href"])))
             and any(re.fullmatch(r"apply manually", (b.get(k) or "").strip(), re.I)
                     for k in ("text", "aria"))]
 
@@ -1269,7 +1352,14 @@ def _matching_listing(page, job, cands):
     for b in cands:
         if b.get("tag") != "a" or not b.get("href") or b.get("data_urls") or b.get("form"):
             continue
-        if key(b.get("card_title")) != title or key(b.get("card_company")) != company:
+        if key(b.get("card_title")) != title:
+            continue
+        employer = key(b.get("card_company"))
+        if employer != company and (employer or not _employer_own_domain(page.url, job["company"])
+                                    or career_resolve.names_one_posting(page.url)):
+            continue
+        if (b.get("card_location") and job.get("location")
+                and key(b["card_location"]) != key(job["location"])):
             continue
         target = urljoin(page.url, b["href"])
         if (_same_application_origin(page.url, target) and career_resolve.names_one_posting(target)
@@ -1966,7 +2056,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if platform == "career":
             cands = [b for b in cands if _native_apply_target(b, page.url)]
             if res.get("ats") == "workday" and manual_ready:
-                cands = _workday_manual(cands)
+                cands = _workday_manual(cands, page.url)
                 if len(cands) != 1:
                     res.update(status="no_form", reason="The Workday application chooser changed. Check the posting.")
                     return page, None, []
@@ -2166,8 +2256,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 if scope is not None:
                     break
                 if (platform == "career" and res.get("ats") == "workday" and hops == 1
-                        and not _workday_manual(cands) and not res.get("submission_attempted")
-                        and len(_workday_manual(_apply_candidates(page, platform))) == 1):
+                        and not _workday_manual(cands, entry_url) and not res.get("submission_attempted")
+                        and len(_workday_manual(_apply_candidates(page, platform), page.url)) == 1):
                     manual_ready = True
                     break
             if scope is None and page.url != seen_url and _route_changed(job, res, page, after_click=entry_click):
@@ -2199,13 +2289,15 @@ def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
     """Detect career portals showing only Sign In / Create Account with no open Apply button."""
     if platform != "career" or res.get("submission_attempted"):
         return False
+    if _apply_candidates(page, platform):
+        return False  # Workday keeps its utility Sign In in the header above an open chooser.
     sign_in_only = False
     if res.get("ats") == "workday":
         try:
             sign_in_only = page.locator("[data-automation-id='utilityButtonSignIn']").count() > 0
         except Exception:  # noqa: BLE001
             sign_in_only = False
-    if not sign_in_only and not _apply_candidates(page, platform):
+    if not sign_in_only:
         btns = buttons if buttons is not None else _buttons(page)
         sign_in_only = any(
             not b.get("disabled") and not b.get("cookie")

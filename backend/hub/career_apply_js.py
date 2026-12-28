@@ -44,6 +44,15 @@ COLLECT_JS = r"""() => {
       && ![...g.querySelectorAll('input,select,textarea')].some(x => x.type !== 'file' && shown(x)) ? g : null; };
   const labelOf = el => {
     const p = [];
+    // Zoho nests an input several custom elements below its row label.
+    // A section can also be a row; never borrow another control's label.
+    const row = el.closest('form .crc-form-row');
+    if (row && (el.matches('[name^="rec-form_"],lyte-autocomplete input,input[type=file],rec-captcha-component input'))
+        && !row.querySelector('.crc-form-row')
+        && ![...row.querySelectorAll('input,textarea,select')].some(x => x !== el && x.type !== 'hidden' && shown(x))) {
+      const label = row.querySelector(':scope > label.crm-from-label');
+      if (label) p.push(txt(label));
+    }
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) p.push(txt(l)); }
     const w = el.closest('label'); if (w) p.push(txt(w));
     const ab = el.getAttribute('aria-labelledby');
@@ -149,6 +158,14 @@ COLLECT_JS = r"""() => {
   for (const el of root.querySelectorAll('input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     if (el.closest('[data-ajs-skip]')) continue;   // filled by an ATS adapter (hub/ats)
+    // Zoho exposes both a parser and the actual resume attachment. Only attach
+    // to the latter so autofill cannot overwrite reviewed answers.
+    if (el.matches('input[type=file][name="rec-easyresume_file"]')
+        && [...root.querySelectorAll('.crc-form-row input[type=file][name^="rec-form_"]')]
+          .some(file => !file.disabled && /^(?:resume|résumé|cv)\b/i.test(labelOf(file)))) continue;
+    if (el.matches('.ashby-application-form-autofill-input-root input[type=file]')
+        && root.querySelector('input[type=file]#_systemfield_resume')) continue;
+    if (el.closest('rec-skills-component') && el.placeholder === 'Search and add skills') continue;
     if (isAlertForm(el.closest('form'))) continue;
     const type = (el.type || 'text').toLowerCase();
     if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
@@ -340,6 +357,7 @@ BLOCKERS_JS = r"""
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
   const frames = [...document.querySelectorAll('iframe')].filter(f => vis(f) && big(f)).map(f => f.src || '');
   const isChallengeFrame = s => {
+    if (/^https:\/\/geo\.captcha-delivery\.com\//i.test(s)) return true;
     if (/hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|recaptcha\/(?:api2|enterprise)\/bframe/i.test(s)) return true;
     if (/recaptcha\/(?:api2|enterprise)\/anchor/i.test(s)) return !/[?&]size=invisible(?:[&#]|$)/i.test(s);
     return false;
@@ -347,7 +365,14 @@ BLOCKERS_JS = r"""
   const challenge = frames.some(isChallengeFrame)
       || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,.geetest_widget,.geetest_panel,.nc_wrapper')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
-  const body = (document.body && document.body.innerText || '').slice(0, 20000);
+  let body = (document.body && document.body.innerText || '').slice(0, 20000);
+  // Zoho's optional Apply with LinkedIn widget sits beside the ordinary form.
+  // Suppress just its prompt. Passwords and separate login walls still block.
+  if (/^[a-z0-9-]+\.zohorecruit\.(?:com|in|eu|com\.au)$/i.test(location.hostname)
+      && [...document.querySelectorAll('form .crc-form-row input[name^="rec-form_"]')].some(vis)) {
+    const prompt = document.querySelector('p.awli-text.xlarge-logged-out-text')?.innerText.trim();
+    if (/^please sign in to apply with [^\n]+$/i.test(prompt || '')) body = body.replace(prompt, '');
+  }
   // Workday can return a plain-text security wall with HTTP 200. A screening
   // requirement in the job description is not a challenge.
   const securityWall = /^\s*security check[ \t]*\r?\n/i.test(body)
@@ -378,13 +403,17 @@ BUTTONS_JS = r"""() => {
         return found?.length === 1 && vis(found[0]) ? txt(found[0]).slice(0,250) : '';
       };
     out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),
+        enclosing_link: el.parentElement?.closest('a[href]')?.getAttribute('data-ajsb') || '',
         card_title: single('[itemprop="title"],[data-job-title],.job-title') || single('h2,h3,h4'),
         card_company: single('[itemprop="hiringOrganization"],[data-company-name],.company-name,.job-company'),
+        card_location: single('[itemprop="jobLocation"],[data-job-location],.job-location'),
       type: el.type || '', form: !!el.form, id:el.id || '',
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
         .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
       smart_entry: el.matches('button[data-test="apply-button"],button[data-testid="apply-button"],a.js-oneclick[data-sr-track="apply"],#st-apply'),
+      zoho_entry: el.matches('lyte-button#detail-page-applybtn > button') ? 'header'
+        : el.matches('.cw-footer-action lyte-button > button.cw-aply-job-action') ? 'footer' : '',
       portal: el.matches('.jobs-apply-button,#apply-button,.apply-button,button.apply-message'),
       // LinkedIn Easy Apply's own navigation attributes, independent of the UI language
       li: el.matches('[data-easy-apply-next-button],[data-live-test-easy-apply-next-button]') ? 'next'

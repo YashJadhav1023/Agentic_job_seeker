@@ -376,7 +376,7 @@ def test_workday_and_all_other_ats_login_review_reason_reflects_auto_account_att
         ("lever", "this Lever site"),
         ("ashby", "this Ashby site"),
         ("workable", "this Workable site"),
-        ("oracle", "this Oracle site"),
+        ("oracle", "this Oracle Recruiting Cloud site"),
         ("", "this company site"),
     ]:
         url = f"https://careers.example.com/jobs/{ats_name or 'generic'}/1"

@@ -170,3 +170,113 @@ def test_real_miratech_smartrecruiters_markup_and_publication_uuid(browser):  # 
     assert portals.identity("successfactors", PORTALS[3][1] + "&jobId=99") is None
     assert portals.identity("zohorecruit", "https://acme.zohorecruit.in/Jobs/2026/123456/DevOps") == ("acme.zohorecruit.in", "123456")
     page.close()
+
+
+EXTENDED_PORTALS = [
+    ("oracle", "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/12345",
+     "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/12345/apply/section/1",
+     "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2/job/12345"),
+    ("taleo", "https://acme.taleo.net/careersection/ex/jobdetail.ftl?lang=en&job=2400123",
+     "https://acme.taleo.net/careersection/ex/jobapply.ftl?lang=en&job=2400123",
+     "https://acme.taleo.net/careersection/ex/jobdetail.ftl?lang=en&job=2400999"),
+    ("jobvite", "https://jobs.jobvite.com/acme/job/oAbCd123",
+     "https://jobs.jobvite.com/acme/job/oAbCd123/apply",
+     "https://jobs.jobvite.com/other/job/oAbCd123"),
+    ("rippling", "https://ats.rippling.com/acme/jobs/123e4567-e89b-12d3-a456-426614174000",
+     "https://ats.rippling.com/acme/jobs/123e4567-e89b-12d3-a456-426614174000/apply",
+     "https://ats.rippling.com/acme/jobs/999e4567-e89b-12d3-a456-426614174999"),
+    ("teamtailor", "https://acme.teamtailor.com/jobs/123456-devops-engineer",
+     "https://acme.teamtailor.com/jobs/123456-devops-engineer/applications/new",
+     "https://acme.teamtailor.com/jobs/654321-other-role"),
+    ("recruitee", "https://acme.recruitee.com/o/devops-engineer",
+     "https://acme.recruitee.com/o/devops-engineer/c/new",
+     "https://acme.recruitee.com/o/other-role"),
+    ("breezy", "https://acme.breezy.hr/p/abc123def456",
+     "https://acme.breezy.hr/p/abc123def456/apply",
+     "https://acme.breezy.hr/p/zzz999yyy888"),
+    ("jazzhr", "https://acme.applytojob.com/apply/AbCd1234/DevOps-Engineer",
+     "https://acme.applytojob.com/apply/AbCd1234/DevOps-Engineer?source=Direct",
+     "https://acme.applytojob.com/apply/ZzYy9999/Other-Role"),
+    ("pinpoint", "https://acme.pinpointhq.com/postings/123e4567-e89b-12d3",
+     "https://acme.pinpointhq.com/postings/123e4567-e89b-12d3/applications/new",
+     "https://acme.pinpointhq.com/postings/999e4567-e89b-12d3"),
+    ("personio", "https://acme.jobs.personio.de/job/987654",
+     "https://acme.jobs.personio.de/job/987654/apply",
+     "https://acme.jobs.personio.de/job/111222"),
+    ("darwinbox", "https://acme.darwinbox.in/ms/candidate/careers/a65f12bc34",
+     "https://acme.darwinbox.in/ms/candidate/careers/a65f12bc34/apply",
+     "https://acme.darwinbox.in/ms/candidate/careers/b99z88yy77"),
+    ("keka", "https://acme.keka.com/careers/jobdetails/54321",
+     "https://acme.keka.com/careers/applyjob/54321",
+     "https://acme.keka.com/careers/jobdetails/99999"),
+    ("freshteam", "https://acme.freshteam.com/jobs/Ab12Cd34Ef",
+     "https://acme.freshteam.com/jobs/Ab12Cd34Ef/apply",
+     "https://acme.freshteam.com/jobs/Zy98Xw76Vu"),
+    ("gem", "https://jobs.gem.com/acme/am9iX2lkXzEyMw",
+     "https://jobs.gem.com/acme/am9iX2lkXzEyMw/apply",
+     "https://jobs.gem.com/other/am9iX2lkXzEyMw"),
+]
+
+
+@pytest.mark.parametrize("kind,url,same_apply,other_posting", EXTENDED_PORTALS)
+def test_extended_registry_detect_identity_and_route_safety(kind, url, same_apply, other_posting):
+    from ats import portals
+    assert ats.detect(url) == kind
+    assert ats.entry_url(kind, url) == url
+    assert ats.detect(url.replace("https://", "https://user@")) is None
+    assert ats.detect(url.replace(url.split("/")[2], url.split("/")[2] + ".evil.example")) is None
+    assert portals.identity(kind, url) is not None
+    assert portals.consistent(url, same_apply) is True
+    assert portals.consistent(url, other_posting) is False
+
+
+def test_extended_registry_rejects_marketing_hosts_and_taleo_duplicate_ids():
+    from ats import portals
+    for bad in [
+        "https://www.oraclecloud.com/jobs",
+        "https://www.taleo.net/",
+        "https://www.teamtailor.com/",
+        "https://www.recruitee.com/",
+        "https://www.keka.com/",
+        "https://api.rippling.com/jobs/123456",
+        "https://www.darwinbox.in/careers/home",
+    ]:
+        assert ats.detect(bad) is None
+    taleo = "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=2400123"
+    assert portals.identity("taleo", taleo + "&JOB=2400999") is None
+    assert portals.consistent(taleo, taleo + "&JOB=2400999") is False
+
+
+def test_portals_prepare_handles_input_combobox_and_typeless_button_with_readback(browser, F):  # noqa: F811
+    page = browser.new_page()
+    page.set_content("""
+      <form onsubmit="event.preventDefault()">
+        <label for=country>Country of residence *</label>
+        <input id=country role=combobox aria-controls=countries value=""
+          onclick="document.getElementById('countries').hidden=false">
+        <ul role=listbox id=countries hidden>
+          <li role=option onclick="document.getElementById('country').value='India';this.parentElement.hidden=true">India</li>
+          <li role=option>Australia</li>
+        </ul>
+        <label for=country2>Work country *</label>
+        <button role=combobox id=country2 aria-controls=countries2
+          onclick="document.getElementById('countries2').hidden=false">Select</button>
+        <ul role=listbox id=countries2 hidden>
+          <li role=option onclick="document.getElementById('country2').textContent='India';this.parentElement.hidden=true">India</li>
+        </ul>
+      </form>""")
+    missing = ats.prepare("oracle", page, F, {"title": "DevOps Engineer", "location": "Delhi"})
+    assert missing == []
+    assert page.locator("#country").input_value() == "India"
+    assert page.locator("#country2").inner_text() == "India"
+    page.close()
+
+
+def test_verify_mail_covers_new_extended_ats_senders():
+    import verify_mail
+    for host, sender in [
+        ("acme.pinpointhq.com", "Pinpoint <noreply@pinpointhq.com>"),
+        ("acme.jobs.personio.de", "Personio <noreply@personio.com>"),
+        ("jobs.gem.com", "Gem <noreply@gem.com>"),
+    ]:
+        assert verify_mail.extract("Verification code", "Your code is 112233.", host, sender=sender)["code"] == "112233"

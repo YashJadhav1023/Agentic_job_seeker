@@ -810,13 +810,9 @@ def review_reason(result, method, url):
     if (method == "career" and result.get("status") == "login"
             and result.get("submission_attempted") is not True):
         # account_step already tried automatic sign-up/sign-in when make_account ran; only failures land here.
+        from ats import portals
         raw_ats = (result.get("ats") or "").strip().replace("_", " ")
-        ats_labels = {
-            "workday": "Workday", "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
-            "workable": "Workable", "smartrecruiters": "SmartRecruiters", "zohorecruit": "Zoho Recruit",
-            "icims": "iCIMS", "successfactors": "SuccessFactors", "bamboohr": "BambooHR",
-        }
-        site_label = f"this {ats_labels.get(raw_ats.lower(), raw_ats.title())} site" if raw_ats else "this company site"
+        site_label = f"this {portals.DISPLAY_NAMES.get(raw_ats.lower(), raw_ats.title())} site" if raw_ats else "this company site"
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": f"Automatic sign-up/sign-in could not finish on {site_label} (for example, an existing account password, security check, or missing verification email). Open it on your phone to finish: " + url}
     elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"

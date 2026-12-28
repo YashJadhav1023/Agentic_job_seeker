@@ -330,8 +330,12 @@ def _comeet_destination(job, page, scope):
         return ""
     try:
         parent, frame = urlparse(page.url), urlparse(scope.url)
+        # The queue stores a URL without its trailing slash. Employer sites
+        # commonly redirect it back to the slash form before loading the embed.
+        source = urlparse(job["url"])
         if (frame.scheme != "https" or frame.netloc != "www.comeet.co" or frame.params or frame.fragment
-                or scope.parent_frame != page.main_frame or page.url != job["url"]):
+                or scope.parent_frame != page.main_frame
+                or parent._replace(path=parent.path.removesuffix("/")) != source._replace(path=source.path.removesuffix("/"))):
             return ""
         match = re.fullmatch(r"/jobs/([A-Za-z0-9]+\.[0-9]+)/([A-Za-z0-9]+\.[0-9]+)/apply", frame.path)
         if not match or parent.path.split("/").count(match[2]) != 1:

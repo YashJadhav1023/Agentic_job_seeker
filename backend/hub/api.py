@@ -630,6 +630,11 @@ def create_app() -> FastAPI:
         import form_layouts
         return {"layouts": form_layouts.list_layouts(limit=limit, ats=ats, host=host)}
 
+    @app.get("/api/v1/site-accounts", dependencies=auth)
+    def get_site_accounts():
+        import site_accounts
+        return {"accounts": site_accounts.status_list()}
+
     @app.get("/api/v1/conversion", dependencies=auth)
     def get_conversion():
         return conversion.report()

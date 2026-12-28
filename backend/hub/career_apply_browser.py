@@ -61,7 +61,7 @@ def settle(page, ms: int = 5000, extra: int = 400) -> None:
 
 def _scopes(page):
     scopes = [page]
-    for frame in page.frames:
+    for frame in getattr(page, "frames", ()):
         if frame == page.main_frame:
             continue
         try:
@@ -1824,6 +1824,16 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
         if act == "fill":
             if d.get("widget") == "chip_list":
                 return _fill_chip_list(scope, loc, d, val, why=why)
+            if d.get("widget") == "contenteditable":
+                loc.click(timeout=4000)
+                try:
+                    loc.fill(str(val), timeout=4000)
+                except Exception:  # noqa: BLE001 - some rich editors ignore fill(); use keyboard insert
+                    loc.page.keyboard.press("Control+a")
+                    loc.page.keyboard.press("Backspace")
+                    loc.page.keyboard.insert_text(str(val))
+                actual = (loc.inner_text(timeout=2000) or "").strip()
+                return bool(actual) and norm(actual) == norm(str(val))
             if d.get("role") == "combobox":
                 from career_apply_fields import PHONE_CODE_RX
                 from locale_options import match_locale_option, search_terms
@@ -1898,6 +1908,11 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                 return False
         elif act == "choose":  # radio group
             target = scope.locator(f'[data-ajs="{d["options"][val]["i"]}"]').first
+            if d.get("widget") == "yesno_buttons":
+                target.click(timeout=6000)
+                loc.page.wait_for_timeout(150)
+                from ats import onepage
+                return onepage._is_yesno_selected(target)
             if target.get_attribute("role") == "radio" and target.evaluate("e => e.tagName") != "INPUT":
                 target.click(timeout=6000)
                 return target.get_attribute("aria-checked") == "true"
@@ -2143,6 +2158,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     entry_btn_used = None
     entry_manual_used = False
     entry_host = urlparse(page.url).hostname or ""
+    aria_fallback_tried = False
+    aria_fallback_used = False
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
@@ -2234,6 +2251,56 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             elif any(_button_match(x, APPLY_RX) for x in buttons):
                 res.update(status="no_form", reason="application control is disabled or requires manual review")
             elif not _set_sign_in_only(page, platform, res, buttons):
+                # Tier 3 guarded self-learning fallback: only on generic career pages, never on login/CAPTCHA/STOP.
+                if (platform == "career" and not res.get("ats") and not aria_fallback_tried
+                        and not res["submission_attempted"] and not (ROOT / "data" / "STOP").exists()):
+                    aria_fallback_tried = True
+                    import layout_fallback
+                    prop = layout_fallback.propose_apply_control(page)
+                    if prop is not None:
+                        loc = prop["locator"]
+                        href = ""
+                        try:
+                            href = loc.get_attribute("href") or ""
+                        except Exception:  # noqa: BLE001
+                            href = ""
+                        from urllib.parse import urljoin
+                        if not href or _same_application_origin(page.url, urljoin(page.url, href)):
+                            entry_url = page.url
+                            before_apply = _body_text(page)
+                            entry_click = True
+                            if not res.get("dry_run"):
+                                res["submission_attempted"] = True
+                            mark("apply_click")
+                            before_pages = set(ctx.pages)
+                            try:
+                                with ctx.expect_page(timeout=2500) as newp:
+                                    loc.click(timeout=8000)
+                                np = newp.value
+                                np.wait_for_load_state("domcontentloaded", timeout=20000)
+                                page = np
+                            except Exception:  # noqa: BLE001
+                                settle(page, 4000, 600)
+                                extra = [p for p in ctx.pages if p not in before_pages]
+                                if extra:
+                                    page = extra[0]
+                            aria_fallback_used = True
+                            entry_btn_used = {"tag": prop["tag"], "role": prop["role"], "text": prop["text"]}
+                            import form_layouts
+                            entry_host = entry_host or form_layouts.normalize_host(entry_url)
+                            entry_hash = entry_hash or form_layouts.entry_fingerprint("", entry_host, [entry_btn_used])
+                            hops += 1
+                            if _route_changed(job, res, page, after_click=True):
+                                return page, None, []
+                            _dismiss_cookies(page)
+                            if _blocked(page, res):
+                                _reset_login_attempt(page, platform, res, before_apply)
+                                return page, None, []
+                            scope, descs = _find_form(page, in_progress=True)
+                            if scope is not None:
+                                res["submission_attempted"] = False
+                                res["tier3_fallback"] = True
+                                continue
                 hints = _aria_fallback_hints(page)
                 if hints:
                     res["aria_hints"] = hints
@@ -2416,7 +2483,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         seq_param = "jobSeqNo" if "jobseqno=" in (entry_btn_used or {}).get("href", "").lower() else ""
         form_layouts.record_entry(
             res.get("ats") or "", entry_host, entry_hash,
-            form_layouts.build_entry_recipe(entry_btn_used, hops=hops, manual_link=entry_manual_used, seq_param=seq_param),
+            form_layouts.build_entry_recipe(
+                entry_btn_used, hops=hops, manual_link=entry_manual_used,
+                seq_param=seq_param, aria_fallback=aria_fallback_used,
+            ),
             status="form_opened",
         )
     return page, scope, descs

@@ -53,7 +53,9 @@ APP_FORM_ROLES = {"first", "last", "name", "phone", "linkedin", "country", "stat
 PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?)|special characters?|invalid password|password (is )?(too|not)",
                         re.I)
 EXISTS_RX = re.compile(r"already (exists|registered|in use|have an account)|account with (this|that) e-?mail", re.I)
-VERIFY_TEXT_RX = re.compile(r"verify your (e-?mail|account)|check your (e-?mail|inbox)|we(?:'ve| have)? sent|enter the (code|otp)", re.I)
+VERIFY_TEXT_RX = re.compile(r"verify your (e-?mail|account|phone|mobile)|check your (e-?mail|inbox|messages|phone)|we(?:'ve| have)? sent|enter the (code|otp)", re.I)
+SMS_OTP_RX = re.compile(r"\b(?:sms|text message|mobile(?: number)?|phone(?: number)?|whatsapp)\b", re.I)
+EMAIL_OTP_RX = re.compile(r"\b(?:e-?mail|inbox|mailbox)\b", re.I)
 CODE_RX = re.compile(r"\b(code|otp|passcode|pin)\b|verif|one.?time", re.I)
 NOT_CODE_RX = re.compile(r"country|zip|postal|area|promo|referr|coupon|invite|pin[\s_-]*code", re.I)
 
@@ -315,9 +317,11 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     return "ok"
 
 
-def _sign_in(page, acct: dict) -> str:
+def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     sc, fields = _scope(page)
     if sc is None:
+        if log:
+            log(f"  account step: sign-in stopped on {host} (no_password_field)")
         return "failed"
     for f in fields:
         role = _role(f)
@@ -326,6 +330,8 @@ def _sign_in(page, acct: dict) -> str:
         elif role == "email":
             _fill(sc, f, acct["email"])
     if not _submit(sc, SIGNIN_BTN_RX):
+        if log:
+            log(f"  account step: sign-in stopped on {host} (no_signin_button)")
         return "failed"
     _settle(page)
     return "ok"
@@ -336,10 +342,27 @@ def _stopped() -> bool:
     return (ca.ROOT / "data" / "STOP").exists()
 
 
-def _verify(page, host: str, since: float, ask_value, wait_mail) -> str:
+def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> str:
     sc, fields = _scope(page, "code")
-    if sc is None and not VERIFY_TEXT_RX.search(_blockers(page)["body"]):
+    body = _blockers(page)["body"]
+    if sc is None and not VERIFY_TEXT_RX.search(body):
         return "ok"  # nothing to verify
+    sms_only = bool(sc is not None and SMS_OTP_RX.search(body) and not EMAIL_OTP_RX.search(body))
+    if sms_only:
+        # Skip waiting 180s on Gmail IMAP when the site explicitly asks for an SMS/phone OTP.
+        if log:
+            log(f"  account step: requesting SMS/phone OTP in app for {host}")
+        code = ask_value("otp", host, page.url, f"Enter the SMS / phone OTP code {host} sent")
+        if not code:
+            if log:
+                log(f"  account step: verification stopped on {host} (sms_otp_empty)")
+            return "failed"
+        if _stopped():
+            return "skipped"
+        _fill(sc, next(f for f in fields if _role(f) == "code"), code)
+        _submit(sc, VERIFY_BTN_RX)
+        _settle(page)
+        return "ok"
     mail = wait_mail(host, since) or {}
     if _stopped():  # N1: STOP turned on during the mail wait (up to 180 s): no link is followed, no code typed
         return "skipped"
@@ -350,9 +373,13 @@ def _verify(page, host: str, since: float, ask_value, wait_mail) -> str:
         if sc is None:
             return "ok"
     if sc is None:
+        if log:
+            log(f"  account step: verification stopped on {host} (mail_timeout)")
         return "failed"  # "check your inbox" but no mail came
     code = mail.get("code") or ask_value("otp", host, page.url, f"Enter the code {host} sent to your email or phone")
     if not code:
+        if log:
+            log(f"  account step: verification stopped on {host} (otp_empty)")
         return "failed"
     if _stopped():  # N1: the owner's answer can arrive after STOP
         return "skipped"
@@ -365,11 +392,17 @@ def _verify(page, host: str, since: float, ask_value, wait_mail) -> str:
 def _password_step(page, F: dict, host: str, acct: dict | None, k: str, log) -> str:
     if acct and acct.get("password"):
         if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and kind(page) == "login"):
+            log(f"  account step: sign-in stopped on {host} (no_signin_link)")
             return "failed"
-        return _sign_in(page, acct)
+        return _sign_in(page, acct, host=host, log=log)
     if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and kind(page) == "signup"):
-        return "captcha" if _blockers(page)["challenge"] else "failed"
+        if _blockers(page)["challenge"]:
+            log(f"  account step: paused on {host} (captcha)")
+            return "captcha"
+        log(f"  account step: sign-up stopped on {host} (no_signup_link)")
+        return "failed"
     if _blockers(page)["challenge"]:
+        log(f"  account step: paused on {host} (captcha)")
         return "captcha"
     return _sign_up(page, F, host, log)
 
@@ -406,14 +439,14 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
             return st
         if _blockers(page)["challenge"]:
             return "captcha"
-        st = _verify(page, host, since, ask_value, wait_mail)
+        st = _verify(page, host, since, ask_value, wait_mail, log=log)
         if st != "ok":
             return st
         return "failed" if _blockers(page)["password"] else "ok"
     code_sc, _ = _scope(page, "code")
     if code_sc is None and not VERIFY_TEXT_RX.search(_blockers(page)["body"]):
         return "failed" if _email_only_scope(page)[0] is not None else "ok"
-    st = _verify(page, host, since, ask_value, wait_mail)
+    st = _verify(page, host, since, ask_value, wait_mail, log=log)
     if st != "ok":
         return st
     if _blockers(page)["password"] or _email_only_scope(page)[0] is not None or _scope(page, "code")[0] is not None:
@@ -449,7 +482,10 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
         return st
     if _blockers(page)["challenge"]:
         return "captcha"
-    st = _verify(page, host, since, ask, mail)
+    st = _verify(page, host, since, ask, mail, log=log)
     if st != "ok":
         return st
-    return "failed" if _blockers(page)["password"] else "ok"
+    if _blockers(page)["password"]:
+        log(f"  account step: login stopped on {host} (password_still_present)")
+        return "failed"
+    return "ok"

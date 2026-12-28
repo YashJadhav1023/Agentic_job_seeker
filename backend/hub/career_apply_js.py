@@ -25,6 +25,31 @@ _SURFACE_HELPERS = r"""
     return e.matches(known) || !!e.querySelector('[data-sdui-screen*=".easyapply." i]') || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
   };
   const appSurfaces = surfaces.filter(application);
+  // Tier 2: bounded, cycle-safe traversal into open Shadow DOM trees so custom web components
+  // (Stencil, Lit, UKG, Salesforce LWC) expose their labels, inputs, and buttons transparently.
+  const queryDeep = (start, selector, maxDepth = 6) => {
+    const found = [];
+    const seenRoots = new WeakSet();
+    const walk = (node, depth) => {
+      if (!node || depth > maxDepth || seenRoots.has(node)) return;
+      seenRoots.add(node);
+      if (node.querySelectorAll) {
+        for (const el of node.querySelectorAll(selector)) found.push(el);
+        for (const host of node.querySelectorAll('*')) {
+          if (host.shadowRoot) walk(host.shadowRoot, depth + 1);
+        }
+      }
+    };
+    walk(start, 0);
+    return found;
+  };
+  const labelInRoot = el => {
+    const rn = el.getRootNode && el.getRootNode();
+    if (el.id && rn && rn.querySelector) {
+      try { const l = rn.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) return txt(l); } catch (_) {}
+    }
+    return '';
+  };
   // Outermost application wrapper contains both content and its navigation footer.
   const root = appSurfaces.find(e => !appSurfaces.some(other => other !== e && other.contains(e)))
       || surfaces[surfaces.length - 1] || document;
@@ -33,7 +58,7 @@ _SURFACE_HELPERS = r"""
 # ---------------------------------------------------------------- page-side scripts
 COLLECT_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
-  document.querySelectorAll('[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
+  queryDeep(document, '[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
   const out = [], seenGroup = new Set();
   let n = 0;
   // Only a group that holds this one file input and no other VISIBLE input/select/textarea names it (a hidden or
@@ -54,6 +79,7 @@ COLLECT_JS = r"""() => {
       if (label) p.push(txt(label));
     }
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) p.push(txt(l)); }
+    const shadowLab = labelInRoot(el); if (shadowLab) p.push(shadowLab);
     const w = el.closest('label'); if (w) p.push(txt(w));
     const ab = el.getAttribute('aria-labelledby');
     if (ab) ab.split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) p.push(txt(x)); });
@@ -155,7 +181,7 @@ COLLECT_JS = r"""() => {
     const hasAlertBtn = btns.some(b => /\b(?:add job alert|create (?:a )?job alert|sign up for (?:job )?alerts?|subscribe|join (?:our )?talent (?:community|network))\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
     return hasAlertBtn && !!form.querySelector('input[name*="interestPicker" i],input[id*="jobalert" i],[class*="interest-picker" i],[class*="job-alert" i]');
   };
-  for (const el of root.querySelectorAll('input,textarea,select')) {
+  for (const el of queryDeep(root, 'input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     if (el.closest('[data-ajs-skip]')) continue;   // filled by an ATS adapter (hub/ats)
     // Zoho exposes both a parser and the actual resume attachment. Only attach
@@ -304,6 +330,44 @@ COLLECT_JS = r"""() => {
       options: opts.map(o => { const text = cleanTxt(o), value = o.getAttribute('data-value') ?? text;
         return {text, value, placeholder: value === '' || /^(select|choose|please|--|—)/i.test(text)}; })});
   }
+  for (const el of queryDeep(root, '[contenteditable="true"],[role="textbox"]')) {
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.closest('[data-ajs-skip]')) continue;
+    if (!vis(el) || el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
+    if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') continue;
+    el.setAttribute('data-ajs', 'e' + (++n));
+    const label = labelOf(el);
+    out.push({kind:'textarea', type:'textarea', widget:'contenteditable', tag:el.tagName.toLowerCase(),
+      role:el.getAttribute('role') || 'textbox', i:el.getAttribute('data-ajs'), label, name:el.id || '', id:el.id || '',
+      value: cleanTxt(el), checked:false, maxlength:0, autocomplete:'', options:[],
+      required: el.getAttribute('aria-required') === 'true' || (/[*\u2731]/.test(label) && !/optional/i.test(label)) || reqLabel(el)});
+  }
+  // Tier 2: generic Yes/No two-button pairs on any career site (not only Ashby).
+  const seenYN = new Set();
+  for (const yes of queryDeep(root, 'button')) {
+    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn],[role=radiogroup]')) continue;
+    if (yes.getAttribute('role') === 'radio' || yes.hasAttribute('data-ajs')) continue;
+    const box = yes.parentElement;
+    if (!box || seenYN.has(box)) continue;
+    const btns = [...box.querySelectorAll(':scope > button')];
+    if (btns.length !== 2 || btns[0] !== yes || txt(btns[1]) !== 'No') continue;
+    if (box.querySelector('input[type=radio],[role=radio]')) continue;
+    seenYN.add(box);
+    const entry = box.closest('[class*=fieldEntry],[class*=field-entry],fieldset,[role=group]') || box.parentElement;
+    const lab = entry && (entry.querySelector('label,legend') || null);
+    const label = (entry && entry.getAttribute('aria-label')) || txt(lab) || groupQuestion(yes);
+    const sel = b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true'
+      || b.getAttribute('data-selected') === 'true' || b.getAttribute('data-active') === 'true'
+      || /^(?:active|selected|checked)$/i.test(b.getAttribute('data-state') || '')
+      || /(?:^|[\s_-])(?:active|selected|pressed|checked)(?:$|[\s_-])/i.test(typeof b.className === 'string' ? b.className : '');
+    const options = btns.map(b => {
+      b.setAttribute('data-ajs', 'o' + (++n));
+      return {i: b.getAttribute('data-ajs'), text: txt(b), value: txt(b), checked: sel(b)};
+    });
+    out.push({kind:'radio', type:'radio', widget:'yesno_buttons', label, options, i:options[0].i,
+      checked: options.some(o => o.checked),
+      required: (entry && entry.getAttribute('aria-required') === 'true') || /[*\u2731]|required/i.test(label) || (lab ? isReqEl(lab) : false),
+      value:'', name:(entry && entry.id) || ''});
+  }
   return out;
 }
 """
@@ -387,10 +451,12 @@ BLOCKERS_JS = r"""
 
 BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
-  document.querySelectorAll('[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
+  queryDeep(document, '[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  const candidates = [...root.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]')];
+  const btnSel = 'button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';
+  const candidates = [...root.querySelectorAll(btnSel)];
   const seenEls = new Set(candidates);
+  const shadowHosts = new Set();
   for (const el of root.querySelectorAll('*')) {
     if (seenEls.has(el) || !el.tagName || !el.tagName.includes('-')) continue;
     const tn = el.tagName.toLowerCase();
@@ -398,7 +464,16 @@ BUTTONS_JS = r"""() => {
     if (el.shadowRoot && el.shadowRoot.querySelector('button,[role=button],a[href]')) {
       candidates.push(el);
       seenEls.add(el);
+      shadowHosts.add(el.shadowRoot);
     }
+  }
+  // Also discover light/nested buttons inside non-button shadow roots (e.g. a whole form web component).
+  for (const el of queryDeep(root, btnSel)) {
+    if (seenEls.has(el)) continue;
+    const rn = el.getRootNode && el.getRootNode();
+    if (shadowHosts.has(rn)) continue;
+    candidates.push(el);
+    seenEls.add(el);
   }
   for (const el of candidates) {
     if (!vis(el) || el.getAttribute('aria-hidden') === 'true' || el.closest('nav,[role=search]') || (root === document && el.closest('header,footer'))) continue;

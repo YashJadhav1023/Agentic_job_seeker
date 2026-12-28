@@ -98,6 +98,21 @@ def _lever_location(scope, F: dict) -> list:
     return [] if ok or not required else [label]
 
 
+def _is_yesno_selected(btn) -> bool:
+    try:
+        return bool(btn.evaluate(
+            """el => el.getAttribute('aria-pressed') === 'true'
+                || el.getAttribute('aria-checked') === 'true'
+                || el.getAttribute('aria-selected') === 'true'
+                || el.getAttribute('data-selected') === 'true'
+                || el.getAttribute('data-active') === 'true'
+                || /^(?:active|selected|checked)$/i.test(el.getAttribute('data-state') || '')
+                || /(?:^|[\\s_-])(?:active|selected|pressed|checked)(?:$|[\\s_-])/i.test(typeof el.className === 'string' ? el.className : '')"""
+        ))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _ashby_yes_no(scope, F: dict, job: dict, ask) -> list:
     missing = []
     try:
@@ -106,16 +121,25 @@ def _ashby_yes_no(scope, F: dict, job: dict, ask) -> list:
         return []
     for g in groups:
         entry = scope.locator(f'[data-ajs-yn="{g["k"]}"]').first
-        if not g["answered"]:
-            i = kit.answer(g["label"], ["Yes", "No"], g["required"], F, job, ask, kind="radio")
-            if i is not None:
-                try:
-                    scope.locator(f'[data-ajs-yn-o="{g["k"]}_{i}"]').first.click(timeout=4000)
-                except Exception:  # noqa: BLE001
-                    i = None
-            if i is None and g["required"]:
-                missing.append(g["label"])
-        kit.mark(entry)
+        if g["answered"]:
+            kit.mark(entry)
+            continue
+        i = kit.answer(g["label"], ["Yes", "No"], g["required"], F, job, ask, kind="radio")
+        verified = False
+        if i is not None:
+            btn = scope.locator(f'[data-ajs-yn-o="{g["k"]}_{i}"]').first
+            try:
+                btn.click(timeout=4000)
+                kit.pause(scope, 150)
+                verified = _is_yesno_selected(btn)
+            except Exception:  # noqa: BLE001
+                verified = False
+        if verified:
+            kit.mark(entry)
+        elif g["required"]:
+            # Never mark unanswered or unverified required Yes/No groups with data-ajs-skip:
+            # otherwise retrying after the owner replies skips this question forever (Lyzr #1263).
+            missing.append(g["label"])
     return missing
 
 

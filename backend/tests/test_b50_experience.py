@@ -6,6 +6,11 @@ import pytest
 
 
 @pytest.mark.parametrize("posting, expected", [
+    ("<ul><li><strong>6&ndash;10</strong>&nbsp;years’ experience as an integration engineer</li></ul>", 6),
+    ("<p>Preferred: AWS.</p><li>5 or more\n    years of experience in platform engineering.</li>", 5),
+    ("<li>1&ndash;3 years in operations</li><li>5 years of Terraform experience preferred</li>", 1),
+    ("<p>We have been in business for 10 years.</p><script>Minimum 9 years of experience</script>", None),
+    ("2&ndash;4 years of experience", 2),
     ("Bachelor's degree and 6+ years of experience.", 6),
     ("Bachelor's degree, 5 years of relevant work experience required.", 5),
     ("4 years of experience and a degree in computer science.", 4),

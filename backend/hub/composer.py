@@ -154,7 +154,7 @@ _EXP_UPTO_RX = re.compile(
     re.I,
 )
 _EXP_MIN_RX = re.compile(
-    rf"(?:(?P<prefix>\b(?:minimum|min\.?|at\s+least)\s+))?(?<![\d.])(?P<a>\d{{1,2}}(?:\.\d+)?)\s*(?P<plus>\+)?\s*(?P<unit>{_EXP_UNITS})\b\.?(?P<post_plus>\+)?",
+    rf"(?:(?P<prefix>\b(?:minimum|min\.?|at\s+least)\s+))?(?<![\d.])(?P<a>\d{{1,2}}(?:\.\d+)?)\s*(?P<plus>\+|\bor\s+more\b)?\s*(?P<unit>{_EXP_UNITS})\b\.?(?P<post_plus>\+)?",
     re.I,
 )
 _EXP_FRESHER_RX = re.compile(
@@ -273,6 +273,19 @@ def parse_experience(text: str) -> dict:
     """
     import logging
     text = text or ""
+    # ATS feeds can store HTML, including ranges split across inline tags
+    # and entities. Preserve list boundaries so "preferred" in one bullet
+    # doesn't make an adjacent requirement optional.
+    if re.search(r"<(?:p|div|ul|ol|li|br|span|b|strong|em|h[1-6]|section|table)\b", text, re.I):
+        from bs4 import BeautifulSoup
+        doc = BeautifulSoup(re.sub(r"\s+", " ", text), "html.parser")
+        for block in doc.find_all(["p", "div", "li", "br", "tr", "section", "h1", "h2", "h3", "h4"]):
+            block.insert_before("\n")
+            block.insert_after("\n")
+        text = doc.get_text(" ")
+    elif "&" in text:
+        from html import unescape
+        text = unescape(text)
     if not text.strip():
         return {"min_years": None, "max_years": None, "label": ""}
     candidates: list[tuple] = []

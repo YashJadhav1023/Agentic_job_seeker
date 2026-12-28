@@ -61,6 +61,7 @@ ATS_SENDERS = {
     "personio.de": {"personio.de", "personio.com"},
     "gem.com": {"gem.com"},
     "talent-soft.com": {"talent-soft.com"},
+    "recruitify.ai": {"recruitify.ai"},
 }
 GENERIC_LABEL_RX = re.compile(r"^(www|careers?|jobs?|apply|boards?|login|my|hr|recruit\w*|talent|portal|app|en|wd\d+|\d+)$", re.I)
 
@@ -126,10 +127,21 @@ def _body(msg) -> str:
         payload = part.get_payload(decode=True)
         if not payload:
             continue
+        cs = part.get_content_charset() or "utf-8"
         if part.get_content_type() == "text/plain":
-            plain += payload.decode("utf-8", errors="replace")
+            plain += payload.decode(cs, errors="replace")
         elif part.get_content_type() == "text/html":
-            html += payload.decode("utf-8", errors="replace")
+            html += payload.decode(cs, errors="replace")
+    stripped_plain = plain.strip()
+    if html and (
+        not stripped_plain
+        or re.fullmatch(r"(?:no html|html only|please enable html.*|view (?:this )?(?:email|message) in (?:an? )?(?:html|browser).*)", stripped_plain, re.I)
+    ):
+        return html
+    if html and len(stripped_plain) < 40:
+        html_text = " ".join(re.sub(r"<[^>]+>", " ", re.sub(r"<(style|script)\b.*?</\1\s*>", " ", html, flags=re.I | re.S)).split())
+        if len(html_text) >= max(len(stripped_plain) * 3, 60):
+            return html
     return plain or html
 
 

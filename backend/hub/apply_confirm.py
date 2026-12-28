@@ -12,6 +12,7 @@ Nothing from the mail is stored except a short hash of its Message-ID. It never 
 from __future__ import annotations
 
 import hashlib
+from html import unescape
 import json
 import re
 import time
@@ -36,7 +37,8 @@ REJECT_RX = re.compile(
 # Senders that confirm on behalf of many employers; their mail must name the employer.
 ATS_SENDERS = {"myworkday.com", "workday.com", "myworkdayjobs.com", "greenhouse.io", "greenhouse-mail.io", "lever.co",
                "ashbyhq.com", "smartrecruiters.com", "smartrecruitersmail.com", "icims.com", "taleo.net",
-               "successfactors.com", "naukri.com", "linkedin.com", "indeed.com", "indeedemail.com"}
+               "successfactors.com", "naukri.com", "linkedin.com", "indeed.com", "indeedemail.com",
+               "recruitify.ai"}
 ATS_HOSTS = {s for s in ATS_SENDERS} | {"jobs.lever.co", "ashbyhq.com", "jobvite.com", "workable.com", "keka.com", "kekamail.com"}
 COMPANY_SUFFIX_RX = re.compile(r"\b(pvt|private|ltd|limited|inc|llc|llp|plc|corp|corporation|co|company|gmbh)\b\.?", re.I)
 TITLE_RX = re.compile(
@@ -98,9 +100,16 @@ def _from_employer(c: dict, sender: str, text: str) -> bool:
     return frm in ATS_SENDERS and _names_company(c["company"], text)
 
 
+def _html_to_text(raw: str) -> str:
+    cleaned = re.sub(r"<(style|script)\b.*?</\1\s*>", " ", raw or "", flags=re.I | re.S)
+    cleaned = re.sub(r"</?(?:br|p|div|li|tr|td|th|h[1-6])\b[^>]*>", "\n", cleaned, flags=re.I)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    return "\n".join(" ".join(line.split()) for line in unescape(cleaned).splitlines() if line.strip())
+
+
 def _pick(cands: list, mail: dict) -> dict | None:
     """The one attempt this mail confirms, or None when it fits none or more than one."""
-    text = f"{mail['subject']}\n{re.sub(r'<[^>]+>', ' ', mail['body'])}"
+    text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
     if not CONFIRM_RX.search(text) or REJECT_RX.search(text):
         return None
     if verify_mail._sender_site(mail["sender"]) == "kekamail.com":

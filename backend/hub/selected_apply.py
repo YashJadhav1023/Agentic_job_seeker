@@ -809,9 +809,9 @@ def review_reason(result, method, url):
     """Every outcome that waits for a person says why, in words and as a code."""
     if (method == "career" and result.get("status") == "login" and result.get("ats") == "workday"
             and result.get("submission_attempted") is not True):
-        # A Workday candidate account belongs to the owner; it is never created or signed in to here.
+        # account_step already tried automatic sign-up/sign-in when make_account ran; only failures land here.
         result = {**result, "status": "no_form", "reason_code": "account_required",
-                  "reason": "The employer's Workday site needs a candidate account or sign-in. Apply there yourself: " + url}
+                  "reason": "Automatic sign-up/sign-in could not finish on this Workday site (for example, an existing account password, security check, or missing verification email). Open it on your phone to finish: " + url}
     elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"
             and result.get("submission_attempted") is not True
             and result.get("reason_code") not in {

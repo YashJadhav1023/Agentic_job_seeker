@@ -38,6 +38,50 @@ SKIP_LINK = re.compile(r"linkedin\.com/(in|company|feed/hashtag|search|school|sh
 NOT_JOB_HOST = re.compile(r"(^|\.)(whatsapp\.com|wa\.me|t\.me|telegram\.(me|org)|instagram\.com|facebook\.com|youtube\.com|"
                           r"youtu\.be|twitter\.com|x\.com|lnkd\.in|linkedin\.com|bit\.ly|tinyurl\.com)$", re.I)
 NOT_A_DOMAIN = re.compile(r"^(b|m)\.?(tech|e|sc|com|ca|ba)$|^(mca|bca|mba)$", re.I)  # "B.Tech" in a post became a link
+AGGREGATOR_HOSTS = (
+    "jobicy.com", "remotive.com", "remoteok.com", "himalayas.app", "weworkremotely.com",
+    "flexjobs.com", "tealhq.com", "career.io", "simplyhired.com", "jooble.org", "talent.com",
+)
+
+
+def _is_aggregator(url: str) -> bool:
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in AGGREGATOR_HOSTS)
+
+
+def _unwrap_aggregator_link(url: str, http=None) -> str:
+    """Resolve one unique outbound employer/ATS apply link from a job aggregator page (no bypass on 403/429)."""
+    import career_resolve
+    from bs4 import BeautifulSoup
+    try:
+        r = (http or requests.get)(url, headers={"User-Agent": "Mozilla/5.0 Chrome/130"}, timeout=10, allow_redirects=True)
+    except Exception:  # noqa: BLE001
+        return ""
+    if getattr(r, "status_code", 0) != 200:
+        return ""
+    final_url = str(getattr(r, "url", "") or url)
+    if final_url and not _is_aggregator(final_url) and career_resolve.names_one_posting(final_url):
+        return clean_link(final_url, http=http)
+    soup = BeautifulSoup(getattr(r, "text", "") or "", "html.parser")
+    ats_links, apply_links = {}, {}
+    for a in soup.select("a[href]"):
+        raw = urllib.parse.urljoin(final_url, a.get("href", "").strip())
+        if not raw.startswith("https://") or _is_aggregator(raw):
+            continue
+        cleaned = clean_link(raw, http=http)
+        if not cleaned:
+            continue
+        host = (urllib.parse.urlparse(cleaned).hostname or "").lower()
+        text = " ".join((a.get_text(" ") or "").split())
+        if career_resolve.ATS_HOST_RX.search(host) and career_resolve.names_one_posting(cleaned):
+            ats_links[cleaned] = cleaned
+        elif re.search(r"\bapply\b", text, re.I) and career_resolve.names_one_posting(cleaned):
+            apply_links[cleaned] = cleaned
+    if len(ats_links) == 1:
+        return next(iter(ats_links.values()))
+    if not ats_links and len(apply_links) == 1:
+        return next(iter(apply_links.values()))
+    return ""
 
 
 def clean_link(url: str, http=None) -> str:
@@ -371,6 +415,13 @@ def auto_apply(p: dict, leads: list, dry: bool, log=print) -> dict:
                 dest["reason"] = "No direct job link found. A directory or social link cannot identify this job."
             continue
         link = links[0]
+        if _is_aggregator(link):
+            resolved = _unwrap_aggregator_link(link)
+            if not resolved:
+                dest["reason"] = "Aggregator listing did not expose a direct employer application page."
+                continue
+            link = resolved
+            dest["resolved"] = True
         autopilot.save_job({"source": "post", "ext_id": "", "url": link, "title": lead.get("role") or "Hiring post",
                             "company": lead.get("company", ""), "location": lead.get("location", ""),
                             "posted": lead.get("found_at", ""), "description": lead.get("excerpt", ""), "apply_type": "external"})
@@ -480,7 +531,15 @@ if __name__ == "__main__":
     if opts.get("auto_apply"):
         applied = auto_apply(prof, list(LAST_LEADS), bool(opts.get("dry_run", True)))
         # The detail view stores only redacted links. Keep resolved URLs and email bodies out of logs.
-        print("AUTO-APPLY " + json.dumps({k: ({key: v[key] for key in ("run_id", "error", "emails_sent") if key in v}
-                                             if isinstance(v, dict) else v)
-                                           for k, v in applied.items() if k != "destinations"}, default=str), flush=True)
+        dest_reasons: dict[str, int] = {}
+        for d in applied.get("destinations") or []:
+            r = str((d or {}).get("reason") or "").strip()
+            if r:
+                dest_reasons[r] = dest_reasons.get(r, 0) + 1
+        summary_log = {k: ({key: v[key] for key in ("run_id", "error", "emails_sent") if key in v}
+                           if isinstance(v, dict) else v)
+                       for k, v in applied.items() if k != "destinations"}
+        if dest_reasons:
+            summary_log["destination_reasons"] = dest_reasons
+        print("AUTO-APPLY " + json.dumps(summary_log, default=str), flush=True)
     core.save_run_summary({"details": build_post_details(summary, list(LAST_LEADS), applied)}, kind="posts")

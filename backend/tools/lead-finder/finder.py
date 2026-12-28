@@ -30,7 +30,23 @@ SKIP_DOMAINS = {
     "agencyspotter.com", "digitalagencynetwork.com", "topdevelopers.co", "techbehemoths.com",
     "builtin.com", "f6s.com", "pitchbook.com", "cbinsights.com", "owler.com", "dnb.com",
     "manta.com", "wix.com", "wordpress.com", "github.com", "gitlab.com", "apple.com",
+    # Dictionaries, encyclopedias, tutorials, media & news sites (never corporate HR targets)
+    "definitions.net", "ldoceonline.com", "oxfordlearnersdictionaries.com", "cambridge.org",
+    "merriam-webster.com", "dictionary.com", "collinsdictionary.com", "thesaurus.com",
+    "baike.baidu.com", "britannica.com", "investopedia.com", "entrepreneur.com", "fool.com",
+    "indiatimes.com", "economictimes.com", "learn.microsoft.com", "stackexchange.com",
+    "stackoverflow.com", "geeksforgeeks.org", "tutorialspoint.com", "w3schools.com",
+    "javatpoint.com", "coursera.org", "udemy.com", "scribd.com", "slideshare.net",
+    "ambitionbox.com", "naukri.com", "shiksha.com", "justdial.com", "indiamart.com",
+    "sulekha.com", "monster.com", "monsterindia.com", "ziprecruiter.com", "indeed.co.in",
+    "jobicy.com", "himalayas.app", "remotive.com", "remoteok.com", "weworkremotely.com",
+    "flexjobs.com", "tealhq.com", "career.io", "simplyhired.com", "jooble.org", "talent.com",
 }
+_NON_CORP_TLD_RE = re.compile(r"\.(?:gov|mil|edu|ac)(?:\.[a-z]{2,3})?$", re.I)
+_JUNK_COMPANY_TITLE_RE = re.compile(
+    r"\b(?:what does .+ mean|definition|dictionary|noun|verb|meaning|employee handbook|glossary|wiki|encyclopedia)\b",
+    re.I,
+)
 
 ROLE_PATTERNS = {
     "founder": r"co-?\s?founder|founder|founding partner",
@@ -70,7 +86,10 @@ def root_domain(url):
 
 
 def is_skipped(domain):
-    return any(domain == d or domain.endswith("." + d) for d in SKIP_DOMAINS)
+    dom = (domain or "").strip().lower().rstrip(".")
+    if not dom or _NON_CORP_TLD_RE.search(dom):
+        return True
+    return any(dom == d or dom.endswith("." + d) for d in SKIP_DOMAINS)
 
 
 class Searcher:
@@ -148,6 +167,8 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
             if domain in companies and size and not companies[domain]["size"]:
                 companies[domain]["size"] = size
             return
+        if _JUNK_COMPANY_TITLE_RE.search(str(name or "")):
+            return
         if len(companies) >= limit * 2:
             return
         companies[domain] = {"domain": domain, "name": clean_company_name(name, domain),
@@ -172,13 +193,21 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
         domain = find_domain_for(s, name, loc, log)
         add(domain, name, rng, "linkedin", h.get("body", ""))
 
-    # Channel 2: open web search for company sites.
+    # Channel 2: open web search targeted at real company careers pages (not dictionaries/blogs).
     if industry:
-        queries = [f"{industry} {loc}", f"top {industry} in {loc}", f"{industry} company {loc} founder",
-                   f"{industry} {loc} about us our team"]
+        queries = [
+            f'"{industry}" {loc} ("careers" OR "join our team")',
+            f'"{industry}" company {loc} "careers" "about us"',
+            f'"{industry}" {loc} "we are hiring" "team"',
+            f'"{industry}" {loc} "open positions" -dictionary',
+        ]
     else:
-        queries = [f"companies in {loc}", f"employers careers {loc}",
-                   f"company hiring {loc}", f"businesses about us our team {loc}"]
+        queries = [
+            f'"careers" "join our team" {loc} -dictionary -wikipedia',
+            f'employers careers {loc} -dictionary -wikipedia',
+            f'"employers" "hiring" {loc} "careers" "about us"',
+            f'"open positions" {loc} "our team" -dictionary',
+        ]
     for q in queries:
         if len(companies) >= limit * 2:
             break
@@ -315,7 +344,10 @@ STOP_WORDS = {"our", "the", "about", "team", "meet", "contact", "company", "agen
               "vacancy", "opportunities", "position", "positions", "candidate", "candidates",
               "resume", "resumes", "cv", "interview", "interviews", "it", "hr", "bpo", "gccs",
               "gics", "sales", "support", "admin", "helpdesk", "department", "enterprise",
-              "corporate", "consulting", "end", "start", "click", "here", "join", "send"}
+              "corporate", "consulting", "end", "start", "click", "here", "join", "send",
+              "management", "registration", "information", "technology", "project", "vendor",
+              "handbook", "employee", "fire", "standard", "business", "service", "operations",
+              "resources", "human", "county", "federal", "national", "interagency"}
 
 
 def merge_people(a, b):

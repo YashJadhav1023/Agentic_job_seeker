@@ -51,7 +51,7 @@ ATS_SENDERS = {
     "zohorecruit.eu": {"zohorecruit.eu", "zohorecruit.com", "zoho.eu", "zoho.com"},
     "zohorecruit.com.au": {"zohorecruit.com.au", "zohorecruit.com", "zoho.com.au", "zoho.com"},
     "darwinbox.in": {"darwinbox.in", "darwinbox.com"},
-    "keka.com": {"keka.com"},
+    "keka.com": {"keka.com", "kekamail.com"},
     "freshteam.com": {"freshteam.com", "freshworks.com"},
     "avature.net": {"avature.net"},
     "eightfold.ai": {"eightfold.ai"},

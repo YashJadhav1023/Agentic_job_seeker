@@ -276,16 +276,19 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         elif role == "checkbox" and not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
             sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
     if not _submit(sc, SIGNUP_BTN_RX):
+        log(f"  account step: sign-up stopped on {host} (no_submit_button)")
         return "failed"
     _settle(page)
     b = _blockers(page)
     if b["password"] and PW_RULE_RX.search(b["body"]):  # the site rejects symbols / length: one retry, letters + digits
         sc, fields = _scope(page)
         if sc is None:
+            log(f"  account step: sign-up stopped on {host} (retry_scope_lost)")
             return "failed"
         try:
             pw = site_accounts.create(host, F.get("email", ""), simple=True, pending=True)
         except site_accounts.SignUpInProgress:
+            log(f"  account step: sign-up stopped on {host} (signup_in_progress)")
             return "failed"
         for f in fields:
             if _role(f) == "password":
@@ -293,11 +296,17 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         _submit(sc, SIGNUP_BTN_RX)
         _settle(page)
         b = _blockers(page)
-    if b["password"] and (EXISTS_RX.search(b["body"]) or PW_RULE_RX.search(b["body"])):
-        return "failed"  # an account we do not know the password of, or still rejected: the user signs in
+    if b["password"] and EXISTS_RX.search(b["body"]):
+        log(f"  account step: sign-up stopped on {host} (account_exists)")
+        return "failed"  # an account we do not know the password of: the user signs in
+    if b["password"] and PW_RULE_RX.search(b["body"]):
+        log(f"  account step: sign-up stopped on {host} (password_rule)")
+        return "failed"
     if b["challenge"]:
+        log(f"  account step: sign-up paused on {host} (captcha)")
         return "captcha"  # not confirmed: after the user's CAPTCHA the sign-up runs again
     if b["password"] and kind(page) == "signup" and not VERIFY_TEXT_RX.search(b["body"]):
+        log(f"  account step: sign-up stopped on {host} (still_signup_form)")
         return "failed"  # still the sign-up form (a field the site rejected): no account was made
     if site_accounts.confirm(host):
         log(f"  🔑 created an account on {host}")

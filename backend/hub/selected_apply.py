@@ -2266,6 +2266,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
 
 
 if __name__ == "__main__":
+    # Register __main__ under "selected_apply" so lazy `from selected_apply import owner_wait`
+    # shares this exact _DEADLINES / _OWNER_WAIT_USED state instead of importing a second copy.
+    sys.modules["selected_apply"] = sys.modules[__name__]
     params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
     res = run(params.get("task_id", ""),
               fresh_preview=params.get("fresh_preview") is True,

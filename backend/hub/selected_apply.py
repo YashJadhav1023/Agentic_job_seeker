@@ -813,8 +813,12 @@ def review_reason(result, method, url):
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": "The employer's Workday site needs a candidate account or sign-in. Apply there yourself: " + url}
     elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"
-            and result.get("submission_attempted") is not True):
-        # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); the owner applies on the site.
+            and result.get("submission_attempted") is not True
+            and result.get("reason_code") not in {
+                "rate_limited", "human_verification", "posting_closed", "access_denied",
+                "posting_mismatch", "account_required",
+            }):
+        # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); preserve specific codes above.
         result = {**result, "reason_code": "company_site_manual",
                   "reason": "Workday did not open an application form for the bot. Apply on the company site: " + url}
     if result.get("reason"):

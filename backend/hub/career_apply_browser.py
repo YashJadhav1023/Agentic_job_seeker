@@ -2182,9 +2182,23 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res["submission_attempted"] = False
     if scope is None:
         if not _blocked(page, res):
-            # An ATS Apply (Workday / Greenhouse / Lever / Ashby) only opens its form and submits with an explicit
-            # Submit, so no form after it means nothing was sent: needs_review, not form_unconfirmed.
-            res.update(status="no_form", reason="no application form found")
+            # Workday tenants that render only the top "Sign In" utility button (no Apply button) either need an
+            # account or the role is no longer open; report that specifically instead of a vague failure.
+            if res.get("ats") == "workday":
+                try:
+                    sign_in_only = page.locator("[data-automation-id='utilityButtonSignIn']").count() > 0
+                except Exception:  # noqa: BLE001
+                    sign_in_only = False
+                if sign_in_only and not res.get("submission_attempted"):
+                    res.update(
+                        status="no_form",
+                        reason_code="account_required",
+                        reason="This Workday portal shows Sign In only with no open Apply button (closed or account-required). Apply on the company site if still open.",
+                    )
+                else:
+                    res.update(status="no_form", reason="no application form found")
+            else:
+                res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
     return page, scope, descs
@@ -2648,6 +2662,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         step = 0
         replans = 0
         resume_states = {}
+        asked_ats: set[str] = set()
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
@@ -2690,6 +2705,21 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
                     opts_map = job_ctx.get("_missing_options") or job.get("_missing_options") or {}
+                    pending_ats = [lbl for lbl in unanswered if lbl not in asked_ats]
+                    if ask_user is not None and pending_ats and budget["left"] > 0:
+                        synthetic = [
+                            {
+                                "kind": "select" if opts_map.get(lbl) else "text",
+                                "label": lbl,
+                                "name": lbl,
+                                "required": True,
+                                "options": [{"text": str(o), "value": str(o)} for o in (opts_map.get(lbl) or [])],
+                            }
+                            for lbl in pending_ats
+                        ]
+                        asked_ats.update(pending_ats)
+                        if _ask_missing(synthetic, F, job_ctx, ask_user, budget, all_descs=synthetic):
+                            continue  # owner answered via phone alert: re-run ATS adapter with saved answer
                     try:
                         import form_qa
                         for label in unanswered:

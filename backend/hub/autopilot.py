@@ -1151,6 +1151,7 @@ _CONTACT_REASON_TEXT = {
     "verification_stale_or_suppressed": "verification expired or address is suppressed",
     "no_candidates": "no candidate addresses were found",
     "no_lookup_for_route": "no contact lookup is needed for this route",
+    "lookup_cooldown": "contact lookup checked recently; rotating to other jobs first",
 }
 
 
@@ -1211,15 +1212,24 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             ct = {}
         why = {}
         if not ct:
+            has_jd_mail = bool(json.loads(j.get("jd_emails") or "[]"))
+            miss_key = f"lookup_miss:{j['id']}"
+            miss_at = float(core.kv_get(miss_key) or 0) if (not job_ids and not has_jd_mail) else 0.0
             if not needs_contact_lookup(j, restricted):
                 why = {"reason": "no_lookup_for_route", "candidates": 0}  # nothing to look up: keep the lookup budget
-            elif out["lookups"] >= lookup_cap and not json.loads(j.get("jd_emails") or "[]"):
+            elif miss_at and (time.time() - miss_at) < 24 * 3600:
+                out["deferred"] += 1  # avoid starving lower-ranked jobs behind repeated failed lookups
+                note(j, "deferred", "lookup_cooldown")
+                continue
+            elif out["lookups"] >= lookup_cap and not has_jd_mail:
                 out["deferred"] += 1  # contact lookup (web search + SMTP probes) is slow; continue next run
                 note(j, "deferred", "lookup_cap")
                 continue
             else:
                 out["lookups"] += 1
                 ct = pick_contact(profile, c, j, restricted, why)
+                if not ct and not job_ids and not has_jd_mail:
+                    core.kv_set(miss_key, str(time.time()))
         if not ct:
             # No verified recipient is an outreach outcome, not proof of a
             # usable portal route. Retain the existing application type.

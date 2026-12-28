@@ -1810,7 +1810,7 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, o
             if c.execute("SELECT 1 FROM suppression WHERE key IN (?,?)", (r["email"].lower(), r["domain"].lower())).fetchone():
                 exclude("suppressed")
                 continue
-            if contacts.is_junk_email(r["email"]):
+            if contacts.is_junk_email(r["email"]) or contacts.is_non_employer_domain(r["domain"]) or contacts.is_directory_company(r["company"]):
                 exclude("non_recruiting")
                 continue
             # 60-day company/domain deduplication

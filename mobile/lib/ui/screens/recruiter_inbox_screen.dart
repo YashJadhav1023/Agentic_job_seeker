@@ -116,6 +116,7 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
   Future<void> _open(Map<String, dynamic> reply) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,

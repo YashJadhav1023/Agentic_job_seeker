@@ -616,7 +616,7 @@ def create_app() -> FastAPI:
     @app.get("/api/v1/form-questions", dependencies=auth)
     def get_form_questions(all: bool = False):
         import form_qa
-        return {"questions": form_qa.all_questions() if all else form_qa.pending_for_display()}
+        return {"questions": form_qa.all_questions_for_display() if all else form_qa.pending_for_display()}
 
     @app.delete("/api/v1/form-questions/{qid}", dependencies=auth)
     def delete_form_question(qid: int):

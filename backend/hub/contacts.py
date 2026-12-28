@@ -127,10 +127,34 @@ def company_owns_domain(company: str, domain: str) -> bool:
     )
 
 
+_NON_EMPLOYER_TLD_RX = re.compile(r"(?:^|\.)(?:gov|mil|edu)(?:\.[a-z]{2,3})?$|(?:^|\.)ac\.[a-z]{2,3}$", re.I)
+_DIRECTORY_COMPANY_RX = re.compile(
+    r"^\s*(?:find\s+(?:a|an|the|[a-z]+\s+state)\s+.*employers?|self[- ]insured\s+employer)\b",
+    re.I,
+)
+
+
+def is_non_employer_domain(domain: str) -> bool:
+    """True for government, military, academic, or aggregator domains that must not receive cold HR outreach."""
+    d = (domain or "").strip().lower().rstrip(".")
+    if not d:
+        return True
+    if d in JUNK_DOMAINS or d in AGGREGATOR_DOMAINS or _NON_EMPLOYER_TLD_RX.search(d):
+        return True
+    return any(d.endswith("." + agg) for agg in AGGREGATOR_DOMAINS)
+
+
+def is_directory_company(company: str) -> bool:
+    """True when a web-directory page title (e.g. 'Find Washington state employers') was stored as a company name."""
+    return bool(_DIRECTORY_COMPANY_RX.search((company or "").strip()))
+
+
 def record_publication(db, email, company, kind, note):
     """A later, explicit publication can supersede a weak lead for the same employer."""
     domain = domain_of(email)
     if kind not in ("hr_inbox", "post") or is_personal(email) or is_junk_email(email):
+        return
+    if is_non_employer_domain(domain) or is_directory_company(company):
         return
     if not company_owns_domain(company, domain):
         return

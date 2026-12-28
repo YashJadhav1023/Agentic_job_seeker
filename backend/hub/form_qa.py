@@ -599,10 +599,9 @@ def pending() -> list:
     return [_public_question(r) for r in rows]
 
 
-def pending_for_display() -> list:
+def _attach_english(rows: list) -> list:
     """Render English alongside the original, without changing matching keys or choices."""
     import question_english
-    rows = pending()
     cached = {}
     if rows:
         with _db() as c:
@@ -626,10 +625,20 @@ def pending_for_display() -> list:
     return rows
 
 
+def pending_for_display() -> list:
+    """Render English alongside pending prompts, without changing matching keys or choices."""
+    return _attach_english(pending())
+
+
 def all_questions() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa ORDER BY id DESC").fetchall()
     return [_public_question(r) for r in rows]
+
+
+def all_questions_for_display() -> list:
+    """Render English alongside saved/pending prompts for UI display only."""
+    return _attach_english(all_questions())
 
 
 def delete_question(qid: int) -> bool:

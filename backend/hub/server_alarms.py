@@ -41,7 +41,7 @@ def attention_history(a):
 
 def form_questions(a):
     import form_qa
-    return {"questions": form_qa.all_questions() if (a or {}).get("all") else form_qa.pending_for_display()}
+    return {"questions": form_qa.all_questions_for_display() if (a or {}).get("all") else form_qa.pending_for_display()}
 
 
 def form_answer(a):

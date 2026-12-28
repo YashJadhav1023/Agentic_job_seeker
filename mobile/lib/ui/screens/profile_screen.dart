@@ -1119,6 +1119,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   void _showAddCustomQaModal() {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppTheme.surfaceOf(context),

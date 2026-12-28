@@ -354,13 +354,25 @@ void main() {
     expect(find.text('Safety Guardrails'), findsOneWidget);
     expect(find.text('09:00-18:00'), findsOneWidget);
     expect(find.text('1 blocked'), findsOneWidget);
+    final listScroll = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Features'),
+      100,
+      scrollable: listScroll,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Features'), findsOneWidget);
     expect(find.text('$featureCount Features'), findsOneWidget);
     // First group open, others collapsed until tapped.
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('feature:Full Autopilot')),
-      200,
-      scrollable: find.byType(Scrollable).first,
+      100,
+      scrollable: listScroll,
     );
     expect(
       find.byKey(const ValueKey('feature:Full Autopilot')),
@@ -370,8 +382,8 @@ void main() {
     final hrGroup = find.text('HR contacts & email');
     await tester.scrollUntilVisible(
       hrGroup,
-      200,
-      scrollable: find.byType(Scrollable).first,
+      100,
+      scrollable: listScroll,
     );
     await tester.tap(hrGroup);
     await tester.pumpAndSettle();

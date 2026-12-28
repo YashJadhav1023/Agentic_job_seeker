@@ -7,6 +7,59 @@ import pytest
 from test_ats_fillers import F, browser, isolated, run  # noqa: F401
 
 SMART = "https://jobs.smartrecruiters.com/Acme/7440001111-devops-engineer"
+KEKA_PHONE = """
+<form><div class="form-group">
+  <label for="mobilePhone.number">Mobile Phone</label>
+  <select name="mobilePhone.countryCode" class="select2-hidden-accessible" tabindex="-1" aria-hidden="true"
+          style="display:none" onchange="document.querySelector('.select2-selection__rendered').textContent=this.value">
+    <option value=""></option><option value="+91">+91</option><option value="+44">+44</option>
+  </select>
+  <span class="select2-container"><span class="select2-selection__rendered">Select</span></span>
+  <input id="mobilePhone.number" name="mobilePhone.number" maxlength="13" required>
+</div></form>"""
+
+
+def test_keka_phone_pair_reads_back_prefix_and_national_number(browser, F):  # noqa: F811
+    page = browser.new_page()
+    try:
+        for phone, prefix, local in [
+            ("+91 9876543210", "+91", "9876543210"),
+            ("+44 7700 900123", "+44", "7700900123"),
+        ]:
+            page.set_content(KEKA_PHONE)
+            facts = dict(F, phone=phone, country="India")
+            assert ats.prepare("keka", page, facts, {}) == []
+            assert page.locator("select").input_value() == prefix
+            assert page.locator(".select2-selection__rendered").inner_text() == prefix
+            assert page.locator("input").input_value() == local
+            assert not any(d["name"] == "mobilePhone.number" for d in runner._collect(page))
+    finally:
+        page.close()
+
+
+def test_keka_phone_missing_or_unverified_component_blocks_submission(browser, F):  # noqa: F811
+    page = browser.new_page()
+    try:
+        for html, phone in [
+            (KEKA_PHONE, "+49 1234567890"),
+            (KEKA_PHONE, "9876543210"),
+            (KEKA_PHONE, "919876543210"),
+            (KEKA_PHONE, "+44 (0)7700 900123"),
+            (KEKA_PHONE, "+91919876543210"),
+            (KEKA_PHONE.replace("onchange=", "data-unused="), "+91 9876543210"),
+            (KEKA_PHONE.replace("<input ", '<input value="1234567890" '), "+91 9876543210"),
+            (KEKA_PHONE.replace("</select>", '<option value="+91">+91</option></select>'), "+91 9876543210"),
+        ]:
+            page.set_content(html)
+            assert ats.prepare("keka", page, dict(F, phone=phone, country="India"), {}) == ["Mobile phone with country code"]
+            assert page.locator("input").get_attribute("data-ajs-skip") is None
+        page.set_content(KEKA_PHONE)
+        assert ats.prepare("jobvite", page, F, {}) == []
+        assert not page.locator("select").input_value() and not page.locator("input").input_value()
+    finally:
+        page.close()
+
+
 PORTALS = [
     ("smartrecruiters", SMART, "I’m interested", "data-test='apply-button'"),
     ("zohorecruit", "https://acme.zohorecruit.in/jobs/Careers/123456/DevOps", "I am interested", "id='jobs_apply'"),

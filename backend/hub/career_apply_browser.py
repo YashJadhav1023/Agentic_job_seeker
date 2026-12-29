@@ -2394,6 +2394,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     entry_host = urlparse(page.url).hostname or ""
     aria_fallback_tried = False
     aria_fallback_used = False
+    stagehand_used = False
     # A live Apply click on a known ATS opens its form without counting as a submission; if it does NOT lead to a
     # form (or shows a confirmation), its outcome is treated like any other Apply click: never retried.
     ats_clicked = False
@@ -2525,7 +2526,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                                 if extra:
                                     page = extra[0]
                             aria_fallback_used = True
-                            entry_btn_used = {"tag": prop["tag"], "role": prop["role"], "text": prop["text"]}
+                            stagehand_used = bool(prop.get("stagehand"))
+                            entry_btn_used = {
+                                "tag": prop["tag"],
+                                "role": prop["role"],
+                                "text": prop["text"],
+                                "shadow": bool(prop.get("shadow")),
+                            }
                             import form_layouts
                             entry_host = entry_host or form_layouts.normalize_host(entry_url)
                             entry_hash = entry_hash or form_layouts.entry_fingerprint("", entry_host, [entry_btn_used])
@@ -2540,6 +2547,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                             if scope is not None:
                                 res["submission_attempted"] = False
                                 res["tier3_fallback"] = True
+                                if stagehand_used:
+                                    res["tier3_stagehand"] = True
                                 continue
                 hints = _aria_fallback_hints(page)
                 if hints:
@@ -2727,6 +2736,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             form_layouts.build_entry_recipe(
                 entry_btn_used, hops=hops, manual_link=entry_manual_used,
                 seq_param=seq_param, aria_fallback=aria_fallback_used,
+                stagehand=stagehand_used,
             ),
             status="form_opened",
         )

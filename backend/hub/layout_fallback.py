@@ -61,8 +61,30 @@ def _validate_proposal(proposal) -> tuple[str, str] | None:
     return role, name
 
 
-def propose_apply_control(page, llm_fn=None) -> dict | None:
-    """Return {'role', 'name', 'locator'} for ONE safe unambiguous Apply control, or None."""
+def _resolve_unique_locator(page, role: str, name: str, *, in_iframe: bool = False, iframe_ordinal: int = 0):
+    """Return the single visible Playwright locator matching (role, name), piercing Shadow DOM or iframe."""
+    try:
+        if in_iframe:
+            iframes = page.locator("iframe")
+            if iframe_ordinal < 0 or iframe_ordinal >= iframes.count():
+                return None
+            frame = iframes.nth(iframe_ordinal).content_frame
+            loc = frame.get_by_role(role, name=name, exact=True)
+        else:
+            # Playwright get_by_role() natively pierces open Shadow DOM.
+            loc = page.get_by_role(role, name=name, exact=True)
+        visible = []
+        count = min(loc.count(), 10)
+        for idx in range(count):
+            el = loc.nth(idx)
+            if el.is_visible():
+                visible.append(el)
+        return visible[0] if len(visible) == 1 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _propose_via_aria(page, llm_fn=None) -> dict | None:
     try:
         snap = page.locator("body").aria_snapshot(timeout=2000) or ""
     except Exception:  # noqa: BLE001
@@ -96,16 +118,62 @@ def propose_apply_control(page, llm_fn=None) -> dict | None:
     if not validated:
         return None
     role, name = validated
-    try:
-        loc = page.get_by_role(role, name=name, exact=True)
-        visible = []
-        count = min(loc.count(), 10)
-        for idx in range(count):
-            el = loc.nth(idx)
-            if el.is_visible():
-                visible.append(el)
-        if len(visible) != 1:
+    el = _resolve_unique_locator(page, role, name)
+    if el is None:
+        return None
+    return {"role": role, "name": name, "locator": el, "tag": role, "text": name, "aria_fallback": True}
+
+
+def _propose_via_stagehand(page, stagehand_fn=None) -> dict | None:
+    if stagehand_fn is None:
+        import stagehand_fallback
+        if not stagehand_fallback.enabled():
             return None
-        return {"role": role, "name": name, "locator": visible[0], "tag": role, "text": name, "aria_fallback": True}
+        stagehand_fn = stagehand_fallback.observe_apply_control
+    try:
+        cand = stagehand_fn(getattr(page, "url", "") or "")
     except Exception:  # noqa: BLE001
         return None
+    if not isinstance(cand, dict):
+        return None
+    validated = _validate_proposal({
+        "action": "click_apply",
+        "role": cand.get("role") or cand.get("tag") or "",
+        "name": cand.get("name") or cand.get("text") or "",
+    })
+    if not validated:
+        return None
+    role, name = validated
+    in_iframe = bool(cand.get("in_iframe"))
+    try:
+        iframe_ordinal = max(0, int(cand.get("iframe_ordinal") or 0))
+    except (TypeError, ValueError):
+        iframe_ordinal = 0
+    el = _resolve_unique_locator(page, role, name, in_iframe=in_iframe, iframe_ordinal=iframe_ordinal)
+    if el is None:
+        return None
+    return {
+        "role": role,
+        "name": name,
+        "locator": el,
+        "tag": role,
+        "text": name,
+        "aria_fallback": True,
+        "stagehand": True,
+        "shadow": bool(cand.get("shadow")),
+        "in_iframe": in_iframe,
+    }
+
+
+def propose_apply_control(page, llm_fn=None, stagehand_fn=None) -> dict | None:
+    """Return {'role', 'name', 'locator'} for ONE safe unambiguous Apply control, or None.
+
+    Tries fast PII-scrubbed aria_snapshot() first; if that misses (e.g. iframe / deep Shadow DOM),
+    falls back to guarded self-hosted Stagehand observe() when enabled.
+    """
+    aria_hit = _propose_via_aria(page, llm_fn=llm_fn)
+    if aria_hit is not None:
+        return aria_hit
+    if stagehand_fn is not None or llm_fn is None:
+        return _propose_via_stagehand(page, stagehand_fn=stagehand_fn)
+    return None

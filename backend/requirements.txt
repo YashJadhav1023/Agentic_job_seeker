@@ -16,6 +16,7 @@ mailscout==0.1.1
 python-jobspy==1.4.1
 # --- browser bots (job-automation uses Playwright, multi-platform bot uses Selenium)
 playwright==1.64.1
+stagehand==4.5.0
 selenium==4.51.0
 webdriver-manager==4.1.2
 python-dotenv==1.2.4

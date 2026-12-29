@@ -30,7 +30,7 @@ _TABLE = """CREATE TABLE IF NOT EXISTS form_layouts(
   UNIQUE(ats, host, layout_hash, step_kind)
 )"""
 
-_ALLOWED_ENTRY_KEYS = {"hops", "tag", "role", "selector_hint", "shadow", "manual_link", "seq_param", "aria_fallback"}
+_ALLOWED_ENTRY_KEYS = {"hops", "tag", "role", "selector_hint", "shadow", "manual_link", "seq_param", "aria_fallback", "stagehand"}
 _ALLOWED_FORM_KEYS = {"field_count", "widgets", "nav"}
 _ALLOWED_WIDGET_KEYS = {"key", "kind", "widget", "act", "verified", "verify_mode"}
 _ALLOWED_NAV_KEYS = {"tag", "kind", "label"}
@@ -127,7 +127,7 @@ def sanitize_entry_recipe(recipe: dict | None) -> dict:
                 out[k] = max(1, min(3, int(v)))
             except (TypeError, ValueError):
                 pass
-        elif k in ("shadow", "manual_link", "aria_fallback"):
+        elif k in ("shadow", "manual_link", "aria_fallback", "stagehand"):
             out[k] = bool(v)
         elif k == "selector_hint":
             h = _safe_hint(v)
@@ -186,7 +186,7 @@ def sanitize_form_recipe(recipe: dict | None) -> dict:
 
 
 def build_entry_recipe(button: dict | None, hops: int = 1, manual_link: bool = False,
-                       seq_param: str = "", aria_fallback: bool = False) -> dict:
+                       seq_param: str = "", aria_fallback: bool = False, stagehand: bool = False) -> dict:
     b = button or {}
     return sanitize_entry_recipe({
         "hops": hops,
@@ -197,6 +197,7 @@ def build_entry_recipe(button: dict | None, hops: int = 1, manual_link: bool = F
         "manual_link": bool(manual_link),
         "seq_param": seq_param,
         "aria_fallback": bool(aria_fallback),
+        "stagehand": bool(stagehand),
     })
 
 

@@ -1538,7 +1538,41 @@ def _click_button(scope, b):
     (scope.locator('[data-ajsf="1"]').first if overlay else loc).click(timeout=8000)
 
 
-def _dismiss_cookies(page):
+_CMP_DECLINE_SELECTORS = (
+    "#onetrust-reject-all-handler",
+    "#CybotCookiebotDialogBodyButtonDecline",
+    "#didomi-notice-disagree-button",
+    ".cky-btn-reject",
+    ".osano-cm-deny",
+    ".onetrust-close-btn-handler",
+    "#onetrust-close-btn-container button",
+)
+_CMP_OVERLAY_CHECK_JS = """el => {
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const x = Math.min(Math.max(r.left + r.width / 2, 1), window.innerWidth - 1);
+  const y = Math.min(Math.max(r.top + r.height / 2, 1), window.innerHeight - 1);
+  const top = document.elementFromPoint(x, y);
+  if (!top || top === el || el.contains(top) || top.contains(el)) return false;
+  const cmpSel = '#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk,.onetrust-pc-dark-filter,'
+    + '#CybotCookiebotDialog,#CybotCookiebotDialogUnderlay,#didomi-notice,#truste-consent-track,'
+    + '#usercentrics-root,.qc-cmp2-container,.cky-consent-container,.osano-cm-window,'
+    + '[id*=cookie i],[class*=cookie i],[id*=consent-sdk i],[class*=dark-filter i]';
+  for (let cur = top; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    if (cur.matches(cmpSel)) return true;
+    const cs = getComputedStyle(cur);
+    const z = parseInt(cs.zIndex, 10) || 0;
+    if ((cs.position === 'fixed' || cs.position === 'absolute') && z >= 1000 && !cur.querySelector('input[type=text],input[type=email],textarea')) {
+      const hint = (cur.id + ' ' + String(cur.className) + ' ' + (cur.innerText || '')).toLowerCase();
+      if (/cookie|consent|onetrust|privacy|didomi|cookiebot/.test(hint)) return true;
+    }
+  }
+  return false;
+}"""
+
+
+def _dismiss_cookies(page) -> bool:
+    """Dismiss cookie/CMP banners preferring Reject/Decline/Close over accept. Returns True if a control was clicked."""
     try:
         buttons = _buttons(page)
         for b in buttons:
@@ -1546,14 +1580,66 @@ def _dismiss_cookies(page):
                     and b["text"].strip().casefold() == "decline non-essential"):
                 _click_button(page, b)
                 page.wait_for_timeout(500)
-                return
+                return True
+        for sel in _CMP_DECLINE_SELECTORS:
+            try:
+                loc = page.locator(sel).first
+                if loc.count() > 0 and loc.is_visible(timeout=200):
+                    loc.click(timeout=2500)
+                    page.wait_for_timeout(500)
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
         for b in buttons:
             if b.get("cookie") and COOKIE_RX.match(b["text"]) and b["tag"] != "a":
                 _click_button(page, b)
                 page.wait_for_timeout(500)
-                return
+                return True
     except Exception:  # noqa: BLE001
         pass
+    return False
+
+
+def _is_cookie_overlay_blocking(loc) -> bool:
+    try:
+        return bool(loc.evaluate(_CMP_OVERLAY_CHECK_JS, timeout=1500))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _safe_click(page, loc, timeout: int = 4000) -> None:
+    """Click `loc`; if a late cookie/CMP overlay blocks pointer events, dismiss it once and retry."""
+    try:
+        loc.click(timeout=timeout)
+        return
+    except Exception:
+        if page is None or not _is_cookie_overlay_blocking(loc):
+            raise
+        if not _dismiss_cookies(page):
+            raise
+        for _ in range(6):
+            if not _is_cookie_overlay_blocking(loc):
+                break
+            page.wait_for_timeout(200)
+        loc.click(timeout=timeout)
+
+
+def _find_options(scope, loc, selector: str) -> list:
+    """Find visible dropdown options in `scope`, falling back to `loc.page` for body-portaled menus."""
+    try:
+        vis = [o for o in scope.locator(selector).all() if o.is_visible()]
+        if vis:
+            return vis
+    except Exception:  # noqa: BLE001
+        pass
+    # Keep iframe boundaries intact: only widen when `scope` is a Locator inside the same document.
+    page = getattr(loc, "page", None)
+    if page is not None and scope is not page and not hasattr(scope, "frame_element"):
+        try:
+            return [o for o in page.locator(selector).all() if o.is_visible()]
+        except Exception:  # noqa: BLE001
+            pass
+    return []
 
 
 def _workday_manual_link(source, href):
@@ -1762,14 +1848,19 @@ _LISTBOX_SELECTED_JS = r"""e => {
 
 def _pick_listbox(loc, want: str) -> bool:
     """Open a div[role=listbox], click the one visible option that exactly matches, and verify what the listbox shows."""
-    loc.click(timeout=6000)
+    _safe_click(getattr(loc, "page", None), loc, timeout=6000)
     options = loc.locator("[role=option]:visible")
+    if options.count() == 0:
+        import json as _json
+        ctrl = loc.get_attribute("aria-controls")
+        if ctrl:
+            options = loc.page.locator(f'[id={_json.dumps(ctrl)}] [role=option]:visible')
     options.first.wait_for(timeout=1000)
     matches = [o for o in options.all() if norm(o.inner_text()) == norm(want)]
     if len(matches) != 1:
         loc.page.keyboard.press("Escape")
         return False  # missing or ambiguous: never guess
-    matches[0].click(timeout=3000)
+    _safe_click(getattr(loc, "page", None), matches[0], timeout=3000)
     return norm(loc.evaluate(_LISTBOX_SELECTED_JS)) == norm(want)
 
 
@@ -1854,7 +1945,7 @@ def _set_native_checked(scope, loc, checked: bool, why: dict | None = None) -> b
     if how == "label":
         label = scope.locator("[data-ajs-label]").first
         try:
-            label.click(timeout=3000)
+            _safe_click(getattr(loc, "page", None), label, timeout=3000)
         except Exception as e:  # noqa: BLE001 - another layer takes the pointer: click input below
             if why is not None:
                 why["label_error"] = type(e).__name__
@@ -2017,13 +2108,25 @@ def _combobox_value(loc) -> str:
 
 
 def _open_combobox(scope, loc, selector: str = "[role=option]") -> None:
-    """Click/focus a combobox when collapsed or showing no visible options (e.g. Eightfold AI)."""
+    """Open a combobox reliably across click overlays, ArrowDown triggers, and toggle chevrons."""
+    page = getattr(loc, "page", None)
     try:
         expanded = (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() == "true"
-        has_opts = any(o.is_visible() for o in scope.locator(selector).all())
+        has_opts = bool(_find_options(scope, loc, selector))
         if not expanded or not has_opts:
-            loc.click(timeout=4000)
-            loc.page.wait_for_timeout(200)
+            _safe_click(page, loc, timeout=4000)
+            if page is not None:
+                page.wait_for_timeout(200)
+            if (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() != "true":
+                loc.press("ArrowDown", timeout=2000)
+                if page is not None:
+                    page.wait_for_timeout(200)
+            if (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() != "true":
+                toggle = loc.locator("xpath=..").locator("button[aria-expanded], [aria-haspopup='listbox']").first
+                if toggle.count() > 0 and toggle.is_visible(timeout=500):
+                    _safe_click(page, toggle, timeout=3000)
+                    if page is not None:
+                        page.wait_for_timeout(200)
     except Exception:  # noqa: BLE001 - fall back to fill() below, which reports its own error
         pass
 
@@ -2039,7 +2142,7 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             if d.get("widget") == "chip_list":
                 return _fill_chip_list(scope, loc, d, val, why=why)
             if d.get("widget") == "contenteditable":
-                loc.click(timeout=4000)
+                _safe_click(getattr(loc, "page", None), loc, timeout=4000)
                 try:
                     loc.fill(str(val), timeout=4000)
                 except Exception:  # noqa: BLE001 - some rich editors ignore fill(); use keyboard insert
@@ -2062,16 +2165,18 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                     for query in search_terms(val, phone=phone_code):
                         loc.fill(query, timeout=6000)
                         loc.page.wait_for_timeout(600)
-                        visible = [o for o in scope.locator(selector).all() if o.is_visible()]
+                        control = loc.get_attribute("aria-controls") or control
+                        selector = f'[id={json.dumps(control)}] [role=option]' if control else '[role=option]'
+                        visible = _find_options(scope, loc, selector)
                         if not visible:
                             _open_combobox(scope, loc, selector)
                             loc.page.wait_for_timeout(400)
-                            visible = [o for o in scope.locator(selector).all() if o.is_visible()]
+                            visible = _find_options(scope, loc, selector)
                         choices = [{"text": o.inner_text()} for o in visible]
                         handled, index = match_locale_option(choices, val)
                         if not handled or index is None:
                             continue
-                        visible[index].click(timeout=3000)
+                        _safe_click(getattr(loc, "page", None), visible[index], timeout=3000)
                         actual = _combobox_value(loc)
                         return bool(actual.strip()) and match_locale_option([{"text": actual}], choices[index]["text"]) == (True, 0)
                     loc.fill("", timeout=3000)
@@ -2081,30 +2186,32 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             loc.fill(str(val), timeout=6000)
             if d.get("role") == "combobox":
                 import json as _json
+                loc.page.wait_for_timeout(600)
                 control = loc.get_attribute("aria-controls")
                 cb_sel = f'[id={_json.dumps(control)}] [role=option]' if control else '[role=option]'
-                # A typed city is not necessarily the first suggestion. Select only a matching visible value.
-                loc.page.wait_for_timeout(600)
-                options = scope.locator(cb_sel)
-                if not any(o.is_visible() for o in options.all()):
+                # Search both `scope` and document body portals for dynamic combobox menus.
+                vis_opts = _find_options(scope, loc, cb_sel)
+                if not vis_opts:
                     _open_combobox(scope, loc, cb_sel)
                     loc.page.wait_for_timeout(400)
-                    options = scope.locator(cb_sel)
-                if control and not any(o.is_visible() for o in options.all()):
-                    options = scope.locator('[role=option]')
-                matches = [o for o in options.all() if o.is_visible() and norm(o.inner_text()) == norm(val)]
+                    control = loc.get_attribute("aria-controls") or control
+                    cb_sel = f'[id={_json.dumps(control)}] [role=option]' if control else '[role=option]'
+                    vis_opts = _find_options(scope, loc, cb_sel)
+                if control and not vis_opts:
+                    vis_opts = _find_options(scope, loc, '[role=option]')
+                matches = [o for o in vis_opts if norm(o.inner_text()) == norm(val)]
                 if not matches and (intent(d) == "city" or re.search(r"\b(?:city|location)\b", d.get("label") or "", re.I)):
                     # "Pune" typed, "Pune, Maharashtra, India" listed: take the first city pattern with exactly one hit.
                     from ats import kit
                     pats = kit.city_patterns(F) if F and F.get("city") else [f"^{re.escape(str(val))}\\b"] if str(val).strip() else []
-                    visible = [o for o in options.all() if o.is_visible()]
+                    visible = vis_opts
                     texts = [o.inner_text().strip() for o in visible]
                     for p in pats:
                         hits = [i for i, t in enumerate(texts) if re.search(p, t, re.I)]
                         if hits:
                             if len(hits) != 1:
                                 return False  # ambiguous: never guess
-                            visible[hits[0]].click(timeout=3000)
+                            _safe_click(getattr(loc, "page", None), visible[hits[0]], timeout=3000)
                             chosen = texts[hits[0]]
                             actual = _combobox_value(loc)
                             return bool(actual.strip()) and (norm(actual) in (norm(val), norm(chosen))
@@ -2112,7 +2219,7 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                     return False
                 if len(matches) != 1:
                     return False
-                matches[0].click(timeout=3000)
+                _safe_click(getattr(loc, "page", None), matches[0], timeout=3000)
             actual = _combobox_value(loc) if d.get("role") == "combobox" else loc.input_value()
             if intent(d) == "phone" and actual.strip() and digits(actual) != digits(val):
                 return _iti_phone_ok(loc, actual, val)
@@ -2139,19 +2246,19 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
         elif act == "choose":  # radio group
             target = scope.locator(f'[data-ajs="{d["options"][val]["i"]}"]').first
             if d.get("widget") == "yesno_buttons":
-                target.click(timeout=6000)
+                _safe_click(getattr(loc, "page", None), target, timeout=6000)
                 loc.page.wait_for_timeout(150)
                 from ats import onepage
                 return onepage._is_yesno_selected(target)
             if target.get_attribute("role") == "radio" and target.evaluate("e => e.tagName") != "INPUT":
-                target.click(timeout=6000)
+                _safe_click(getattr(loc, "page", None), target, timeout=6000)
                 return target.get_attribute("aria-checked") == "true"
             return _set_native_checked(scope, target, True, why)
         elif act in ("check", "uncheck"):
             checked = act == "check"
             if loc.get_attribute("role") == "checkbox" and loc.evaluate("e => e.tagName") != "INPUT":
                 if (loc.get_attribute("aria-checked") == "true") != checked:
-                    loc.click(timeout=6000)
+                    _safe_click(getattr(loc, "page", None), loc, timeout=6000)
                 return (loc.get_attribute("aria-checked") == "true") == checked
             return _set_native_checked(scope, loc, checked, why)
         elif act == "upload":
@@ -2205,6 +2312,37 @@ def _naukri_posting_shows_applied(page, job: dict, res: dict) -> bool:
     return shown
 
 
+def _record_unfilled_questions(descs: list[dict], job: dict) -> None:
+    """Record unfilled non-file/non-marketing controls blocking a disabled Submit in form_qa so users answer once."""
+    try:
+        import form_qa
+        for d in descs or []:
+            kind = d.get("kind")
+            empty = ((kind in ("text", "textarea", "select") and not str(d.get("value") or "").strip())
+                     or (kind in ("checkbox", "radio") and not d.get("checked")))
+            if not empty or kind == "file":
+                continue
+            it = intent(d)
+            if it in ("marketing", "captcha", "middle"):
+                continue
+            lbl = (d.get("label") or d.get("name") or "").strip()
+            if not lbl:
+                continue
+            opts = [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")]
+            form_qa.record_unanswered(
+                lbl,
+                opts,
+                job.get("company", ""),
+                group=(d.get("group") or "").strip(),
+                location=job.get("location", ""),
+                job_url=job.get("url", ""),
+                job_id=job.get("id"),
+                job_title=job.get("title", ""),
+            )
+    except Exception:  # noqa: BLE001 - QA recording must never break apply outcomes
+        pass
+
+
 def _unfilled_labels(descs: list[dict], limit: int = 8) -> list[str]:
     """B50: the controls a disabled Submit may be waiting for (empty boxes, unticked boxes, no file), by label only."""
     out = []
@@ -2253,7 +2391,7 @@ def _probe_combobox_options(scope, descs: list) -> None:
               });
             }""")
             marked_pre = True
-            loc.click(timeout=2000)
+            _safe_click(getattr(loc, "page", None), loc, timeout=2000)
             loc.page.wait_for_timeout(300)
             ctrl_ids = (loc.get_attribute("aria-controls", timeout=1000) or "").split()
             expanded = (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() == "true"
@@ -3317,6 +3455,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if _route_changed(job, res, page, scope, shot_dir=shot_dir):
                 return res
+            if step == 0 and platform == "career":
+                # Late cookie backdrops (e.g. OneTrust on /careers/apply) can intercept combobox/upload clicks.
+                _dismiss_cookies(page)
             kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
             if b["challenge"]:
@@ -3607,6 +3748,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if not nxt and submit_controls and not submit:
                 held_by = _unfilled_labels(refreshed)
+                _record_unfilled_questions(refreshed, job)
                 res.update(status="unresolved", reason_code="submit_disabled",
                            reason="Submit is disabled after filling the form"
                            + (f"; still empty or unticked: {'; '.join(held_by)}" if held_by else ""))

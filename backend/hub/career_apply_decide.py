@@ -38,6 +38,53 @@ _DATA_PROCESSING_RX = re.compile(
     r"\b(?:data processing|processing(?: or storage)? of (?:the|my|your) (?:personal )?data|process (?:my|your) (?:personal )?data)\b"
 )
 _TERMS_CLAUSE_RX = re.compile(r"\bterms (?:and conditions|of (?:use|service))\b|\bt ?(?:&|and) ?c\b")
+_PARTY_SUFFIX_RX = (
+    r"(?:\s+(?:private|pvt|limited|ltd|inc|llc|llp|corp|corporation|co|company|"
+    r"india|technologies|solutions|services|group|holdings))*"
+)
+
+
+def _vendor_tokens(job: dict | None) -> set[str]:
+    """Derive the current ATS vendor name(s) dynamically from job metadata and posting URL."""
+    from urllib.parse import urlparse
+    j = job or {}
+    out: set[str] = set()
+    ats_name = norm(j.get("ats") or "")
+    for tok in ats_name.split():
+        if len(tok) >= 3:
+            out.add(tok)
+    for key in ("apply_url", "url"):
+        raw = str(j.get(key) or "").strip()
+        if not raw:
+            continue
+        try:
+            host = (urlparse(raw).hostname or "").strip().lower().rstrip(".")
+        except ValueError:
+            continue
+        parts = [p for p in host.split(".") if p and p not in ("www", "jobs", "careers", "apply", "com", "io", "ai", "co", "in", "net", "org", "app")]
+        if len(parts) >= 2:
+            # Registrable vendor label (e.g. myworkdayjobs, keka, greenhouse, oraclecloud, eightfold, icims).
+            vendor = parts[-1]
+            if len(vendor) >= 4:
+                out.add(vendor)
+                # Also strip common 'my<vendor>jobs' wrapper (e.g. myworkdayjobs -> workday).
+                m = re.fullmatch(r"my([a-z]{4,})jobs?", vendor)
+                if m:
+                    out.add(m.group(1))
+    return out
+
+
+def _strip_privacy_policy_parties(label: str, company: str, job: dict | None = None) -> str:
+    """Strip only named 'privacy policy of <this employer|current ATS vendor>' phrases for unmarked B50 consent checks."""
+    out = label
+    for vendor in sorted(_vendor_tokens(job), key=len, reverse=True):
+        out = re.sub(rf"\bprivacy policy of {re.escape(vendor)}{_PARTY_SUFFIX_RX}\b", "privacy policy", out)
+    comp = norm(company or "")
+    tokens = [re.escape(tok) for tok in comp.split() if tok]
+    if tokens:
+        pat = r"\bprivacy policy of " + r"\s+".join(tokens) + _PARTY_SUFFIX_RX + r"\b"
+        out = re.sub(pat, "privacy policy", out)
+    return out
 
 # Words that join a calling code to the number it belongs to ("Mobile number including dialling code").
 _FULL_PHONE_RX = re.compile(r"\b(?:n[uú]m\w*|incl\w*|with|avec|mit|con|com)\b|nummer|#|番号|号码|號碼|含")
@@ -689,13 +736,14 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 return ("check" if answer else "uncheck", None, note)
             return unresolved("screening answer unknown")
         consent_label = norm(label)
+        app_consent_label = _strip_privacy_policy_parties(consent_label, job.get("company", ""), job=job)
         if (it == "consent" and req and DATA_CONSENT_RX.search(consent_label)
                 and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(" ", consent_label))):
             return ("check", None, "consent")
         if (it == "consent" and DATA_CONSENT_RX.search(consent_label) and _APPLICATION_CONSENT_RX.search(consent_label)
                 and _DATA_PROCESSING_RX.search(consent_label) and not _TERMS_CLAUSE_RX.search(consent_label)
                 and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(
-                    " ", _APPLICATION_DATA_CONSENT_WORDING_RX.sub(" ", consent_label)))):
+                    " ", _APPLICATION_DATA_CONSENT_WORDING_RX.sub(" ", app_consent_label)))):
             # B50 (Keka): "By applying, you hereby accept the data processing terms ... as part of this job
             # application" gates Apply Now without a required mark. Consent only for this application, nothing else.
             return ("check", None, "consent for this application")

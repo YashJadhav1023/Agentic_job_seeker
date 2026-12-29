@@ -2473,9 +2473,10 @@ _REQUIRED_EXTRA_DOC_JS = r"""() => {
     if (!t || t.length > 80 || !labelRx.test(t) || !/\*/.test(t)) continue;
     const box = el.closest('div,section,fieldset') || el.parentElement;
     if (!box) continue;
-    // Skip when a standard <input type="file"> already lives inside this widget or a file is already attached.
-    if (box.querySelector('input[type=file]')) continue;
-    const hasAttached = [...box.querySelectorAll('span,div,a,li')].some(n => isVis(n) && /\.(?:pdf|docx?|png|jpe?g)\b/i.test(n.innerText || ''));
+    // Skip only when a file input inside this widget already holds a file, or a real filename is displayed.
+    const hasInputFile = [...box.querySelectorAll('input[type=file]')].some(f => f.files && f.files.length > 0);
+    if (hasInputFile) continue;
+    const hasAttached = [...box.querySelectorAll('span,div,a,li')].some(n => isVis(n) && /\b[A-Za-z0-9_-]{2,}\.(?:pdf|docx?|png|jpe?g)\b/i.test(n.innerText || ''));
     if (hasAttached) continue;
     const hasBtn = [...box.querySelectorAll('button,[role=button],a,label')].some(b => isVis(b) && btnRx.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
     if (hasBtn && !out.includes(t)) out.push(t);

@@ -137,12 +137,13 @@ def test_required_extra_documents_detector_catches_keka_style_button():
     ctx = br.new_context(viewport={"width": 1280, "height": 800})
     page = ctx.new_page()
     try:
-        # Required custom upload widget without <input type="file"> -> detected!
+        # Required custom upload widget with EMPTY hidden <input type="file"> (real Keka DOM) -> detected!
         page.set_content("""
         <html><body><form>
           <div>
             <label>Additional Documents *</label>
-            <button type="button">Add attachment</button>
+            <input type="file" hidden class="file-upload" data-field-identifier="additionalDocuments">
+            <a class="file-upload-link">Add attachment 10MB max size (.pdf, .docx)</a>
           </div>
           <div>
             <label>Optional Portfolio</label>

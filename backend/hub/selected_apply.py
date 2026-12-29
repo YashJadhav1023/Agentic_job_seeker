@@ -36,7 +36,8 @@ OUTCOMES = {"unresolved": "requires_input", "login": "login_required", "captcha"
 NAUKRI_PREVIEW_REASON = "Naukri did not open this job for the bot. Open it and apply yourself."
 _NO_ENDPOINT_ATS_RX = re.compile(
     r"^(?:(?P<sub1>.+)\.)?(?P<base>keka\.com|zohorecruit\.(?:com|in)|smartrecruiters\.com|icims\.com|"
-    r"successfactors\.(?:com|eu)|bamboohr\.com|avature\.net|contactrh\.com|rippling\.com)$",
+    r"successfactors\.(?:com|eu)|sapsf\.(?:com|eu)|bamboohr\.com|avature\.net|contactrh\.com|contacthr\.com|"
+    r"ripplehire\.com|rippling\.com)$",
     re.I,
 )
 _PATH_TENANT_ATS_BASES = frozenset({"smartrecruiters.com", "rippling.com"})

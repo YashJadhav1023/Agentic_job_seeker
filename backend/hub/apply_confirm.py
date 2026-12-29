@@ -37,7 +37,13 @@ REJECT_RX = re.compile(
 # Senders that confirm on behalf of many employers; their mail must name the employer.
 ATS_SENDERS = {"myworkday.com", "workday.com", "myworkdayjobs.com", "greenhouse.io", "greenhouse-mail.io", "lever.co",
                "ashbyhq.com", "smartrecruiters.com", "smartrecruitersmail.com", "icims.com", "taleo.net",
-               "successfactors.com", "naukri.com", "linkedin.com", "indeed.com", "indeedemail.com",
+               "successfactors.com", "successfactors.eu", "sapsf.com", "sapsf.eu",
+               "oraclecloud.com", "oracle.com", "avature.net", "rippling.com",
+               "workable.com", "workablemail.com", "jobvite.com", "bamboohr.com",
+               "zohorecruit.com", "zohorecruit.in", "darwinbox.in", "eightfold.ai",
+               "phenompeople.com", "teamtailor-mail.com", "recruitee-mail.com",
+               "contactrh.com", "contacthr.com", "ripplehire.com",
+               "naukri.com", "linkedin.com", "indeed.com", "indeedemail.com",
                "recruitify.ai"}
 ATS_HOSTS = {s for s in ATS_SENDERS} | {"jobs.lever.co", "ashbyhq.com", "jobvite.com", "workable.com", "keka.com", "kekamail.com"}
 COMPANY_SUFFIX_RX = re.compile(r"\b(pvt|private|ltd|limited|inc|llc|llp|plc|corp|corporation|co|company|gmbh)\b\.?", re.I)
@@ -134,7 +140,20 @@ def _pick(cands: list, mail: dict) -> dict | None:
         named = _named_title(text, c["company"])
         return c if not named or title_matches(c["title"], named, need=0.75) else None
     titled = [c for c in fits if c["title"] and title_matches(c["title"], text, need=0.75)]
-    return titled[0] if len(titled) == 1 else None
+    if len(titled) == 1:
+        return titled[0]
+    if len(titled) > 1:
+        flat = " ".join(text.casefold().split())
+        exact = []
+        for c in titled:
+            t = " ".join((c["title"] or "").casefold().split())
+            if len(t) >= 5 and re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", flat):
+                exact.append((t, c))
+        # Drop shorter exact titles subsumed by a longer matched title (e.g. "Cloud Engineer" inside "Senior Cloud Engineer").
+        dom = [c for t, c in exact if not any(t2 != t and t in t2 for t2, _ in exact)]
+        if len(dom) == 1:
+            return dom[0]
+    return None
 
 
 OPEN_STATES = ("form_unconfirmed", "needs_review")

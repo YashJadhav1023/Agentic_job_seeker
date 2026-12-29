@@ -114,9 +114,10 @@ def ats_jobs(slug: str, http=None) -> tuple:
 
 # ---------------------------------------------------------------- web search for the role on the company's own site
 ATS_HOST_RX = re.compile(r"(^|\.)(myworkdayjobs\.com|myworkdaysite\.com|greenhouse\.io|lever\.co|smartrecruiters\.com|ashbyhq\.com|workable\.com|"
-                         r"darwinbox\.in|successfactors\.(com|eu)|taleo\.net|icims\.com|oraclecloud\.com|jobvite\.com|"
+                         r"darwinbox\.in|successfactors\.(com|eu)|sapsf\.(com|eu)|taleo\.net|icims\.com|oraclecloud\.com|jobvite\.com|"
                          r"bamboohr\.com|breezy\.hr|recruitee\.com|keka\.com|zohorecruit\.(com|in)|freshteam\.com|"
-                         r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com)|contactrh\.com|rippling\.com)$", re.I)
+                         r"eightfold\.ai|phenompeople\.com|avature\.net|teamtailor\.com|personio\.(de|com)|contactrh\.com|contacthr\.com|"
+                         r"ripplehire\.com|rippling\.com)$", re.I)
 JOBPAGE_RX = re.compile(r"(job|career|position|opening|requisition|vacanc|apply)", re.I)
 WORKDAY_GENERIC_COMPANY_WORDS = {
     "software", "careers", "career", "jobs", "job", "global", "solutions", "technologies",

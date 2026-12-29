@@ -91,6 +91,155 @@ class AutomationProgress extends StatelessWidget {
   }
 }
 
+/// Zero-PII application funnel: stages, portal/ATS breakdown, and fit-band stats.
+class FunnelCard extends StatelessWidget {
+  const FunnelCard(this.data, {super.key});
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final stages = (data['stages'] as List? ?? const [])
+        .whereType<Map>()
+        .toList(growable: false);
+    final portals = (data['by_portal'] as List? ?? const [])
+        .whereType<Map>()
+        .toList(growable: false);
+    final bands = (data['by_fit'] as List? ?? const [])
+        .whereType<Map>()
+        .toList(growable: false);
+    final maxCount = stages.fold<int>(
+      1,
+      (m, s) => _n(s['count']) > m ? _n(s['count']) : m,
+    );
+    return _card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _title('Application funnel'),
+          for (final s in stages) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 112,
+                    child: Text(
+                      '${s['label'] ?? ''}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondaryOf(context),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        minHeight: 8,
+                        value: (_n(s['count']) / maxCount).clamp(0.0, 1.0),
+                        color: AppTheme.primaryOf(context),
+                        backgroundColor: AppTheme.borderOf(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      '${_n(s['count'])}',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (portals.isNotEmpty) ...[
+            const Divider(height: 20),
+            _title('By portal / ATS'),
+            for (final p in portals.take(10))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${p['label'] ?? p['portal'] ?? ''}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          Text(
+                            '${_n(p['applied'])} applied · ${_n(p['unconfirmed'])} unconfirmed · ${_n(p['blocked'])} blocked (of ${_n(p['attempted'])})',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondaryOf(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (p['copilot_recommended'] == true)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.warnOf(context).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          'Use Copilot',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.warnOf(context),
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        '${p['apply_pct'] ?? 0}%',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12.5,
+                          color: AppTheme.successOf(context),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+          if (bands.isNotEmpty) ...[
+            const Divider(height: 20),
+            _title('By fit score'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final b in bands)
+                  _CountChip(
+                    '${b['label'] ?? b['band']} · ${_n(b['applied'])} applied',
+                    _n(b['jobs']),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Progress report: totals, the last seven days, jobs by stage, best jobs still waiting, recent emails.
 class ReportScreen extends ConsumerWidget {
   const ReportScreen({super.key});
@@ -98,6 +247,7 @@ class ReportScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final rep = ref.watch(trackerProvider);
+    final funnelAsync = ref.watch(funnelProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Progress report'),
@@ -105,7 +255,10 @@ class ReportScreen extends ConsumerWidget {
           IconButton(
             tooltip: 'Refresh tracker report',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(trackerProvider),
+            onPressed: () {
+              ref.invalidate(trackerProvider);
+              ref.invalidate(funnelProvider);
+            },
           ),
         ],
       ),
@@ -123,10 +276,15 @@ class ReportScreen extends ConsumerWidget {
           final emails = ((r['recent_emails'] as List?) ?? const []).cast<Map<String, dynamic>>();
           final maxDay = week.fold<int>(1, (m, d) => [m, _n(d['emails']), _n(d['applications'])].reduce((a, b) => a > b ? a : b));
           return RefreshIndicator(
-            onRefresh: () => ref.refresh(trackerProvider.future),
+            onRefresh: () async {
+              ref.invalidate(funnelProvider);
+              await ref.refresh(trackerProvider.future).then<void>((_) {});
+            },
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (funnelAsync.hasValue)
+                  FunnelCard(funnelAsync.value!),
                 _card(Row(children: [
                   _Stat('Emails sent', _n(totals['emails_sent']), AppTheme.textSecondaryOf(context)),
                   _Stat('Applications', _n(totals['applications']), AppTheme.successOf(context)),

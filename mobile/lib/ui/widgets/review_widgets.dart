@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../models/application_launch.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import 'common.dart';
 import 'conversion.dart';
 import 'job_widgets.dart';
@@ -850,6 +851,42 @@ class _ReviewWhatsNeededSectionState
           ),
           const SizedBox(height: 12),
         ],
+        if (widget.job['score'] is num) ...[
+          Builder(
+            builder: (context) {
+              final score = (widget.job['score'] as num).round();
+              final band = '${widget.job['fit_band'] ?? (score >= 70 ? 'strong' : score >= 50 ? 'maybe' : 'low')}';
+              final label = band == 'strong'
+                  ? 'Strong fit · $score'
+                  : band == 'maybe'
+                  ? 'Maybe · $score'
+                  : 'Low fit · $score';
+              final color = band == 'strong'
+                  ? AppTheme.successOf(context)
+                  : band == 'maybe'
+                  ? AppTheme.warnOf(context)
+                  : AppTheme.errorOf(context);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
         if (reason.isNotEmpty) ...[
           InfoNotice(message: reason, attention: true),
           const SizedBox(height: 16),
@@ -1005,7 +1042,25 @@ class _ReviewWhatsNeededSectionState
                   child: const Text('Not yet'),
                 ),
               ] else ...[
-                FilledButton.icon(
+                if (hasApplyUrl && jobId(widget.job) != null)
+                  FilledButton.icon(
+                    key: ValueKey('review-copilot-${jobId(widget.job)}'),
+                    onPressed: _busy
+                        ? null
+                        : () => context.push(
+                            '/copilot',
+                            extra: {
+                              'job_id': jobId(widget.job),
+                              'task_id': (widget.job['task_id'] as num?)?.toInt(),
+                              'url': applyUrl,
+                              'title': jobText(widget.job, 'title'),
+                              'company': jobText(widget.job, 'company'),
+                            },
+                          ),
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                    label: const Text('Open & Autofill'),
+                  ),
+                OutlinedButton.icon(
                   onPressed: _busy ? null : () => _openCompanySite(applyUrl),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: const Text('Open company site'),

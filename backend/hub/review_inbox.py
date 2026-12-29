@@ -316,7 +316,7 @@ def items() -> list[dict]:
     placeholders = ",".join("?" for _ in selected_apply.REVIEW_STATES)
     with core.db() as db:
         rows = db.execute(
-            "SELECT t.*, j.title, j.company, j.location, j.url, j.apply_url, j.apply_type, j.resolve_note, "
+            "SELECT t.*, j.title, j.company, j.location, j.url, j.apply_url, j.apply_type, j.resolve_note, j.score, "
             "j.status AS job_status, j.reason AS job_reason, j.description AS job_description "
             "FROM application_tasks t "
             "JOIN jobs j ON j.id = t.job_id "
@@ -374,6 +374,14 @@ def items() -> list[dict]:
                       and result.get("submission_attempted") is False
                       and result.get("submission_confirmed") is False
                       and row["job_status"] not in ("applied", "emailed", "form_submitted", "form_unconfirmed", "skip", "queued"))
+            apply_dest = phone or manual_link or row["apply_url"] or None
+            raw_score = row["score"]
+            import funnel as _funnel
+            fit = _funnel.fit_band(raw_score)
+            copilot_ok = bool(
+                (apply_dest or row["url"] or "").startswith(("http://", "https://"))
+                and need in ("company_site", "human_check", "sign_in", "error")
+            )
             out.append({
                 "job_id": row["job_id"],
                 "task_id": row["id"],
@@ -382,7 +390,10 @@ def items() -> list[dict]:
                 "location": row["location"] or "",
                 "platform": row["method"],
                 "url": row["url"] or "",
-                "apply_url": phone or manual_link or row["apply_url"] or None,
+                "apply_url": apply_dest,
+                "score": raw_score if isinstance(raw_score, (int, float)) else None,
+                "fit_band": fit,
+                "copilot_eligible": copilot_ok,
                 **({"manual_employer_link": True} if manual_link else {}),
                 **({"handoff_url": phone} if phone else {}),
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),

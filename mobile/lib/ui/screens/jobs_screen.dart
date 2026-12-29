@@ -74,6 +74,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   final Map<String, int> _lastStageTotals = {};
   final Set<String> _collapsedReviewGroups = {};
   final Map<String, int> _reviewGroupLimits = {};
+  bool _hideLowFit = false;
 
   /// Needs Review chosen as a stage inside the Jobs tab (the /review route
   /// keeps [_JobsView.reviewOnly]).
@@ -558,20 +559,21 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     List<Map<String, dynamic>> items,
   ) {
     final query = _search.text.trim().toLowerCase();
-    return items
-        .where(
-          (job) =>
-              query.isEmpty ||
-              [
-                'title',
-                'company',
-                'reason',
-                'detail',
-                'platform',
-                'location',
-              ].any((key) => jobText(job, key).toLowerCase().contains(query)),
-        )
-        .toList();
+    return items.where((job) {
+      if (_hideLowFit) {
+        final score = job['score'];
+        if (score is num && score < 50) return false;
+      }
+      return query.isEmpty ||
+          [
+            'title',
+            'company',
+            'reason',
+            'detail',
+            'platform',
+            'location',
+          ].any((key) => jobText(job, key).toLowerCase().contains(query));
+    }).toList();
   }
 
   void _reconcileCurrentSelection() {
@@ -628,6 +630,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             .toList();
         final counts = (data['counts'] as Map? ?? const {});
         final query = _search.text.trim().toLowerCase();
+        final lowFitCount = items
+            .where((j) => j['score'] is num && (j['score'] as num) < 50)
+            .length;
         final visible = _visibleReviewJobs(items);
         final allGrouped = <String, List<Map<String, dynamic>>>{};
         for (final item in visible) {
@@ -649,13 +654,31 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
             children: [
               const AttentionBanner(),
-              if (visible.isNotEmpty)
+              if (visible.isNotEmpty || lowFitCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    '${visible.length} review ${visible.length == 1 ? 'item' : 'items'}',
-                    key: const ValueKey('review-items-count'),
-                    style: Theme.of(context).textTheme.bodySmall,
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '${visible.length} review ${visible.length == 1 ? 'item' : 'items'}',
+                        key: const ValueKey('review-items-count'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      if (lowFitCount > 0)
+                        FilterChip(
+                          key: const ValueKey('review-hide-low-fit'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text('Hide low-fit ($lowFitCount)'),
+                          selected: _hideLowFit,
+                          onSelected: (v) => setState(() {
+                            _hideLowFit = v;
+                            _reconcileSelectionWith(_visibleReviewJobs(items));
+                          }),
+                        ),
+                    ],
                   ),
                 ),
               if (_lastRuns.isNotEmpty) ...[

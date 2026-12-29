@@ -9,6 +9,7 @@ import '../notifications/fcm_service.dart';
 import '../state/providers.dart';
 
 import 'screens/contacts_screen.dart';
+import 'screens/copilot_screen.dart';
 import 'screens/documents_screen.dart';
 import 'screens/feature_menu_screen.dart';
 import 'screens/global_search_screen.dart';
@@ -132,6 +133,19 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
       builder: (_, _) => const PendingQuestionsScreen(),
     ),
     GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),
+    GoRoute(
+      path: '/copilot',
+      builder: (_, s) {
+        final extra = (s.extra as Map?)?.cast<String, dynamic>() ?? const {};
+        return CopilotScreen(
+          jobId: (extra['job_id'] as num?)?.toInt() ?? 0,
+          taskId: (extra['task_id'] as num?)?.toInt(),
+          url: '${extra['url'] ?? ''}',
+          title: '${extra['title'] ?? ''}',
+          company: '${extra['company'] ?? ''}',
+        );
+      },
+    ),
     GoRoute(path: '/tools', builder: (_, _) => const ToolsScreen()),
     GoRoute(
       path: '/review',

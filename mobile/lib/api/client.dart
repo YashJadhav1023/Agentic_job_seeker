@@ -604,6 +604,68 @@ class ApiClient {
     ),
   )) as Map<String, dynamic>;
 
+  /// Generate a draft Master Profile Prompt from resume, profile, global Q&A, and optional brief.
+  Future<Map<String, dynamic>> generateMasterPrompt({
+    String brief = '',
+    String existingPrompt = '',
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/master-prompt/generate'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'brief': brief,
+        'existing_prompt': existingPrompt,
+      }),
+    ),
+  )) as Map<String, dynamic>;
+
+  /// Read-only list of global learned answers synced from form_qa.
+  Future<Map<String, dynamic>> masterPromptAdditions({
+    String company = '',
+    String location = '',
+    bool globalOnly = true,
+  }) async => (await _send(
+    () => _http.get(
+      _u('/api/v1/master-prompt/additions', {
+        if (company.isNotEmpty) 'company': company,
+        if (location.isNotEmpty) 'location': location,
+        'global_only': '$globalOnly',
+      }),
+      headers: _headers,
+    ),
+  )) as Map<String, dynamic>;
+
+  /// Dry-run preview of how the Master Profile Prompt answers (or abstains on) one question.
+  Future<Map<String, dynamic>> previewMasterPromptQa({
+    required String question,
+    String kind = 'text',
+    List<String>? options,
+    String? masterPrompt,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/qa/preview'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'question': question,
+        'kind': kind,
+        if (options != null && options.isNotEmpty) 'options': options,
+        'master_prompt': ?masterPrompt,
+      }),
+    ),
+  )) as Map<String, dynamic>;
+
+  /// Draft grounded answers for visible non-sensitive Copilot form fields (never auto-submits).
+  Future<Map<String, dynamic>> copilotDraftAnswers({
+    required int jobId,
+    required List<Map<String, dynamic>> questions,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/copilot/draft-answers'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'job_id': jobId, 'questions': questions}),
+    ),
+  )) as Map<String, dynamic>;
+
   static String _decodeHeaderValue(String? raw) {
     if (raw == null || raw.isEmpty) return '';
     try {

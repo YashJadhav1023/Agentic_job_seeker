@@ -120,6 +120,12 @@ def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
     error = screening_answers.validate(data)
     if error:
         raise HTTPException(422, error)
+    mp = data["applicant"].get("master_prompt")
+    if mp is not None:
+        if not isinstance(mp, str):
+            raise HTTPException(422, "applicant.master_prompt must be a string")
+        if len(mp) > 24_000:
+            raise HTTPException(422, "applicant.master_prompt must be 24000 characters or fewer")
     new_path = data["applicant"].get("resume_path")
     if stored_resume_path is _RESUME_UNCHECKED or new_path != stored_resume_path:
         try:
@@ -618,6 +624,70 @@ def create_app() -> FastAPI:
         import form_qa
         return {"questions": form_qa.all_questions_for_display() if all else form_qa.pending_for_display()}
 
+    @app.get("/api/v1/master-prompt/additions", dependencies=auth)
+    def get_master_prompt_additions(company: str = "", location: str = "", global_only: bool = True):
+        import form_qa
+        return {"additions": form_qa.verified_additions(company=company, location=location, global_only=global_only)}
+
+    @app.post("/api/v1/master-prompt/generate", dependencies=auth)
+    async def post_master_prompt_generate(body: dict = Body(default={})):
+        import master_profile_qa
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Request body must be a JSON object")
+        brief = body.get("brief") or ""
+        existing = body.get("existing_prompt") or ""
+        if not isinstance(brief, str) or len(brief) > master_profile_qa.MAX_BRIEF_CHARS:
+            raise HTTPException(422, f"brief must be a string up to {master_profile_qa.MAX_BRIEF_CHARS} chars")
+        if not isinstance(existing, str) or len(existing) > master_profile_qa.MAX_MASTER_PROMPT_CHARS:
+            raise HTTPException(422, f"existing_prompt must be a string up to {master_profile_qa.MAX_MASTER_PROMPT_CHARS} chars")
+        try:
+            return await run_in_threadpool(
+                master_profile_qa.generate_master_prompt,
+                None,
+                brief=brief,
+                existing_prompt=existing,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (master_profile_qa.StructuredOutputError, llm.LLMError) as exc:
+            msg = exc.reason if isinstance(exc, master_profile_qa.StructuredOutputError) else str(exc)
+            raise HTTPException(502, keys.redact(msg)[:300]) from exc
+
+    @app.post("/api/v1/qa/preview", dependencies=auth)
+    async def post_qa_preview(body: dict = Body(...)):
+        import master_profile_qa
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Request body must be a JSON object")
+        question = str(body.get("question") or "").strip()
+        if not question or len(question) > 400:
+            raise HTTPException(422, "question must be 1-400 characters")
+        options = body.get("options") if isinstance(body.get("options"), list) else []
+        mp = body.get("master_prompt")
+        if mp is not None and (not isinstance(mp, str) or len(mp) > master_profile_qa.MAX_MASTER_PROMPT_CHARS):
+            raise HTTPException(422, "Invalid master_prompt")
+        job = {
+            "company": str(body.get("company") or "")[:120],
+            "title": str(body.get("title") or "")[:160],
+            "location": str(body.get("location") or "")[:120],
+            "description": str(body.get("description") or "")[:master_profile_qa.MAX_JD_CHARS],
+        }
+        q_item = {
+            "id": "preview",
+            "question": question,
+            "kind": str(body.get("kind") or "text")[:30],
+            "multi": bool(body.get("multi")),
+            "options": [str(o)[:160] for o in options[:40]],
+            "max_chars": body.get("max_chars"),
+        }
+        out = await run_in_threadpool(
+            master_profile_qa.answer_questions,
+            [q_item],
+            master_prompt=mp,
+            job=job,
+            retries=0,
+        )
+        return {"result": out[0]}
+
     @app.delete("/api/v1/form-questions/{qid}", dependencies=auth)
     def delete_form_question(qid: int):
         import form_qa
@@ -649,6 +719,24 @@ def create_app() -> FastAPI:
         import copilot
         try:
             return copilot.payload(job_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/v1/copilot/draft-answers", dependencies=auth)
+    async def post_copilot_draft_answers(body: dict = Body(...)):
+        import copilot
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Request body must be a JSON object")
+        job_id = body.get("job_id")
+        if type(job_id) is not int or not 0 < job_id < 2**63:
+            raise HTTPException(422, "Invalid job_id")
+        questions = body.get("questions")
+        if not isinstance(questions, list) or not 1 <= len(questions) <= 25:
+            raise HTTPException(422, "questions must be a list of 1-25 fields")
+        try:
+            return await run_in_threadpool(copilot.draft_answers, job_id, questions)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:

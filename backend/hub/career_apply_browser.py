@@ -2806,7 +2806,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if platform == "career" and cands:
             import form_layouts
             cur_host = form_layouts.normalize_host(page.url)
-            cur_hash = form_layouts.entry_fingerprint(res.get("ats") or "", cur_host, cands)
+            cur_hash = form_layouts.entry_fingerprint(res.get("ats") or "", cur_host, cands, url=page.url)
             entry_recipe = form_layouts.lookup(res.get("ats") or "", cur_host, cur_hash, step_kind="entry")
             if entry_recipe:
                 cands = form_layouts.prefer_by_recipe(cands, entry_recipe)
@@ -2908,7 +2908,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                             }
                             import form_layouts
                             entry_host = entry_host or form_layouts.normalize_host(entry_url)
-                            entry_hash = entry_hash or form_layouts.entry_fingerprint("", entry_host, [entry_btn_used])
+                            entry_hash = entry_hash or form_layouts.entry_fingerprint(
+                                "", entry_host, [entry_btn_used], url=entry_url)
                             hops += 1
                             if _route_changed(job, res, page, after_click=True):
                                 return page, None, []
@@ -2931,7 +2932,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if res["submission_attempted"]:
             res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             return page, None, []
-        if _unique_apply(cands) is None:
+        # The verified native button can be later in DOM order. Pin and learn the
+        # same action that _open_apply will dispatch, never the unfiltered first one.
+        cands = _unique_apply(cands)
+        if cands is None:
+            if platform == "career" and res.get("layout_entry_hint") and entry_hash:
+                import form_layouts
+                form_layouts.record_failure(res.get("ats") or "", entry_host, entry_hash, "entry", "ambiguous")
             res.update(status="no_form", reason_code="ambiguous_posting",
                        reason="Several Apply buttons. No single verified match for this job. Open the exact job listing.")
             return page, None, []
@@ -2976,6 +2983,27 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if _route_changed(job, res, page, after_click=entry_click):
             return page, None, []
         _dismiss_cookies(page)
+        if entry_hash and entry_btn_used and res.get("ats") in ("avature", "workday"):
+            # A verified account gate or a first-time resume chooser is a successful
+            # entry, even when the job form is only visible after authentication.
+            from ats import portals
+            import form_layouts
+            kind = res["ats"]
+            linked = (entry_btn_used.get("href") or "")
+            identity = portals.identity("avature", entry_url) if kind == "avature" else None
+            matched = ((identity and identity == portals.identity("avature", page.url))
+                       or (kind == "workday" and _workday_manual_link(entry_url, linked, entry=True)
+                           and _same_application_origin(entry_url, page.url)
+                           and (_workday_manual_link(entry_url, page.url, entry=True)
+                                or _workday_manual_link(entry_url, page.url))))
+            if matched:
+                gate = _blockers(page)
+                resume = kind == "avature" and page.locator(
+                    "form#manualRegisterMethodsForm input#resumeFile[type=file]").count() == 1
+                if (gate.get("password") or resume) and not gate["challenge"] and not gate.get("denied"):
+                    form_layouts.record_entry(kind, entry_host, entry_hash,
+                                              form_layouts.build_entry_recipe(entry_btn_used, hops=hops),
+                                              status="account_opened")
         if _blocked(page, res):
             _reset_login_attempt(page, platform, res, before_apply)
             return page, None, []
@@ -3481,6 +3509,48 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
         return fail()
 
 
+def _avature_first_time(page, job, res):
+    """Some Avature sites put the resume chooser between Create account and registration."""
+    from ats import portals
+    from urllib.parse import urljoin
+    if (res.get("ats") != "avature" or res.get("dry_run") or res.get("submission_attempted")
+            or res.get("status") != "login" or _stop_requested()):
+        return
+    origin = job.get("_verified_origin") or job["url"]
+    posting = portals.identity("avature", origin)
+    start = page.url
+    if (not posting or not _same_application_origin(origin, start)
+            or portals.identity("avature", start) != posting
+            or not re.search(r"/Login/?$", urlparse(start).path, re.I)):
+        return
+    blockers = _blockers(page)
+    if blockers["challenge"] or blockers.get("denied"):
+        return
+    links = set()
+    for b in _buttons(page):
+        if (b.get("tag") != "a" or not b.get("href") or b.get("cookie") or b.get("disabled")
+                or not re.fullmatch(r"(?:create (?:an? |your )?account|register|sign[ -]?up)",
+                                    (b.get("text") or b.get("aria") or "").strip(), re.I)):
+            continue
+        dest = urljoin(start, b["href"])
+        parsed = urlparse(dest)
+        if (_same_application_origin(origin, dest) and portals.identity("avature", dest) == posting
+                and re.search(r"/ApplicationMethods/?$", parsed.path, re.I)
+                and parsed.query == "jobId=" + posting[1] and not parsed.fragment):
+            links.add(dest)
+    if len(links) != 1 or _stop_requested() or page.url != start:
+        return
+    if not _navigate_initial(page, links.pop(), res):
+        return
+    settle(page, 4000, 500)
+    if _route_changed(job, res, page):
+        return
+    _dismiss_cookies(page)
+    if not _blocked(page, res):
+        res.update(status="no_form", reason_code="resume_upload_required",
+                   reason="The new applicant path starts with a resume before registration.")
+
+
 def _avature_resume_step(page, job, res, facts):
     """Advance the first-time upload path next to Avature's unrelated existing-user login.
 
@@ -3679,9 +3749,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             scope, descs = None, []
         if page not in opened_pages:
             opened_pages.add(page)
-        if scope is None and platform == "career" and _avature_resume_step(page, job, res, F):
-            page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
-            opened_pages.add(page)
+        if scope is None and platform == "career" and res.get("ats") == "avature":
+            import site_accounts
+            saved = site_accounts.get(urlparse(page.url).hostname or "") if not dry and account else None
+            # Existing applicants use their saved login instead of starting a second registration.
+            if not saved:
+                if account is not None and not dry:
+                    _avature_first_time(page, job, res)
+                if _avature_resume_step(page, job, res, F):
+                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
+                    opened_pages.add(page)
 
         def _open_portal_signin() -> bool:
             if res.get("ats") == "workday":
@@ -3704,15 +3781,22 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 ]
                 if not cands:
                     return False
-                # Prefer a single Sign In / Create Account action; avoid ambiguous multi-link headers.
-                create_cands = [b for b in cands if re.search(r"create|register|sign[ -]?up", (b.get("text") or b.get("aria") or ""), re.I)]
-                pick = create_cands if len(create_cands) == 1 else cands
+                import account_step
+                import site_accounts
+                from urllib.parse import urljoin
+                saved = site_accounts.get(urlparse(page.url).hostname or "")
+                cands = [b for b in cands if account_step._account_action(b)
+                         and (not b.get("href") or _same_application_origin(page.url, urljoin(page.url, b["href"])))]
+                preferred = [b for b in cands if bool(re.search(
+                    r"create|register|sign[ -]?up", (b.get("text") or b.get("aria") or ""), re.I)) == (not saved)]
+                pick = preferred or cands
                 if len(pick) != 1:
                     return False
                 _click_button(page, pick[0])
                 settle(page, 4000, 600)
+                if _route_changed(job, res, page):
+                    return False
                 b_after = _blockers(page)
-                import account_step
                 return bool(b_after.get("password") or _login_required(page, b_after) or account_step._email_only_scope(page)[0] is not None)
             except Exception:  # noqa: BLE001
                 return False
@@ -3726,6 +3810,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="login", reason="needs an account / login")
 
         if scope is None and res["status"] in ("login", "captcha") and not res["submission_attempted"]:
+            # Validate the destination before any automated account action. A manual-only
+            # handoff can also be requested when the initial navigation did not complete.
+            if account is not None and _route_changed(job, res, page):
+                return res
             ok = past_login(res["reason"]) if res["status"] == "login" else hand_over("human_check", res["reason"])
             if ok:
                 settle(page, 6000, 700)
@@ -3739,7 +3827,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if (scope is None and platform == "career" and not res["submission_attempted"]
                         and not _stop_requested() and _same_application_origin(entry, page.url)
                         and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
-                        and not _blockers(page).get("password")):
+                        and not res.get("resume_action") and not _blockers(page).get("password")):
                     # Career portals (Workday, SuccessFactors, iCIMS, etc.) often redirect to Candidate Home after sign-in; return to the posting once.
                     try:
                         page.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)

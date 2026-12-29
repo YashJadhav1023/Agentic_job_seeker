@@ -35,7 +35,8 @@ _ALLOWED_FORM_KEYS = {"field_count", "widgets", "nav"}
 _ALLOWED_WIDGET_KEYS = {"key", "kind", "widget", "act", "verified", "verify_mode"}
 _ALLOWED_NAV_KEYS = {"tag", "kind", "label"}
 _SAFE_HINT_RX = re.compile(r"^[a-z0-9_.:=\-/]{1,80}$", re.I)
-_ALLOWED_STEP_KINDS = {"entry", "form"}
+_ACCOUNT_STEPS = {"login", "signup", "open_login", "open_signup", "email_first"}
+_ALLOWED_STEP_KINDS = {"entry", "form"} | _ACCOUNT_STEPS
 _GENERIC_KINDS = {"text", "textarea", "select", "radio", "checkbox", "file", "combobox", "other"}
 _GENERIC_WIDGETS = {"chip_list", "combobox", "listbox", "split_phone", "native", "upload", "other"}
 
@@ -84,7 +85,21 @@ def _field_structural_key(d: dict) -> str:
     return f"q_{kind}"
 
 
-def entry_fingerprint(ats: str, host: str, buttons: list[dict]) -> str:
+def _site_key(kind: str, url: str) -> str:
+    """Separate career sites sharing a host while allowing different jobs on the same site."""
+    from ats import portals
+    posting = portals.identity(kind, url) if kind in portals.HOSTS else None
+    if posting:
+        return posting[0]
+    path = urlparse(url).path
+    if kind in ("workday", "avature"):
+        path = re.sub(r"^/[a-z]{2}[-_][a-z]{2}/", "/", path, flags=re.I)
+    if kind == "workday":
+        return path.strip("/").split("/job/")[0]
+    return path.strip("/").split("/")[0]
+
+
+def entry_fingerprint(ats: str, host: str, buttons: list[dict], *, url: str = "") -> str:
     """Hash only structural traits of candidate Apply controls (never posting URLs or titles)."""
     traits = sorted({
         (
@@ -96,7 +111,8 @@ def entry_fingerprint(ats: str, host: str, buttons: list[dict]) -> str:
         )
         for b in (buttons or [])
     })
-    raw = json.dumps({"a": _safe_str(ats, 32), "h": _safe_str(host, 120) if not ats else "", "t": traits}, sort_keys=True)
+    raw = json.dumps({"a": _safe_str(ats, 32), "h": _safe_str(host, 120),
+                      "site": _site_key(ats, url) if url else "", "t": traits}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
@@ -254,7 +270,11 @@ def _upsert(ats: str, host: str, layout_hash: str, step_kind: str, recipe: dict,
         return None
     ats_clean = _safe_str(ats, 32)
     host_clean = normalize_host(host) if "://" in (host or "") else (host or "").strip().lower().removeprefix("www.")[:120]
-    clean_recipe = sanitize_entry_recipe(recipe) if step_kind == "entry" else sanitize_form_recipe(recipe)
+    if step_kind in _ACCOUNT_STEPS:
+        key = str((recipe or {}).get("control") or "")
+        clean_recipe = {"control": key} if re.fullmatch("[a-f0-9]{24}", key) else {}
+    else:
+        clean_recipe = sanitize_entry_recipe(recipe) if step_kind == "entry" else sanitize_form_recipe(recipe)
     now = _now()
     succ_inc = 1 if ok else 0
     fail_inc = 0 if ok else 1
@@ -309,6 +329,15 @@ def lookup(ats: str, host: str, layout_hash: str = "", step_kind: str = "form") 
     try:
         with core.db() as db:
             _ensure(db)
+            if step_kind in _ACCOUNT_STEPS or step_kind == "entry":
+                # A changed layout or a different tenant must not inherit a navigation action.
+                row = db.execute(
+                    """SELECT * FROM form_layouts
+                       WHERE ats=? AND host=? AND layout_hash=? AND step_kind=?
+                         AND success_count > 0 AND last_status IN ('verified','form_opened','account_opened')""",
+                    (ats_clean, host_clean, layout_hash[:32], step_kind),
+                ).fetchone()
+                return _row_to_dict(row) if row else None
             if layout_hash:
                 row = db.execute(
                     """SELECT * FROM form_layouts
@@ -352,6 +381,56 @@ def lookup(ats: str, host: str, layout_hash: str = "", step_kind: str = "form") 
     except Exception:  # noqa: BLE001 - lookup must never break applying
         return None
     return None
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def _account_control(button):
+    # Only structural traits. No href, text, field names, credentials, job ID or answers.
+    return _digest([_safe_str(button.get(k)) for k in ("tag", "type", "role")] +
+                   [bool(button.get("form")), _safe_hint(button.get("selector_hint"))])
+
+
+def select_account_control(url, step, buttons, roles=()):
+    """Rank already verified account actions. Never manufacture a selector or use an old URL."""
+    if step not in _ACCOUNT_STEPS or not buttons:
+        return None, None
+    import ats
+    kind = ats.detect(url) or ""
+    host = normalize_host(url)
+    if not host:
+        return None, None
+    tenant = _site_key(kind, url)
+    controls = [_account_control(b) for b in buttons]
+    shapes = sorted({(str(b.get("tag")), str(b.get("type")), bool(b.get("form"))) for b in buttons})
+    key = _digest([step, tenant, sorted(roles), shapes])
+    previous = lookup(kind, host, key, step)
+    hint = (previous or {}).get("recipe", {}).get("control")
+    matches = [b for b, value in zip(buttons, controls) if value == hint]
+    # Different live links, unknown buttons or independent form actions stay ambiguous.
+    choice = buttons[0] if len(buttons) == 1 else None
+    same_link = all(b.get("tag") == "a" and b.get("href") and not b.get("data_urls")
+                    and b["href"] == buttons[0].get("href") for b in buttons)
+    same_submit = all(b.get("same_account_submit") and b.get("selector_hint") for b in buttons)
+    if same_link:
+        choice = buttons[0]
+    if len(matches) == 1 and (same_link or same_submit):
+        choice = matches[0]
+    if not choice:
+        return None, None
+    return choice, (kind, host, key, step, _account_control(choice), choice in matches)
+
+
+def record_account_action(plan, ok):
+    if not plan:
+        return
+    kind, host, key, step, control, reused = plan
+    if ok:
+        _upsert(kind, host, key, step, {"control": control}, "verified", ok=True)
+    elif reused:
+        record_failure(kind, host, key, step, "action_failed")
 
 
 def prefer_by_recipe(cands: list[dict], entry_recipe: dict | None) -> list[dict]:

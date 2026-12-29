@@ -142,7 +142,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       '/documents',
       keywords:
           'documents vault cover letter certifications degree photo portfolio payslips offer relieving attachments',
-      lucide: 'folder',
+      lucide: 'shield',
     ),
     FeatureEntry(
       'Candidate Profile',

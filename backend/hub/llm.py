@@ -301,6 +301,8 @@ def _openai(prompt: str, c: dict) -> str:
                             {"role": "user", "content": prompt}]}
     if c.get("reasoning_effort"):
         payload["reasoning_effort"] = c["reasoning_effort"]
+    elif _is_groq(c) and str(model).lower().startswith("openai/gpt-oss-"):
+        payload["reasoning_effort"] = "low"
     if c.get("reasoning_format"):
         payload["reasoning_format"] = c["reasoning_format"]
     out = _http_json(url, payload,

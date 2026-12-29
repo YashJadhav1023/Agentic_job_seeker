@@ -53,7 +53,13 @@ APP_FORM_ROLES = {"first", "last", "name", "phone", "linkedin", "country", "stat
 PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?)|special characters?|invalid password|password (is )?(too|not)",
                         re.I)
 EXISTS_RX = re.compile(r"already (exists|registered|in use|have an account)|account with (this|that) e-?mail", re.I)
-VERIFY_TEXT_RX = re.compile(r"verify your (e-?mail|account|phone|mobile)|check your (e-?mail|inbox|messages|phone)|we(?:'ve| have)? sent|enter the (code|otp)", re.I)
+VERIFY_TEXT_RX = re.compile(
+    r"verify your (e-?mail|account|phone|mobile)|check your (e-?mail|inbox|messages|phone)|"
+    r"we(?:'ve| have)? sent|enter the (code|otp)|"
+    r"(?:\ban?\s+)?(?:verification|confirmation|activation)?\s*e-?mail\s+(?:has\s+been|was)\s+sent|"
+    r"confirm\s+your\s+e-?mail",
+    re.I,
+)
 SMS_OTP_RX = re.compile(r"\b(?:sms|text message|mobile(?: number)?|phone(?: number)?|whatsapp)\b", re.I)
 EMAIL_OTP_RX = re.compile(r"\b(?:e-?mail|inbox|mailbox)\b", re.I)
 CODE_RX = re.compile(r"\b(code|otp|passcode|pin)\b|verif|one.?time", re.I)
@@ -317,6 +323,19 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     return "ok"
 
 
+def _wait_leave_password(page, timeout_s: float = 4.0) -> None:
+    """Wait briefly for slow SPA sign-in dialogs (e.g. Workday) to unmount after submit."""
+    wait = getattr(page, "wait_for_timeout", None)
+    if not callable(wait):
+        return
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        b = _blockers(page)
+        if not b.get("password") or b.get("challenge") or VERIFY_TEXT_RX.search(b.get("body", "")):
+            return
+        wait(400)
+
+
 def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     sc, fields = _scope(page)
     if sc is None:
@@ -334,6 +353,7 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
             log(f"  account step: sign-in stopped on {host} (no_signin_button)")
         return "failed"
     _settle(page)
+    _wait_leave_password(page)
     return "ok"
 
 

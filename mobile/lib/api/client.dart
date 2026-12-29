@@ -357,15 +357,30 @@ class ApiClient {
       (await _send(() => _http.get(_u('/api/v1/queue'), headers: _headers)))
           as Map<String, dynamic>;
 
-  /// Starts the sign-in browser for [platform] on the server and returns a single-use link that opens it directly
-  /// (no basic-auth or VNC password prompt).
-  Future<Map<String, dynamic>> browserSession(String platform) async =>
+  /// Starts the sign-in browser for [platform] on the server.
+  /// Pass [mode]: `'inapp'` to render inside `RemoteViewScreen` (no VNC); omit or `'vnc'` for legacy link.
+  Future<Map<String, dynamic>> browserSession(
+    String platform, {
+    String? mode,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/browser/session'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'platform': platform,
+        'mode': ?mode,
+      }),
+    ),
+  )) as Map<String, dynamic>;
+
+  /// Poll the in-app login `attention_id` bound to a running `login_platform` run (no VNC ticket minted).
+  Future<Map<String, dynamic>> browserSessionAttention(String runId) async =>
       (await _send(
-        () => _http.post(
-          _u('/api/v1/browser/session'),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode({'platform': platform}),
+        () => _http.get(
+          _u('/api/v1/browser/session/${Uri.encodeComponent(runId)}/attention'),
+          headers: _headers,
         ),
+        timeout: _statusTimeout,
       )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> naukriAlertStatus() async => (await _send(

@@ -80,6 +80,7 @@ def login_platform(a):
     """Open the sign-in browser on the server. Returns a single-use link (remote_browser_url) that opens it directly."""
     import browser_access
     pl = a["platform"]
+    inapp = bool(a.get("inapp"))
     kind = "login-" + pl
 
     def _running_login():
@@ -105,9 +106,18 @@ def login_platform(a):
                     r = {"run_id": live, "reused": True}
         if r is None:
             import browser_runtime
-            r = core.spawn(kind, [core.PY, str(core.ROOT / "hub" / "login_helper.py"), pl], core.ROOT,
+            argv = [core.PY, str(core.ROOT / "hub" / "login_helper.py"), pl]
+            if inapp:
+                argv.append("--inapp")
+            r = core.spawn(kind, argv, core.ROOT,
                            {"DISPLAY": os.environ.get("DISPLAY", ":0"),
                             "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}, True, a)
+    if inapp:
+        r["mode"] = "inapp"
+        r["note"] = f"Sign in to {pl} directly inside the app. The window closes automatically once signed in."
+        if r.get("queued"):
+            r["note"] = "Another run is using this browser profile; in-app sign-in opens when it finishes."
+        return r
     origin = browser_access.public_origin()
     if origin:
         r["remote_browser_url"] = f"{origin}/api/v1/browser/enter?t={browser_access.new_ticket(pl)}"

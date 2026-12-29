@@ -31,6 +31,102 @@ Widget _wrap(http.Client mockHttp, {Future<bool> Function(Uri)? launch}) =>
 
 void main() {
   testWidgets(
+    'in-app mode opens RemoteViewScreen seam without launching VNC and refreshes accounts only on success',
+    (tester) async {
+      final launched = <Uri>[];
+      final openedInApp = <(int, String, String)>[];
+      final seenModes = <String?>[];
+      var attentionPolls = 0;
+      var runExit = 1;
+      final mock = MockClient((req) async {
+        final p = req.url.path;
+        if (p == '/api/v1/accounts') {
+          return http.Response(
+            jsonEncode({
+              'platforms': {'linkedin': false, 'naukri': true, 'indeed': false},
+            }),
+            200,
+          );
+        }
+        if (p == '/api/v1/browser/session' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          seenModes.add(body['mode'] as String?);
+          return http.Response(
+            jsonEncode({
+              'platform': body['platform'],
+              'mode': 'inapp',
+              'run_id': 'login-naukri-inapp-1',
+              'queued': false,
+            }),
+            200,
+          );
+        }
+        if (p == '/api/v1/browser/session/login-naukri-inapp-1/attention') {
+          attentionPolls++;
+          return http.Response(
+            jsonEncode({
+              'run_id': 'login-naukri-inapp-1',
+              'attention_id': attentionPolls == 1 ? null : 42,
+              'status': attentionPolls == 1 ? 'starting' : 'open',
+            }),
+            200,
+          );
+        }
+        if (p == '/api/v1/runs/login-naukri-inapp-1') {
+          if (openedInApp.isEmpty) {
+            return http.Response(
+              jsonEncode({'exit_code': null, 'running': true, 'state': 'running'}),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({'exit_code': runExit, 'running': false, 'state': 'done'}),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsStoreProvider.overrideWithValue(_MemStore()),
+            httpClientProvider.overrideWithValue(mock),
+          ],
+          child: MaterialApp(
+            home: LinkAccountScreen(
+              launchBrowser: (u) async {
+                launched.add(u);
+                return true;
+              },
+              openInAppViewer: (id, platform, label) async {
+                openedInApp.add((id, platform, label));
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Re-link Naukri (already true in accounts): cancelled/failed exit must NOT say linked.
+      await tester.tap(find.text('Re-link'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+
+      expect(seenModes, ['inapp']);
+      expect(launched, isEmpty);
+      expect(openedInApp, [(42, 'naukri', 'Naukri')]);
+      expect(find.text('New sign-in could not be confirmed. Tap Link to try again.'), findsOneWidget);
+
+      // Now simulate successful sign-in.
+      runExit = 0;
+      await tester.tap(find.text('Re-link'));
+      await tester.pumpAndSettle();
+      expect(find.text('Naukri is linked.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'queued sign-in waits instead of opening a blank browser, then opens a fresh ticket once Chrome starts',
     (tester) async {
       var sessionCalls = 0;

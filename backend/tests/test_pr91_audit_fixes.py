@@ -170,7 +170,6 @@ def test_no_application_form_found_is_needs_review(monkeypatch):
     monkeypatch.setattr(cab, "title_matches", lambda title, body: True)
     monkeypatch.setattr(cab, "_buttons", lambda p: [])
     monkeypatch.setattr(cab, "_apply_link", lambda *a, **k: ("", ""))
-    monkeypatch.setattr(cab, "_unique_apply", lambda cands: cands[0])
     calls = {"n": 0}
 
     def _cands(*a, **k):

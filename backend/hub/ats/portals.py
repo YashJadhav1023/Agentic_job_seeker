@@ -329,6 +329,25 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
     posting = identity(kind, url)
     if not posting:
         return []
+    if kind == "personio" and urlsplit(url).path.rstrip("/") == f"/job/{posting[1]}":
+        # The desktop and sticky links can each wrap a second, identically labelled
+        # button. Only navigate to the selected job's actual application URL.
+        target = f"/job/{posting[1]}/apply"
+        for b in buttons:
+            if (b.get("tag") != "a" or not b.get("href") or b.get("form") or b.get("cookie")
+                    or b.get("disabled") or b.get("data_urls")):
+                continue
+            if not re.fullmatch(r"apply(?: now| for this job)?|(?:auf diese stelle |jetzt )?bewerben|"
+                                r"postuler(?: à cette offre)?|solicitar este puesto|candidati(?: ora)?",
+                                (b.get("text") or b.get("aria") or "").strip(), re.I):
+                continue
+            try:
+                dest = urlsplit(urljoin(url, b["href"]))
+                if (dest.scheme == "https" and dest.netloc.lower() == urlsplit(url).netloc.lower()
+                        and dest.path.rstrip("/") == target and not dest.query and not dest.fragment):
+                    return [b]
+            except ValueError:
+                continue
     choices = []
     for b in buttons:
         is_ts_entry = (

@@ -20,6 +20,8 @@ SUBMIT_RX = re.compile(r"^(submit( (my |your )?application)?|send( (my |your )?a
                        r"complete( application)?|confirm( and submit)?)\W*$", re.I)
 COOKIE_RX = re.compile(r"^(accept( all)?( cookies)?|allow all( cookies)?|i agree|agree|got it|ok(ay)?)\W*$", re.I)
 SUCCESS_RX = re.compile(r"thanks for applying|thank you for (applying|your application)|"
+                        r"\b(?:wir haben (?:deine|ihre) bewerbung (?:erfolgreich )?erhalten|"
+                        r"(?:deine|ihre) bewerbung wurde erfolgreich (?:übermittelt|versendet))\b|"
                         r"(?:your )?application (?:has been |was |is )?(?:successfully )?(?:received|submitted|sent|complete(?:d)?)\b|"
                         r"(?:successfully applied|applied successfully)|(?:we(?:'ve| have)|has been) received your application|"
                         r"(?:you(?:'ve| have) (?:successfully )?applied|application (?:is )?under review)|your response has been recorded", re.I)
@@ -436,6 +438,9 @@ def intent(d: dict) -> str | None:
     label = norm(d.get("label") or d.get("name"))
     if is_captcha_text(b) or is_captcha_text(label):
         return "captcha"
+    german_field = re.fullmatch(r"(verfügbar ab|gehaltsvorstellung)\s*\*?\s*(?:\(erforderlich\))?", label.split("|")[0].strip())
+    if german_field:
+        return "earliest_start_date" if german_field[1] == "verfügbar ab" else "expected_ctc"
     if d.get("kind") == "text":
         from question_english import field_intent
         localized = field_intent(label)

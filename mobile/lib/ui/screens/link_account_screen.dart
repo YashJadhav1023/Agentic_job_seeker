@@ -9,6 +9,7 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/nextrole.dart';
+import 'remote_view_screen.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 const _platforms = <(String, String, IconData)>[
@@ -20,13 +21,22 @@ const _platforms = <(String, String, IconData)>[
 /// One-tap account linking. "Link" asks the server to open its sign-in browser and opens a single-use link to it, so
 /// there is no extra login page. The screen then waits until the account shows as linked.
 class LinkAccountScreen extends ConsumerStatefulWidget {
-  const LinkAccountScreen({super.key, this.platform, this.launchBrowser});
+  const LinkAccountScreen({
+    super.key,
+    this.platform,
+    this.launchBrowser,
+    this.openInAppViewer,
+  });
 
   /// Start linking this platform as soon as the screen opens (used by the "Set up" shortcuts).
   final String? platform;
 
-  /// Test seam: opens the sign-in URL instead of the OS browser. Null in the app (uses url_launcher).
+  /// Test seam: opens the legacy VNC sign-in URL instead of the OS browser. Null in the app (uses url_launcher).
   final Future<bool> Function(Uri url)? launchBrowser;
+
+  /// Test seam: opens the in-app remote login viewer instead of pushing `RemoteViewScreen`.
+  final Future<void> Function(int attentionId, String platform, String label)?
+  openInAppViewer;
 
   @override
   ConsumerState<LinkAccountScreen> createState() => _LinkAccountScreenState();
@@ -79,7 +89,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     });
     try {
       final client = requireClientFrom(ref);
-      final r = await client.browserSession(platform);
+      final r = await client.browserSession(platform, mode: 'inapp');
       if (!mounted || opToken != _opToken) return;
       final queued = r['queued'] == true;
       final rawRun = r['run_id'];
@@ -88,6 +98,29 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         throw const FormatException('Missing sign-in run. Try again.');
       }
       final pos = (r['position'] as num?)?.toInt() ?? 0;
+      if (r['mode'] == 'inapp') {
+        if (!queued) {
+          setState(() {
+            _activeRunId = runId;
+            _queued = false;
+            _pendingUrl = null;
+            _message = 'Starting in-app sign-in for ${_label(platform)}…';
+          });
+          await _openInApp(platform, runId, opToken);
+        } else {
+          setState(() {
+            _busy = platform;
+            _activeRunId = runId;
+            _queued = true;
+            _pendingUrl = null;
+            _message = pos > 0
+                ? 'Waiting in queue — another browser task is active (position $pos). In-app sign-in opens automatically once ready.'
+                : 'Waiting in queue — another browser task is active. In-app sign-in opens automatically once ready.';
+          });
+          _watchQueue(platform, runId, null, opToken, inApp: true);
+        }
+        return;
+      }
       final rawUrl = r['url'];
       final url = Uri.parse(rawUrl is String ? rawUrl : '');
       if (!queued) {
@@ -154,7 +187,98 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     if (ok) _waitForLink(platform, opToken);
   }
 
-  void _watchQueue(String platform, String? runId, Uri url, int opToken) {
+  Future<void> _openInApp(String platform, String runId, int opToken) async {
+    final client = requireClientFrom(ref);
+    int? attentionId;
+    for (var i = 0; i < 40; i++) {
+      if (!mounted || opToken != _opToken) return;
+      try {
+        final info = await client.browserSessionAttention(runId);
+        if (!mounted || opToken != _opToken) return;
+        final rawId = info['attention_id'];
+        if (rawId is int && rawId > 0) {
+          attentionId = rawId;
+          break;
+        }
+        final run = await client.run(runId, tail: 1);
+        if (!mounted || opToken != _opToken) return;
+        if (run['exit_code'] != null || run['state'] == 'cancelled') {
+          break;
+        }
+      } on ApiException catch (e) {
+        if (e.status == 401 || e.status == 403) break;
+      } catch (_) {
+        // Transient network hiccup while browser boots.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!mounted || opToken != _opToken) return;
+    if (attentionId == null) {
+      setState(() {
+        _busy = null;
+        _activeRunId = null;
+        _queued = false;
+        _pendingUrl = null;
+        _message = 'Could not start in-app sign-in for ${_label(platform)}. Tap Link to try again.';
+      });
+      return;
+    }
+    final customViewer = widget.openInAppViewer;
+    if (customViewer != null) {
+      await customViewer(attentionId, platform, _label(platform));
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RemoteViewScreen(
+            attentionId: attentionId!,
+            site: _label(platform),
+            kind: 'login',
+          ),
+        ),
+      );
+    }
+    if (!mounted || opToken != _opToken) return;
+    bool linked = false;
+    try {
+      final run = await client.run(runId, tail: 1);
+      if (run['exit_code'] == 0 && run['state'] != 'cancelled') {
+        final accounts = await ref.refresh(accountsProvider.future);
+        linked = (accounts['platforms'] as Map?)?[platform] == true;
+      } else if (run['running'] == true) {
+        // User navigated back while the login session is still running; resume watching.
+        _waitForLink(platform, opToken);
+        setState(() {
+          _message = 'Waiting for ${_label(platform)} sign-in to finish…';
+        });
+        return;
+      } else {
+        // Non-zero exit or cancelled attempt must not claim an old saved session is a fresh sign-in.
+        ref.invalidate(accountsProvider);
+        linked = false;
+      }
+    } catch (_) {
+      linked = false;
+    }
+    if (!mounted || opToken != _opToken) return;
+    ref.invalidate(statusProvider);
+    setState(() {
+      _busy = null;
+      _activeRunId = null;
+      _queued = false;
+      _pendingUrl = null;
+      _message = linked
+          ? '${_label(platform)} is linked.'
+          : 'New sign-in could not be confirmed. Tap Link to try again.';
+    });
+  }
+
+  void _watchQueue(
+    String platform,
+    String? runId,
+    Uri? url,
+    int opToken, {
+    bool inApp = false,
+  }) {
     _queuePoll?.cancel();
     _queuePoll = null;
     if (runId == null) {
@@ -253,7 +377,11 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           t.cancel();
           _queuePoll = null;
           setState(() => _queued = false);
-          var freshUrl = url;
+          if (inApp) {
+            await _openInApp(platform, runId, opToken);
+            return;
+          }
+          var freshUrl = url ?? Uri();
           try {
             final fresh = await client.browserSession(platform);
             if (!mounted || opToken != _opToken) return;

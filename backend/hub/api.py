@@ -320,16 +320,33 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/browser/session", dependencies=auth)
     async def browser_session(req: Request, body: dict = Body(default_factory=dict)):
-        """Start the sign-in browser for a platform and return a single-use link that opens it directly: no basic-auth
-        prompt and no VNC password prompt. The link sets a 30-minute cookie that Caddy checks for /browser/*."""
+        """Start the sign-in browser for a platform. mode='inapp' uses RemoteViewScreen (no VNC);
+        default mode='vnc' keeps the existing single-use VNC ticket link untouched."""
         platform = str(body.get("platform", ""))
         if platform not in ("linkedin", "naukri", "indeed"):
             raise HTTPException(422, "platform must be linkedin, naukri or indeed")
-        res = await run_in_threadpool(run_tool, "login_platform", {"platform": platform})
+        mode = str(body.get("mode") or "vnc").strip().lower()
+        if mode not in ("vnc", "inapp"):
+            raise HTTPException(422, "mode must be vnc or inapp")
+        tool_args = {"platform": platform, **({"inapp": True} if mode == "inapp" else {})}
+        res = await run_in_threadpool(run_tool, "login_platform", tool_args)
         if res["is_error"]:
             raise HTTPException(409, str(res["result"].get("error")))
-        base = str(req.base_url).rstrip("/")
         r = res["result"]
+        if mode == "inapp":
+            return {
+                "platform": platform,
+                "mode": "inapp",
+                "run_id": r.get("run_id"),
+                "queued": bool(r.get("queued")),
+                "reused": bool(r.get("reused")),
+                "position": int(r.get("position") or 0),
+                "note": (f"Waiting in queue — another browser task is active. Sign-in for {platform} opens "
+                         "inside the app once ready."
+                         if r.get("queued") is True else
+                         f"Sign in to {platform} directly inside the app. It closes automatically once linked."),
+            }
+        base = str(req.base_url).rstrip("/")
         return {"platform": platform, "run_id": r.get("run_id"), "queued": bool(r.get("queued")),
                 "reused": bool(r.get("reused")), "position": int(r.get("position") or 0),
                 "url": f"{base}/api/v1/browser/enter?t={browser_access.new_ticket(platform)}", "expires_in": browser_access.TICKET_TTL,
@@ -337,6 +354,27 @@ def create_app() -> FastAPI:
                          "automatically once Chrome starts; do not open the link yet."
                          if r.get("queued") is True else
                          f"Sign in to {platform} in the browser that opens. The window closes by itself once you are signed in.")}
+
+    @app.get("/api/v1/browser/session/{run_id}/attention", dependencies=auth)
+    def browser_session_attention(run_id: str):
+        """Return the open/latest in-app login attention id bound to `run_id` (no VNC ticket minted)."""
+        import attention
+        rid_clean = str(run_id or "").strip()
+        if not rid_clean or len(rid_clean) > 100:
+            raise HTTPException(422, "invalid run_id")
+        with attention._db() as c:
+            row = c.execute(
+                "SELECT id, status, kind, site FROM attention WHERE run_id=? AND kind='login' ORDER BY id DESC LIMIT 1",
+                (rid_clean,),
+            ).fetchone()
+        if not row:
+            return {"run_id": rid_clean, "attention_id": None, "status": "starting"}
+        return {
+            "run_id": rid_clean,
+            "attention_id": int(row["id"]),
+            "status": str(row["status"] or ""),
+            "site": str(row["site"] or ""),
+        }
 
     @app.get("/api/v1/browser/enter")
     def browser_enter(req: Request, t: str = ""):

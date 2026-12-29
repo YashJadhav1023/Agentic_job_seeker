@@ -1547,6 +1547,79 @@ _CMP_DECLINE_SELECTORS = (
     ".onetrust-close-btn-handler",
     "#onetrust-close-btn-container button",
 )
+_PRIVACY_MODAL_TITLE_RX = re.compile(
+    r"\b(?:data privacy(?: agreement| policy| notice| statement)?|privacy(?: policy| notice| agreement| statement)|"
+    r"data processing(?: agreement| notice| terms)?)\b",
+    re.I,
+)
+_PRIVACY_MODAL_FORBIDDEN_RX = re.compile(
+    r"\b(?:background check|drug test|work authori[sz]ation|legally authori[sz]ed|arbitration|non[- ]compete|"
+    r"terms (?:and conditions|of (?:use|service))|t\s*(?:&|and)\s*c|talent pool|future (?:roles|positions|opportunities)|"
+    r"submit (?:my |your )?application|pay|purchase|delete|withdraw)\b",
+    re.I,
+)
+_MODAL_MARKETING_RX = re.compile(
+    r"\b(?:job alerts?|recommended|newsletter|marketing|promotions?|communications?|opt[- ]?in|updates?|notifications?)\b",
+    re.I,
+)
+_PRIVACY_MODAL_CONFIRM_RX = re.compile(
+    r"^(?:i\s+agree|agree|i\s+accept|accept|confirm|acknowledge|continue|ok)\W*$",
+    re.I,
+)
+_MODAL_INSPECT_JS = r"""() => {
+  const isVis = e => {
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    if (r.width < 120 || r.height < 60) return false;
+    const cs = getComputedStyle(e);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05;
+  };
+  const modals = [...document.querySelectorAll('[role=dialog],[aria-modal=true],dialog[open]')]
+    .filter(isVis)
+    .filter(e => !e.matches('#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk,#CybotCookiebotDialog,#didomi-notice,#truste-consent-track,.qc-cmp2-container,.cky-consent-container,.osano-cm-window'));
+  if (!modals.length) return null;
+  // Pick the top-most visible non-form modal (ignore application wizards containing real inputs).
+  const formInputSel = 'input[type=text],input[type=email],input[type=tel],input[type=password],input[type=file],input[type=number],input[type=url],input[type=radio],input:not([type]),textarea,select,[role=combobox],[role=radiogroup]';
+  const blocking = modals.filter(m => !m.querySelector(formInputSel));
+  if (!blocking.length) return null;
+  const m = blocking[blocking.length - 1];
+  const headingEl = m.querySelector('h1,h2,h3,[role=heading]');
+  const heading = ((headingEl && headingEl.innerText) || m.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const checkboxes = [...m.querySelectorAll('input[type=checkbox],[role=checkbox]')].map(cb => {
+    let lbl = '';
+    const lbBy = cb.getAttribute('aria-labelledby');
+    if (lbBy) lbl = lbBy.split(/\s+/).map(id => (document.getElementById(id) || {}).innerText || '').join(' ');
+    if (!lbl && cb.id) {
+      const lEl = m.querySelector(`label[for="${CSS.escape(cb.id)}"]`);
+      if (lEl) lbl = lEl.innerText || '';
+    }
+    if (!lbl) lbl = cb.getAttribute('aria-label') || (cb.closest('label') || {}).innerText || '';
+    return {
+      label: lbl.replace(/\s+/g, ' ').trim().slice(0, 200),
+      required: !!cb.required || cb.getAttribute('aria-required') === 'true',
+      checked: !!cb.checked || cb.getAttribute('aria-checked') === 'true',
+    };
+  });
+  const bodyClone = m.cloneNode(true);
+  // Exclude optional alert/marketing checkbox label wrappers from policy-clause text inspection.
+  bodyClone.querySelectorAll('input[type=checkbox],[role=checkbox]').forEach(cb => {
+    const wrap = cb.closest('label,[class*=checkbox i],[class*=Checkbox]');
+    if (wrap && wrap !== bodyClone) wrap.remove();
+  });
+  const body = (bodyClone.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+  const buttons = [];
+  const btnNodes = [...m.querySelectorAll('button,[role=button]')];
+  btnNodes.forEach((b, idx) => {
+    if (!b.getBoundingClientRect().width || !b.getBoundingClientRect().height) return;
+    b.setAttribute('data-ajs-modal-btn', String(idx));
+    buttons.push({
+      idx,
+      text: (b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      disabled: !!b.disabled || b.getAttribute('aria-disabled') === 'true',
+    });
+  });
+  return {heading, body, checkboxes, buttons};
+}"""
 _CMP_OVERLAY_CHECK_JS = """el => {
   const r = el.getBoundingClientRect();
   if (!r.width || !r.height) return false;
@@ -1557,14 +1630,15 @@ _CMP_OVERLAY_CHECK_JS = """el => {
   const cmpSel = '#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk,.onetrust-pc-dark-filter,'
     + '#CybotCookiebotDialog,#CybotCookiebotDialogUnderlay,#didomi-notice,#truste-consent-track,'
     + '#usercentrics-root,.qc-cmp2-container,.cky-consent-container,.osano-cm-window,'
-    + '[id*=cookie i],[class*=cookie i],[id*=consent-sdk i],[class*=dark-filter i]';
+    + '[id*=cookie i],[class*=cookie i],[id*=consent-sdk i],[class*=dark-filter i],'
+    + '[role=dialog],[aria-modal=true],[class*=dialog-backdrop i]';
   for (let cur = top; cur && cur.nodeType === 1; cur = cur.parentElement) {
     if (cur.matches(cmpSel)) return true;
     const cs = getComputedStyle(cur);
     const z = parseInt(cs.zIndex, 10) || 0;
     if ((cs.position === 'fixed' || cs.position === 'absolute') && z >= 1000 && !cur.querySelector('input[type=text],input[type=email],textarea')) {
       const hint = (cur.id + ' ' + String(cur.className) + ' ' + (cur.innerText || '')).toLowerCase();
-      if (/cookie|consent|onetrust|privacy|didomi|cookiebot/.test(hint)) return true;
+      if (/cookie|consent|onetrust|privacy|didomi|cookiebot|modal|dialog/.test(hint)) return true;
     }
   }
   return false;
@@ -1600,6 +1674,69 @@ def _dismiss_cookies(page) -> bool:
     return False
 
 
+def _inspect_blocking_modal(page) -> dict | None:
+    """Inspect a visible non-form blocking modal on `page`, returning metadata and `safe_confirm_idx` if pure privacy."""
+    try:
+        info = page.evaluate(_MODAL_INSPECT_JS)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(info, dict):
+        return None
+    heading = str(info.get("heading") or "").strip()
+    body = str(info.get("body") or "").strip()
+    combined = f"{heading} {body}".strip()
+    safe_confirm_idx = None
+    is_privacy = bool(_PRIVACY_MODAL_TITLE_RX.search(combined))
+    has_forbidden = bool(_PRIVACY_MODAL_FORBIDDEN_RX.search(combined))
+    cbs = info.get("checkboxes") or []
+    cbs_safe = all(
+        (not cb.get("required")) and bool(_MODAL_MARKETING_RX.search(str(cb.get("label") or "")))
+        for cb in cbs
+    )
+    if is_privacy and not has_forbidden and cbs_safe:
+        matches = [
+            b for b in (info.get("buttons") or [])
+            if not b.get("disabled") and _PRIVACY_MODAL_CONFIRM_RX.fullmatch(str(b.get("text") or "").strip())
+        ]
+        if len(matches) == 1:
+            safe_confirm_idx = matches[0]["idx"]
+    info["safe_confirm_idx"] = safe_confirm_idx
+    return info
+
+
+def _describe_blocking_modal(page) -> str:
+    info = _inspect_blocking_modal(page)
+    if not info:
+        return ""
+    return (info.get("heading") or info.get("body") or "Blocking dialog").strip()[:160]
+
+
+def _dismiss_blocking_modal(page) -> str:
+    """Clear cookie/CMP banners and pure Data Privacy Policy modals (leaving optional marketing opt-ins unchecked).
+
+    Returns 'cookie', 'privacy_modal', or ''. Never auto-confirms modals containing form inputs, required checkboxes,
+    broad Terms & Conditions, background checks, or talent-pool clauses.
+    """
+    if _dismiss_cookies(page):
+        return "cookie"
+    info = _inspect_blocking_modal(page)
+    if not info or info.get("safe_confirm_idx") is None:
+        return ""
+    idx = info["safe_confirm_idx"]
+    try:
+        btn = page.locator(f'[data-ajs-modal-btn="{idx}"]').first
+        if btn.count() > 0 and btn.is_visible(timeout=500):
+            btn.click(timeout=4000)
+            for _ in range(8):
+                page.wait_for_timeout(200)
+                if _inspect_blocking_modal(page) is None:
+                    break
+            return "privacy_modal"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def _is_cookie_overlay_blocking(loc) -> bool:
     try:
         return bool(loc.evaluate(_CMP_OVERLAY_CHECK_JS, timeout=1500))
@@ -1608,16 +1745,16 @@ def _is_cookie_overlay_blocking(loc) -> bool:
 
 
 def _safe_click(page, loc, timeout: int = 4000) -> None:
-    """Click `loc`; if a late cookie/CMP overlay blocks pointer events, dismiss it once and retry."""
+    """Click `loc`; if a late CMP overlay or pure Data Privacy modal blocks pointer events, dismiss it once and retry."""
     try:
         loc.click(timeout=timeout)
         return
     except Exception:
         if page is None or not _is_cookie_overlay_blocking(loc):
             raise
-        if not _dismiss_cookies(page):
+        if not _dismiss_blocking_modal(page):
             raise
-        for _ in range(6):
+        for _ in range(8):
             if not _is_cookie_overlay_blocking(loc):
                 break
             page.wait_for_timeout(200)
@@ -2268,10 +2405,15 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             loc.evaluate(_MARK_UPLOAD_BOX_JS, timeout=UPLOAD_EVAL_MS)
             allow_box = not _box_shows(scope, fname)
             loc.set_input_files(val, timeout=8000)
-            for _ in range(20):
+            modal_checked = False
+            for tick in range(25):
+                if tick >= 2 and not modal_checked:
+                    # Eightfold, SuccessFactors, Oracle, etc. often pop a Data Privacy Policy dialog right after upload.
+                    if _dismiss_blocking_modal(getattr(loc, "page", None)):
+                        modal_checked = True
                 if _upload_shown(scope, loc, fname, allow_box=allow_box):
                     return True
-                loc.page.wait_for_timeout(150)
+                loc.page.wait_for_timeout(200)
             return False
         return True
     except Exception as e:  # noqa: BLE001
@@ -3455,9 +3597,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if _route_changed(job, res, page, scope, shot_dir=shot_dir):
                 return res
-            if step == 0 and platform == "career":
-                # Late cookie backdrops (e.g. OneTrust on /careers/apply) can intercept combobox/upload clicks.
-                _dismiss_cookies(page)
+            if platform == "career":
+                # Late CMP banners or pure Data Privacy modals can appear on any form step before filling/uploading.
+                _dismiss_blocking_modal(page)
             kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
             if b["challenge"]:
@@ -3667,6 +3809,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                              else "readback")
                     filled_items.append({"desc": d, "act": act, "verified": True, "verify_mode": vmode})
                     if act == "upload" and intent(d) == "resume":
+                        _dismiss_blocking_modal(page)
                         _mark_resume_done(scope, d)
                         _tag_resume_box(scope)
                 else:
@@ -3678,6 +3821,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     why["required"] = bool(d.get("required"))
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
+                    if d.get("required"):
+                        failed_loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+                        blocking_modal = _describe_blocking_modal(page) if _is_cookie_overlay_blocking(failed_loc) else ""
+                    else:
+                        blocking_modal = ""
+                    if blocking_modal:
+                        res.update(status="unresolved", reason_code="blocked_by_modal",
+                                   reason=f"Blocked by dialog on the form: {blocking_modal}")
+                        return res
                     if act == "upload" and d.get("required") and intent(d) == "resume":
                         # B45 (job 729): never press Submit without the resume; nothing was sent, so Retry stays open.
                         res.update(status="unresolved", reason_code="resume_upload_failed",

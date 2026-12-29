@@ -639,6 +639,37 @@ def create_app() -> FastAPI:
     def get_conversion():
         return conversion.report()
 
+    @app.get("/api/v1/analytics/funnel", dependencies=auth)
+    def get_funnel():
+        import funnel
+        return funnel.report()
+
+    @app.get("/api/v1/copilot/payload", dependencies=auth)
+    def get_copilot_payload(job_id: int):
+        import copilot
+        try:
+            return copilot.payload(job_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/v1/copilot/mark-submitted", dependencies=auth)
+    def post_copilot_mark_submitted(body: dict = Body(...)):
+        import copilot
+        job_id = body.get("job_id")
+        if type(job_id) is not int or not 0 < job_id < 2**63:
+            raise HTTPException(422, "Invalid job_id")
+        task_id = body.get("task_id")
+        if task_id is not None and (type(task_id) is not int or not 0 < task_id < 2**63):
+            raise HTTPException(422, "Invalid task_id")
+        try:
+            return copilot.mark_submitted(job_id, url=str(body.get("url") or ""), task_id=task_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.post("/api/v1/conversion/opened", dependencies=auth)
     def phone_opened(body: dict = Body(...)):
         task_id = body.get("task_id")

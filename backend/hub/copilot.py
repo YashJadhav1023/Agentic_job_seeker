@@ -1,0 +1,330 @@
+"""In-app Android WebView Autofill Copilot backend helpers.
+
+Serves a safe, authenticated autofill payload for the owner's own phone session:
+  * uses profile facts + company/country-matching saved answers from form_qa;
+  * lists ONLY auto-tier uploaded Document Vault items (never ask-tier HR docs or blocked KYC docs);
+  * builds a self-contained Shadow DOM / ARIA / React event filler JS snippet that:
+      - NEVER clicks Submit / Apply / Next / Delete or any button;
+      - NEVER fills password, hidden, file, OTP, CAPTCHA, or KYC fields;
+      - highlights remaining unfilled required fields in amber so the owner can finish quickly.
+Records owner-confirmed manual submissions as `form_unconfirmed` so the existing 30-min Gmail
+receipt sweep (`apply_confirm.reconcile`) promotes them to `applied` automatically on confirmation.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import uuid
+from urllib.parse import urlsplit
+
+import career_apply
+import career_apply_fields
+import core
+import documents
+import form_qa
+import review_inbox
+
+
+def safe_url(raw: str) -> str:
+    """Allow only public-looking http(s) URLs without credentials or literal/local IPs."""
+    url = str(raw or "").strip()
+    if not url or len(url) > 2048 or any(ch.isspace() for ch in url):
+        return ""
+    try:
+        p = urlsplit(url)
+        host = (p.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+    if p.scheme not in ("http", "https") or not host or p.username or p.password:
+        return ""
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".test", ".invalid")):
+        return ""
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        return url if "." in host else ""
+
+
+def _company_answers(company: str, location: str) -> list[dict]:
+    ck = form_qa.key(company)
+    out = []
+    for q in form_qa.all_questions():
+        ans = str(q.get("answer") or "").strip()
+        if not ans or q.get("requires_country"):
+            continue
+        if review_inbox._scope_matches(q, ck, location):
+            out.append({
+                "key": form_qa.key(q.get("question") or ""),
+                "question": str(q.get("question") or "")[:200],
+                "answer": ans[:1000],
+            })
+    return out
+
+
+def _safe_fields(profile: dict) -> dict:
+    f = career_apply_fields.facts(profile)
+    # Only expose clean scalar fields needed by client-side form autofill.
+    out = {
+        "full_name": str(f.get("name") or ""),
+        "first_name": str(f.get("first") or ""),
+        "last_name": str(f.get("last") or ""),
+        "email": str(f.get("email") or ""),
+        "phone": str(f.get("phone") or ""),
+        "linkedin": str(f.get("linkedin") or ""),
+        "github": str(f.get("github") or ""),
+        "portfolio": str(f.get("portfolio") or ""),
+        "city": str(f.get("city") or ""),
+        "state": str(f.get("state") or ""),
+        "country": str(f.get("country") or ""),
+        "postal_code": str(f.get("postal_code") or ""),
+        "current_company": str(f.get("company") or ""),
+        "current_title": str(f.get("title") or ""),
+        "experience_years": str(f.get("years") or ""),
+        "notice_period_days": str(f.get("notice_days") or ""),
+        "current_ctc_inr": str(f.get("current_ctc") or ""),
+        "expected_ctc_inr": str(f.get("expected_ctc") or ""),
+        "willing_to_relocate": str(f.get("relocate") or ""),
+        "degree": str(f.get("degree") or ""),
+        "degree_level": str(f.get("degree_level") or ""),
+        "university": str(f.get("university") or ""),
+        "graduation_year": str(f.get("grad_year") or ""),
+        "gpa": str(f.get("gpa") or ""),
+        "cover_note": str(f.get("cover_note") or ""),
+        "headline": str(f.get("headline") or ""),
+    }
+    return {k: v for k, v in out.items() if v and v != "None"}
+
+
+def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
+    data_json = json.dumps({"fields": fields, "answers": saved_answers}, ensure_ascii=False)
+    # Self-contained ES6 filler: walks open Shadow DOM, fires React/Angular/Vue events,
+    # NEVER clicks any button/link, NEVER touches passwords/files/OTP/CAPTCHA/KYC,
+    # and highlights remaining empty required inputs in amber.
+    return f"""(() => {{
+  const DATA = {data_json};
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const skipRx = /\\b(password|passcode|otp|one.?time|verification code|captcha|recaptcha|pan\\b|aadhaar|aadhar|passport|form ?16|uan|bank account|ifsc|cvv|card number|ssn|social security)\\b/i;
+  const vis = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+    && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden');
+
+  const queryDeep = (root, sel) => {{
+    const out = [];
+    const seen = new Set();
+    const walk = (node, depth) => {{
+      if (!node || depth > 8 || seen.has(node)) return;
+      seen.add(node);
+      try {{
+        node.querySelectorAll(sel).forEach(el => out.push(el));
+        node.querySelectorAll('*').forEach(el => {{ if (el.shadowRoot) walk(el.shadowRoot, depth + 1); }});
+      }} catch (_) {{}}
+    }};
+    walk(root, 0);
+    return out;
+  }};
+
+  const labelFor = el => {{
+    const parts = [];
+    if (el.getAttribute('aria-label')) parts.push(el.getAttribute('aria-label'));
+    const lb = el.getAttribute('aria-labelledby');
+    if (lb) lb.split(/\\s+/).forEach(id => {{
+      const node = (el.getRootNode() || document).getElementById?.(id) || document.getElementById(id);
+      if (node) parts.push(node.innerText || node.textContent || '');
+    }});
+    if (el.id) {{
+      const root = el.getRootNode() || document;
+      const lbl = root.querySelector?.('label[for="' + CSS.escape(el.id) + '"]') || document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (lbl) parts.push(lbl.innerText || lbl.textContent || '');
+    }}
+    const wrap = el.closest?.('label');
+    if (wrap) parts.push(wrap.innerText || wrap.textContent || '');
+    if (el.placeholder) parts.push(el.placeholder);
+    if (el.name) parts.push(el.name.replace(/[_\\-.]+/g, ' '));
+    if (el.id) parts.push(el.id.replace(/[_\\-.]+/g, ' '));
+    if (el.autocomplete) parts.push(el.autocomplete);
+    return parts.join(' ').trim();
+  }};
+
+  const rules = [
+    ['first_name', /\\b(first|given|fname)\\s*name\\b|^first$/],
+    ['last_name', /\\b(last|family|sur|lname)\\s*name\\b|^last$/],
+    ['full_name', /\\b(full\\s*name|your\\s*name|candidate\\s*name|^name$)\\b/],
+    ['email', /\\be[- ]?mail\\b/],
+    ['phone', /\\b(phone|mobile|telephone|contact\\s*number|cell|whatsapp)\\b/],
+    ['linkedin', /\\blinkedin\\b/],
+    ['github', /\\bgithub\\b/],
+    ['portfolio', /\\b(portfolio|website|personal\\s*site|blog)\\b/],
+    ['postal_code', /\\b(postal|zip|pin\\s*code|pincode)\\b/],
+    ['city', /\\b(city|town|current\\s*location|location)\\b/],
+    ['state', /\\b(state|province|region)\\b/],
+    ['country', /\\bcountry\\b/],
+    ['current_company', /\\b(current|present|latest)\\s*(company|employer|organization)\\b/],
+    ['current_title', /\\b(current|present|latest)\\s*(title|role|designation|position)\\b/],
+    ['notice_period_days', /\\bnotice\\s*period\\b/],
+    ['expected_ctc_inr', /\\bexpected\\s*(ctc|salary|compensation)\\b/],
+    ['current_ctc_inr', /\\bcurrent\\s*(ctc|salary|compensation)\\b/],
+    ['experience_years', /\\b(total|years?\\s+of)\\s+experience\\b|\\bexperience\\s*\\(?years?\\)?\\b/],
+    ['university', /\\b(university|college|school|institution)\\b/],
+    ['graduation_year', /\\b(graduation|passing)\\s*year\\b/],
+    ['degree', /\\b(degree|qualification|major)\\b/],
+    ['gpa', /\\b(gpa|cgpa|percentage|grade)\\b/],
+    ['cover_note', /\\b(cover\\s*letter|cover\\s*note|why\\s*(us|this\\s*role|join))\\b/],
+    ['headline', /\\b(headline|summary|bio)\\b/],
+  ];
+
+  const pickValue = (rawLabel) => {{
+    const nl = norm(rawLabel);
+    if (!nl || skipRx.test(rawLabel)) return null;
+    for (const a of (DATA.answers || [])) {{
+      if (a.key && (nl === a.key || (a.key.length >= 10 && nl.includes(a.key)))) return a.answer;
+    }}
+    for (const [k, rx] of rules) {{
+      if (DATA.fields[k] && rx.test(rawLabel.toLowerCase())) return DATA.fields[k];
+    }}
+    return null;
+  }};
+
+  const setVal = (el, val) => {{
+    if (el.tagName === 'SELECT') {{
+      const want = norm(val);
+      const opts = [...el.options];
+      const hit = opts.find(o => o.value && norm(o.text) === want)
+        || opts.find(o => o.value && norm(o.value) === want)
+        || opts.find(o => o.value && want.length >= 3 && (norm(o.text).includes(want) || want.includes(norm(o.text))));
+      if (!hit) return false;
+      el.value = hit.value;
+      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+      return true;
+    }}
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    el.focus?.();
+    if (setter) setter.call(el, String(val)); else el.value = String(val);
+    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+    el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+    return true;
+  }};
+
+  let filled = 0;
+  let missing = 0;
+  let firstMissing = null;
+  const missingLabels = [];
+  const controls = queryDeep(document, 'input,textarea,select');
+  for (const el of controls) {{
+    if (!vis(el) || el.disabled || el.readOnly) continue;
+    const t = (el.type || '').toLowerCase();
+    if (['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio'].includes(t)) continue;
+    const rawLabel = labelFor(el);
+    if (skipRx.test(rawLabel)) continue;
+    const req = el.required || el.getAttribute('aria-required') === 'true' || /\\*/.test(rawLabel);
+    const cur = String(el.value || '').trim();
+    if (!cur) {{
+      const val = pickValue(rawLabel);
+      if (val !== null && setVal(el, val)) {{
+        filled += 1;
+        el.style.outline = '2px solid #16a34a';
+        el.style.outlineOffset = '1px';
+        continue;
+      }}
+      if (req) {{
+        missing += 1;
+        el.style.outline = '2px solid #f59e0b';
+        el.style.outlineOffset = '2px';
+        if (!firstMissing) firstMissing = el;
+        if (missingLabels.length < 8) missingLabels.push(rawLabel.slice(0, 60));
+      }}
+    }}
+  }}
+  if (firstMissing) firstMissing.scrollIntoView?.({{ behavior: 'smooth', block: 'center' }});
+  return JSON.stringify({{ filled, missing, missingLabels }});
+}})();"""
+
+
+def payload(job_id: int, profile: dict | None = None) -> dict:
+    """Build the safe autofill payload for one job (authenticated owner only)."""
+    if type(job_id) is not int or job_id <= 0:
+        raise ValueError("Invalid job_id")
+    prof = profile if profile is not None else core.load_profile()
+    with core.db() as db:
+        job = db.execute(
+            "SELECT id, title, company, location, url, apply_url FROM jobs WHERE id=?",
+            (job_id,),
+        ).fetchone()
+        task = db.execute(
+            "SELECT id, target_url FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",
+            (job_id,),
+        ).fetchone()
+    if not job:
+        raise LookupError("Job not found")
+    url = safe_url((task["target_url"] if task else "") or job["apply_url"] or job["url"] or "")
+    fields = _safe_fields(prof)
+    saved = _company_answers(job["company"] or "", job["location"] or "")
+    all_docs = documents.list_all().get("documents") or []
+    auto_docs = [
+        {"doc_type": d["doc_type"], "label": d["label"], "filename": d.get("filename") or ""}
+        for d in all_docs
+        if d.get("tier") == "auto" and d.get("exists")
+    ]
+    return {
+        "job_id": job["id"],
+        "task_id": task["id"] if task else None,
+        "title": job["title"] or "",
+        "company": job["company"] or "",
+        "url": url,
+        "fields": fields,
+        "saved_answers": saved,
+        "auto_docs": auto_docs,
+        "js": _build_autofill_js(fields, saved),
+    }
+
+
+def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) -> dict:
+    """Record an owner-submitted Copilot application as `form_unconfirmed` for Gmail confirmation."""
+    if type(job_id) is not int or job_id <= 0:
+        raise ValueError("Invalid job_id")
+    with core.db() as db:
+        job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not job:
+            raise LookupError("Job not found")
+        latest = db.execute(
+            "SELECT id, state FROM application_tasks WHERE job_id=? AND dry_run=0 ORDER BY id DESC LIMIT 1",
+            (job_id,),
+        ).fetchone()
+        if latest and latest["state"] in ("applied", "already_applied"):
+            return {"ok": True, "already_applied": True, "task_id": latest["id"], "state": latest["state"]}
+        target = safe_url(url) or safe_url(job["apply_url"] or "") or safe_url(job["url"] or "")
+        if not target:
+            raise ValueError("Job has no valid posting URL")
+        now = core.now_iso()
+        result_obj = {
+            "status": "unconfirmed",
+            "state": "form_unconfirmed",
+            "submission_attempted": True,
+            "submission_confirmed": False,
+            "copilot": True,
+            "owner_help": True,
+            "reason": "Submitted by owner in WebView Copilot — waiting for email confirmation.",
+        }
+        if task_id and latest and latest["id"] == task_id:
+            db.execute(
+                "UPDATE application_tasks SET state='form_unconfirmed', target_url=?, result=?, updated_at=? WHERE id=?",
+                (target, json.dumps(result_obj), now, task_id),
+            )
+            tid = task_id
+        else:
+            tid = db.execute(
+                "INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,"
+                "created_at,updated_at,result) VALUES(?,?,?,?,0,'form_unconfirmed',?,?,?,?)",
+                (uuid.uuid4().hex, job_id, "career", target, job["status"] or "new", now, now, json.dumps(result_obj)),
+            ).lastrowid
+        db.execute("UPDATE jobs SET status='form_unconfirmed' WHERE id=?", (job_id,))
+    career_apply.record(
+        {**dict(job), "board_url": job["url"], "url": target},
+        {"status": "unconfirmed", "submission_attempted": True, "submission_confirmed": False,
+         "reason": result_obj["reason"]},
+        False,
+        platform="career",
+    )
+    return {"ok": True, "task_id": tid, "state": "form_unconfirmed"}

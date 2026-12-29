@@ -110,7 +110,9 @@ void main() {
       final bottom = tester.getBottomLeft(find.text(job['detail'])).dy;
       final button = find.ancestor(
         of: find.text('Open company site'),
-        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is OutlinedButton || widget is FilledButton,
+        ),
       );
       final top = tester.getTopLeft(button).dy;
       expect(top - bottom, greaterThanOrEqualTo(12));

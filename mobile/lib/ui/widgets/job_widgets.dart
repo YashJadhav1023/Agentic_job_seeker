@@ -1269,10 +1269,31 @@ class _JobReviewBridge extends ConsumerWidget {
           const SizedBox(height: 10),
         ],
         if (hasUrl)
-          FilledButton.icon(
-            onPressed: () => openJobPosting(context, url),
-            icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: const Text('Open company site'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (jobId(job) != null)
+                FilledButton.icon(
+                  onPressed: () => context.push(
+                    '/copilot',
+                    extra: {
+                      'job_id': jobId(job),
+                      'task_id': (job['task_id'] as num?)?.toInt(),
+                      'url': url,
+                      'title': jobText(job, 'title'),
+                      'company': jobText(job, 'company'),
+                    },
+                  ),
+                  icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                  label: const Text('Open & Autofill'),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => openJobPosting(context, url),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Open company site'),
+              ),
+            ],
           ),
       ],
     );

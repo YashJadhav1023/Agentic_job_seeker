@@ -413,6 +413,11 @@ final queueProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).queue(),
 );
 
+/// Zero-PII application conversion funnel analytics.
+final funnelProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
+  (ref) => requireClient(ref).funnel(),
+);
+
 /// Linked accounts: LinkedIn / Naukri / Indeed sessions and Gmail.
 final accountsProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).accounts(),

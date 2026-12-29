@@ -574,6 +574,36 @@ class ApiClient {
     ),
   )) as Map<String, dynamic>;
 
+  /// Read-only zero-PII conversion funnel analytics over existing hub.db tables.
+  Future<Map<String, dynamic>> funnel() async =>
+      (await _send(() => _http.get(_u('/api/v1/analytics/funnel'), headers: _headers)))
+          as Map<String, dynamic>;
+
+  /// Safe autofill payload for the in-app WebView Copilot (no KYC or unapproved HR docs).
+  Future<Map<String, dynamic>> copilotPayload(int jobId) async => (await _send(
+    () => _http.get(
+      _u('/api/v1/copilot/payload', {'job_id': '$jobId'}),
+      headers: _headers,
+    ),
+  )) as Map<String, dynamic>;
+
+  /// Mark a Copilot submission as `form_unconfirmed` so the Gmail sweep auto-confirms receipt.
+  Future<Map<String, dynamic>> copilotMarkSubmitted({
+    required int jobId,
+    int? taskId,
+    String? url,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/copilot/mark-submitted'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'job_id': jobId,
+        'task_id': ?taskId,
+        'url': ?url,
+      }),
+    ),
+  )) as Map<String, dynamic>;
+
   static String _decodeHeaderValue(String? raw) {
     if (raw == null || raw.isEmpty) return '';
     try {

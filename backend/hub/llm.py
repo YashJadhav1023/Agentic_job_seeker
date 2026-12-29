@@ -279,8 +279,9 @@ def _http_json(url: str, payload: dict, headers: dict, timeout: int) -> dict:
 def _ollama(prompt: str, c: dict) -> str:
     url = (c.get("ollama_url") or DEFAULTS["ollama_url"]).rstrip("/") + "/api/chat"
     text_mode = c.get("_mode") == "text"
+    sys_prompt = c.get("_system") or (TEXT_SYSTEM if text_mode else SYSTEM)
     payload = {"model": c["model"], "stream": False, "options": {"temperature": 0},
-               "messages": [{"role": "system", "content": TEXT_SYSTEM if text_mode else SYSTEM},
+               "messages": [{"role": "system", "content": sys_prompt},
                             {"role": "user", "content": prompt}]}
     if not text_mode:
         payload["format"] = "json"
@@ -296,8 +297,9 @@ def _openai(prompt: str, c: dict) -> str:
     model = c.get("model") or c.get("fallback_model") or DEFAULTS["model"]
     url = (c.get("base_url") or DEFAULTS["base_url"]).rstrip("/") + "/chat/completions"
     text_mode = c.get("_mode") == "text"
+    sys_prompt = c.get("_system") or (TEXT_SYSTEM if text_mode else SYSTEM)
     payload = {"model": model, "temperature": 0,
-               "messages": [{"role": "system", "content": TEXT_SYSTEM if text_mode else SYSTEM},
+               "messages": [{"role": "system", "content": sys_prompt},
                             {"role": "user", "content": prompt}]}
     if c.get("reasoning_effort"):
         payload["reasoning_effort"] = c["reasoning_effort"]
@@ -476,9 +478,12 @@ def _breaker(fn, *args) -> None:
         pass
 
 
-def _chat(prompt: str, c: dict | None, retries: int, text: bool):
+def _chat(prompt: str, c: dict | None, retries: int, text: bool, *, system: str | None = None,
+          primary_only: bool = False):
     c = dict(DEFAULTS, **(c if c is not None else cfg()))
-    fb_c = _fallback_cfg(c)
+    if system:
+        c["_system"] = system
+    fb_c = None if primary_only else _fallback_cfg(c)
     name = _breaker_name(c)
     gate, probe_token = "closed", 0.0
     stale_sec = max(resilience.PROBE_STALE_SEC, resilience._num(c.get("timeout_sec"), 60.0) * 2 + 60.0)
@@ -515,13 +520,15 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool):
     raise primary_err
 
 
-def chat_json(prompt: str, c: dict | None = None, retries: int = 1):
-    return _chat(prompt, c, retries, text=False)
+def chat_json(prompt: str, c: dict | None = None, retries: int = 1, *, system: str | None = None,
+              primary_only: bool = False):
+    return _chat(prompt, c, retries, text=False, system=system, primary_only=primary_only)
 
 
-def chat(prompt: str, c: dict | None = None, retries: int = 1) -> str:
+def chat(prompt: str, c: dict | None = None, retries: int = 1, *, system: str | None = None,
+         primary_only: bool = False) -> str:
     """Plain-text reply from the configured provider (no JSON parsing, reasoning/thinking tags stripped)."""
-    return _chat(prompt, c, retries, text=True)
+    return _chat(prompt, c, retries, text=True, system=system, primary_only=primary_only)
 
 
 def _display_provider(c: dict) -> str:
@@ -535,6 +542,8 @@ def _display_provider(c: dict) -> str:
         return "gemini"
     if host == "api.groq.com":
         return "groq"
+    if host == "api.x.ai" or host.endswith(".x.ai"):
+        return "grok"
     if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
         return "openrouter"
     return "openai"

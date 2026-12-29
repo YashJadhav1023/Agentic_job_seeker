@@ -1153,9 +1153,15 @@ def decide_question(question: str, options: list, F: dict, job=None):
 
 # ---------------------------------------------------------------- LLM helper
 def make_asker(F: dict, job: dict):
-    """Use the approved screening model to select relevant skills. Render only facts already present locally."""
+    """Use Master Profile Prompt QA when configured, else the approved Groq skill-ranker."""
     import form_qa
     import llm
+
+    if str((F or {}).get("master_prompt") or "").strip():
+        import master_profile_qa
+        mp_ask = master_profile_qa.make_master_asker(F, job, max_questions=MAX_LLM_QUESTIONS)
+        if mp_ask is not None:
+            return mp_ask
 
     c = llm.cfg()
     endpoint = str(c.get("base_url") or llm.DEFAULTS["base_url"]).rstrip("/")

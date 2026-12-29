@@ -588,9 +588,12 @@ BUTTONS_JS = r"""() => {
         const found = card?.querySelectorAll(selector);
         return found?.length === 1 && vis(found[0]) ? txt(found[0]).slice(0,250) : '';
       };
+    const automationId = (el.getAttribute('data-automation-id') || '').trim();
     const autoAttr = (el.getAttribute('data-automation') || '').trim();
     const phAttr = (el.getAttribute('data-ph-at-id') || '').trim();
-    const selHint = autoAttr && /^[a-z0-9_.:-]{1,60}$/i.test(autoAttr) ? 'data-automation=' + autoAttr
+    const selHint = /^(?:adventureButton|applyManually|signInButton|createAccountButton|utilityButtonSignIn)$/i.test(automationId)
+      ? 'data-automation-id=' + automationId
+      : autoAttr && /^[a-z0-9_.:-]{1,60}$/i.test(autoAttr) ? 'data-automation=' + autoAttr
       : phAttr && /^[a-z0-9_.:-]{1,60}$/i.test(phAttr) ? 'data-ph-at-id=' + phAttr
       : (el.id && /^[a-z0-9_.:-]{1,50}$/i.test(el.id) && !/\d{6,}/.test(el.id) ? 'id=' + el.id : '');
     out.push({i: 'b' + n, text: t, aria, href: el.getAttribute('href') || '', tag: el.tagName.toLowerCase(),

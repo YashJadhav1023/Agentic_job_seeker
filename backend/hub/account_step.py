@@ -6,9 +6,14 @@ from __future__ import annotations
 
 import re
 import time
+from contextvars import ContextVar
 from urllib.parse import urljoin, urlsplit
 
 import site_accounts
+import form_layouts
+
+# Per application, including concurrent accounts that use the same portal.
+_actions = ContextVar("account_layout_actions", default=None)
 
 FIELDS_JS = r"""
 () => {
@@ -213,7 +218,22 @@ def _account_button(scope, rx, field_id=""):
         }""", [b["i"], field_id]):
             scoped.append(b)
     choices = [b for b in scoped if _is_submit_btn(b)] or scoped
-    return choices[0] if len(choices) == 1 else None
+    step = {SIGNIN_BTN_RX: "login", SIGNUP_BTN_RX: "signup", EMAIL_LOGIN_BTN_RX: "email_first"}.get(rx)
+    if not step or not choices:
+        return choices[0] if len(choices) == 1 else None
+    # Only equivalent native submits on this form can be disambiguated by memory.
+    roles = scope.evaluate("""() => [...document.querySelectorAll('[data-ajsa]')].map(e => e.type)""")
+    for b in choices:
+        if _is_submit_btn(b):
+            b["same_account_submit"] = scope.evaluate("""id => {
+              const el = document.querySelector('[data-ajsb="' + CSS.escape(id) + '"]');
+              return !!el && !el.name && !el.hasAttribute('formaction') && !el.hasAttribute('onclick')
+                && !el.hasAttribute('formmethod') && !el.hasAttribute('formtarget');
+            }""", b["i"])
+    choice, plan = form_layouts.select_account_control(scope.url, step, choices, roles)
+    if choice and plan:
+        choice["_layout_plan"] = plan
+    return choice
 
 
 def _submit(scope, rx, field_id="") -> bool:
@@ -222,6 +242,8 @@ def _submit(scope, rx, field_id="") -> bool:
     btn = _account_button(scope, rx, field_id)
     if not btn:
         return False
+    if _actions.get() is not None and btn.get("_layout_plan"):
+        _actions.get().append(btn["_layout_plan"])
     _click(scope, btn)
     return True
 
@@ -316,10 +338,15 @@ def _follow_link(page, rx) -> bool:
             continue
         links = [b for b in _buttons(sc, rx, links=True) + _buttons(sc, rx)
                  if not _is_submit_btn(b) and (not b.get("href") or _account_link(source, b["href"]))]
-        if len(links) == 1:
-            _click(sc, links[0])
+        signup = rx is SIGNUP_LINK_RX
+        choice, plan = form_layouts.select_account_control(sc.url, "open_signup" if signup else "open_login", links)
+        if choice:
+            _click(sc, choice)
             _settle(page)
-            return _account_link(source, page.url)
+            same = _account_link(source, page.url)
+            verified = same and kind(page) == ("signup" if signup else "login")
+            form_layouts.record_account_action(plan, verified)
+            return same
     return False
 
 
@@ -566,6 +593,25 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
 
 
 def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
+    """Remember only account controls that completed a verified same-site transition."""
+    actions = []
+    token = _actions.set(actions)
+    try:
+        result = _run(page, F, host, dry, ask_value, wait_mail, log)
+        if actions and not dry:
+            verified = result == "ok" and _account_origin(page, host)
+            if verified:
+                gate = _blockers(page)
+                verified = not (gate.get("denied") or gate["challenge"] or gate["password"]
+                                or _scope(page, "code")[0] is not None or _email_only_scope(page)[0] is not None)
+            for plan in set(actions):
+                form_layouts.record_account_action(plan, verified)
+        return result
+    finally:
+        _actions.reset(token)
+
+
+def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
     """-> 'ok' (past the wall: look for the form again) | 'captcha' (caller hands it to the user) | 'failed' | 'skipped'.
 
     ask_value(kind, site, url, reason) -> str|None (attention.ask_value); wait_mail(host, since) -> {"code","link"}."""

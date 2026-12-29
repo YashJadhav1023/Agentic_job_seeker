@@ -126,6 +126,9 @@ def test_resume_step_fails_closed(page, tmp_path, monkeypatch, kind):
 
 def test_end_to_end_preview_chooses_resume_route_not_related_job(browser, monkeypatch, tmp_path):
     monkeypatch.setattr(cb, "_navigation_url_refusal", lambda _: "")
+    import core
+    import form_layouts
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "remember.db")
     seen = []
     with browser.new_context() as ctx:
         def route(r):
@@ -140,6 +143,9 @@ def test_end_to_end_preview_chooses_resume_route_not_related_job(browser, monkey
         assert not result["submission_attempted"]
         assert [u for m, u in seen if "ApplicationMethods" in u] == [METHODS]
         assert all(m == "GET" for m, u in seen)
+        rows = form_layouts.list_layouts(host="acme.avature.net")
+        assert any(r["step_kind"] == "entry" and r["last_status"] == "account_opened" for r in rows)
+        assert "13333" not in str([r["recipe"] for r in rows])
 
 
 def test_query_posting_and_slug_share_duplicate_guard_but_not_related_roles(page):

@@ -33,6 +33,7 @@ def chromium():
 def page(chromium, monkeypatch, tmp_path):
     import core
     monkeypatch.setattr(core, "SECRETS", tmp_path)
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "accounts.db")
     monkeypatch.setattr(cb, "_navigation_url_refusal", lambda url: "")
     monkeypatch.setattr(cb, "_stop_requested", lambda: False)
     tab = chromium.new_page()
@@ -134,3 +135,55 @@ def test_otp_is_not_entered_on_another_employer_page(page):
     result = accounts._verify(page, HOST, 0, lambda *a: "synthetic", lambda *a: {})
     assert result == "failed"
     assert page.input_value("#otp") == "" and not page.evaluate("!!window.sent")
+
+
+def test_remember_login_form_across_jobs_and_forget_failed_action(page):
+    import form_layouts
+    site_accounts.create(HOST, F["email"])
+    page.goto(LOGIN)
+    login = LOGIN_FORM.replace("<button type=submit>", "<button id=verified type=submit>")
+    page.set_content(login)
+    assert accounts.run(page, F, HOST, False) == "ok"
+    rows = form_layouts.list_layouts(host=HOST)
+    assert len(rows) == 1 and rows[0]["step_kind"] == "login"
+    assert set(rows[0]["recipe"]) == {"control"} and len(rows[0]["recipe"]["control"]) == 24
+    assert all(value not in str(rows) for value in [F["email"], LOGIN, "jobId", "id=verified"])
+    page.goto(LOGIN.replace("2345", "2399"))
+    duplicate = login.replace("<button id=verified", "<button type=submit id=other>Sign In</button><button id=verified")
+    page.set_content(duplicate)
+    assert accounts.kind(page) == "login"
+    picked = accounts._account_button(page, accounts.SIGNIN_BTN_RX)
+    assert picked["id"] == "verified" and picked["_layout_plan"][-1]
+    form_layouts.record_account_action(picked["_layout_plan"], False)
+    assert accounts._account_button(page, accounts.SIGNIN_BTN_RX) is None
+
+
+def test_no_credential_or_layout_reuse_across_tenants_or_changed_fields(page):
+    import form_layouts
+    buttons = [dict(tag="button", type="submit", form=True, selector_hint="id=signin", same_account_submit=True)]
+    first, plan = form_layouts.select_account_control(LOGIN, "login", buttons, ["email", "password"])
+    assert first and plan and not plan[-1]
+    form_layouts.record_account_action(plan, True)
+    extra = [dict(buttons[0], selector_hint="id=other")]
+    for url, step, fields in [
+        (LOGIN, "signup", ["email", "password"]),
+        (LOGIN, "login", ["email", "password", "password"]),
+        (LOGIN.replace("acme.", "other."), "login", ["email", "password"]),
+        (LOGIN.replace("/careers/", "/employees/"), "login", ["email", "password"]),
+    ]:
+        assert form_layouts.select_account_control(url, step, buttons + extra, fields) == (None, None)
+    assert form_layouts.select_account_control(LOGIN, "login", buttons + extra, ["email", "password"])[0] == first
+    extra[0]["same_account_submit"] = False
+    assert form_layouts.select_account_control(LOGIN, "login", buttons + extra, ["email", "password"]) == (None, None)
+
+
+def test_signup_memory_requires_verified_transition_and_never_overrides_different_link(page):
+    import form_layouts
+    page.goto(BASE + "Choose")
+    page.set_content(CHOICE)
+    assert accounts.run(page, F, HOST, False) == "ok"
+    rows = form_layouts.list_layouts(host=HOST)
+    assert {r["step_kind"] for r in rows} == {"signup", "open_signup"}
+    assert all(set(r["recipe"]) == {"control"} for r in rows)
+    links = [dict(tag="a", href=LOGIN), dict(tag="a", href=METHODS)]
+    assert form_layouts.select_account_control(LOGIN, "open_signup", links) == (None, None)

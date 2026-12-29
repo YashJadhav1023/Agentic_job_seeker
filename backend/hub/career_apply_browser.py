@@ -2932,6 +2932,9 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             return page, None, []
         if _unique_apply(cands) is None:
+            if platform == "career" and res.get("layout_entry_hint") and entry_hash:
+                import form_layouts
+                form_layouts.record_failure(res.get("ats") or "", entry_host, entry_hash, "entry", "ambiguous")
             res.update(status="no_form", reason_code="ambiguous_posting",
                        reason="Several Apply buttons. No single verified match for this job. Open the exact job listing.")
             return page, None, []
@@ -2976,6 +2979,27 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if _route_changed(job, res, page, after_click=entry_click):
             return page, None, []
         _dismiss_cookies(page)
+        if entry_hash and entry_btn_used and res.get("ats") in ("avature", "workday"):
+            # A verified account gate or a first-time resume chooser is a successful
+            # entry, even when the job form is only visible after authentication.
+            from ats import portals
+            import form_layouts
+            kind = res["ats"]
+            linked = (entry_btn_used.get("href") or "")
+            identity = portals.identity("avature", entry_url) if kind == "avature" else None
+            matched = ((identity and identity == portals.identity("avature", page.url))
+                       or (kind == "workday" and _workday_manual_link(entry_url, linked, entry=True)
+                           and _same_application_origin(entry_url, page.url)
+                           and (_workday_manual_link(entry_url, page.url, entry=True)
+                                or _workday_manual_link(entry_url, page.url))))
+            if matched:
+                gate = _blockers(page)
+                resume = kind == "avature" and page.locator(
+                    "form#manualRegisterMethodsForm input#resumeFile[type=file]").count() == 1
+                if (gate.get("password") or resume) and not gate["challenge"] and not gate.get("denied"):
+                    form_layouts.record_entry(kind, entry_host, entry_hash,
+                                              form_layouts.build_entry_recipe(entry_btn_used, hops=hops),
+                                              status="account_opened")
         if _blocked(page, res):
             _reset_login_attempt(page, platform, res, before_apply)
             return page, None, []

@@ -212,7 +212,16 @@ def _account_button(scope, rx, field_id=""):
           const button = document.querySelector('[data-ajsb="' + CSS.escape(id) + '"]');
           const input = key ? document.querySelector('[data-ajsa="' + CSS.escape(key) + '"]') :
               document.querySelector('[data-ajsa][type=password]') || document.querySelector('[data-ajsa]');
-          if (!button || !input || button.form !== input.form) return false;
+          if (!button || !input || button.closest('[inert],[aria-hidden=true],[hidden]')) return false;
+          // Custom role=button controls have no .form property. Only accept the
+          // containing form, or a shared account panel when both are formless.
+          const owner = button.form || button.closest('form');
+          if (owner !== input.form || (!button.form && button.hasAttribute('form'))) return false;
+          if (!owner) {
+            const boundary = '[role=dialog],dialog,[role=form],main,[data-automation-id=signInContent]';
+            if (button.closest(boundary) !== input.closest(boundary) ||
+                button.closest('nav,header,footer,[role=banner]')) return false;
+          }
           const action = button.getAttribute('formaction') || input.form?.getAttribute('action');
           return !action || new URL(action, location.href).origin === location.origin;
         }""", [b["i"], field_id]):
@@ -240,6 +249,18 @@ def _submit(scope, rx, field_id="") -> bool:
     if _stopped():
         return False
     btn = _account_button(scope, rx, field_id)
+    # Some portals enable or mount the account action after validation on blur.
+    # Re-read the controls before a first click. Never retry a click.
+    if not btn and rx in (SIGNUP_BTN_RX, SIGNIN_BTN_RX):
+        original = scope.url
+        scope.evaluate("() => document.activeElement?.blur()")
+        for delay in (200, 400, 700):
+            scope.wait_for_timeout(delay)
+            if _stopped() or scope.url != original:
+                return False
+            btn = _account_button(scope, rx, field_id)
+            if btn:
+                break
     if not btn:
         return False
     if _actions.get() is not None and btn.get("_layout_plan"):
@@ -380,6 +401,8 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         elif role == "checkbox" and not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
             sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
     if not _submit(sc, SIGNUP_BTN_RX):
+        if _account_origin(sc, host) and kind(page) == "signup":
+            site_accounts.release_unsent(host, pw)
         log(f"  account step: sign-up stopped on {host} (no_submit_button)")
         return "failed"
     _settle(page)
@@ -632,6 +655,14 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
     since = time.time()
     k = kind(page)
     acct = site_accounts.get(host)
+    # A previous manual handoff may already have created the employer account.
+    # Do not rotate a pending password, treat it as verified, or start a duplicate signup.
+    if (not acct and site_accounts.pending(host) and _account_origin(page, host)
+            and (k is not None or _email_only_scope(page)[0] is None)):
+        if k != "login":
+            _follow_link(page, SIGNIN_LINK_RX)
+        log(f"  account step: sign-in needed on {host} (unconfirmed_registration)")
+        return "failed"
     ask = ask_value or (lambda *a, **k: None)
     mail = wait_mail or (lambda *a, **k: {})
     if k is None and _email_only_scope(page)[0] is None and _account_origin(page, host):

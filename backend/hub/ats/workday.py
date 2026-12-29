@@ -20,7 +20,6 @@ from career_apply_fields import DECLINE_RX, intent, norm
 
 from ats import kit
 
-PHONE_TYPE = [r"^Mobile$", r"Personal Mobile", r"^Cell", r"Mobile", r"Personal Primary"]
 UPLOAD_WAIT_MS = 9000
 
 STEP_JS = r"""() => (((document.querySelector('[data-automation-id=progressBarActiveStep]') || {}).innerText || '') + ' :: '
@@ -102,6 +101,56 @@ def _alt_labels(w: dict) -> tuple:
     return ()
 
 
+def _source_prompt(scope, loc, w, F, job, missing_options):
+    """Use the owner's answer for this employer, then the profile's source, then the job origin."""
+    import form_qa
+    label = w["label"]
+    saved = (F.get("qa") or {}).get(form_qa.answer_key(label))
+    source = str(saved or F.get("how_did_you_hear") or "").strip()
+    if not source:
+        origin = norm(job.get("source") or job.get("application_method"))
+        source = {"linkedin": "LinkedIn", "naukri": "Naukri", "career": "Company Website"}.get(origin, "")
+    if not source or len(source) > 100:
+        try:
+            missing_options[label] = kit.open_list(scope, loc)
+        except Exception:
+            pass
+        finally:
+            kit.escape(scope)
+        return False
+    # A search can reach the leaf directly even when it lives under a category like Job Boards.
+    # No Enter key: a portal may treat it as a form submission.
+    key = form_qa.key(source)
+    aliases = {key}
+    if key in {"linkedin", "linked in"}:
+        aliases |= {"linked in", "linkedin", "linkedin jobs", "linkedin com"}
+    if key in {"company website", "company career page", "company careers site", "career website"}:
+        aliases |= {"company website", "company career page", "company careers site", "career website"}
+    try:
+        for typed in (None, source):
+            if typed:
+                loc.fill("", timeout=2000)
+            opts = kit.open_list(scope, loc, typed=typed)
+            if opts and (not typed or label not in missing_options):
+                missing_options[label] = opts
+            hits = [s for s in opts if form_qa.key(s) in aliases]
+            if len(hits) == 1 and kit.click_option(scope, hits[0]):
+                for _ in range(8):
+                    kit.pause(scope, 150)
+                    selected = _selected(loc)
+                    if selected:
+                        return form_qa.key(selected) in aliases
+                break
+            kit.escape(scope)
+        if not _selected(loc):
+            loc.fill("", timeout=2000)
+    except Exception:  # A rerendered prompt must not count as answered.
+        return False
+    finally:
+        kit.escape(scope)
+    return False
+
+
 def _date_value(w: dict, F: dict) -> str:
     """Value for one date-section input (Month / Day / Year), or "" when the profile does not know it."""
     b = w["id"] + " " + w["label"]
@@ -172,6 +221,7 @@ def _decline_self_identify(scope) -> None:
 
 def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
     missing = []
+    missing_options = job.setdefault("_missing_options", {})
     step = _step(scope)
     _fill_if_empty(scope, "address--postalCode", F.get("postal_code"))
 
@@ -188,13 +238,12 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             except Exception:  # noqa: BLE001
                 return False
             return bool(v) and not kit.PLACEHOLDER_RX.match(v)
-        if re.search(r"phoneNumber--phoneType|phone device type", w["id"] + " " + w["label"], re.I):
-            ok = kit.choose_pattern(scope, loc, PHONE_TYPE, verify=chosen)
-        else:
-            ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, alt_labels=_alt_labels(w), verify=chosen)
-        kit.mark(loc)
+        ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, alt_labels=_alt_labels(w),
+                        verify=chosen, missing_options=missing_options)
         if not ok and w["required"]:
             missing.append(w["label"])
+        else:
+            kit.mark(loc)
 
     # search prompts: How Did You Hear About Us, phone code, school, field of study
     for w in kit.widgets(scope, '[data-automation-id=multiselectInputContainer] input, input[placeholder="Search"]'):
@@ -203,11 +252,16 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             kit.mark(loc)
             continue
         typed = _prompt_search(w, F)
-        ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, typed=typed, enter=bool(typed),
-                        alt_labels=_alt_labels(w), depth=3, verify=lambda loc=loc: bool(_selected(loc)))
-        kit.mark(loc)
+        if re.search(r"how did you (?:hear|find|learn)|source--source", w["id"] + " " + w["label"], re.I):
+            ok = _source_prompt(scope, loc, w, F, job, missing_options)
+        else:
+            ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, typed=typed, enter=bool(typed),
+                            alt_labels=_alt_labels(w), depth=3, verify=lambda loc=loc: bool(_selected(loc)),
+                            missing_options=missing_options)
         if not ok and w["required"]:
             missing.append(w["label"])
+        else:
+            kit.mark(loc)
 
     # date sections (Month / Day / Year typed key by key)
     for w in kit.widgets(scope, 'input[data-automation-id^=dateSection], input[id*="-dateSection"]'):

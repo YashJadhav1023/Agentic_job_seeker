@@ -161,6 +161,25 @@ def create(host: str, email: str, simple: bool = False, pending: bool = False) -
     return pw
 
 
+def pending(host: str) -> bool:
+    """An unconfirmed registration must never be used as a saved login."""
+    return bool((_load().get(_key(host)) or {}).get("pending"))
+
+
+def release_unsent(host: str, password: str) -> bool:
+    """Release only this exact reservation when no submit control was clicked."""
+    with _store_lock():
+        data = _load()
+        key = _key(host)
+        acct = data.get(key) or {}
+        if (not acct.get("pending") or acct.get("owner") != _owner()
+                or not password or acct.get("password") != password):
+            return False
+        del data[key]
+        _save(data)
+        return True
+
+
 def confirm(host: str) -> bool:
     """The site accepted the sign-up: later runs sign in with this password. Only the lane that saved the pending
     password confirms it (N12): False when the pending claim is another lane's (it replaced a stale claim)."""

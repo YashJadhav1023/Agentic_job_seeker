@@ -824,8 +824,16 @@ def review_reason(result, method, url):
         from ats import portals
         raw_ats = (result.get("ats") or "").strip().replace("_", " ")
         site_label = f"this {portals.DISPLAY_NAMES.get(raw_ats.lower(), raw_ats.title())} site" if raw_ats else "this company site"
+        detail = {
+            "no_submit_button": "The Create Account control was unavailable. If you already created an account, choose Sign In.",
+            "unconfirmed_registration": "A previous registration is unconfirmed. Sign in with your existing account to continue.",
+            "account_exists": "The employer already has your account. Sign in to continue.",
+            "password_still_present": "The employer still shows the password form. Check your login on the site.",
+            "no_signin_button": "The Sign In control was unavailable on this page.",
+            "no_signup_link": "This page requires an existing account. Sign in to continue.",
+        }.get(result.get("account_issue"), "Open the site on your phone to finish signing in.")
         result = {**result, "status": "no_form", "reason_code": "account_required",
-                  "reason": f"Automatic sign-up/sign-in could not finish on {site_label} (for example, an existing account password, security check, or missing verification email). Open it on your phone to finish: " + url}
+                  "reason": f"Automatic sign-up/sign-in could not finish on {site_label}. {detail} {url}"}
     elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"
             and result.get("submission_attempted") is not True
             and result.get("reason_code") not in {

@@ -275,7 +275,6 @@ SCREENING_RULES = [
     ("nationality", re.compile(r"\bnationality\b")),
     ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
-    ("serving_notice", re.compile(r"^(?:are you |is (?:the )?candidate )?(?:currently )?serving (?:a |your )?notice(?: period)?[? :*]*$")),
     ("last_working_day", re.compile(r"^(?:(?:what is|what was|when is|when was) (?:your )?)?last working (?:day|date)[? :*]*$")),
     ("can_join_immediately", re.compile(r"(?:can|could|able to|available to|ready to|willing to|i can) .{0,15}(?:join|start)(?: work)? (?:immediately|right away)|immediate joiner")),
     ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),

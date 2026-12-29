@@ -313,6 +313,12 @@ def _device_option(options, answer):
 
 def _decision_intent(d: dict) -> str | None:
     it = intent(d)
+    # Keep the shared "notice" category for saved questions. This particular wording asks for a boolean.
+    if it == "notice" and re.fullmatch(
+        r"(?:are you |is (?:the )?candidate )?(?:currently )?serving (?:a |your )?notice(?: period)?[? :*]*",
+        norm((d.get("label") or "").split("|")[0]),
+    ):
+        return "serving_notice"
     if d.get("kind") not in ("file", "checkbox") and it in (None, "skills", "language_skill"):
         from profile_promote import language_name
         if language_name(d.get("label", "")):

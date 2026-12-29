@@ -186,7 +186,7 @@ def open_list(scope, loc, typed: str | None = None, enter: bool = False, wait_ms
 
 
 def choose(scope, loc, label: str, required: bool, F: dict, job: dict, ask=None, typed: str | None = None, enter: bool = False,
-           alt_labels=(), depth: int = 1, verify=None) -> bool:
+           alt_labels=(), depth: int = 1, verify=None, missing_options=None) -> bool:
     """Open the widget, let decide() pick one of its options, click it. depth > 1 follows drill-down lists (Workday
     prompts: "Job Board" -> "LinkedIn"). verify() -> bool confirms the widget now holds a value."""
     try:
@@ -194,6 +194,8 @@ def choose(scope, loc, label: str, required: bool, F: dict, job: dict, ask=None,
         for _ in range(depth):
             if not opts:
                 break
+            if missing_options is not None:
+                missing_options[label] = opts
             i = answer(label, opts, required, F, job, ask, alt_labels)
             if i is None or not click_option(scope, opts[i]):
                 break

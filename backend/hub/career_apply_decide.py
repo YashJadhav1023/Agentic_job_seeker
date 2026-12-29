@@ -13,7 +13,8 @@ from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SALARY_INTENTS, 
 from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
                                  has_calling_code_autocomplete)
 from locale_options import _NAMES, calling_code
-from screening_answers import NEGATION_RX, skill_question, skill_threshold, verified_skill_years, verified_skills, number
+from screening_answers import (NEGATION_RX, month_skill, number, skill_question, skill_threshold,
+                               total_threshold, verified_skill_years, verified_skills)
 
 
 MAX_LLM_QUESTIONS = 8
@@ -297,7 +298,7 @@ _AFFILIATE_RX = re.compile(r"\b(?:subsidiar\w*|affiliat\w*|group compan\w*|siste
 
 def _device_type_choice(d: dict) -> bool:
     """A number or dial code cannot establish a phone's device type."""
-    if d.get("kind") not in ("select", "radio"):
+    if d.get("kind") not in ("select", "radio", "text", "textarea"):
         return False
     label = fold((d.get("label") or "").split("|")[0])
     return label in {"device type", "phone device type", "phone type", "telephone type", "type of phone"}
@@ -489,6 +490,8 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         # for the in-app prompt rather than semantic matching or a model guess.
         # _ask_missing uses the visible label before any appended DOM hints.
         answer = (F.get("qa") or {}).get(form_qa.answer_key(label.split("|")[0].strip()))
+        if d["kind"] in ("text", "textarea"):
+            return ("fill", answer, "saved answer") if answer else out
         index = _device_option(d.get("options") or [], answer)
         if index is None:
             return out
@@ -523,7 +526,7 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if out[0] != "unresolved" and not (ans and scoped_override):
         return out
     if not ans:
-        if skill_threshold(label):
+        if skill_threshold(label) or total_threshold(label):
             return out  # Numeric cutoffs require specific facts, never an inferred yes/no.
         matched = None if semantic_done else _semantic(d, job, it)
         if matched:
@@ -551,7 +554,7 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
 def _semantic(d: dict, job: dict, it):
     import form_qa
     label = d.get("label", "")
-    if skill_threshold(label) or not form_qa.is_semantic_eligible(label, it):
+    if skill_threshold(label) or total_threshold(label) or not form_qa.is_semantic_eligible(label, it):
         return None
     return form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
                                   kind=d["kind"], intent_name=it, location=job.get("location", ""))
@@ -706,9 +709,14 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return ("skip", None, "prefilled")
 
     threshold = skill_threshold(label) if kind in ("radio", "select", "text", "textarea") else None
-    if threshold:
-        skill, cutoff, strict = threshold
-        years = verified_skill_years(F, skill)
+    total = total_threshold(label) if it == "years" else None
+    if threshold or total:
+        if total:
+            cutoff, strict = total
+            years = number(F.get("years"), 50)
+        else:
+            skill, cutoff, strict = threshold
+            years = verified_skill_years(F, skill)
         if years is None:
             return unresolved("skill threshold needs verified experience")
         meets = years > cutoff if strict else years >= cutoff
@@ -862,12 +870,21 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 i = nearest_numeric(opts, float(days), parse_days)
             return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
         value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
+    elif it == "skill_years" and (skill := month_skill(label)):
+        duration = verified_skill_years(F, skill)
+        if duration is None:
+            return unresolved("skill experience unknown")
+        months = round(duration * 12, 8)
+        if opts:
+            i = containing_range(opts, months)
+            return ("select" if kind == "select" else "choose", i, "skill_months") if i is not None else unresolved("no containing month range")
+        value = format(months, "g")
     elif it == "skill_years" and not skill_question(label):
         # A compound requirement has no shared skill key. Keep it exact or ask the owner.
         role_years = _own_role_years(label, F)
         if role_years is not None:
             if opts:
-                i = nearest_numeric(opts, role_years, parse_years_range)
+                i = containing_range(opts, role_years)
                 return ("select" if kind == "select" else "choose", i, "years") if i is not None else unresolved("experience options")
             return "fill", format(role_years, "g"), "years"
         if ask is None:
@@ -895,13 +912,15 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("select" if kind == "select" else "choose", i, "skill_years") if i is not None else unresolved("no containing experience range")
         value = format(yf, "g")
     elif it == "years":
-        y = F.get("years")
-        try:
-            yf = float(y)
-        except (TypeError, ValueError):
+        yf = number(F.get("years"), 50)
+        if yf is None:
             return unresolved("experience years unknown")
+        if re.search(r"\bmonths?\b", norm(label)):
+            if re.search(r"\b(?:years?|yrs?)\b", norm(label)):
+                return unresolved("ambiguous duration units")
+            yf = round(yf * 12, 8)
         if opts:
-            i = nearest_numeric(opts, yf, parse_years_range)
+            i = containing_range(opts, yf)
             return ("select" if kind == "select" else "choose", i, "years") if i is not None else unresolved("experience options")
         value = str(int(yf)) if yf == int(yf) else str(yf)
     elif it == "degree_level":
@@ -921,7 +940,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             i = pick_option(opts, wants)
             return ("select" if kind == "select" else "choose", i, "source") if i is not None else unresolved("source options")
         value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else raw_source)
-    elif it in ("nationality", "earliest_start_date", "work_mode", "reason_for_change"):
+    elif it in ("nationality", "earliest_start_date", "last_working_day", "work_mode", "reason_for_change"):
         value = F.get(it)
         if it == "work_mode" and norm(value) == "any" and opts:
             modes = {"remote", "hybrid", "onsite"}
@@ -961,7 +980,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 i = containing_range(opts, pct)
                 return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching travel percentage")
             value = format(pct, "g")
-    elif it in ("can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok", "has_valid_passport"):
+    elif it in ("can_join_immediately", "notice_negotiable", "serving_notice", "shift_ok", "night_shift_ok", "has_valid_passport"):
         want_yes = explicit_bool(F.get(it))
         if it == "can_join_immediately" and want_yes is None and F.get("notice_days") not in (None, ""):
             want_yes = number(F["notice_days"], 180) == 0

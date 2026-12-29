@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 
+import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 const _sendsLabel = 'Scheduled autopilot sends real applications';
@@ -376,6 +377,7 @@ void main() {
       expect(_sendsSwitch(tester).value, isTrue);
 
       // Edit only the name field (leave safety switches untouched).
+      await openProfileDetails(tester);
       await tester.ensureVisible(find.text('Location & Contact Details'));
       await tester.tap(find.text('Location & Contact Details'));
       await tester.pumpAndSettle();

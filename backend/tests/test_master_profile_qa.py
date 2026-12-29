@@ -332,3 +332,158 @@ def test_copilot_draft_answers_endpoint_and_api_validation(tmp_path, monkeypatch
     assert add.status_code == 200
     assert any(a["answer"] == "Pune" for a in add.json()["additions"])
     assert json.loads(r.text)["job_id"] == jid
+
+
+def test_saved_skill_and_draft_preview_use_worker_facts_without_ai(tmp_path, monkeypatch):
+    _tmp_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("local answer called provider"))
+    prof = _base_profile()
+    prof["screening"] = {"skill_years": {"aws": 1}}
+    q = {"question": "How many years of experience do you have in AWS?", "kind": "textarea"}
+    result, = mpq.answer_questions([q], profile=prof)
+    assert (result["answer"], result["blocked"], result["source_quote"]) == ("1", False, "AWS: 1 year")
+    draft = "- **Amazon Web Services**: 18 months\n- Docker: 0 years\n1 year of experience in Kubernetes"
+    questions = [q, {"question": "How much experience do you have in AWS?"},
+                 {"question": "AWS experience (in years)", "kind": "select", "options": ["0-1", "1-2", "3+"]},
+                 {"question": "Do you have at least 2 years of experience with AWS?", "options": ["Yes", "No"]},
+                 {"question": "How long have you worked with Docker?"}, {"question": "Years of experience with K8s"}]
+    answers = mpq.answer_questions(questions, profile=prof, master_prompt=draft)
+    assert [a["answer"] for a in answers] == ["1.5", "1.5", "1-2", "No", "0", "1"]
+    assert prof["applicant"]["master_prompt"] == ""
+    assert prof["screening"]["skill_years"] == {"aws": 1}
+    prof["applicant"]["master_prompt"] = draft
+    f = mpq.facts(prof)
+    for item, answer in zip(questions, answers):
+        assert decide_mod.decide_question(item["question"], item.get("options", []), f) == answer["answer"]
+
+
+def test_missing_conflicting_and_incompatible_facts_ask_for_detail(tmp_path, monkeypatch):
+    _tmp_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("must not guess"))
+    prof = _base_profile("Total experience: 5 years\nAWS: 1 year\nAWS: 3 years\nJava: 1 year")
+    prof["screening"] = {"skill_years": {"aws": 2}}
+    items = [{"question": "Years of experience with AWS"}, {"question": "Years of experience with Terraform"},
+             {"question": "Years of experience with Java", "options": ["2-5", "6+"]},
+             {"question": "Enter your password", "kind": "password"},
+             {"question": "I agree to the terms", "kind": "checkbox"}]
+    results = mpq.answer_questions(items, profile=prof)
+    assert all(r["status"] == "needs_user" and not r["answer"] for r in results)
+    assert "duration" in results[0]["missing_reason"] and "skill_years" not in results[0]["missing_reason"]
+
+
+def test_master_prompt_ordinary_facts_and_saved_answers(tmp_path, monkeypatch):
+    _tmp_env(tmp_path, monkeypatch)
+    prof = _base_profile("Total experience: 1 year\nCurrent Title: Associate DevOps Engineer\n"
+                         "Notice period: 45 days\nCan Join Immediately: No\nPreferred Locations: Pune, Remote\n"
+                         "Work Mode: Any (Remote, Hybrid, Onsite)\nWilling to Relocate: Yes")
+    f = mpq.facts(prof)
+    assert (f["years"], f["notice_days"], f["can_join_immediately"], f["relocate"]) == (1, 45, False, True)
+    assert f["work_mode"] == "Any" and f["preferred_locations"] == ["Pune", "Remote"]
+    form_qa.remember("Years of experience with SQL", "2", "Acme")
+    answers = mpq.answer_questions(
+        [{"question": q} for q in ("Current job title", "Years of experience with SQL", "Total years of experience")],
+        profile=prof)
+    assert [a["answer"] for a in answers] == ["Associate DevOps Engineer", "2", "1"]
+
+
+def test_preview_uses_exact_resume_durations_and_separates_written_answers(tmp_path, monkeypatch):
+    _tmp_env(tmp_path, monkeypatch)
+    calls = []
+    def resume_text(_profile):
+        calls.append(True)
+        return "AWS: 1 year\nDocker: 0 years\nSkills: Terraform"
+
+    monkeypatch.setattr(mpq, "_read_resume_safe", resume_text)
+    monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("no AI for numeric facts"))
+    questions = [{"question": "Do you have experience with AWS?", "options": ["Yes", "No"]},
+                 {"question": "Do you have experience with Docker?", "options": ["Yes", "No"]},
+                 {"question": "How many years have you worked with Terraform?"}]
+    items = mpq.answer_questions(questions, profile=_base_profile())
+    assert [item["answer"] for item in items] == ["Yes", "No", ""]
+    assert len(calls) == 1
+    assert mpq.is_hard_gated("Please describe your experience with AWS.", kind="textarea") == ""
+    assert mpq.is_hard_gated("How many years of experience do you have in AWS?")
+
+
+def test_salary_requires_explicit_unambiguous_unit_and_preserves_employer_checks(tmp_path, monkeypatch):
+    _tmp_env(tmp_path, monkeypatch)
+    prof = _base_profile("Current CTC: INR 5,00,000\nExpected CTC: 8.5 LPA\nMinimum CTC: 7")
+    f = mpq.facts(prof)
+    assert (f["current_ctc"], f["expected_ctc"], f["min_ctc"]) == (500000, 850000, None)
+    items = mpq.answer_questions([{"question": "Expected CTC (LPA)"}, {"question": "Expected CTC in USD"}], profile=prof)
+    assert [item["answer"] for item in items] == ["8.5", ""]
+    assert items[1]["blocked"] is True
+
+
+@pytest.mark.parametrize("statement,question,answer", [
+    ("Terraform: 1.5 years", "How many years of experience do you have in Terraform?", "1.5"),
+    ("Python: 8 months", "Have you worked with Python?", "Yes"),
+    ("Skills: Docker, Terraform, Linux", "What are your skills?", "Docker, Terraform, Linux"),
+    ("Skill years: Jenkins: 2 years, Terraform: 6 months", "Years of experience with Terraform", "0.5"),
+    ("Python: 8 months", "Do you have more than 2 years in Python?", "No"),
+    ("Python: 2 years", "Years of relevant experience in Python", "2"),
+    ("Python: 1 year", "What is your experience in Python in years?", "1"),
+    ("Total experience: 2 years", "Overall experience (in months)", "24"),
+    ("Total experience: 2 years", "What is your total work experience in months?", "24"),
+    ("Total experience: 2 years", "Do you have at least 1 year of experience?", "Yes"),
+    ("Total experience: 2 years", "Do you have 3+ years of experience?", "No"),
+    ("Total experience: 2 years", "Do you have more than 2 years of work experience?", "No"),
+    ("Azure: 6 months", "How many years of hands-on experience do you have with Microsoft Azure?", "0.5"),
+    ("Azure: 6 months", "How many months of experience do you have with Azure?", "6"),
+    ("Google Cloud Platform: 2 years", "Years of experience with GCP", "2"),
+    ("- CI/CD: 12 months", "Years of experience with CI/CD pipelines", "1"),
+    ("C++: 1 year", "How many years of C++ experience do you have?", "1"),
+    (".NET: 2 years", "How many years of experience with .NET?", "2"),
+    ("PostgreSQL: 1 year", "How many years of experience do you have with Postgres?", "1"),
+    ("K8s: 2 years", "How many years of work experience do you have with Kubernetes?", "2"),
+    ("Jenkins - 1 year", "How many years experience do you have with Jenkins?", "1"),
+    ("| Python | 18 months |", "How many years have you been working with Python?", "1.5"),
+    ("Docker: 0 years", "Do you have hands-on experience with Docker?", "No"),
+    ("Python experience: 1.5 years", "Do you have 2+ years of experience with Python?", "No"),
+    ("Experience with Java: 3 years", "Do you have at least 2 years of experience with Java?", "Yes"),
+    ("Current employer: Example", "Current employer", "Example"),
+    ("Current title: Engineer", "Current job title", "Engineer"),
+    ("Current City: Pune", "Current location", "Pune"),
+    ("Full Name: Sam Doe", "First name", "Sam"),
+    ("Name: Sam Doe", "Last name", "Doe"),
+    ("Email: sam@example.com", "Email address", "sam@example.com"),
+    ("Phone: 9999999999", "Mobile number", "9999999999"),
+    ("LinkedIn: https://linkedin.com/in/sam", "LinkedIn profile", "https://linkedin.com/in/sam"),
+    ("GitHub: https://github.com/sam", "GitHub", "https://github.com/sam"),
+    ("Portfolio: https://example.com", "Portfolio URL", "https://example.com"),
+    ("Preferred locations: Pune, Remote", "Preferred locations", "Pune, Remote"),
+    ("Total experience: 2 years", "How many years of total experience do you have?", "2"),
+    ("Notice period: 30 days", "What is your notice period in days?", "30"),
+    ("Serving notice: No\nNotice period: 30 days", "Are you serving notice?", "No"),
+    ("Last working day: 2026-09-14", "When is your last working day?", "2026-09-14"),
+    ("Earliest start date: 2026-09-15", "Earliest start date", "2026-09-15"),
+    ("Can join immediately: No", "Can you join immediately?", "No"),
+    ("Work mode: Hybrid", "What is your preferred work mode?", "Hybrid"),
+    ("Willing to relocate: Yes", "Are you willing to relocate?", "Yes"),
+    ("Reason for change: Learning", "Why are you looking for a change?", "Learning"),
+    ("Languages: Hindi, English", "What languages do you speak?", "Hindi, English"),
+    ("Degree: B.Tech", "Degree", "B.Tech"),
+    ("University: Example", "University", "Example"),
+    ("Graduation Year: 2023", "Graduation year", "2023"),
+    ("Night shift ok: Yes", "Are you comfortable with night shifts?", "Yes"),
+    ("Willing to travel: 25%", "Willing to travel (%)", "25"),
+])
+def test_master_only_answers_match_form_worker(monkeypatch, statement, question, answer):
+    monkeypatch.setattr(form_qa, "answers", lambda *a, **kw: {})
+    monkeypatch.setattr(form_qa, "semantic_match", lambda *a, **kw: None)
+    monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("explicit fact called provider"))
+    profile = {"applicant": {"master_prompt": statement}}
+    response, = mpq.answer_questions([{"question": question, "kind": "textarea"}], profile=profile)
+    assert response["answer"] == answer
+    assert decide_mod.decide_question(question, [], mpq.facts(profile)) == answer
+
+
+def test_dont_fill_the_wrong_kind_of_answer(tmp_path, monkeypatch):
+    _tmp_env(tmp_path, monkeypatch)
+    prof = _base_profile("Total experience: 2 years\nDocker: 1 year\nKubernetes: 2 years\nPhone: 9999999999")
+    monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("must not call AI"))
+    questions = [{"question": "Phone type"}, {"question": "Device type"},
+                 {"question": "Total years of experience", "options": ["3-4", "5+"]},
+                 {"question": "How many years of experience do you have with Docker and Kubernetes?"}]
+    assert all(r["status"] == "needs_user" for r in mpq.answer_questions(questions, profile=prof))
+    assert form_qa.answer_key("Months of experience with Docker") != form_qa.answer_key("Years of experience with Docker")

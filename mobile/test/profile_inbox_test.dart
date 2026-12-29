@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 void main() {
@@ -137,6 +138,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openProfileDetails(tester);
       final salary = find.widgetWithText(TextField, 'Current CTC (INR)');
       final notice = find.widgetWithText(TextField, 'Notice Period (Days)');
       expect(tester.widget<TextField>(salary).controller!.text, isEmpty);
@@ -205,6 +207,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openProfileDetails(tester);
     await tester.tap(find.text('Review suggestions from resume'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(tools.single['apply'], isFalse);

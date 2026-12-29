@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 void _setPhoneSize(WidgetTester tester) {
@@ -15,6 +16,7 @@ void _setPhoneSize(WidgetTester tester) {
 }
 
 Future<void> _expandRoleSection(WidgetTester tester) async {
+  await openProfileDetails(tester);
   final header = find.text('Current Role & Experience');
   await tester.ensureVisible(header);
   await tester.tap(header);
@@ -58,6 +60,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openProfileDetails(tester);
       await tester.enterText(
         find.widgetWithText(TextField, 'Current CTC (INR)'),
         '500000',
@@ -376,6 +379,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openProfileDetails(tester);
       await tester.enterText(
         find.widgetWithText(TextField, 'Current CTC (INR)'),
         '500000',

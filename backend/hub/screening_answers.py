@@ -49,12 +49,16 @@ def skill_key(skill):
 
 def skill_question(question):
     """Recognize requests for an amount, never compound requirements or yes/no thresholds."""
-    q = re.sub(r"\s+", " ", str(question or "").split("|")[0].strip().lower()).rstrip(" ?*:")
+    q = re.sub(r"\s+", " ", str(question or "").split("|")[0].strip().lower()).rstrip(" ?*:.")
     canonical = re.fullmatch(r"skill experience years: (.+)", q)
     if canonical:
         return skill_key(canonical[1])
     patterns = (
-        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical )?experience(?: do you have)? (?:with|in|using|on|(?:of )?working (?:with|on)) (.+)",
+        r"how much (?:work |hands.on |professional |practical )?experience do you have (?:with|in|using|on) (.+)",
+        r"how (?:long|many years) have you (?:(?:worked|been working) (?:with|in|on)|used|been using) (.+)",
+        r"(.+?) experience (?:in years?|\((?:in )?years?\))",
+        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical |relevant )?experience(?: do you have)? (?:with|in|using|on|(?:of )?working (?:with|on)) (.+)",
+        r"what is your (?:relevant |work )?experience (?:in|with|on|using) (.+?) (?:in )?years?",
         r"(?:how many )?(?:years?|yrs?)(?: of)? (.+?) (?:work )?experience(?: do you have)?",
         r"(?:your )?experience (?:with|in|using|on) (.+?) \((?:in )?years?\)",
         r"(?:your )?experience (?:with|in|using|on) (.+?) (?:in )?years?",
@@ -64,9 +68,10 @@ def skill_question(question):
         if not m:
             continue
         skill = re.sub(r"\s*\((?:in )?years?\)$", "", m[1]).strip()
-        if skill in {"work", "professional", "total", "overall", "relevant", "related", "industry", "experience"}:
+        if skill in {"work", "professional", "total", "overall", "relevant", "related", "industry", "experience",
+                     "total work", "overall work", "total professional", "overall professional"}:
             return None
-        if not re.fullmatch(r"[a-z0-9][a-z0-9 .+#/_-]{0,60}", skill) or re.search(r"\b(?:and|or|at least|minimum|this|our|the role|years|months|experience)\b", skill):
+        if not re.fullmatch(r"\.?[a-z0-9][a-z0-9 .+#/_-]{0,60}", skill) or re.search(r"\b(?:and|or|at least|minimum|this|our|the role|years|months|experience)\b", skill):
             return None
         if re.search(r"\b(?:developer|engineer|architect|specialist|lead)s?$", skill) \
                 or re.search(r"\b(?:project|product|engineering|devops|account|hiring|delivery|program|team|operations|it)\s+(?:manager|admin|administrator)s?$", skill):
@@ -75,12 +80,35 @@ def skill_question(question):
     return None
 
 
-def skill_threshold(label):
-    """Return an explicit comparison and a single normalized skill, or None for ordinary questions."""
+def month_skill(question):
+    """Month replies have their own exact question keys, never saved as canonical years."""
+    text = str(question or "").split("|")[0].lower().strip()
+    if not re.search(r"\bmonths?\b", text) or re.search(r"\b(?:years?|yrs?)\b", text):
+        return None
+    return skill_question(re.sub(r"\bmonths?\b", "years", text))
+
+
+def total_threshold(label):
+    """A yes/no minimum for total experience has no skill or job title attached."""
     text = re.sub(r"\s+", " ", str(label or "").lower()).strip().rstrip("?*. ")
     match = re.fullmatch(
         r"do you have (?:(at least|a minimum of|more than|over) )?(\d{1,2}(?:\.\d{1,2})?)(\+)? "
-        r"(?:years?|yrs?)(?: of)? (?:work )?experience (?:working )?(?:in|on|with|using) (.+)", text)
+        r"(?:years?|yrs?)(?: of)? (?:(?:total|overall|work|professional) ){0,2}experience", text)
+    if match and (match[1] or match[3]):
+        return float(match[2]), match[1] in ("over", "more than")
+    return None
+
+
+def skill_threshold(label):
+    """Return an explicit comparison and a single normalized skill, or None for ordinary questions."""
+    text = re.sub(r"\s+", " ", str(label or "").lower()).strip().rstrip("?*. ")
+    presence = re.fullmatch(r"(?:do you have (?:any )?(?:hands.on |work )?experience (?:in|on|with|using)|have you worked with) (.+)", text)
+    if presence:
+        # Only a verified positive duration confirms experience. Missing data is not a "No".
+        return skill_question("Years of experience with " + presence[1]), 0, True
+    match = re.fullmatch(
+        r"do you have (?:(at least|a minimum of|more than|over) )?(\d{1,2}(?:\.\d{1,2})?)(\+)? "
+        r"(?:years?|yrs?)(?:(?: of)? (?:work )?experience)? (?:working )?(?:in|on|with|using) (.+)", text)
     if not match or (not match[1] and not match[3]):
         return None
     skill = skill_question("Years of experience with " + match[4])
@@ -104,22 +132,19 @@ def verified_skill_years(facts, skill):
 
 
 def verified_skills(facts):
-    """Profile skills with evidence: saved years above 0, or listed on a resume 'Skills:' line.
+    """Profile skills with evidence: positive duration, explicit Master Profile list or resume 'Skills:' line.
     A job-search keyword alone isn't evidence of a skill."""
-    def norm(s):
-        return re.sub(r"\s+", " ", str(s or "").lower()).strip()
-
-    listed = set()
+    listed = {skill_key(item) for item in facts.get("master_skills") or []}
     for line in str(facts.get("resume_text") or "")[:30000].splitlines():
         if re.fullmatch(r"(?:technical\s+)?(?:skills|technologies|tools)\s*:\s*.*", line, re.I):
-            listed |= {norm(x) for x in re.split(r"[,;|]", line.split(":", 1)[1])}
+            listed |= {skill_key(x) for x in re.split(r"[,;|]", line.split(":", 1)[1])}
     skills = []
     for item in str(facts.get("skills") or "").split(","):
         s = item.strip()
         if not s or s in skills:
             continue
         years = verified_skill_years(facts, skill_key(s))
-        if (years > 0) if years is not None else norm(s) in listed:
+        if (years > 0) if years is not None else skill_key(s) in listed:
             skills.append(s)
     return skills
 

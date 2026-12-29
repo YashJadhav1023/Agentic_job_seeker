@@ -9,7 +9,7 @@ import requests
 
 WORKDAY_HOST_RX = re.compile(r"([a-z0-9][a-z0-9-]*)\.wd\d+\.myworkdayjobs\.com")
 WORKDAY_SITE_HOST_RX = re.compile(r"(?:[a-z0-9][a-z0-9-]*\.)?wd\d+\.myworkdaysite\.com")
-WORKDAY_REQ_RX = re.compile(r"_([A-Za-z0-9-]*\d[A-Za-z0-9-]*)/?$")
+WORKDAY_REQ_RX = re.compile(r"_([A-Za-z0-9-]*\d[A-Za-z0-9-]*)(?:/apply)?/?$", re.I)
 ASHBY_HOST = "jobs.ashbyhq.com"
 ASHBY_API_HOST = "api.ashbyhq.com"
 ASHBY_PATH_RX = re.compile(r"/([A-Za-z0-9_.-]+)/([0-9a-fA-F-]{36})(?:/application)?/?")
@@ -132,7 +132,8 @@ def endpoint(url: str) -> str | None:
     if tenant:
         match = re.fullmatch(r"/(?:[a-zA-Z]{2,3}-[a-zA-Z]{2}/)?([A-Za-z0-9_.-]+)/job/([^/]+(?:/[^/]+)*)/?", parsed.path)
         if match and WORKDAY_REQ_RX.search(unquote(match[2])) and _safe_segments(match[1] + "/" + match[2]):
-            return f"https://{host}/wday/cxs/{tenant[1]}/{match[1]}/job/{match[2]}"
+            job_path = re.sub(r"/apply/?$", "", match[2], flags=re.I)
+            return f"https://{host}/wday/cxs/{tenant[1]}/{match[1]}/job/{job_path}"
     # Workday CXS frontend JSON API for *.myworkdaysite.com (no official vendor docs; same CXS schema as myworkdayjobs.com):
     #   https://wd{N}.myworkdaysite.com/[locale/]recruiting/{tenant}/{site}/job/{job_path}
     #   -> https://{host}/wday/cxs/{tenant}/{site}/job/{job_path}
@@ -140,7 +141,8 @@ def endpoint(url: str) -> str | None:
         match = re.fullmatch(r"/(?:[a-zA-Z]{2,3}-[a-zA-Z]{2}/)?recruiting/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/job/([^/]+(?:/[^/]+)*)/?",
                              parsed.path)
         if match and WORKDAY_REQ_RX.search(unquote(match[3])) and _safe_segments(match[1] + "/" + match[2] + "/" + match[3]):
-            return f"https://{host}/wday/cxs/{match[1]}/{match[2]}/job/{match[3]}"
+            job_path = re.sub(r"/apply/?$", "", match[3], flags=re.I)
+            return f"https://{host}/wday/cxs/{match[1]}/{match[2]}/job/{job_path}"
     return None
 
 

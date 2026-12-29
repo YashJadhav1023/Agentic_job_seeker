@@ -499,14 +499,16 @@ BLOCKERS_JS = r"""
   const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
       && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden';
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
-  const frames = [...document.querySelectorAll('iframe')].filter(f => vis(f) && big(f)).map(f => f.src || '');
+  const allFrames = [...document.querySelectorAll('iframe')];
+  const frames = allFrames.filter(f => vis(f) && big(f)).map(f => f.src || '');
+  const hardChallengeFrame = allFrames.some(f => /^https:\/\/geo\.captcha-delivery\.com\/captcha\//i.test(f.src || ''));
   const isChallengeFrame = s => {
     if (/^https:\/\/geo\.captcha-delivery\.com\//i.test(s)) return true;
     if (/hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|recaptcha\/(?:api2|enterprise)\/bframe/i.test(s)) return true;
     if (/recaptcha\/(?:api2|enterprise)\/anchor/i.test(s)) return !/[?&]size=invisible(?:[&#]|$)/i.test(s);
     return false;
   };
-  const challenge = frames.some(isChallengeFrame)
+  const challenge = hardChallengeFrame || frames.some(isChallengeFrame)
       || [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,.geetest_widget,.geetest_panel,.nc_wrapper')].some(e => vis(e) && big(e));
   const password = [...document.querySelectorAll('input[type=password]')].some(vis);
   let body = (document.body && document.body.innerText || '').slice(0, 20000);

@@ -17,7 +17,7 @@ HOSTS = {
     "smartrecruiters": re.compile(r"jobs\.smartrecruiters\.com"),
     "zohorecruit": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.zohorecruit\.(?:com|in|eu|com\.au)"),
     "icims": re.compile(r"(?:careers?|jobs?|recruiting)(?:-[a-z0-9-]+)?\.icims\.com"),
-    "successfactors": re.compile(r"career\d*\.successfactors\.(?:com|eu)"),
+    "successfactors": re.compile(r"career\d*\.(?:successfactors|sapsf)\.(?:com|eu)"),
     "bamboohr": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.bamboohr\.com"),
     "oracle": re.compile(r"[a-z0-9][a-z0-9-]*\.fa(?:\.[a-z0-9-]+)?\.oraclecloud\.com"),
     "taleo": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.taleo\.net"),

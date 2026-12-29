@@ -4182,6 +4182,19 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 if time.monotonic() >= deadline:
                     errors = _field_errors(sc2) if sc2 is not None else []
+                    if sc2 is not None:
+                        stuck = _stuck_diagnostics(sc2)
+                        res["step_diagnostics"] = {
+                            "step": step + 1,
+                            "resume_action": res.get("resume_action", ""),
+                            "controls": [{"kind": d.get("kind") if d.get("kind") in
+                                          ("text", "textarea", "radio", "select", "checkbox", "file") else "other",
+                                          "required": bool(d.get("required")), "disabled": bool(d.get("disabled")),
+                                          "invalid": bool(d.get("invalid"))} for d in (desc2 or [])[:60]],
+                            "errors": len(errors),
+                            "uncollected_required": int(stuck.get("missed") or 0),
+                            "inline_errors": str(stuck.get("inline") or "")[:200],
+                        }
                     res.update(status="unresolved", reason="Next/Review did not advance the application"
                                + (": " + "; ".join(errors)[:250] if errors else ""))
                     return res
@@ -4432,8 +4445,10 @@ STUCK_DIAGNOSTICS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   const missed = [...root.querySelectorAll('[aria-required=true],[required]')]
     .filter(e => vis(e) && !e.hasAttribute('data-ajs') && !e.querySelector('[data-ajs]')).length;
+  const counterNoise = /^\d+\s*(?:\/\s*\d+|\bof\s+\d+\s+characters?)(?:\s+\d+\s+of\s+\d+\s+characters?)?$/i;
   const inline = [...document.querySelectorAll('.artdeco-inline-feedback,[role=alert],[aria-live]')]
-    .filter(e => vis(e) && !e.querySelector('input,select,textarea')).map(txt).filter(Boolean);
+    .filter(e => vis(e) && !e.querySelector('input,select,textarea')).map(txt)
+    .filter(s => s && !counterNoise.test(s.trim()));
   return {missed, inline: [...new Set(inline)].join('; ').slice(0, 200)};
 }"""
 

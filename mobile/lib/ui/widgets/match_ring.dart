@@ -14,9 +14,11 @@ class MatchRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = score.clamp(0, 100).toDouble();
-    final ringColor = clamped >= 95
-        ? const Color(0xFF10B981)
-        : AppTheme.nextRoleSky;
+    final ringColor = clamped >= 80
+        ? AppTheme.successOf(context)
+        : clamped >= 60
+        ? AppTheme.primaryOf(context)
+        : AppTheme.warnOf(context);
     return Semantics(
       label: 'Match score ${clamped.round()} percent',
       excludeSemantics: true,

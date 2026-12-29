@@ -220,11 +220,18 @@ def test_blockers_detects_datadome_zero_size_iframe_and_stuck_diag_filters_count
     try:
         page.set_content(
             '<html><body>'
-            '<iframe src="https://geo.captcha-delivery.com/captcha/?initialCid=x" width="0" height="0" style="display:none"></iframe>'
+            '<iframe src="https://geo.captcha-delivery.com/captcha/?initialCid=x" width="0" height="0"></iframe>'
             '</body></html>'
         )
         res = page.evaluate(career_apply_js.BLOCKERS_JS)
         assert res["challenge"] is True
+
+        page.set_content(
+            '<html><body>'
+            '<iframe hidden src="https://geo.captcha-delivery.com/captcha/?initialCid=x"></iframe>'
+            '</body></html>'
+        )
+        assert page.evaluate(career_apply_js.BLOCKERS_JS)["challenge"] is False
 
         page.set_content(
             '<html><body>'

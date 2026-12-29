@@ -501,7 +501,12 @@ BLOCKERS_JS = r"""
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
   const allFrames = [...document.querySelectorAll('iframe')];
   const frames = allFrames.filter(f => vis(f) && big(f)).map(f => f.src || '');
-  const hardChallengeFrame = allFrames.some(f => /^https:\/\/geo\.captcha-delivery\.com\/captcha\//i.test(f.src || ''));
+  const hardChallengeFrame = allFrames.some(f => {
+    if (!/^https:\/\/geo\.captcha-delivery\.com\/captcha\//i.test(f.src || '')) return false;
+    if (f.closest('[hidden],[aria-hidden=true],[inert]')) return false;
+    const cs = getComputedStyle(f);
+    return cs.display !== 'none' && cs.visibility !== 'hidden';
+  });
   const isChallengeFrame = s => {
     if (/^https:\/\/geo\.captcha-delivery\.com\//i.test(s)) return true;
     if (/hcaptcha|turnstile|arkoselabs|funcaptcha|geetest|recaptcha\/(?:api2|enterprise)\/bframe/i.test(s)) return true;

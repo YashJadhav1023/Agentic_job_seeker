@@ -46,10 +46,11 @@ def test_retry_dry_run_passes_fresh_preview(tmp_db, monkeypatch):
     _seed_job(101, status="needs_review")
     captured = {}
 
-    def fake_enqueue(profile, ids, dry, fresh_preview=False):
+    def fake_enqueue(profile, ids, dry, fresh_preview=False, owner_retry=False):
         captured["ids"] = list(ids)
         captured["dry"] = dry
         captured["fresh_preview"] = fresh_preview
+        captured["owner_retry"] = owner_retry
         return {"routes": [{"job_id": jid} for jid in ids], "skipped": [], "run_id": "run-test-1"}
 
     monkeypatch.setattr(core, "load_profile", lambda: {"safety": {"dry_run_default": True}})
@@ -60,15 +61,17 @@ def test_retry_dry_run_passes_fresh_preview(tmp_db, monkeypatch):
     assert res["run_id"] == "run-test-1"
     assert captured["dry"] is True
     assert captured["fresh_preview"] is True
+    assert captured["owner_retry"] is True
 
 
 def test_retry_live_never_passes_fresh_preview(tmp_db, monkeypatch):
     _seed_job(102, status="needs_review")
     captured = {}
 
-    def fake_enqueue(profile, ids, dry, fresh_preview=False):
+    def fake_enqueue(profile, ids, dry, fresh_preview=False, owner_retry=False):
         captured["dry"] = dry
         captured["fresh_preview"] = fresh_preview
+        captured["owner_retry"] = owner_retry
         return {"routes": [{"job_id": jid} for jid in ids], "skipped": [], "run_id": "run-test-2"}
 
     monkeypatch.setattr(core, "load_profile", lambda: {"safety": {"dry_run_default": False}})
@@ -78,6 +81,7 @@ def test_retry_live_never_passes_fresh_preview(tmp_db, monkeypatch):
     assert res["done"] == [102]
     assert captured["dry"] is False
     assert captured["fresh_preview"] is False
+    assert captured["owner_retry"] is True
 
 
 def test_retry_still_skips_form_unconfirmed(tmp_db, monkeypatch):

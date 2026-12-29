@@ -319,7 +319,8 @@ void main() {
       await tester.tap(find.text('Open box'));
       await tester.pumpAndSettle();
       expect(find.text('Needs your answers'), findsNothing);
-      expect(find.text('Retry'), findsNothing);
+      // Build 75: owner requested a secondary Retry option inside company_site review sheets.
+      expect(find.widgetWithText(OutlinedButton, 'Retry'), findsOneWidget);
       expect(find.text('No editable question was captured. Open the posting to review the form before retrying.'), findsNothing);
       expect(find.text('Open company site'), findsWidgets);
       expect(find.text('Skip job'), findsOneWidget);

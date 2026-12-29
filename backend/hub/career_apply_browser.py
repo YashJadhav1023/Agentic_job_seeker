@@ -2016,6 +2016,18 @@ def _combobox_value(loc) -> str:
         return raw or ""
 
 
+def _open_combobox(scope, loc, selector: str = "[role=option]") -> None:
+    """Click/focus a combobox when collapsed or showing no visible options (e.g. Eightfold AI)."""
+    try:
+        expanded = (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() == "true"
+        has_opts = any(o.is_visible() for o in scope.locator(selector).all())
+        if not expanded or not has_opts:
+            loc.click(timeout=4000)
+            loc.page.wait_for_timeout(200)
+    except Exception:  # noqa: BLE001 - fall back to fill() below, which reports its own error
+        pass
+
+
 def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
     """Fill one control and verify it. On failure `why` (when given) gets the control kind/role/tag, the action and the
     exception type, never the answer, so a live "could not fill required field" explains itself."""
@@ -2046,10 +2058,15 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                     import json
                     control = loc.get_attribute("aria-controls")
                     selector = f'[id={json.dumps(control)}] [role=option]' if control else '[role=option]'
+                    _open_combobox(scope, loc, selector)
                     for query in search_terms(val, phone=phone_code):
                         loc.fill(query, timeout=6000)
                         loc.page.wait_for_timeout(600)
                         visible = [o for o in scope.locator(selector).all() if o.is_visible()]
+                        if not visible:
+                            _open_combobox(scope, loc, selector)
+                            loc.page.wait_for_timeout(400)
+                            visible = [o for o in scope.locator(selector).all() if o.is_visible()]
                         choices = [{"text": o.inner_text()} for o in visible]
                         handled, index = match_locale_option(choices, val)
                         if not handled or index is None:
@@ -2059,11 +2076,22 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                         return bool(actual.strip()) and match_locale_option([{"text": actual}], choices[index]["text"]) == (True, 0)
                     loc.fill("", timeout=3000)
                     return False
+            if d.get("role") == "combobox":
+                _open_combobox(scope, loc)
             loc.fill(str(val), timeout=6000)
             if d.get("role") == "combobox":
+                import json as _json
+                control = loc.get_attribute("aria-controls")
+                cb_sel = f'[id={_json.dumps(control)}] [role=option]' if control else '[role=option]'
                 # A typed city is not necessarily the first suggestion. Select only a matching visible value.
                 loc.page.wait_for_timeout(600)
-                options = scope.locator('[role=option]')
+                options = scope.locator(cb_sel)
+                if not any(o.is_visible() for o in options.all()):
+                    _open_combobox(scope, loc, cb_sel)
+                    loc.page.wait_for_timeout(400)
+                    options = scope.locator(cb_sel)
+                if control and not any(o.is_visible() for o in options.all()):
+                    options = scope.locator('[role=option]')
                 matches = [o for o in options.all() if o.is_visible() and norm(o.inner_text()) == norm(val)]
                 if not matches and (intent(d) == "city" or re.search(r"\b(?:city|location)\b", d.get("label") or "", re.I)):
                     # "Pune" typed, "Pune, Maharashtra, India" listed: take the first city pattern with exactly one hit.
@@ -2285,6 +2313,9 @@ def _new_text(before: str, after: str) -> str:
 
 def _wait_render(page, title: str, ms: int = 10000) -> None:
     """Single-page apps (Workday, Oracle, SuccessFactors) show a shell first and render the job a few seconds later."""
+    wait = getattr(page, "wait_for_timeout", None)
+    if not callable(wait):
+        return
     end = time.time() + ms / 1000
     while time.time() < end:
         body = _blockers(page)["body"]
@@ -2292,7 +2323,7 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
             return
         if _blocked(page, {}):
             return
-        page.wait_for_timeout(800)
+        wait(800)
 
 
 def _report_stage(job: dict | None, stage: str) -> None:
@@ -2348,7 +2379,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     if ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
         res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
         return page, None, []
-    if scope is None and check_title:
+    if scope is None:
+        # Also wait after login (check_title=False): Workday and other SPAs render the wizard seconds after auth.
         _wait_render(page, job.get("title", ""), ms=16000 if res.get("ats") == "workday" else 10000)
         if _blocked(page, res):
             return page, None, []
@@ -3183,6 +3215,48 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             scope, descs = None, []
         if page not in opened_pages:
             opened_pages.add(page)
+        def _open_portal_signin() -> bool:
+            if res.get("ats") == "workday":
+                try:
+                    btn = page.locator("[data-automation-id='utilityButtonSignIn']").first
+                    if btn.is_visible(timeout=2000):
+                        btn.click(timeout=5000)
+                        settle(page, 4000, 600)
+                        b_wd = _blockers(page)
+                        import account_step
+                        if b_wd.get("password") or _login_required(page, b_wd) or account_step._email_only_scope(page)[0] is not None:
+                            return True
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                cands = [
+                    b for b in _buttons(page)
+                    if not b.get("disabled") and not b.get("cookie")
+                    and _SIGN_IN_ONLY_RX.match((b.get("text") or b.get("aria") or "").strip())
+                ]
+                if not cands:
+                    return False
+                # Prefer a single Sign In / Create Account action; avoid ambiguous multi-link headers.
+                create_cands = [b for b in cands if re.search(r"create|register|sign[ -]?up", (b.get("text") or b.get("aria") or ""), re.I)]
+                pick = create_cands if len(create_cands) == 1 else cands
+                if len(pick) != 1:
+                    return False
+                _click_button(page, pick[0])
+                settle(page, 4000, 600)
+                b_after = _blockers(page)
+                import account_step
+                return bool(b_after.get("password") or _login_required(page, b_after) or account_step._email_only_scope(page)[0] is not None)
+            except Exception:  # noqa: BLE001
+                return False
+
+        if (scope is None and not dry and platform == "career"
+                and res.get("status") == "no_form" and res.get("reason_code") == "account_required"
+                and not res["submission_attempted"] and account is not None and not _stop_requested()
+                and not _blockers(page).get("challenge") and not _blockers(page).get("denied")):
+            if _open_portal_signin():
+                res.pop("reason_code", None)
+                res.update(status="login", reason="needs an account / login")
+
         if scope is None and res["status"] in ("login", "captcha") and not res["submission_attempted"]:
             ok = past_login(res["reason"]) if res["status"] == "login" else hand_over("human_check", res["reason"])
             if ok:
@@ -3194,11 +3268,28 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                 if page not in opened_pages:
                     opened_pages.add(page)
+                if (scope is None and platform == "career" and not res["submission_attempted"]
+                        and not _stop_requested() and _same_application_origin(entry, page.url)
+                        and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
+                        and not _blockers(page).get("password")):
+                    # Career portals (Workday, SuccessFactors, iCIMS, etc.) often redirect to Candidate Home after sign-in; return to the posting once.
+                    try:
+                        page.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+                        settle(page, 6000, 700)
+                        _dismiss_cookies(page)
+                        res.update(status="error", reason="")
+                        page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
+                    except Exception:  # noqa: BLE001
+                        pass
                 if scope is None:
                     b_after = _blockers(page)
+                    path_after = urlparse(getattr(page, "url", "") or "").path[:120]
+                    res["post_login_note"] = (
+                        f"kind={ok} status={res.get('status')} reason_code={res.get('reason_code') or ''} "
+                        f"has_pw={bool(b_after.get('password'))} path={path_after}"
+                    )
                     print(
-                        f"ACCOUNT_POST_LOGIN kind={ok} status={res.get('status')} "
-                        f"reason_code={res.get('reason_code') or ''} has_pw={bool(b_after.get('password'))}",
+                        f"ACCOUNT_POST_LOGIN {res['post_login_note']}",
                         flush=True,
                     )
         if scope is None:

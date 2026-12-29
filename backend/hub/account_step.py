@@ -53,7 +53,13 @@ APP_FORM_ROLES = {"first", "last", "name", "phone", "linkedin", "country", "stat
 PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?)|special characters?|invalid password|password (is )?(too|not)",
                         re.I)
 EXISTS_RX = re.compile(r"already (exists|registered|in use|have an account)|account with (this|that) e-?mail", re.I)
-VERIFY_TEXT_RX = re.compile(r"verify your (e-?mail|account|phone|mobile)|check your (e-?mail|inbox|messages|phone)|we(?:'ve| have)? sent|enter the (code|otp)", re.I)
+VERIFY_TEXT_RX = re.compile(
+    r"verify your (e-?mail|account|phone|mobile)|check your (e-?mail|inbox|messages|phone)|"
+    r"we(?:'ve| have)? sent|enter the (code|otp)|"
+    r"(?:\ban?\s+)?(?:verification|confirmation|activation)?\s*e-?mail\s+(?:has\s+been|was)\s+sent|"
+    r"confirm\s+your\s+e-?mail",
+    re.I,
+)
 SMS_OTP_RX = re.compile(r"\b(?:sms|text message|mobile(?: number)?|phone(?: number)?|whatsapp)\b", re.I)
 EMAIL_OTP_RX = re.compile(r"\b(?:e-?mail|inbox|mailbox)\b", re.I)
 CODE_RX = re.compile(r"\b(code|otp|passcode|pin)\b|verif|one.?time", re.I)
@@ -317,6 +323,19 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     return "ok"
 
 
+def _wait_leave_password(page, timeout_s: float = 4.0) -> None:
+    """Wait briefly for slow SPA sign-in dialogs (e.g. Workday) to unmount after submit."""
+    wait = getattr(page, "wait_for_timeout", None)
+    if not callable(wait):
+        return
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        b = _blockers(page)
+        if not b.get("password") or b.get("challenge") or VERIFY_TEXT_RX.search(b.get("body", "")):
+            return
+        wait(400)
+
+
 def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     sc, fields = _scope(page)
     if sc is None:
@@ -334,6 +353,7 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
             log(f"  account step: sign-in stopped on {host} (no_signin_button)")
         return "failed"
     _settle(page)
+    _wait_leave_password(page)
     return "ok"
 
 
@@ -389,13 +409,27 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
     return "ok"
 
 
+def _wait_kind(page, want: str, timeout_s: float = 3.0) -> str | None:
+    cur = kind(page)
+    wait = getattr(page, "wait_for_timeout", None)
+    if cur == want or not callable(wait):
+        return cur
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        wait(300)
+        cur = kind(page)
+        if cur == want:
+            return cur
+    return cur
+
+
 def _password_step(page, F: dict, host: str, acct: dict | None, k: str, log) -> str:
     if acct and acct.get("password"):
-        if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and kind(page) == "login"):
+        if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and _wait_kind(page, "login") == "login"):
             log(f"  account step: sign-in stopped on {host} (no_signin_link)")
             return "failed"
         return _sign_in(page, acct, host=host, log=log)
-    if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and kind(page) == "signup"):
+    if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and _wait_kind(page, "signup") == "signup"):
         if _blockers(page)["challenge"]:
             log(f"  account step: paused on {host} (captcha)")
             return "captcha"
@@ -486,6 +520,20 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     if st != "ok":
         return st
     if _blockers(page)["password"]:
+        # Many portals land back on a Sign In form after creating/verifying an account: sign in once with the saved credentials.
+        saved = site_accounts.get(host)
+        if not (acct and acct.get("password")) and saved and saved.get("password") and kind(page) == "login" and not _stopped():
+            st2 = _sign_in(page, saved, host=host, log=log)
+            if st2 != "ok":
+                return st2
+            if _blockers(page)["challenge"]:
+                return "captcha"
+            st2 = _verify(page, host, since, ask, mail, log=log)
+            if st2 != "ok":
+                return st2
+            if not _blockers(page)["password"]:
+                log(f"  signed in with newly created account on {host}")
+                return "ok"
         log(f"  account step: login stopped on {host} (password_still_present)")
         return "failed"
     return "ok"

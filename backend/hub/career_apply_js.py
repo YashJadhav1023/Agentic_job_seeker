@@ -564,8 +564,10 @@ BUTTONS_JS = r"""() => {
     // They jump between steps and are not the form's Next/Submit action.
     if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el)) continue;
     const cookie = el.matches(cookieNamed) || inCookie(el);
+    const inPageChrome = el.closest('header,footer');
+    const inFormChrome = !!(inPageChrome && inPageChrome.closest('form'));
     if (!vis(el) || el.getAttribute('aria-hidden') === 'true'
-        || !cookie && (el.closest('nav,[role=search]') || (root === document && el.closest('header,footer')))) continue;
+        || !cookie && (el.closest('nav,[role=search]') || (root === document && inPageChrome && !inFormChrome))) continue;
     if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
     const shadowCtrl = el.shadowRoot ? el.shadowRoot.querySelector('button,[role=button],a[href]') : null;
     const isShadow = !!(el.tagName.includes('-') && shadowCtrl);

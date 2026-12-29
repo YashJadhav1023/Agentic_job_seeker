@@ -2022,8 +2022,16 @@ def _open_combobox(scope, loc, selector: str = "[role=option]") -> None:
         expanded = (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() == "true"
         has_opts = any(o.is_visible() for o in scope.locator(selector).all())
         if not expanded or not has_opts:
-            loc.click(timeout=4000)
+            try:
+                loc.click(timeout=4000)
+            except Exception:  # noqa: BLE001 - retry once after dismissing a late cookie overlay (e.g. OneTrust)
+                _dismiss_cookies(loc.page)
+                loc.page.wait_for_timeout(400)
+                loc.click(timeout=4000)
             loc.page.wait_for_timeout(200)
+            if (loc.get_attribute("aria-expanded", timeout=1000) or "").lower() != "true":
+                loc.press("ArrowDown", timeout=2000)
+                loc.page.wait_for_timeout(200)
     except Exception:  # noqa: BLE001 - fall back to fill() below, which reports its own error
         pass
 
@@ -3317,6 +3325,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if _route_changed(job, res, page, scope, shot_dir=shot_dir):
                 return res
+            if step == 0 and platform == "career":
+                # Late cookie backdrops (e.g. OneTrust on /careers/apply) can intercept combobox/upload clicks.
+                _dismiss_cookies(page)
             kind = res.get("ats")  # a verified redirect to Workday / Greenhouse / Lever / Ashby switches to its adapter
             b = _blockers(page)
             if b["challenge"]:

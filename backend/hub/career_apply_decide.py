@@ -38,6 +38,21 @@ _DATA_PROCESSING_RX = re.compile(
     r"\b(?:data processing|processing(?: or storage)? of (?:the|my|your) (?:personal )?data|process (?:my|your) (?:personal )?data)\b"
 )
 _TERMS_CLAUSE_RX = re.compile(r"\bterms (?:and conditions|of (?:use|service))\b|\bt ?(?:&|and) ?c\b")
+_PARTY_SUFFIX_RX = (
+    r"(?:\s+(?:private|pvt|limited|ltd|inc|llc|llp|corp|corporation|co|company|"
+    r"india|technologies|solutions|services|group|holdings))*"
+)
+
+
+def _strip_privacy_policy_parties(label: str, company: str) -> str:
+    """Strip only named 'privacy policy of <this employer|keka>' phrases for unmarked B50 consent checks."""
+    out = re.sub(r"\bprivacy policy of keka\b", "privacy policy", label)
+    comp = norm(company or "")
+    tokens = [re.escape(tok) for tok in comp.split() if tok]
+    if tokens:
+        pat = r"\bprivacy policy of " + r"\s+".join(tokens) + _PARTY_SUFFIX_RX + r"\b"
+        out = re.sub(pat, "privacy policy", out)
+    return out
 
 # Words that join a calling code to the number it belongs to ("Mobile number including dialling code").
 _FULL_PHONE_RX = re.compile(r"\b(?:n[uú]m\w*|incl\w*|with|avec|mit|con|com)\b|nummer|#|番号|号码|號碼|含")
@@ -689,13 +704,14 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 return ("check" if answer else "uncheck", None, note)
             return unresolved("screening answer unknown")
         consent_label = norm(label)
+        app_consent_label = _strip_privacy_policy_parties(consent_label, job.get("company", ""))
         if (it == "consent" and req and DATA_CONSENT_RX.search(consent_label)
                 and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(" ", consent_label))):
             return ("check", None, "consent")
         if (it == "consent" and DATA_CONSENT_RX.search(consent_label) and _APPLICATION_CONSENT_RX.search(consent_label)
                 and _DATA_PROCESSING_RX.search(consent_label) and not _TERMS_CLAUSE_RX.search(consent_label)
                 and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(
-                    " ", _APPLICATION_DATA_CONSENT_WORDING_RX.sub(" ", consent_label)))):
+                    " ", _APPLICATION_DATA_CONSENT_WORDING_RX.sub(" ", app_consent_label)))):
             # B50 (Keka): "By applying, you hereby accept the data processing terms ... as part of this job
             # application" gates Apply Now without a required mark. Consent only for this application, nothing else.
             return ("check", None, "consent for this application")

@@ -409,7 +409,8 @@ def answer_or_remember(rid: int, value: str) -> dict:
 
 
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
-            run_id: str = "", location: str = "", image: bytes | None = None, qtype: str = "") -> int:
+            run_id: str = "", location: str = "", image: bytes | None = None, qtype: str = "",
+            notify: bool = True) -> int:
     """Open a request. kind: login | human_check | otp | question. -> request id.
 
     The notification goes out here when this process holds the API token (our own runs); vendored bots never get the
@@ -443,12 +444,15 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
                          str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
                          str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype)).lastrowid
+        if not notify:
+            # Suppress queued delivery in the same transaction as the request, too.
+            c.execute("UPDATE attention SET notified=1,notify_state='suppressed' WHERE id=?", (rid,))
         if ticket is not None:  # same transaction: a crash cannot leave an open question the queue does not know about
             c.execute("UPDATE attention_queue SET rid=?, heartbeat=? WHERE id=?", (rid, now, ticket))
     if effective_image:
         save_image(rid, effective_image)
     try:
-        if len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
+        if notify and len(os.environ.get("JOBHUB_API_TOKEN", "")) >= 32:
             _notify(rid, p)
     except BaseException:
         _abandon(rid)

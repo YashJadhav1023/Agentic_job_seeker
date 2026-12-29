@@ -51,6 +51,45 @@ void _setPhone(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('a BYOK-capable server saves the chosen provider separately from the key', (tester) async {
+    _setPhone(tester);
+    Map<String, dynamic>? patch;
+    final client = testClient(handler: (request) async {
+      if (request.url.path == '/api/v1/tools/hub_status') {
+        final status = _statusPayload();
+        (status['result'] as Map)['llm'] = {
+          'provider': 'openai', 'display_provider': 'openai', 'model': 'gpt-4.1-mini',
+          'byok_provider': '', 'ready': true,
+        };
+        return http.Response(jsonEncode(status), 200);
+      }
+      if (request.method == 'PATCH' && request.url.path == '/api/v1/profile') {
+        patch = jsonDecode(request.body);
+      }
+      return http.Response('{}', 200);
+    });
+    await tester.pumpWidget(_wrapSettings(client));
+    await tester.pumpAndSettle();
+    for (final key in ['settings-advanced-ai', 'settings-ai-provider']) {
+      final item = find.byKey(ValueKey(key));
+      await tester.dragUntilVisible(item, find.byType(ListView).first, const Offset(0, -260));
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('OpenAI').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gemini').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(patch?['llm']['byok_provider'], 'gemini');
+    expect(patch?['llm']['model'], 'gemini-2.5-flash');
+    expect(jsonEncode(patch), isNot(contains('api_key')));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Firecrawl key cooldown surfaces swap action, masks input, clears cooldown, never leaks value', (tester) async {
     _setPhone(tester);
     Map<String, dynamic>? savedBody;

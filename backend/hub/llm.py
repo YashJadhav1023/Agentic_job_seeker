@@ -150,10 +150,14 @@ def available(c: dict) -> tuple:
         return (True, "") if c.get("model") else (False, "llm.model is empty (e.g. qwen3:8b)")
     if p == "openai":
         if not _openai_key(c):
+            if c.get("byok_provider"):
+                return False, "Save the API key for your selected provider in Settings."
             return False, "LLM_API_KEY / GROQ_API_KEY is not set (Settings > Secrets > llm_api_key, or the server .env)"
         if c.get("_isolated"):
             cooling = (keys.failed("groq")
                        if _is_groq(c) and not keys._clean(os.environ.get("JOBHUB_FALLBACK_API_KEY")) else "")
+        elif c.get("byok_provider"):
+            cooling = keys.failed(c["byok_provider"])
         elif _is_groq(c) and keys._own("groq"):
             cooling = keys.failed("groq")
         else:
@@ -172,6 +176,14 @@ def _openai_key(c: dict | None = None) -> str:
         if _is_groq(c):
             return keys.get("groq")
         return ""
+    if c and c.get("byok_provider"):
+        # Never send the previous provider's generic key to a newly selected host.
+        from master_profile_qa import PROVIDER_PRESETS
+        name = str(c["byok_provider"])
+        preset = PROVIDER_PRESETS.get(name)
+        if not preset or str(c.get("base_url") or "").rstrip("/") != preset["base_url"]:
+            return ""
+        return keys.get(name)
     if c is not None and _is_groq(c):
         own_groq = keys.get("groq")
         if own_groq:
@@ -279,8 +291,9 @@ def _http_json(url: str, payload: dict, headers: dict, timeout: int) -> dict:
 def _ollama(prompt: str, c: dict) -> str:
     url = (c.get("ollama_url") or DEFAULTS["ollama_url"]).rstrip("/") + "/api/chat"
     text_mode = c.get("_mode") == "text"
+    sys_prompt = c.get("_system") or (TEXT_SYSTEM if text_mode else SYSTEM)
     payload = {"model": c["model"], "stream": False, "options": {"temperature": 0},
-               "messages": [{"role": "system", "content": TEXT_SYSTEM if text_mode else SYSTEM},
+               "messages": [{"role": "system", "content": sys_prompt},
                             {"role": "user", "content": prompt}]}
     if not text_mode:
         payload["format"] = "json"
@@ -296,8 +309,9 @@ def _openai(prompt: str, c: dict) -> str:
     model = c.get("model") or c.get("fallback_model") or DEFAULTS["model"]
     url = (c.get("base_url") or DEFAULTS["base_url"]).rstrip("/") + "/chat/completions"
     text_mode = c.get("_mode") == "text"
+    sys_prompt = c.get("_system") or (TEXT_SYSTEM if text_mode else SYSTEM)
     payload = {"model": model, "temperature": 0,
-               "messages": [{"role": "system", "content": TEXT_SYSTEM if text_mode else SYSTEM},
+               "messages": [{"role": "system", "content": sys_prompt},
                             {"role": "user", "content": prompt}]}
     if c.get("reasoning_effort"):
         payload["reasoning_effort"] = c["reasoning_effort"]
@@ -366,6 +380,8 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
         if c.get("_isolated")
         else ("groq" if provider == "openai" and _is_groq(c) else {"kiro": "kiro", "openai": "llm"}.get(provider))
     )
+    if provider == "openai" and not c.get("_isolated") and c.get("byok_provider"):
+        key_name = c["byok_provider"]
     retries_left = max(0, int(retries))
     switched = False
     last = None
@@ -476,9 +492,12 @@ def _breaker(fn, *args) -> None:
         pass
 
 
-def _chat(prompt: str, c: dict | None, retries: int, text: bool):
+def _chat(prompt: str, c: dict | None, retries: int, text: bool, *, system: str | None = None,
+          primary_only: bool = False):
     c = dict(DEFAULTS, **(c if c is not None else cfg()))
-    fb_c = _fallback_cfg(c)
+    if system:
+        c["_system"] = system
+    fb_c = None if primary_only else _fallback_cfg(c)
     name = _breaker_name(c)
     gate, probe_token = "closed", 0.0
     stale_sec = max(resilience.PROBE_STALE_SEC, resilience._num(c.get("timeout_sec"), 60.0) * 2 + 60.0)
@@ -515,13 +534,15 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool):
     raise primary_err
 
 
-def chat_json(prompt: str, c: dict | None = None, retries: int = 1):
-    return _chat(prompt, c, retries, text=False)
+def chat_json(prompt: str, c: dict | None = None, retries: int = 1, *, system: str | None = None,
+              primary_only: bool = False):
+    return _chat(prompt, c, retries, text=False, system=system, primary_only=primary_only)
 
 
-def chat(prompt: str, c: dict | None = None, retries: int = 1) -> str:
+def chat(prompt: str, c: dict | None = None, retries: int = 1, *, system: str | None = None,
+         primary_only: bool = False) -> str:
     """Plain-text reply from the configured provider (no JSON parsing, reasoning/thinking tags stripped)."""
-    return _chat(prompt, c, retries, text=True)
+    return _chat(prompt, c, retries, text=True, system=system, primary_only=primary_only)
 
 
 def _display_provider(c: dict) -> str:
@@ -535,6 +556,8 @@ def _display_provider(c: dict) -> str:
         return "gemini"
     if host == "api.groq.com":
         return "groq"
+    if host == "api.x.ai" or host.endswith(".x.ai"):
+        return "grok"
     if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
         return "openrouter"
     return "openai"
@@ -544,6 +567,8 @@ def status(profile: dict | None = None) -> dict:
     c = cfg(profile)
     ok, why = available(c)
     return {"provider": c["provider"], "display_provider": _display_provider(c), "model": c.get("model") or "(default)",
+            "byok_provider": c.get("byok_provider") or "",
+            "byok_saved": bool(c.get("byok_provider") and _openai_key(c)),
             "ready": ok, "reason": why,
             "usage": _usage_read(), "daily": resilience.metrics_today(),
             "breaker": resilience.breaker_state(_breaker_name(c))}

@@ -830,7 +830,7 @@ def review_reason(result, method, url):
             and result.get("submission_attempted") is not True
             and result.get("reason_code") not in {
                 "rate_limited", "human_verification", "posting_closed", "access_denied",
-                "posting_mismatch", "account_required", "workday_apply_missing",
+                "posting_mismatch", "posting_redirected", "account_required", "workday_apply_missing",
             }):
         # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); preserve specific codes above.
         result = {**result, "reason_code": "company_site_manual",

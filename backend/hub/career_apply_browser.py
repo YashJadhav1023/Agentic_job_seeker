@@ -207,6 +207,48 @@ def _match_posting_seq_links(url: str, cands: list[dict], *, result=None) -> lis
     return matches if seen else cands
 
 
+def _phenom_apply_url(source: str, buttons: list[dict]) -> str:
+    """Follow the advertised form GET before a JS click can open a lead capture widget."""
+    from urllib.parse import urljoin
+    req = _job_req_id(source)
+    if not req or not buttons:
+        return ""
+    origin = urlparse(source)
+    prefix = origin.path.partition("/job/")[0]
+    if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+            or origin.password is not None or not re.fullmatch(r"(?:/[\w-]+)*", prefix)):
+        return ""
+    targets = set()
+    for b in buttons:
+        if (not b.get("phenom_entry") or b.get("tag") != "a" or not b.get("href") or b.get("form")
+                or b.get("data_urls") or b.get("disabled") or b.get("cookie")):
+            return ""
+        try:
+            url = urljoin(source, b["href"])
+            dest = urlparse(url)
+            if (not _same_application_origin(source, url) or dest.hostname != origin.hostname
+                    or dest.path not in (prefix + "/hvhapply", prefix + "/apply")
+                    or dest.params or dest.fragment or dest.query != "jobSeqNo=" + req):
+                return ""
+        except ValueError:
+            return ""
+        targets.add(url)
+    return next(iter(targets)) if len(targets) == 1 else ""
+
+
+def _phenom_form_destination(target: str, current: str) -> bool:
+    """The advertised hvhapply link can redirect to apply, retaining the requisition."""
+    from urllib.parse import parse_qsl
+    try:
+        a, b = urlparse(target), urlparse(current)
+        seqs = [v for k, v in parse_qsl(b.query, keep_blank_values=True) if k.lower() == "jobseqno"]
+        return (_same_application_origin(target, current) and a.hostname == b.hostname
+                and b.path.rstrip("/") in (a.path, a.path.rsplit("/", 1)[0] + "/apply")
+                and not b.params and seqs == [a.query.removeprefix("jobSeqNo=")])
+    except ValueError:
+        return False
+
+
 def _pin_posting_seq(job: dict, url: str, cand: dict) -> None:
     """Remember the verified jobSeqNo of the link about to be clicked, so a redirect cannot swap it."""
     from urllib.parse import urljoin
@@ -523,6 +565,20 @@ def _ukg_sign_in(origin: str, target: str) -> bool:
         return False
 
 
+def _redirected_to_job_index(origin, page):
+    """A vacancy that now resolves to a directory can show matching titles and real Apply links."""
+    src, dst = urlparse(origin), urlparse(page.url)
+    if dst.query or dst.fragment or not re.search(r"/(?:vacanc(?:y|ies)|jobs?|positions?|openings?)/[^/]+", src.path, re.I):
+        return False
+    if not re.search(r"/(?:vacancies|jobs|positions|openings|search-jobs|job-search)/?$", dst.path, re.I):
+        return False
+    if dst.path.rstrip("/") == src.path.rstrip("/"):
+        return False
+    # /vacancy/<slug> -> /jobs and /jobs/<id> -> /jobs are bare indexes even before cards render.
+    prefix = re.split(r"/(?:vacanc(?:y|ies)|jobs?|positions?|openings?)/", src.path, maxsplit=1, flags=re.I)[0]
+    return prefix == dst.path.rstrip("/").rsplit("/", 1)[0]
+
+
 def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
@@ -544,6 +600,10 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
     if page_ok and scope_ok:
         from ats import portals
         if res.get("application_method", "career") == "career":
+            if not res.get("submission_attempted") and _redirected_to_job_index(origin, page):
+                res.update(status="no_form", reason_code="posting_redirected",
+                           reason="This link now opens the employer's jobs list. Find a current link for this exact role.")
+                return True
             allowed_pub = job.get("_smartrecruiters_publication")
             for source, target in [(origin, page.url), (scope_origin, scope.url if scope is not None else scope_origin)]:
                 if not portals.consistent(source, target, allowed_publication=allowed_pub):
@@ -2755,7 +2815,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     if scope is None:
         # Also wait after login (check_title=False): Workday and other SPAs render the wizard seconds after auth.
         _wait_render(page, job.get("title", ""), ms=16000 if res.get("ats") == "workday" else 10000)
-        if _blocked(page, res):
+        if _route_changed(job, res, page) or _blocked(page, res):
             return page, None, []
         scope, descs = _find_form(page)
     hops = 0
@@ -2955,8 +3015,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return page, None, []
+        direct = (_phenom_apply_url(entry_url, cands)
+                  if platform == "career" and not res.get("ats") and not hops else "")
         entry_click = entry_click or not res.get("ats")
-        if not res.get("dry_run") and not res.get("ats"):
+        if not direct and not res.get("dry_run") and not res.get("ats"):
             # An Apply handler may submit rather than open a form. If its outcome
             # is unclear, never retry it or hand off to a different route.
             # (Workday / Greenhouse / Lever / Ashby Apply only opens their form; they submit with an explicit Submit.)
@@ -2970,7 +3032,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if entry_btn_used is None and cands:
             entry_btn_used = cands[0]
         _pin_posting_seq(job, page.url, cands[0])
-        nxt = _open_apply(ctx, page, cands)
+        if direct:
+            # No click or fallback after dispatch. The destination must still identify this role.
+            if not _navigate_initial(page, direct, res):
+                return page, None, []
+            nxt = page
+        else:
+            nxt = _open_apply(ctx, page, cands)
         if nxt is None:
             res.update(status="no_form", reason="several Apply buttons: this is a job list, not one job")
             return page, None, []
@@ -2980,6 +3048,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if nxt is not page:
             page = nxt
         settle(page)
+        if direct and not _phenom_form_destination(direct, page.url):
+            if not _blocked(page, res):
+                _stop_posting_seq(res)
+            return page, None, []
         if _route_changed(job, res, page, after_click=entry_click):
             return page, None, []
         _dismiss_cookies(page)

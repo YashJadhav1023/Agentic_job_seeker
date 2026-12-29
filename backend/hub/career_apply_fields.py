@@ -166,6 +166,7 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "branch": edu.get("branch") or branch_of(edu.get("degree", "")), "gender": str(a.get("gender") or "").strip(),
         "disability": str(a.get("disability") or "").strip(), "veteran": str(a.get("veteran") or "").strip(),
         "resume_path": a.get("resume_path", ""), "cover_note": (a.get("cover_note") or "").strip(),
+        "master_prompt": str(a.get("master_prompt") or "").strip(),
         "skills": ", ".join((profile.get("search") or {}).get("skills") or []), "resume_text": resume_text,
     }
     s = _as_dict(profile.get("screening"))

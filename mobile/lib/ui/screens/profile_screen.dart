@@ -174,6 +174,17 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   final _githubCtrl = TextEditingController();
   final _portfolioCtrl = TextEditingController();
   final _coverNoteCtrl = TextEditingController();
+  final _masterPromptCtrl = TextEditingController();
+  final _briefNoteCtrl = TextEditingController();
+  final _previewQuestionCtrl = TextEditingController();
+
+  // Master Profile Prompt state
+  bool _generatingMaster = false;
+  bool _previewingQa = false;
+  List<String> _missingMasterItems = const [];
+  Map<String, dynamic>? _previewResult;
+  List<Map<String, dynamic>> _learnedAdditions = const [];
+  bool _loadingAdditions = false;
 
   // YAML editor controller
   final _yamlCtrl = TextEditingController();
@@ -230,6 +241,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _githubCtrl.dispose();
     _portfolioCtrl.dispose();
     _coverNoteCtrl.dispose();
+    _masterPromptCtrl.dispose();
+    _briefNoteCtrl.dispose();
+    _previewQuestionCtrl.dispose();
     _yamlCtrl.dispose();
     super.dispose();
   }
@@ -266,6 +280,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _githubCtrl,
     _portfolioCtrl,
     _coverNoteCtrl,
+    _masterPromptCtrl,
   ];
 
   _FormDraft _captureFormDraft() => (
@@ -492,6 +507,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _githubCtrl.text = '${applicant['github'] ?? ''}';
     _portfolioCtrl.text = '${applicant['portfolio'] ?? ''}';
     _coverNoteCtrl.text = '${applicant['cover_note'] ?? ''}';
+    _masterPromptCtrl.text = '${applicant['master_prompt'] ?? ''}';
 
     final screening = _safeMap(_profile['screening']);
     for (final entry in _screeningText.entries) {
@@ -836,6 +852,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     app['github'] = _githubCtrl.text.trim();
     app['portfolio'] = _portfolioCtrl.text.trim();
     app['cover_note'] = _coverNoteCtrl.text.trim();
+    app['master_prompt'] = _masterPromptCtrl.text.trim();
 
     // Location
     final loc = _safeMap(app['location']);
@@ -1784,6 +1801,23 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
 
                   const SizedBox(height: 12),
 
+                  // 5b. Accordion: Master Profile Prompt (BYOK grounded autonomous Q&A)
+                  _buildAccordion(
+                    key: const ValueKey('master-profile-prompt'),
+                    icon: Icons.auto_awesome_outlined,
+                    iconColor: AppTheme.primaryOf(context),
+                    title: 'Master Profile Prompt',
+                    onExpansionChanged: (open) {
+                      if (open) _loadAdditions();
+                    },
+                    subtitle: _masterPromptCtrl.text.trim().isEmpty
+                        ? 'Auto-generate once from your resume to answer open-ended questions'
+                        : '${_masterPromptCtrl.text.trim().length} / 24000 chars · grounded AI answers',
+                    children: _buildMasterPromptChildren(),
+                  ),
+
+                  const SizedBox(height: 12),
+
                   // 6. Accordion: Pre-Answered ATS Screening Questions (form_qa)
                   _buildAccordion(
                     key: const ValueKey('screening-answers'),
@@ -1868,6 +1902,278 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     );
   }
 
+  Future<void> _loadAdditions() async {
+    if (_loadingAdditions) return;
+    setState(() => _loadingAdditions = true);
+    try {
+      final res = await requireClientFrom(ref).masterPromptAdditions();
+      if (!mounted) return;
+      final raw = res['additions'];
+      setState(() {
+        _learnedAdditions = raw is List
+            ? raw.whereType<Map>().map(_safeMap).toList()
+            : const [];
+      });
+    } catch (_) {
+      // Optional read-only display must never break profile loading.
+    } finally {
+      if (mounted) setState(() => _loadingAdditions = false);
+    }
+  }
+
+  Future<void> _generateMasterPrompt() async {
+    if (_generatingMaster || _saving) return;
+    setState(() {
+      _generatingMaster = true;
+      _msg = null;
+      _isError = false;
+    });
+    try {
+      final res = await requireClientFrom(ref).generateMasterPrompt(
+        brief: _briefNoteCtrl.text.trim(),
+        existingPrompt: _masterPromptCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      final draft = '${res['master_prompt'] ?? ''}'.trim();
+      final missing = res['missing_items'] is List
+          ? (res['missing_items'] as List)
+                .map((e) => '$e'.trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+          : <String>[];
+      setState(() {
+        if (draft.isNotEmpty) _masterPromptCtrl.text = draft;
+        _missingMasterItems = missing;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Draft ready — review it and tap Save Profile to keep it.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _msg = 'Could not generate Master Profile Prompt: $e';
+        _isError = true;
+      });
+    } finally {
+      if (mounted) setState(() => _generatingMaster = false);
+    }
+  }
+
+  Future<void> _previewMasterPrompt() async {
+    final q = _previewQuestionCtrl.text.trim();
+    if (q.isEmpty || _previewingQa) return;
+    setState(() {
+      _previewingQa = true;
+      _previewResult = null;
+    });
+    try {
+      final res = await requireClientFrom(ref).previewMasterPromptQa(
+        question: q,
+        kind: 'textarea',
+        masterPrompt: _masterPromptCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() => _previewResult = _safeMap(res['result']));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _previewResult = {
+        'status': 'needs_user',
+        'missing_reason': '$e',
+      });
+    } finally {
+      if (mounted) setState(() => _previewingQa = false);
+    }
+  }
+
+  List<Widget> _buildMasterPromptChildren() {
+    final preview = _previewResult;
+    final muted = AppTheme.textSecondaryOf(context);
+    return [
+      Text(
+        'Used by your selected AI provider (Settings > Smart assistant) to draft grounded '
+        'scenario answers and match dropdown options. KYC, OTP, passwords, CAPTCHAs, '
+        'visa/legal disclosures, and consent checkboxes stay manual.',
+        style: TextStyle(fontSize: 12, color: muted),
+      ),
+      const SizedBox(height: 12),
+      _buildTextField(
+        controller: _briefNoteCtrl,
+        label: 'Optional quick note for generator',
+        hint:
+            'e.g. 3 yrs AWS/EKS/Terraform, notice 30d negotiable, ok with hybrid, CTC in INR LPA...',
+        maxLines: 2,
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            key: const ValueKey('generate-master-prompt'),
+            onPressed: (_generatingMaster || _saving)
+                ? null
+                : _generateMasterPrompt,
+            icon: _generatingMaster
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.auto_awesome_rounded, size: 16),
+            label: Text(
+              _masterPromptCtrl.text.trim().isEmpty
+                  ? 'Generate from resume'
+                  : 'Merge from resume',
+            ),
+          ),
+        ],
+      ),
+      if (_missingMasterItems.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: AppTheme.warnOf(context).withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            'Missing details to fill in:\n• ${_missingMasterItems.join('\n• ')}',
+            style: TextStyle(fontSize: 12, color: AppTheme.textOf(context)),
+          ),
+        ),
+      ],
+      const SizedBox(height: 12),
+      _buildTextField(
+        controller: _masterPromptCtrl,
+        label: 'Master Profile Prompt',
+        hint:
+            'Tap Generate from resume above, or paste your structured profile facts here...',
+        helperText:
+            'Drafts are never saved automatically — review and tap Save Profile.',
+        maxLines: 8,
+        onChanged: (_) => setState(() {}),
+      ),
+      const SizedBox(height: 14),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _previewQuestionCtrl,
+              enabled: !_previewingQa,
+              decoration: const InputDecoration(
+                labelText: 'Test a question',
+                hintText: 'e.g. Describe a cloud challenge you solved',
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            key: const ValueKey('preview-master-prompt'),
+            onPressed: _previewingQa ? null : _previewMasterPrompt,
+            child: _previewingQa
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Test'),
+          ),
+        ],
+      ),
+      if (preview != null) ...[
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: (preview['status'] == 'answered'
+                    ? AppTheme.successOf(context)
+                    : AppTheme.warnOf(context))
+                .withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                preview['status'] == 'answered'
+                    ? 'Answered (${preview['mode'] ?? ''} · ${((preview['confidence'] is num ? preview['confidence'] as num : 0) * 100).round()}%)'
+                    : 'Needs you',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                preview['status'] == 'answered'
+                    ? '${preview['answer'] ?? ''}'
+                    : '${preview['missing_reason'] ?? 'Not stated in Master Profile Prompt.'}',
+                style: const TextStyle(fontSize: 12),
+              ),
+              if ('${preview['source_quote'] ?? ''}'.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Source: "${preview['source_quote']}"',
+                  style: TextStyle(fontSize: 11, color: muted),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+      const SizedBox(height: 12),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text(
+          'Learned global answers (${_learnedAdditions.length})',
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          _loadingAdditions
+              ? 'Loading...'
+              : 'Synced live from Saved form answers (employer-specific rows stay isolated)',
+          style: TextStyle(fontSize: 11, color: muted),
+        ),
+        children: _learnedAdditions.isEmpty
+            ? [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'No global learned answers yet.',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                  ),
+                ),
+              ]
+            : _learnedAdditions
+                .take(15)
+                .map(
+                  (item) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${item['question'] ?? ''}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      '${item['answer'] ?? ''}',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                  ),
+                )
+                .toList(),
+      ),
+    ];
+  }
+
   Widget _buildAccordion({
     Key? key,
     required IconData icon,
@@ -1876,6 +2182,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     required String subtitle,
     required List<Widget> children,
     bool initiallyExpanded = false,
+    ValueChanged<bool>? onExpansionChanged,
   }) {
     return Card(
       key: key,
@@ -1889,6 +2196,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           initiallyExpanded: initiallyExpanded,
+          onExpansionChanged: onExpansionChanged,
           tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           leading: Container(

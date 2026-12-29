@@ -641,6 +641,52 @@ def all_questions_for_display() -> list:
     return _attach_english(all_questions())
 
 
+def verified_additions(company: str = "", location: str = "", *, global_only: bool = False,
+                       limit: int = 80) -> list[dict]:
+    """Read-only view of answered, non-CAPTCHA rows scoped safely for Master Prompt QA.
+
+    SQLite remains the single authority for edits and deletions. Company- and country-scoped rows
+    are returned ONLY when they match `company` (and `location` country when location-scoped),
+    never across employers or countries.
+    """
+    from career_apply_fields import is_captcha_text
+
+    comp_key = key(company)
+    country_key = location_country_key(location)
+    cap = max(1, min(int(limit or 80), 200))
+    allowed_scopes = {""}
+    if not global_only and comp_key and comp_key != "__unknown_company__":
+        allowed_scopes.add(comp_key)
+        if country_key and country_key != "__unknown_location__":
+            allowed_scopes.add(f"{comp_key}@{country_key}")
+    placeholders = ",".join("?" for _ in allowed_scopes)
+    with _db() as c:
+        rows = c.execute(
+            f"SELECT id, question, answer, scope, company, location, answered_at "
+            f"FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' AND scope IN ({placeholders}) "
+            f"ORDER BY CASE WHEN scope='' THEN 1 ELSE 0 END, answered_at DESC, id DESC LIMIT ?",
+            (*sorted(allowed_scopes), cap),
+        ).fetchall()
+    out: list[dict] = []
+    for row in rows:
+        q = str(row["question"] or "").strip()
+        a = str(row["answer"] or "").strip()
+        scope = str(row["scope"] or "")
+        if not q or not a or is_captcha_text(q):
+            continue
+        if global_only and is_sensitive(q):
+            continue
+        out.append({
+            "id": row["id"],
+            "question": q[:240],
+            "answer": a[:800],
+            "scope": scope,
+            "scope_label": "global" if not scope else scope,
+            "answered_at": row["answered_at"] or "",
+        })
+    return out
+
+
 def delete_question(qid: int) -> bool:
     """Remove a saved or pending question, then discard its optional search index entry."""
     with _db() as c:

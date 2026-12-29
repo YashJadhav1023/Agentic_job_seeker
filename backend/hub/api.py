@@ -45,6 +45,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 import browser_access  # noqa: E402
 import core  # noqa: E402
 import keys  # noqa: E402
+import llm  # noqa: E402
 import resume  # noqa: E402
 import selected_apply  # noqa: E402
 import conversion  # noqa: E402
@@ -58,6 +59,7 @@ MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_PROFILE_BYTES = 64 * 1024
 ALLOWED_SECRETS = {
     "gmail_app_password", "reacher.env", "kiro_api_key", "llm_api_key", "groq_api_key",
+    "openai_api_key", "gemini_api_key", "grok_api_key",
     "telegram_bot_token", "firecrawl_api_key", "jina_api_key",
     "openwebninja_api_key", "serpapi_api_key",
 }
@@ -120,6 +122,12 @@ def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
     error = screening_answers.validate(data)
     if error:
         raise HTTPException(422, error)
+    mp = data["applicant"].get("master_prompt")
+    if mp is not None:
+        if not isinstance(mp, str):
+            raise HTTPException(422, "applicant.master_prompt must be a string")
+        if len(mp) > 24_000:
+            raise HTTPException(422, "applicant.master_prompt must be 24000 characters or fewer")
     new_path = data["applicant"].get("resume_path")
     if stored_resume_path is _RESUME_UNCHECKED or new_path != stored_resume_path:
         try:
@@ -320,16 +328,33 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/browser/session", dependencies=auth)
     async def browser_session(req: Request, body: dict = Body(default_factory=dict)):
-        """Start the sign-in browser for a platform and return a single-use link that opens it directly: no basic-auth
-        prompt and no VNC password prompt. The link sets a 30-minute cookie that Caddy checks for /browser/*."""
+        """Start the sign-in browser for a platform. mode='inapp' uses RemoteViewScreen (no VNC);
+        default mode='vnc' keeps the existing single-use VNC ticket link untouched."""
         platform = str(body.get("platform", ""))
         if platform not in ("linkedin", "naukri", "indeed"):
             raise HTTPException(422, "platform must be linkedin, naukri or indeed")
-        res = await run_in_threadpool(run_tool, "login_platform", {"platform": platform})
+        mode = str(body.get("mode") or "vnc").strip().lower()
+        if mode not in ("vnc", "inapp"):
+            raise HTTPException(422, "mode must be vnc or inapp")
+        tool_args = {"platform": platform, **({"inapp": True} if mode == "inapp" else {})}
+        res = await run_in_threadpool(run_tool, "login_platform", tool_args)
         if res["is_error"]:
             raise HTTPException(409, str(res["result"].get("error")))
-        base = str(req.base_url).rstrip("/")
         r = res["result"]
+        if mode == "inapp":
+            return {
+                "platform": platform,
+                "mode": "inapp",
+                "run_id": r.get("run_id"),
+                "queued": bool(r.get("queued")),
+                "reused": bool(r.get("reused")),
+                "position": int(r.get("position") or 0),
+                "note": (f"Waiting in queue — another browser task is active. Sign-in for {platform} opens "
+                         "inside the app once ready."
+                         if r.get("queued") is True else
+                         f"Sign in to {platform} directly inside the app. It closes automatically once linked."),
+            }
+        base = str(req.base_url).rstrip("/")
         return {"platform": platform, "run_id": r.get("run_id"), "queued": bool(r.get("queued")),
                 "reused": bool(r.get("reused")), "position": int(r.get("position") or 0),
                 "url": f"{base}/api/v1/browser/enter?t={browser_access.new_ticket(platform)}", "expires_in": browser_access.TICKET_TTL,
@@ -337,6 +362,27 @@ def create_app() -> FastAPI:
                          "automatically once Chrome starts; do not open the link yet."
                          if r.get("queued") is True else
                          f"Sign in to {platform} in the browser that opens. The window closes by itself once you are signed in.")}
+
+    @app.get("/api/v1/browser/session/{run_id}/attention", dependencies=auth)
+    def browser_session_attention(run_id: str):
+        """Return the open/latest in-app login attention id bound to `run_id` (no VNC ticket minted)."""
+        import attention
+        rid_clean = str(run_id or "").strip()
+        if not rid_clean or len(rid_clean) > 100:
+            raise HTTPException(422, "invalid run_id")
+        with attention._db() as c:
+            row = c.execute(
+                "SELECT id, status, kind, site FROM attention WHERE run_id=? AND kind='login' ORDER BY id DESC LIMIT 1",
+                (rid_clean,),
+            ).fetchone()
+        if not row:
+            return {"run_id": rid_clean, "attention_id": None, "status": "starting"}
+        return {
+            "run_id": rid_clean,
+            "attention_id": int(row["id"]),
+            "status": str(row["status"] or ""),
+            "site": str(row["site"] or ""),
+        }
 
     @app.get("/api/v1/browser/enter")
     def browser_enter(req: Request, t: str = ""):
@@ -618,6 +664,69 @@ def create_app() -> FastAPI:
         import form_qa
         return {"questions": form_qa.all_questions_for_display() if all else form_qa.pending_for_display()}
 
+    @app.get("/api/v1/master-prompt/additions", dependencies=auth)
+    def get_master_prompt_additions(company: str = "", location: str = "", global_only: bool = True):
+        import form_qa
+        return {"additions": form_qa.verified_additions(company=company, location=location, global_only=global_only)}
+
+    @app.post("/api/v1/master-prompt/generate", dependencies=auth)
+    async def post_master_prompt_generate(body: dict = Body(default={})):
+        import master_profile_qa
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Request body must be a JSON object")
+        brief = body.get("brief") or ""
+        existing = body.get("existing_prompt") or ""
+        if not isinstance(brief, str) or len(brief) > master_profile_qa.MAX_BRIEF_CHARS:
+            raise HTTPException(422, f"brief must be a string up to {master_profile_qa.MAX_BRIEF_CHARS} chars")
+        if not isinstance(existing, str) or len(existing) > master_profile_qa.MAX_MASTER_PROMPT_CHARS:
+            raise HTTPException(422, f"existing_prompt must be a string up to {master_profile_qa.MAX_MASTER_PROMPT_CHARS} chars")
+        try:
+            return await run_in_threadpool(
+                master_profile_qa.generate_master_prompt,
+                None,
+                brief=brief,
+                existing_prompt=existing,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (master_profile_qa.StructuredOutputError, llm.LLMError) as exc:
+            raise HTTPException(502, "Could not generate a profile draft. Check your AI provider and key.") from exc
+
+    @app.post("/api/v1/qa/preview", dependencies=auth)
+    async def post_qa_preview(body: dict = Body(...)):
+        import master_profile_qa
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Request body must be a JSON object")
+        question = str(body.get("question") or "").strip()
+        if not question or len(question) > 400:
+            raise HTTPException(422, "question must be 1-400 characters")
+        options = body.get("options") if isinstance(body.get("options"), list) else []
+        mp = body.get("master_prompt")
+        if mp is not None and (not isinstance(mp, str) or len(mp) > master_profile_qa.MAX_MASTER_PROMPT_CHARS):
+            raise HTTPException(422, "Invalid master_prompt")
+        job = {
+            "company": str(body.get("company") or "")[:120],
+            "title": str(body.get("title") or "")[:160],
+            "location": str(body.get("location") or "")[:120],
+            "description": str(body.get("description") or "")[:master_profile_qa.MAX_JD_CHARS],
+        }
+        q_item = {
+            "id": "preview",
+            "question": question,
+            "kind": str(body.get("kind") or "text")[:30],
+            "multi": bool(body.get("multi")),
+            "options": [str(o)[:160] for o in options[:40]],
+            "max_chars": body.get("max_chars"),
+        }
+        out = await run_in_threadpool(
+            master_profile_qa.answer_questions,
+            [q_item],
+            master_prompt=mp,
+            job=job,
+            retries=0,
+        )
+        return {"result": out[0]}
+
     @app.delete("/api/v1/form-questions/{qid}", dependencies=auth)
     def delete_form_question(qid: int):
         import form_qa
@@ -649,6 +758,24 @@ def create_app() -> FastAPI:
         import copilot
         try:
             return copilot.payload(job_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/v1/copilot/draft-answers", dependencies=auth)
+    async def post_copilot_draft_answers(body: dict = Body(...)):
+        import copilot
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Request body must be a JSON object")
+        job_id = body.get("job_id")
+        if type(job_id) is not int or not 0 < job_id < 2**63:
+            raise HTTPException(422, "Invalid job_id")
+        questions = body.get("questions")
+        if not isinstance(questions, list) or not 1 <= len(questions) <= 25:
+            raise HTTPException(422, "questions must be a list of 1-25 fields")
+        try:
+            return await run_in_threadpool(copilot.draft_answers, job_id, questions)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:

@@ -308,6 +308,115 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  static const _byokPresets = <String, ({String label, String url, String model})>{
+    'openai': (
+      label: 'OpenAI',
+      url: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+    ),
+    'gemini': (
+      label: 'Gemini',
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-2.5-flash',
+    ),
+    'grok': (
+      label: 'Grok (xAI)',
+      url: 'https://api.x.ai/v1',
+      model: 'grok-3-mini',
+    ),
+    'groq': (
+      label: 'Groq',
+      url: 'https://api.groq.com/openai/v1',
+      model: 'openai/gpt-oss-120b',
+    ),
+  };
+
+  Future<void> _selectAiProvider(String currentDisplay, String currentModel) async {
+    var selected = _byokPresets.containsKey(currentDisplay.toLowerCase())
+        ? currentDisplay.toLowerCase()
+        : 'gemini';
+    final modelCtrl = TextEditingController(
+      text: currentModel.isNotEmpty && currentModel != '(default)'
+          ? currentModel
+          : _byokPresets[selected]!.model,
+    );
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setLocal) => AlertDialog(
+          scrollable: true,
+          title: const Text('AI provider (BYOK)'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Pick your provider and model, then save your API key in the row below.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: selected,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Provider'),
+                items: _byokPresets.entries
+                    .map(
+                      (e) => DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value.label),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v == null) return;
+                  setLocal(() {
+                    selected = v;
+                    modelCtrl.text = _byokPresets[v]!.model;
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: modelCtrl,
+                decoration: const InputDecoration(labelText: 'Model'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, (selected, modelCtrl.text.trim())),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    modelCtrl.dispose();
+    if (result == null || !mounted) return;
+    final preset = _byokPresets[result.$1]!;
+    final model = result.$2.isNotEmpty ? result.$2 : preset.model;
+    try {
+      await requireClientFrom(ref).patchProfile({
+        'llm': {
+          'provider': 'openai',
+          'byok_provider': result.$1,
+          'base_url': preset.url,
+          'model': model,
+        },
+      });
+      if (!mounted) return;
+      _snack('AI provider updated to ${preset.label} ($model)');
+      ref.invalidate(statusProvider);
+    } catch (e) {
+      if (!mounted) return;
+      _snack('Could not update AI provider: $e');
+    }
+  }
+
   Future<void> _setSecret(
     String name,
     String title,
@@ -441,6 +550,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final res = ((status?['resume'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final llm = ((status?['llm'] as Map?) ?? const {}).cast<String, dynamic>();
+    final byok = (llm['byok_provider'] ?? '').toString();
+    final preset = _byokPresets[byok];
+    final keyName = preset == null ? 'llm_api_key' : '${byok}_api_key';
+    final keySaved = preset == null ? creds['llm_api_key'] == true : llm['byok_saved'] == true;
     final runs = ((status?['runs'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final gmailUser = '${creds['gmail_user'] ?? ''}';
@@ -1132,6 +1245,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ] else ...[
+                    if (llm.containsKey('byok_provider')) ...[
+                      _SettingsTile(
+                        key: const ValueKey('settings-ai-provider'),
+                        enabled: connected,
+                        leading: Icon(
+                          Icons.tune_rounded,
+                          color: AppTheme.primaryOf(context),
+                        ),
+                        title: const Text(
+                          'AI provider & model (BYOK)',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${(llm['display_provider'] ?? llm['provider'] ?? 'openai').toString().toUpperCase()} · ${llm['model'] ?? 'default'} (OpenAI / Gemini / Grok / Groq)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondaryOf(context),
+                          ),
+                        ),
+                        onTap: () => _selectAiProvider(
+                          (llm['display_provider'] ?? '').toString(),
+                          (llm['model'] ?? '').toString(),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                    ],
                     _SettingsTile(
                       enabled: connected,
                       leading: Icon(
@@ -1139,25 +1281,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         color: AppTheme.primaryOf(context),
                       ),
                       title: const Text(
-                        'Groq / OpenAI API key',
+                        'AI API key (BYOK)',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14,
                         ),
                       ),
                       subtitle: Text(
-                        creds['llm_api_key'] == true
+                        keySaved
                             ? 'Saved on server'
-                            : 'API key for cloud smart analysis (Groq / OpenRouter / OpenAI)',
+                            : 'Enter the key for ${preset?.label ?? "your selected provider"}',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                       onTap: () => _setSecret(
-                        'llm_api_key',
-                        'AI API key',
-                        'Key for the cloud assistant configured in your server profile.',
+                        keyName,
+                        '${preset?.label ?? "AI"} API key',
+                        'Used only for the selected AI provider.',
                       ),
                     ),
                   ],

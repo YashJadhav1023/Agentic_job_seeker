@@ -81,7 +81,149 @@ def _clear_login_block(platform: str) -> None:
         db.execute("DELETE FROM kv WHERE key=?", (f"session_check:{platform}",))
 
 
-def main(platform: str) -> int:
+def _ctx_signed_in(ctx, names, site="") -> set[tuple[str, str]]:
+    """Return unexpired matching `(name, value)` auth cookies from a live Playwright context."""
+    if not names:
+        return set()
+    now = time.time()
+    out: set[tuple[str, str]] = set()
+    try:
+        for c in (ctx.cookies([site]) if site else ctx.cookies()):
+            name = c.get("name")
+            if name not in names:
+                continue
+            exp = c.get("expires")
+            if isinstance(exp, (int, float)) and exp > 0 and exp <= now:
+                continue
+            val = str(c.get("value") or "")
+            if val:
+                out.add((name, val))
+    except Exception:  # noqa: BLE001
+        return set()
+    return out
+
+
+def _finish_login_success(platform: str) -> None:
+    print("login session saved", flush=True)
+    try:
+        _clear_login_block(platform)
+    except Exception as e:
+        print(f"note: could not clear sign-in cooldown: {e}", flush=True)
+    try:
+        sys.path.insert(0, str(ROOT / "hub"))
+        import obscura_client
+        state_file = ROOT / ".profiles" / f"{platform}_state.json"
+        if state_file.exists():
+            state_file.unlink()
+        obscura_client.get_storage_state_path(platform)
+        print("obscura session bridge updated", flush=True)
+    except Exception as e:
+        print(f"note: could not update obscura session bridge: {e}", flush=True)
+
+
+def run_inapp(platform: str) -> int:
+    """Open the platform login inside Playwright + `remote_view` so the mobile APK never needs VNC."""
+    sys.path.insert(0, str(ROOT / "hub"))
+    import attention
+    import remote_view
+    from playwright.sync_api import sync_playwright
+
+    d = ROOT / ".profiles" / platform
+    d.mkdir(parents=True, exist_ok=True)
+    names = tuple(SIGNED_IN.get(platform) or ())
+    run_id = os.environ.get("JOBHUB_RUN_ID", "").strip()
+    rid = attention.request(
+        "login",
+        platform,
+        URLS[platform],
+        f"Sign in to {platform} directly inside the app.",
+        run_id=run_id,
+        notify=False,
+    )
+    signed_in = False
+    ctx = None
+    try:
+        with sync_playwright() as p:
+            exe = browser_runtime.executable(p)
+            args = browser_runtime.launch_args(platform, base=("--password-store=basic",))
+            if in_container():
+                args = [*args, "--no-sandbox", "--test-type"]
+            ctx = p.chromium.launch_persistent_context(
+                user_data_dir=str(d),
+                executable_path=exe,
+                headless=not bool(os.environ.get("DISPLAY")),
+                args=list(args),
+                viewport={"width": 1280, "height": 880},
+            )
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            initial = _ctx_signed_in(ctx, names, URLS[platform])
+            started = time.time()
+            if initial:
+                print(f"you are already signed in to {platform}; sign in again to refresh the session", flush=True)
+            try:
+                page.goto(URLS[platform], wait_until="domcontentloaded", timeout=30_000)
+            except Exception as exc:  # noqa: BLE001 - still show frame / allow reload in RemoteView
+                print(f"note: initial navigation warning: {type(exc).__name__}", flush=True)
+            t0 = time.time()
+            seen_at = None
+            with remote_view.session(rid, page) as tick:
+                while time.time() - t0 < WAIT_MAX:
+                    active = tick()
+                    row = attention.get(rid)
+                    status = (row or {}).get("status")
+                    if status not in ("open", "done"):
+                        break
+                    cur = _ctx_signed_in(ctx, names, URLS[platform])
+                    fresh = cur - initial
+                    if status == "done":
+                        signed_in = bool(fresh)
+                        break
+                    if not fresh:
+                        seen_at = None
+                    if fresh and seen_at is None:
+                        seen_at = time.time()
+                        print(f"signed in to {platform} - saving the session", flush=True)
+                    if seen_at is not None and time.time() - seen_at >= 2.5:
+                        signed_in = True
+                        break
+                    time.sleep(remote_view.ACTIVE_POLL_SEC if active else 1.0)
+            # Flush cookies cleanly by closing persistent context before checking/updating bridge.
+            try:
+                ctx.close()
+            except Exception:  # noqa: BLE001
+                pass
+            ctx = None
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERROR: in-app sign-in browser failed: {type(exc).__name__}", flush=True)
+        signed_in = False
+    finally:
+        if ctx is not None:
+            try:
+                ctx.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if signed_in and not has_cookie(d, names, since=started):
+            signed_in = False
+        row = attention.get(rid)
+        if row and row.get("status") == "open":
+            if not attention.resolve(rid, "done" if signed_in else "expired"):
+                signed_in = False
+        elif not row or row.get("status") != "done":
+            signed_in = False
+
+    if not signed_in:
+        print(f"ERROR: no new sign-in confirmed for {platform}. Try again.", flush=True)
+        return 1
+    if not saved(d):
+        print("ERROR: no login session was saved. Try again.", flush=True)
+        return 1
+    _finish_login_success(platform)
+    return 0
+
+
+def main(platform: str, *, inapp: bool = False) -> int:
+    if inapp:
+        return run_inapp(platform)
     import browser_runtime
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -127,23 +269,12 @@ def main(platform: str) -> int:
     if not saved(d):
         print("ERROR: no login session was saved (window closed before signing in?). Try again.", flush=True)
         return 1
-    print("login session saved", flush=True)
-    try:
-        _clear_login_block(platform)
-    except Exception as e:
-        print(f"note: could not clear sign-in cooldown: {e}", flush=True)
-    try:
-        sys.path.insert(0, str(ROOT / "hub"))
-        import obscura_client
-        state_file = ROOT / ".profiles" / f"{platform}_state.json"
-        if state_file.exists():
-            state_file.unlink()
-        obscura_client.get_storage_state_path(platform)
-        print("obscura session bridge updated", flush=True)
-    except Exception as e:
-        print(f"note: could not update obscura session bridge: {e}", flush=True)
+    _finish_login_success(platform)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    _args = sys.argv[1:]
+    _inapp = "--inapp" in _args
+    _pl = next((a for a in _args if a != "--inapp"), "")
+    sys.exit(main(_pl, inapp=_inapp))

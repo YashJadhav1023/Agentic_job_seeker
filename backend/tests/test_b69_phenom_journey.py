@@ -273,6 +273,24 @@ def test_phenom_journey_applies_once_with_receipt(browser, facts, tmp_path):
     assert result["submission_confirmed"] is True
 
 
+def test_verified_phenom_link_skips_intercepting_widget(browser, facts, tmp_path, monkeypatch):
+    # A live Phenom header and sticky Apply both link to hvhapply. Their JS
+    # can intercept clicks and present an email lead form on the detail page.
+    detail = DETAIL_HTML.replace(
+        '<a id="apply-', """<a data-ph-at-id="apply-link" role="button"
+        onclick="event.preventDefault();document.body.innerHTML=document.getElementById('lead').innerHTML"
+        id="apply-""") + """
+        <template id="lead"><div class="application-modal" role="dialog" aria-modal="true">
+        <h2>Apply now</h2><form><input type=email><button>I'm interested</button></form>
+        </div></template>"""
+    monkeypatch.setattr(sys.modules[__name__], "DETAIL_HTML", detail)
+    result, seen = _run_phenom_journey(browser, facts, tmp_path, receipt_id="APP-DEMO-0002")
+    assert seen["apply_routes"] == [APPLY_URL], result
+    assert not seen["blocked"]
+    assert seen["submissions"] == [EXPECTED_PAYLOAD]
+    assert result["status"] == "applied" and result["submission_confirmed"]
+
+
 def test_missing_device_choice_stops_before_submit(browser, facts, tmp_path):
     result, seen = _run_phenom_journey(browser, facts, tmp_path, receipt_id=None, reply=None)
     assert seen["blocked"] == []

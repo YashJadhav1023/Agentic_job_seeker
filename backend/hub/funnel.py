@@ -169,9 +169,9 @@ def report() -> dict:
         ("high_fit", "High fit (65+)", high_fit),
         ("attempted", "Attempted", attempted),
         ("form_opened", "Reached form", form_opened),
-        ("submitted", "Submitted", submitted),
+        ("submitted", "Submission attempts", submitted),
         ("confirmed", "Confirmed", confirmed),
-        ("replied", "Recruiter replies", replied),
+        ("replied", "Reply emails", replied),
     ]
     base = max(discovered, 1)
     stages = [

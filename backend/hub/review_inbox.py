@@ -35,6 +35,7 @@ _PLAIN_REASONS = {
     "resume_not_selected": "The bot could not confirm your resume on LinkedIn. Check the resume saved in your LinkedIn account, then retry.",
     "apply_yourself": "Naukri did not open this job for the bot. Open it and apply yourself.",
     "account_required": "This company's site asks you to create an account or sign in.",
+    "workday_apply_missing": "Workday showed no usable Apply button. Check the posting on your phone. Nothing was submitted.",
     "login_required": "Your sign-in for this site has expired; sign in again from the app.",
     "login_expired": "Your sign-in for this site has expired; sign in again from the app.",
     "login": "Your sign-in for this site has expired; sign in again from the app.",
@@ -98,6 +99,10 @@ def _answer_count(questions: list[dict], detail: str) -> int:
 
 def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) -> str:
     code = str(result.get("reason_code") or "").strip()
+    if (code == "account_required" and result.get("submission_attempted") is False
+            and "Workday portal shows Sign In only" in str(result.get("reason") or "")):
+        # Legacy attempts could only see the utility header, which does not prove a login wall.
+        return _PLAIN_REASONS["workday_apply_missing"]
     status = str(result.get("status") or "").strip()
     if code in _ANSWER_CODES or (not code and status in _ANSWER_CODES):
         if questions and all(str(q.get("answer") or "").strip() for q in questions):

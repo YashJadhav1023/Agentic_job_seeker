@@ -1243,12 +1243,50 @@ def _navigation_url_refusal(url: str) -> str:
     return ""
 
 
+def _observe_workday_posting(page, url, res):
+    """Observe the existing Workday detail request. Never issue a second request or log its body."""
+    import ats_preflight
+    from urllib.parse import unquote
+    if not ats_preflight.is_workday_host(urlparse(url).hostname or "") or not hasattr(page, "on"):
+        return
+    endpoint = ats_preflight.endpoint(url)
+    if not endpoint:
+        return
+    expected = urlparse(endpoint)
+
+    def observe(response):
+        actual = urlparse(response.url)
+        if (actual.scheme == expected.scheme and actual.netloc == expected.netloc
+                and unquote(actual.path).rstrip("/") == unquote(expected.path).rstrip("/")
+                and response.request.method == "GET"):
+            res["workday_detail_http"] = response.status
+
+    page.on("response", observe)
+
+
+def _workday_detail_failed(res):
+    status = res.get("workday_detail_http")
+    if not status or status < 400 or res.get("submission_attempted"):
+        return False
+    code, message = {
+        429: ("rate_limited", "Workday limited requests. Wait before trying again."),
+        403: ("access_denied", "Workday denied access to this posting."),
+        401: ("access_denied", "Workday denied access to this posting."),
+        404: ("posting_unavailable", "Workday could not find this posting."),
+        410: ("posting_unavailable", "Workday removed this posting."),
+    }.get(status, ("http_error", "Workday could not load the job details."))
+    res.update(status="error", reason_code=code, http_status=status,
+               reason=f"{message} Job details returned HTTP {status}. Nothing was submitted.")
+    return True
+
+
 def _navigate_initial(page, url, res):
     """One bounded retry of initial GET navigation only; never retry an application action."""
     refusal = _navigation_url_refusal(url)
     if refusal:
         res.update(status="error", reason_code="unsafe_url", reason=refusal)
         return False
+    _observe_workday_posting(page, url, res)
     for attempt in range(NAVIGATION_RETRIES + 1):
         if (ROOT / "data" / "STOP").exists():
             res.update(status="stopped", reason="kill switch requested before opening posting")
@@ -1504,6 +1542,8 @@ def _blocked(page, res) -> bool:
     if b["challenge"]:
         res.update(status="captcha", reason_code="human_verification",
                    reason=f"Human check: apply by hand ({page.url})")
+        return True
+    if _workday_detail_failed(res):
         return True
     if b.get("denied"):
         res.update(status="error", reason_code="access_denied", reason="Site denied access; manual review required")
@@ -3090,8 +3130,19 @@ def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
         )
     if not sign_in_only:
         return False
-    if _fillable_candidate_form(page, _blockers(page)):
+    blockers = _blockers(page)
+    if _fillable_candidate_form(page, blockers):
         return False
+    if res.get("ats") == "workday":
+        if _workday_detail_failed(res):
+            return True
+        # The permanent utility header also renders above a blank or partial SPA shell.
+        prompt = re.search(r"\b(?:sign|log)[ -]?in to (?:view|apply|start|access|complete|continue)\b|"
+                           r"\b(?:create|register) an account to (?:apply|continue)\b", blockers["body"], re.I)
+        if not prompt and not _login_required(page, blockers):
+            res.update(status="no_form", reason_code="workday_apply_missing",
+                       reason="Workday showed no usable Apply button. Open the posting to check whether applications are available. Nothing was submitted.")
+            return True
     from ats import portals
     site_name = portals.DISPLAY_NAMES.get((res.get("ats") or "").lower(), "company")
     res.update(

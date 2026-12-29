@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,13 +7,12 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/review_widgets.dart' show reviewProvider;
+import 'copilot_page.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 /// In-app Android WebView Autofill Copilot.
 ///
-/// Opens the employer posting using the phone's real IP and persistent WebView cookies so
-/// sites that block datacenter servers (SmartRecruiters, Naukri, strict Workday) work cleanly.
-/// Never auto-clicks Submit and never touches KYC or unapproved HR documents.
+/// Uses an employer WebView. The user handles login, uploads and submission.
 class CopilotScreen extends ConsumerStatefulWidget {
   const CopilotScreen({
     super.key,
@@ -43,13 +40,16 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
   bool _filling = false;
   bool _submitting = false;
   String _currentUrl = '';
-  String? _statusText;
+  String _posting = '';
+  int _navigation = 0;
+  CopilotPage? _page;
   String? _loadError;
 
   static bool _isSafeHttpUrl(String raw) {
     final uri = Uri.tryParse(raw.trim());
     return uri != null &&
-        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.scheme == 'https' &&
+        uri.userInfo.isEmpty &&
         uri.host.isNotEmpty;
   }
 
@@ -61,13 +61,11 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
   }
 
   Future<void> _init() async {
-    final initialUrl = _isSafeHttpUrl(widget.url) ? widget.url.trim() : '';
     try {
       final data = await requireClientFrom(ref).copilotPayload(widget.jobId);
       if (!mounted) return;
       _payload = data;
-      final serverUrl = '${data['url'] ?? ''}';
-      final target = _isSafeHttpUrl(initialUrl) ? initialUrl : serverUrl;
+      final target = (data['url'] as String? ?? '').trim();
       if (!_isSafeHttpUrl(target)) {
         setState(() {
           _loadError = 'This job does not have a valid web link.';
@@ -76,13 +74,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
         return;
       }
       _currentUrl = target;
-      final autoDocs = (data['auto_docs'] as List? ?? const [])
-          .whereType<Map>()
-          .toList(growable: false);
-      if (autoDocs.isNotEmpty) {
-        _statusText =
-            'Vault ready: ${autoDocs.map((d) => '${d['label']}').join(', ')}';
-      }
+      _posting = target;
       final ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setNavigationDelegate(
@@ -90,26 +82,28 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
             onPageStarted: (url) {
               if (!mounted) return;
               setState(() {
+                _navigation++;
+                _page = null;
                 _loadingPage = true;
                 _currentUrl = url;
               });
             },
-            onPageFinished: (url) {
+            onPageFinished: (url) async {
               if (!mounted) return;
               setState(() {
                 _loadingPage = false;
                 _currentUrl = url;
               });
+              await _checkPage();
             },
             onNavigationRequest: (req) {
-              // Keep navigation strictly on http(s); ignore javascript:/file:/intent:.
               if (_isSafeHttpUrl(req.url)) return NavigationDecision.navigate;
               return NavigationDecision.prevent;
             },
           ),
-        )
-        ..loadRequest(Uri.parse(target));
+        );
       setState(() => _controller = ctrl);
+      await ctrl.loadRequest(Uri.parse(target));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -125,64 +119,109 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
     }
   }
 
-  Future<void> _autofill() async {
+  Future<void> _checkPage({bool userTap = false}) async {
     final ctrl = _controller;
-    final js = '${_payload?['js'] ?? ''}';
-    if (ctrl == null || js.isEmpty || _filling) return;
+    if (ctrl == null || _loadingPage) return;
+    final expected = _page;
+    final turn = ++_navigation;
+    bool current() => mounted && _navigation == turn;
     setState(() => _filling = true);
     try {
-      final raw = await ctrl.runJavaScriptReturningResult(js);
-      var text = raw.toString();
-      if (text.startsWith('"') && text.endsWith('"')) {
-        try {
-          text = jsonDecode(text).toString();
-        } catch (_) {}
+      final url = await ctrl.currentUrl() ?? '';
+      if (!current()) return;
+      if (!sameCopilotSite(_posting, url)) {
+        setState(() => _page = const CopilotPage('foreign'));
+        return;
       }
-      final parsed = jsonDecode(text);
-      final filled = parsed is Map ? (parsed['filled'] as num? ?? 0).toInt() : 0;
-      final missing =
-          parsed is Map ? (parsed['missing'] as num? ?? 0).toInt() : 0;
-      if (!mounted) return;
-      final msg = missing > 0
-          ? 'Filled $filled fields · $missing required fields highlighted in amber'
-          : 'Filled $filled fields · review before tapping Submit';
-      setState(() => _statusText = msg);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not read fields on this page yet. Wait for it to load and retry.'),
-        ),
+      final probe = _payload?['probe_js'] as String? ?? '';
+      final js = _payload?['js'] as String? ?? '';
+      if (probe.isEmpty || js.isEmpty) {
+        setState(() => _page = const CopilotPage('unavailable'));
+        return;
+      }
+      var page = CopilotPage.decode(
+        await ctrl.runJavaScriptReturningResult(probe),
       );
+      if (!current()) return;
+      if (userTap && expected != null) {
+        final live = await ctrl.currentUrl();
+        if (!current()) return;
+        if (live != url) {
+          setState(() => _page = null);
+          return;
+        }
+        if (expected.canOpen &&
+            page.canOpen &&
+            expected.next == page.next &&
+            sameCopilotSite(_posting, page.next!)) {
+          await ctrl.loadRequest(Uri.parse(page.next!));
+          return;
+        }
+        if (expected.canFill && page.canFill) {
+          page = CopilotPage.decode(
+            await ctrl.runJavaScriptReturningResult(js),
+          );
+        }
+      }
+      if (current()) setState(() => _page = page);
+    } catch (_) {
+      if (current()) setState(() => _page = const CopilotPage('empty'));
     } finally {
-      if (mounted) setState(() => _filling = false);
+      if (current()) setState(() => _filling = false);
     }
   }
 
   Future<void> _markSubmitted() async {
-    if (_submitting) return;
+    if (_submitting || _page?.canRecord != true) return;
+    // A single-page site may have changed steps without a WebView navigation.
+    await _checkPage();
+    if (!mounted || _filling || _loadingPage || _page?.canRecord != true) {
+      return;
+    }
+    final turn = _navigation;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Already submitted on the company site?'),
+        content: const Text(
+          'This only records your submission for receipt checking. It does not send an application.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Yes, record it'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || turn != _navigation || confirmed != true) return;
     setState(() => _submitting = true);
     try {
-      await requireClientFrom(ref).copilotMarkSubmitted(
+      final result = await requireClientFrom(ref).copilotMarkSubmitted(
         jobId: widget.jobId,
-        taskId: widget.taskId ?? (_payload?['task_id'] as num?)?.toInt(),
-        url: _currentUrl,
+        taskId: (_payload?['task_id'] as num?)?.toInt() ?? widget.taskId,
       );
+      if (!mounted) return;
       ref.invalidate(reviewProvider);
       ref.invalidate(funnelProvider);
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Saved — Gmail will auto-confirm once the receipt email arrives.'),
+        SnackBar(
+          content: Text(
+            result['already_applied'] == true
+                ? 'Already recorded as applied.'
+                : 'Recorded. Waiting for a matching confirmation email.',
+          ),
         ),
       );
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -230,17 +269,14 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
       body: Column(
         children: [
           if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
-          if (_statusText != null)
+          if (_page != null)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               color: AppTheme.primaryOf(context).withValues(alpha: 0.08),
               child: Text(
-                _statusText!,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.textOf(context),
-                ),
+                _page!.guidance,
+                style: TextStyle(fontSize: 12, color: AppTheme.textOf(context)),
               ),
             ),
           Expanded(
@@ -274,33 +310,52 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
-            border: Border(
-              top: BorderSide(color: AppTheme.borderOf(context)),
-            ),
+            border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
           ),
           child: Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
                   key: const ValueKey('copilot-autofill-btn'),
-                  onPressed: _controller == null || _filling ? null : _autofill,
+                  onPressed:
+                      _controller == null ||
+                          _loadingPage ||
+                          _filling ||
+                          _submitting ||
+                          _loadError != null
+                      ? null
+                      : () => _checkPage(userTap: true),
                   icon: _filling
                       ? const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.auto_fix_high_rounded, size: 18),
-                  label: const Text('Autofill page'),
+                      : Icon(
+                          _page?.canOpen == true
+                              ? Icons.arrow_forward_rounded
+                              : _page?.canFill == true
+                              ? Icons.auto_fix_high_rounded
+                              : Icons.refresh_rounded,
+                          size: 18,
+                        ),
+                  label: Text(_page?.action ?? 'Check page'),
                 ),
               ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                key: const ValueKey('copilot-submitted-btn'),
-                onPressed: _submitting ? null : _markSubmitted,
-                icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                label: const Text('I submitted'),
-              ),
+              if (_page?.canRecord == true) ...[
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  key: const ValueKey('copilot-submitted-btn'),
+                  onPressed: _submitting || _filling || _loadingPage
+                      ? null
+                      : _markSubmitted,
+                  icon: const Icon(
+                    Icons.check_circle_outline_rounded,
+                    size: 18,
+                  ),
+                  label: const Text('I submitted'),
+                ),
+              ],
             ],
           ),
         ),

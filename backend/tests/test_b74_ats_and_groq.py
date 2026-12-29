@@ -171,3 +171,85 @@ def test_groq_gpt_oss_defaults_reasoning_effort_low():
     assert captured[0].get("reasoning_effort") == "low"
     assert captured[1].get("reasoning_effort") == "medium"
     assert "reasoning_effort" not in captured[2]
+
+
+def test_any_career_portal_account_required_triggers_signin_and_saves(browser):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    job_url = "https://careers.example.com/jobs/42"
+    home_url = "https://careers.example.com/candidate/home"
+    job_html = """<!doctype html><html><body>
+      <h1>Platform Engineer</h1>
+      <button type="button" id="open-signin" onclick="document.getElementById('dlg').style.display='block'">Sign In</button>
+      <div id="dlg" role="dialog" style="display:none">
+        <form onsubmit="event.preventDefault(); location.href='""" + home_url + """';">
+          <label for="em">Email</label><input id="em" type="email">
+          <label for="pw">Password</label><input id="pw" type="password">
+          <button type="submit">Sign In</button>
+        </form>
+      </div>
+    </body></html>"""
+    home_html = "<!doctype html><html><body><h1>Candidate Home</h1></body></html>"
+    applied_html = """<!doctype html><html><body>
+      <h1>Platform Engineer</h1>
+      <form id="application-form">
+        <label for="fn">First Name</label><input id="fn" type="text" required>
+        <label for="ln">Last Name</label><input id="ln" type="text" required>
+        <label for="em">Email</label><input id="em" type="email" required>
+        <label for="ph">Phone</label><input id="ph" type="tel" required>
+        <button type="submit">Submit Application</button>
+      </form>
+    </body></html>"""
+    state = {"authed": False}
+
+    def handle(route):
+        if route.request.url == job_url:
+            body = applied_html if state["authed"] else job_html
+            route.fulfill(status=200, content_type="text/html", body=body)
+        elif route.request.url == home_url:
+            state["authed"] = True
+            route.fulfill(status=200, content_type="text/html", body=home_html)
+        else:
+            route.abort()
+
+    called = {"account": 0}
+
+    def fake_account(page):
+        called["account"] += 1
+        page.locator("#em").fill("candidate@example.com")
+        page.locator("#pw").fill("Secret1234!")
+        page.locator("#dlg button[type=submit]").click()
+        page.wait_for_url(home_url, timeout=5000)
+        return "ok"
+
+    try:
+        ctx.route("**/*", handle)
+        job = {"id": 42, "title": "Platform Engineer", "company": "Example", "url": job_url}
+        facts = {"name": "Asha Rao", "first": "Asha", "last": "Rao", "email": "candidate@example.com", "phone": "+919000000000"}
+        res = cab.apply_one(ctx, job, facts, dry=True, account=fake_account)
+        assert called["account"] == 0  # dry run never creates/signs in to accounts
+        res_live = cab.apply_one(ctx, job, facts, dry=False, account=fake_account, step_pause_ms=50)
+        assert called["account"] == 1
+        # Returned from Candidate Home back to job_url and reached the real application form.
+        assert res_live["status"] in ("unresolved", "applied", "unconfirmed", "error")
+        assert res_live.get("reason_code") != "account_required"
+    finally:
+        ctx.close()
+
+
+def test_account_step_signs_in_with_newly_created_account_after_verify():
+    calls = []
+    pw_checks = iter([True, True, True, False, False])  # init, post-pw, still-login -> signs in -> post-signin, cleared
+    saved = {"email": "asha@example.com", "password": "GeneratedPassword1!"}
+    with (
+        patch.object(account_step, "_blockers", side_effect=lambda p: {"challenge": False, "denied": False, "password": next(pw_checks), "body": ""}),
+        patch.object(account_step, "_scope", return_value=(None, [])),
+        patch.object(account_step, "kind", return_value="login"),
+        patch.object(account_step, "_password_step", return_value="ok"),
+        patch.object(account_step, "_verify", return_value="ok"),
+        patch.object(account_step, "_sign_in", side_effect=lambda p, acct, **kw: (calls.append(acct), "ok")[1]),
+        patch.object(account_step.site_accounts, "get", side_effect=[None, saved]),
+        patch.object(account_step, "_stopped", return_value=False),
+    ):
+        assert account_step.run(object(), {"email": "asha@example.com"}, "careers.example.com", dry=False) == "ok"
+    assert calls == [saved]
+

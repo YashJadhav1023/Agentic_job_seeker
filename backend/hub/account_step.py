@@ -409,13 +409,27 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
     return "ok"
 
 
+def _wait_kind(page, want: str, timeout_s: float = 3.0) -> str | None:
+    cur = kind(page)
+    wait = getattr(page, "wait_for_timeout", None)
+    if cur == want or not callable(wait):
+        return cur
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        wait(300)
+        cur = kind(page)
+        if cur == want:
+            return cur
+    return cur
+
+
 def _password_step(page, F: dict, host: str, acct: dict | None, k: str, log) -> str:
     if acct and acct.get("password"):
-        if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and kind(page) == "login"):
+        if k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and _wait_kind(page, "login") == "login"):
             log(f"  account step: sign-in stopped on {host} (no_signin_link)")
             return "failed"
         return _sign_in(page, acct, host=host, log=log)
-    if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and kind(page) == "signup"):
+    if k == "login" and not (_follow_link(page, SIGNUP_LINK_RX) and _wait_kind(page, "signup") == "signup"):
         if _blockers(page)["challenge"]:
             log(f"  account step: paused on {host} (captcha)")
             return "captcha"
@@ -506,6 +520,20 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     if st != "ok":
         return st
     if _blockers(page)["password"]:
+        # Many portals land back on a Sign In form after creating/verifying an account: sign in once with the saved credentials.
+        saved = site_accounts.get(host)
+        if not (acct and acct.get("password")) and saved and saved.get("password") and kind(page) == "login" and not _stopped():
+            st2 = _sign_in(page, saved, host=host, log=log)
+            if st2 != "ok":
+                return st2
+            if _blockers(page)["challenge"]:
+                return "captcha"
+            st2 = _verify(page, host, since, ask, mail, log=log)
+            if st2 != "ok":
+                return st2
+            if not _blockers(page)["password"]:
+                log(f"  signed in with newly created account on {host}")
+                return "ok"
         log(f"  account step: login stopped on {host} (password_still_present)")
         return "failed"
     return "ok"

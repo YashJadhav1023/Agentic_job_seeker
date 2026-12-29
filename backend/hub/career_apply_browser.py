@@ -3212,23 +3212,45 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             scope, descs = None, []
         if page not in opened_pages:
             opened_pages.add(page)
-        def _open_workday_signin() -> bool:
+        def _open_portal_signin() -> bool:
+            if res.get("ats") == "workday":
+                try:
+                    btn = page.locator("[data-automation-id='utilityButtonSignIn']").first
+                    if btn.is_visible(timeout=2000):
+                        btn.click(timeout=5000)
+                        settle(page, 4000, 600)
+                        b_wd = _blockers(page)
+                        import account_step
+                        if b_wd.get("password") or _login_required(page, b_wd) or account_step._email_only_scope(page)[0] is not None:
+                            return True
+                except Exception:  # noqa: BLE001
+                    pass
             try:
-                btn = page.locator("[data-automation-id='utilityButtonSignIn']").first
-                if not btn.is_visible(timeout=2000):
+                cands = [
+                    b for b in _buttons(page)
+                    if not b.get("disabled") and not b.get("cookie")
+                    and _SIGN_IN_ONLY_RX.match((b.get("text") or b.get("aria") or "").strip())
+                ]
+                if not cands:
                     return False
-                btn.click(timeout=5000)
+                # Prefer a single Sign In / Create Account action; avoid ambiguous multi-link headers.
+                create_cands = [b for b in cands if re.search(r"create|register|sign[ -]?up", (b.get("text") or b.get("aria") or ""), re.I)]
+                pick = create_cands if len(create_cands) == 1 else cands
+                if len(pick) != 1:
+                    return False
+                _click_button(page, pick[0])
                 settle(page, 4000, 600)
-                b_wd = _blockers(page)
-                return bool(b_wd.get("password") or _login_required(page, b_wd))
+                b_after = _blockers(page)
+                import account_step
+                return bool(b_after.get("password") or _login_required(page, b_after) or account_step._email_only_scope(page)[0] is not None)
             except Exception:  # noqa: BLE001
                 return False
 
-        if (scope is None and not dry and res.get("ats") == "workday"
+        if (scope is None and not dry and platform == "career"
                 and res.get("status") == "no_form" and res.get("reason_code") == "account_required"
                 and not res["submission_attempted"] and account is not None and not _stop_requested()
                 and not _blockers(page).get("challenge") and not _blockers(page).get("denied")):
-            if _open_workday_signin():
+            if _open_portal_signin():
                 res.pop("reason_code", None)
                 res.update(status="login", reason="needs an account / login")
 
@@ -3243,11 +3265,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                 if page not in opened_pages:
                     opened_pages.add(page)
-                if (scope is None and res.get("ats") == "workday" and not res["submission_attempted"]
+                if (scope is None and platform == "career" and not res["submission_attempted"]
                         and not _stop_requested() and _same_application_origin(entry, page.url)
                         and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
                         and not _blockers(page).get("password")):
-                    # Workday often redirects to Candidate Home after sign-in; return to the posting once.
+                    # Career portals (Workday, SuccessFactors, iCIMS, etc.) often redirect to Candidate Home after sign-in; return to the posting once.
                     try:
                         page.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
                         settle(page, 6000, 700)

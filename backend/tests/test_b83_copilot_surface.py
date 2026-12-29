@@ -80,7 +80,7 @@ def test_blocked_and_non_form_screens(page, url, content, expected):
 
 @pytest.mark.parametrize("links", [
     LINK.replace("198815", "198816"),
-    LINK + LINK.replace("198815", "198816"),
+    LINK + LINK.replace("Login", "ApplicationMethods"),
     LINK.replace("Login", "https://other.avature.net/Login"),
     LINK.replace("Login", "Submit"),
     LINK.replace("198815", "198815&redirect=elsewhere"),
@@ -124,3 +124,14 @@ def test_workday_different_requisition_never_fills(page):
     load(page, url.replace("5076", "5077") + "/apply/applyManually", FIRST)
     assert json.loads(page.evaluate(js))["state"] == "other_job"
     assert page.input_value("#first") == ""
+
+
+def test_slow_related_job_cards_do_not_hide_verified_application_link(page):
+    apply = LINK.replace("Login", "ApplicationMethods")
+    load(page, POSTING, apply)
+    before = json.loads(page.evaluate(PROBE))
+    assert before == {"state": "listing", "next": BASE + "ApplicationMethods?jobId=198815"}
+    page.evaluate("html => document.body.insertAdjacentHTML('beforeend',html)",
+                  "".join(apply.replace("198815", str(i)) for i in range(20)))
+    assert json.loads(page.evaluate(PROBE)) == before
+    assert not page.evaluate("window.clicked")

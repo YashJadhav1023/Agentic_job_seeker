@@ -108,7 +108,7 @@ def main():
         apk,
         info,
         verify,
-        int(os.environ["GITHUB_RUN_NUMBER"]),
+        int(os.environ["NEXTROLE_VERSION_CODE"]),
         (TOOL.parent / "release-notes.txt").read_text(encoding="utf-8"),
     )
     with tempfile.TemporaryDirectory() as tmp:

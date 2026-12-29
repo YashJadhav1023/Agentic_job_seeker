@@ -1,13 +1,40 @@
 """Offline tests for the CI APK retry policy."""
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+import build_apk as builder
 from build_apk import DOWNLOAD_ERROR, build_apk, build_command, run_attempt
 
 
 class BuildApkTests(unittest.TestCase):
+    def test_ci_and_public_releases_use_one_version_sequence(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "env"
+            for number, stamp in (("278", 1_800_000_000), ("65", 1_800_000_001)):
+                with patch.dict(os.environ, {
+                    "GITHUB_ACTIONS": "true", "GITHUB_ENV": str(path),
+                    "GITHUB_RUN_NUMBER": number,
+                }, clear=True), patch("build_apk.time.time", return_value=stamp):
+                    builder.prepare_version_code()
+                    code = str(stamp - builder._BUILD_EPOCH)
+                    command = build_command()
+                    self.assertEqual(command[command.index("--build-number") + 1], code)
+                    self.assertIn(f"--dart-define=APP_BUILD_NUMBER={code}", command)
+                    self.assertEqual(command, build_command())
+                    self.assertEqual(path.read_text().splitlines()[-1], f"NEXTROLE_VERSION_CODE={code}")
+            versions = [int(line.split("=")[1]) for line in path.read_text().splitlines()]
+            self.assertGreater(versions[0], 278)
+            self.assertGreater(versions[1], versions[0])
+
+    def test_invalid_build_clock_stops_release(self):
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True), patch("build_apk.time.time", return_value=0):
+            with self.assertRaises(ValueError):
+                builder.prepare_version_code()
+
     def test_rate_limit_and_transient_errors(self):
         for code in (429, 500, 502, 503, 504):
             self.assertTrue(DOWNLOAD_ERROR.search(

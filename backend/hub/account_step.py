@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import time
+from urllib.parse import urljoin, urlsplit
 
 import site_accounts
 
@@ -16,20 +17,22 @@ FIELDS_JS = r"""
   const out = []; let n = 0;
   for (const el of document.querySelectorAll('input,select,textarea')) {
     const t = (el.type || '').toLowerCase();
-    if (!vis(el) || ['hidden','submit','button','image','reset','file'].includes(t)) continue;
+    if (!vis(el) || el.disabled || el.closest("[hidden],[aria-hidden=true],[inert]") || ['hidden','submit','button','image','reset','file'].includes(t)) continue;
+    const action = el.form?.getAttribute('action');
+    const foreign = !!action && new URL(action, location.href).origin !== location.origin;
     let lab = '';
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) lab = l.innerText; }
     if (!lab && el.closest('label')) lab = el.closest('label').innerText;
     lab = lab || el.getAttribute('aria-label') || el.placeholder || '';
     el.setAttribute('data-ajsa', 'a' + (++n));
-    out.push({i: 'a' + n, tag: el.tagName.toLowerCase(), type: t, name: el.name || '', id: el.id || '', ac: el.autocomplete || '',
+    out.push({form: el.form ? [...document.forms].indexOf(el.form) : -1, foreign, i: 'a' + n, tag: el.tagName.toLowerCase(), type: t, name: el.name || '', id: el.id || '', ac: el.autocomplete || '',
               label: lab.replace(/\s+/g, ' ').trim(), checked: !!el.checked});
   }
   return out;
 }
 """
 
-SIGNUP_BTN_RX = re.compile(r"create( an| your)? account|sign ?up|register|join|get started", re.I)
+SIGNUP_BTN_RX = re.compile(r"create( an?| your)? (?:candidate )?(?:account|profile)|sign[ -]?up|register|join|get started", re.I)
 SIGNIN_BTN_RX = re.compile(r"sign ?in|log ?in|continue|next", re.I)
 SIGNIN_SUBMIT_RX = re.compile(r"sign ?in|log ?in", re.I)
 EMAIL_LOGIN_BTN_RX = re.compile(
@@ -44,7 +47,7 @@ EMAIL_LOGIN_WALL_RX = re.compile(
     re.I,
 )
 VERIFY_BTN_RX = re.compile(r"verify|confirm|submit|continue|next|activate", re.I)
-SIGNUP_LINK_RX = re.compile(r"create (?:an |your )?account|create one|sign ?up|register|new (?:user|candidate|applicant)|join now", re.I)
+SIGNUP_LINK_RX = re.compile(r"create (?:an? |your )?(?:candidate )?(?:account|profile)|create one|sign[ -]?up|register|new (?:user|candidate|applicant)|join now", re.I)
 SIGNIN_LINK_RX = re.compile(r"sign ?in|log ?in|already have an account", re.I)
 SIGNIN_HEADING_RX = re.compile(r"\b(?:sign|log)[ -]?in\b", re.I)
 SIGNUP_HEADING_RX = re.compile(r"\b(?:create (?:an |your )?account|sign[ -]?up|register)\b", re.I)
@@ -108,16 +111,52 @@ def _role(f: dict) -> str:
     return "other"
 
 
+def _same_site(source, target):
+    try:
+        a, b = urlsplit(source), urlsplit(urljoin(source, target))
+        return (a.scheme == b.scheme and a.hostname and a.hostname == b.hostname
+                and a.port == b.port and b.username is None and b.password is None
+                and (a.scheme == "https" or (a.scheme == "http" and a.hostname in ("127.0.0.1", "localhost"))))
+    except ValueError:
+        return False
+
+
+def _account_link(source, target):
+    if not _same_site(source, target):
+        return False
+    from ats import portals
+    return portals.consistent(source, urljoin(source, target))
+
+
+def _account_origin(scope, host):
+    url = getattr(scope, "url", "")
+    return _same_site(url, url) and urlsplit(url).hostname == host
+
+
+def _account_action(b):
+    label = b.get("text") or b.get("aria") or ""
+    return not (b.get("disabled") or b.get("cookie")
+                or re.search(r"\b(?:employee|internal|staff|marketing|newsletter|google|linkedin|apple|"
+                             r"facebook|indeed|xing|microsoft|sso|social|cancel|withdraw|submit application|"
+                             r"apply now|job alerts?|talent community|forgot|reset)\b", label, re.I))
+
+
 def _scope(page, want: str = "password"):
     """-> (scope, fields) of the first frame holding a field with role `want`, else (None, [])."""
     import career_apply as ca
     for sc in ca._scopes(page):
+        if sc is not page and not _same_site(page.url, sc.url):
+            continue
         try:
             fields = sc.evaluate(FIELDS_JS)
         except Exception:  # noqa: BLE001 - frame navigated away
             continue
-        if any(_role(f) == want for f in fields):
-            return sc, fields
+        matches = [f for f in fields if _role(f) == want]
+        if matches:
+            forms = {f["form"] for f in matches}
+            if len(forms) != 1 or any(f["foreign"] for f in matches):
+                return None, []
+            return sc, [f for f in fields if f["form"] in forms and not f["foreign"]]
     return None, []
 
 
@@ -128,7 +167,7 @@ def _blockers(page) -> dict:
 
 def _buttons(scope, rx=None, links: bool = False) -> list:
     import career_apply as ca
-    out = [b for b in ca._buttons(scope) if not b["disabled"] and (b["tag"] == "a") == links]
+    out = [b for b in ca._buttons(scope) if _account_action(b) and (b["tag"] == "a") == links]
     return [b for b in out if rx.search(b["text"])] if rx else out
 
 
@@ -158,11 +197,32 @@ def _fill(scope, f: dict, value: str) -> None:
     loc.fill(text, timeout=6000)
 
 
-def _submit(scope, rx) -> bool:
-    btns = _buttons(scope, rx) or _buttons(scope)
-    if not btns:
+def _account_button(scope, rx, field_id=""):
+    btns = _buttons(scope, rx)
+    # A header Sign In, a registration toggle and the submit button can coexist.
+    # Only submit the form containing the field we filled.
+    scoped = []
+    for b in btns:
+        if scope.evaluate("""([id, key]) => {
+          const button = document.querySelector('[data-ajsb="' + CSS.escape(id) + '"]');
+          const input = key ? document.querySelector('[data-ajsa="' + CSS.escape(key) + '"]') :
+              document.querySelector('[data-ajsa][type=password]') || document.querySelector('[data-ajsa]');
+          if (!button || !input || button.form !== input.form) return false;
+          const action = button.getAttribute('formaction') || input.form?.getAttribute('action');
+          return !action || new URL(action, location.href).origin === location.origin;
+        }""", [b["i"], field_id]):
+            scoped.append(b)
+    choices = [b for b in scoped if _is_submit_btn(b)] or scoped
+    return choices[0] if len(choices) == 1 else None
+
+
+def _submit(scope, rx, field_id="") -> bool:
+    if _stopped():
         return False
-    _click(scope, btns[0])
+    btn = _account_button(scope, rx, field_id)
+    if not btn:
+        return False
+    _click(scope, btn)
     return True
 
 
@@ -208,10 +268,11 @@ def _email_only_scope(page):
         return None, [], None
     if sum(_role(f) == "email" for f in fields) > 2:
         return None, [], None
-    btns = _buttons(sc, EMAIL_LOGIN_BTN_RX)
-    if not btns:
+    field = next(f for f in fields if _role(f) == "email")
+    btn = _account_button(sc, EMAIL_LOGIN_BTN_RX, field["i"])
+    if not btn:
         return None, [], None
-    return sc, fields, btns[0]
+    return sc, fields, btn
 
 
 def kind(page) -> str | None:
@@ -247,18 +308,26 @@ def kind(page) -> str | None:
 
 def _follow_link(page, rx) -> bool:
     import career_apply as ca
+    if _stopped():
+        return False
+    source = page.url
     for sc in ca._scopes(page):
-        links = _buttons(sc, rx, links=True) + _buttons(sc, rx)
-        if links:
+        if sc is not page and not _same_site(source, sc.url):
+            continue
+        links = [b for b in _buttons(sc, rx, links=True) + _buttons(sc, rx)
+                 if not _is_submit_btn(b) and (not b.get("href") or _account_link(source, b["href"]))]
+        if len(links) == 1:
             _click(sc, links[0])
             _settle(page)
-            return True
+            return _account_link(source, page.url)
     return False
 
 
 def _sign_up(page, F: dict, host: str, log) -> str:
     import career_apply as ca
     sc, fields = _scope(page)
+    if sc is None or not _account_origin(sc, host) or _stopped() or not F.get("email"):
+        return "failed"
     try:
         pw = site_accounts.create(host, F.get("email", ""), pending=True)
     except site_accounts.SignUpInProgress:  # another lane signs up / signed up on this site: never replace its password
@@ -290,7 +359,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     b = _blockers(page)
     if b["password"] and PW_RULE_RX.search(b["body"]):  # the site rejects symbols / length: one retry, letters + digits
         sc, fields = _scope(page)
-        if sc is None:
+        if sc is None or not _account_origin(sc, host) or _stopped():
             log(f"  account step: sign-up stopped on {host} (retry_scope_lost)")
             return "failed"
         try:
@@ -338,7 +407,7 @@ def _wait_leave_password(page, timeout_s: float = 4.0) -> None:
 
 def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     sc, fields = _scope(page)
-    if sc is None:
+    if sc is None or (host and not _account_origin(sc, host)) or _stopped():
         if log:
             log(f"  account step: sign-in stopped on {host} (no_password_field)")
         return "failed"
@@ -379,8 +448,11 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
             return "failed"
         if _stopped():
             return "skipped"
+        if not _account_origin(sc, host):
+            return "failed"
         _fill(sc, next(f for f in fields if _role(f) == "code"), code)
-        _submit(sc, VERIFY_BTN_RX)
+        if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
+            return "failed"
         _settle(page)
         return "ok"
     mail = wait_mail(host, since) or {}
@@ -403,8 +475,11 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         return "failed"
     if _stopped():  # N1: the owner's answer can arrive after STOP
         return "skipped"
+    if not _account_origin(sc, host):
+        return "failed"
     _fill(sc, next(f for f in fields if _role(f) == "code"), code)
-    _submit(sc, VERIFY_BTN_RX)
+    if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
+        return "failed"
     _settle(page)
     return "ok"
 
@@ -444,8 +519,8 @@ def _password_step(page, F: dict, host: str, acct: dict | None, k: str, log) -> 
 def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, ask_value, wait_mail, log) -> str:
     """Handle passwordless email OTP/magic-link walls and 2-step email-first password walls without saving a fake password."""
     import career_apply as ca
-    sc, fields, btn = _email_only_scope(page)
-    if sc is None:
+    sc, fields, _ = _email_only_scope(page)
+    if sc is None or not _account_origin(sc, host):
         return "failed"
     if any(_role(f) == "captcha" for f in fields):
         return "captcha"
@@ -460,7 +535,8 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
             _fill(sc, f, email)
         elif role == "checkbox" and not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
             sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
-    _click(sc, btn)
+    if not _submit(sc, EMAIL_LOGIN_BTN_RX, next(f["i"] for f in fields if _role(f) == "email")):
+        return "failed"
     _settle(page)
     if _stopped():
         return "skipped"
@@ -499,8 +575,11 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
         return "skipped"
     if dry or not host or ca.BOARD_RX.search(host):
         return "skipped"
-    if _blockers(page)["challenge"]:
+    gate = _blockers(page)
+    if gate["challenge"]:
         return "captcha"
+    if gate.get("denied"):
+        return "failed"
     sc, fields = _scope(page)
     if sc is not None and any(_role(f) == "captcha" for f in fields):
         return "captcha"
@@ -509,6 +588,16 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     acct = site_accounts.get(host)
     ask = ask_value or (lambda *a, **k: None)
     mail = wait_mail or (lambda *a, **k: {})
+    if k is None and _email_only_scope(page)[0] is None and _account_origin(page, host):
+        # Some portals start with a chooser, before showing an email or password.
+        if not _follow_link(page, SIGNIN_LINK_RX if acct else SIGNUP_LINK_RX):
+            return "failed"
+        blocked = _blockers(page)
+        if blocked["challenge"]:
+            return "captcha"
+        if blocked.get("denied") or _stopped():
+            return "failed"
+        k = kind(page)
     if k is None:
         return _email_only_step(page, F, host, since, acct, ask, mail, log)
     st = _password_step(page, F, host, acct, k, log)

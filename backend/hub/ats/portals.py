@@ -109,7 +109,8 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
             return site, ids[0]
         if step == "jobdetail" and len(segments) in (3, 4) and re.fullmatch(r"[0-9]+", segments[-1]):
             return (site, segments[-1]) if not ids or ids == [segments[-1]] else None
-        if step in ("applicationmethods", "login", "applicationform", "register", "apply", "application"):
+        if step in ("applicationmethods", "login", "applicationform", "register", "apply", "application",
+                    "yourinformation", "registration", "personalinformation", "additionalquestions"):
             if len(segments) == 2 and ids:
                 return site, ids[0]
             if len(segments) == 3 and re.fullmatch(r"[0-9]+", segments[-1]) and not ids:

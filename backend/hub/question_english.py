@@ -44,6 +44,10 @@ def field_intent(label):
 
 def _local(text):
     key = _plain(text).casefold()
+    german = re.fullmatch(r"(verfügbar ab|gehaltsvorstellung)\s*\*?\s*(\(erforderlich\))?", key.split("|")[0].strip())
+    if german:
+        name = "Available from" if german[1] == "verfügbar ab" else "Expected salary"
+        return name + (" (required)" if german[2] else "")
     if key in _ALIASES:
         return _LABELS[_ALIASES[key]][0]
     if key in _SHORT:

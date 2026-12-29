@@ -7,6 +7,50 @@ import pytest
 from test_ats_fillers import F, browser, isolated, run  # noqa: F401
 
 SMART = "https://jobs.smartrecruiters.com/Acme/7440001111-devops-engineer"
+
+
+def test_personio_wrapped_german_apply_links_open_only_the_selected_job(browser, F, tmp_path):
+    job = "https://sample.jobs.personio.com/job/2954040"
+    form = job + "/apply"
+    link = '<a href="/job/2954040/apply"><button>Auf diese Stelle bewerben</button></a>'
+    pages = {
+        job: "<h1>DevOps Engineer</h1>" + link + "<p>Remote</p>" + link,
+        form: """<h1>DevOps Engineer</h1><form><label>Full name<input required></label>
+                 <label>Email<input type=email required></label><button type=submit>Bewerbung senden</button></form>""",
+    }
+    result, _ = run(browser, F, tmp_path, job, pages, dry=True)
+    assert result["status"] == "dry_filled" and result["filled"] >= 2, result
+    assert not result["submission_attempted"]
+
+
+def test_personio_german_fields_and_confirmation():
+    import question_english
+    from career_apply_decide import decide_question
+    from career_apply_fields import SUCCESS_RX
+    start = "Verfügbar ab* (erforderlich) | Verfügbar ab"
+    pay = "Gehaltsvorstellung* (erforderlich) | Gehaltsvorstellung"
+    facts = {"earliest_start_date": "2027-01-15", "expected_ctc": 600000}
+    assert decide_question(start, [], facts) == "2027-01-15"
+    assert decide_question(pay, [], facts, {"location": "Germany"}) is None
+    assert question_english.english(start) == "Available from (required)"
+    assert question_english.english(pay) == "Expected salary (required)"
+    assert SUCCESS_RX.search("Wir haben Ihre Bewerbung erhalten.")
+    assert not SUCCESS_RX.search("Bewerbung senden")
+    assert runner._nav_kind({"tag": "a", "text": "Bewerbung senden"}, kind="personio") is None
+
+
+@pytest.mark.parametrize("change", [
+    {"href": "/job/8888/apply"}, {"href": "https://other.jobs.personio.com/job/42/apply"},
+    {"href": "/job/42/apply?redirect=other"}, {"form": True}, {"disabled": True}, {"cookie": True},
+    {"data_urls": ["/job/8888/apply"]}, {"text": "Bewerbung absenden"},
+])
+def test_personio_localized_entry_excludes_unverified_routes_and_submit(change):
+    from ats import portals
+    url = "https://sample.jobs.personio.de/job/42"
+    control = {"tag": "a", "href": "/job/42/apply", "text": "Auf diese Stelle bewerben", **change}
+    assert portals.entry_buttons("personio", url, [control], []) == []
+
+
 KEKA_PHONE = """
 <form><div class="form-group">
   <label for="mobilePhone.number">Mobile Phone</label>

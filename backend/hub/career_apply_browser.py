@@ -135,6 +135,10 @@ def _nav_kind(b, platform="career", kind=None):
         return None
     if platform == "linkedin" and b.get("li"):
         return "submit" if b["li"] == "submit" else "next"
+    if (kind == "personio" and b.get("tag") == "button" and b.get("form")
+            and b.get("type") == "submit" and not b.get("disabled")
+            and re.fullmatch(r"bewerbung (?:senden|absenden|einreichen)", norm(b.get("text")))):
+        return "submit"
     if _button_match(b, NEXT_RX) or (platform == "linkedin" and _button_match(b, LI_NEXT_RX)):
         return "next"
     if b["tag"] != "a" and (_button_match(b, SUBMIT_RX) or (platform == "linkedin" and _button_match(b, LI_SUBMIT_RX))):

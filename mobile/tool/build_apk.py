@@ -14,10 +14,27 @@ DOWNLOAD_ERROR = re.compile(
 )
 
 
+# CI artifacts and public releases have the same application id and signer.
+# Their separate workflow counters cannot be compared. Use one clock for both.
+_BUILD_EPOCH = 1735689600  # 2025-01-01 UTC
+
+
+def prepare_version_code():
+    """Choose once per Actions build, including all retries and the metadata step."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    code = int(time.time()) - _BUILD_EPOCH
+    if not 278 < code <= 2_100_000_000:
+        raise ValueError("Invalid Android build clock")
+    os.environ["NEXTROLE_VERSION_CODE"] = str(code)
+    with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+        env.write(f"NEXTROLE_VERSION_CODE={code}\n")
+
+
 def build_command():
     """Return the flutter build command with optional CI provenance flags."""
     cmd = ["flutter", "build", "apk", "--release", "--no-pub"]
-    run_number = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
+    run_number = os.environ.get("NEXTROLE_VERSION_CODE", os.environ.get("GITHUB_RUN_NUMBER", "")).strip()
     if re.fullmatch(r"\d+", run_number) and int(run_number) > 0:
         cmd.extend([
             "--build-number",
@@ -62,4 +79,5 @@ def build_apk(run=run_attempt, sleep=time.sleep):
 
 
 if __name__ == "__main__":
+    prepare_version_code()
     sys.exit(build_apk())

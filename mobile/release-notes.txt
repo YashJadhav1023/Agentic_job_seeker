@@ -1,1 +1,1 @@
-NextRole now checks for signed updates from GitHub. You can also check for updates in Settings. Android asks you to confirm before installing.
+Copilot now distinguishes job listings, sign-in, resume upload and application fields. Workday and Avature links are checked against the job you selected. Android updates now use one version sequence across builds.

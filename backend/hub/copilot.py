@@ -162,14 +162,19 @@ def _surface_js(posting: str) -> str:
        !apply.length && !buttons.some(el => /^(?:sign in|log in|create account)$/i.test(label(el)) && !el.closest('header,nav'))))
     return {state:'form', upload};
   if (apply.length) {
-    // A repeated desktop/mobile CTA is safe to offer only for the exact same Avature job.
-    const targets = new Set(apply.map(el => el.href));
-    if (id && targets.size === 1 && apply[0].href) {
-      const link = new URL(apply[0].href, here);
-      if (link.origin === job.origin && site(link) === site(job) && !link.username && !link.password &&
-          jobId(link) === id && /\/(?:Login|ApplicationMethods)(?:\/\d+)?\/?$/i.test(link.pathname) &&
-          [...link.searchParams.keys()].every(k => k === 'jobId') && link.searchParams.getAll('jobId').length <= 1 && !link.hash)
-        return {state:'listing', next:link.href};
+    // Related jobs load after the listing. Count only verified destinations for this requisition.
+    const targets = new Set();
+    if (id && /\/JobDetail(?:\/|$)/i.test(here.pathname)) {
+      for (const el of apply) {
+        if (el.tagName !== 'A' || !el.href) continue;
+        let link;
+        try { link = new URL(el.href, here); } catch (_) { continue; }
+        if (link.origin === job.origin && site(link) === site(job) && !link.username && !link.password &&
+            jobId(link) === id && /\/(?:Login|ApplicationMethods)(?:\/\d+)?\/?$/i.test(link.pathname) &&
+            [...link.searchParams.keys()].every(k => k === 'jobId') &&
+            link.searchParams.getAll('jobId').length <= 1 && !link.hash) targets.add(link.href);
+      }
+      if (targets.size === 1) return {state:'listing', next:[...targets][0]};
     }
     return stop('listing');
   }

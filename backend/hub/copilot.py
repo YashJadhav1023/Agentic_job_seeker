@@ -109,7 +109,9 @@ def _surface_js(posting: str) -> str:
   const jobId = u => u.searchParams.get('jobId') ||
       u.pathname.match(/\/(?:JobDetail|ApplicationMethods)\/(?:[^/]+\/)?(\d+)\/?$/i)?.[1];
   const id = avature && jobId(job);
-  if (id && jobId(here) && id !== jobId(here)) return stop('other_job');
+  const site = u => u.pathname.replace(/^\/[a-z]{2}[_-][a-z]{2}\//i, '/').split('/')[1]?.toLowerCase();
+  if (avature && (!id || id !== jobId(here) || site(job) !== site(here) ||
+      here.searchParams.getAll('jobId').length > 1)) return stop('other_job');
   if (job.hostname.endsWith('.myworkdayjobs.com')) {
     const req = u => u.pathname.match(/_([\w-]*\d[\w-]*)(?:\/apply(?:\/.*)?)?\/?$/i)?.[1];
     if (req(job) && req(here) && req(job) !== req(here)) return stop('other_job');
@@ -133,6 +135,10 @@ def _surface_js(posting: str) -> str:
       /^(?:verify (?:that )?you are human|complete the security check)\b/i.test(text) ||
       all.some(el => el.matches('iframe[src*="captcha-delivery.com/captcha"],input[autocomplete="one-time-code"]')))
     return stop('verification');
+  // Avature's first-time path can be a hidden file input next to an unrelated returning-user login.
+  if (id && jobId(here) === id && /\/ApplicationMethods\/?$/i.test(here.pathname) &&
+      document.querySelectorAll('form#manualRegisterMethodsForm input#resumeFile[type=file]:enabled').length === 1 &&
+      all.some(el => el.matches('.uploadResumeTriggerFile,#methodButton--file'))) return stop('upload');
   if (/\/(?:login|signin|sign-in|auth|register|signup)(?:[/.]|$)/i.test(here.pathname) ||
       all.some(el => el.matches('input[type=password]'))) return stop('login');
   if (/^(?:thank you for applying|your application (?:was submitted|has been (?:received|submitted))|application submitted successfully)\b/im.test(text))
@@ -160,7 +166,7 @@ def _surface_js(posting: str) -> str:
     const targets = new Set(apply.map(el => el.href));
     if (id && targets.size === 1 && apply[0].href) {
       const link = new URL(apply[0].href, here);
-      if (link.origin === job.origin && !link.username && !link.password &&
+      if (link.origin === job.origin && site(link) === site(job) && !link.username && !link.password &&
           jobId(link) === id && /\/(?:Login|ApplicationMethods)(?:\/\d+)?\/?$/i.test(link.pathname) &&
           [...link.searchParams.keys()].every(k => k === 'jobId') && link.searchParams.getAll('jobId').length <= 1 && !link.hash)
         return {state:'listing', next:link.href};

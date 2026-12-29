@@ -95,8 +95,7 @@ class CopilotPage {
       'other_job' =>
         'This appears to be a different job. Return to the original posting.',
       'embedded' => 'The form may be embedded. Complete it manually or open it in your browser.',
-      'upload' =>
-        'Choose your file on the company site, then continue to the next step.',
+      'upload' => 'Choose your file on the company site. For a first-time application, look for With resume or Upload CV.',
       'receipt' => 'Check the confirmation on the company site before recording your submission.',
       'unavailable' => 'Page checks are unavailable. You can still complete the application manually.',
       _ => 'No application form found yet. Wait for the page to load or tap Apply, then check again.',

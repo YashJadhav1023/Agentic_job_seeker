@@ -1,7 +1,9 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
@@ -102,6 +104,13 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
             },
           ),
         );
+      final platform = ctrl.platform;
+      if (platform is AndroidWebViewController) {
+        await platform.setOnShowFileSelector(
+          (params) => _chooseDocument(ctrl, params),
+        );
+      }
+      if (!mounted) return;
       setState(() => _controller = ctrl);
       await ctrl.loadRequest(Uri.parse(target));
     } on ApiException catch (e) {
@@ -116,6 +125,51 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
         _loadError = '$e';
         _loadingPage = false;
       });
+    }
+  }
+
+  // A user tap opens Android's picker. Never attach vault files automatically.
+  Future<List<String>> _chooseDocument(
+    WebViewController ctrl,
+    FileSelectorParams params,
+  ) async {
+    if (!mounted ||
+        _loadingPage ||
+        params.isCaptureEnabled ||
+        params.mode == FileSelectorMode.save) {
+      return [];
+    }
+    final turn = _navigation;
+    try {
+      final url = await ctrl.currentUrl() ?? '';
+      if (!mounted || turn != _navigation || !sameCopilotSite(_posting, url)) {
+        return [];
+      }
+      final probe = _payload?['probe_js'] as String? ?? '';
+      if (probe.isEmpty) return [];
+      final page = CopilotPage.decode(
+        await ctrl.runJavaScriptReturningResult(probe),
+      );
+      if (!mounted ||
+          turn != _navigation ||
+          !(page.canFill || page.state == 'upload')) {
+        return [];
+      }
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'doc', 'docx'],
+      );
+      final path = picked.singleOrNull?.path;
+      if (path == null ||
+          path.isEmpty ||
+          !mounted ||
+          turn != _navigation ||
+          await ctrl.currentUrl() != url) {
+        return [];
+      }
+      return [Uri.file(path).toString()];
+    } catch (_) {
+      return [];
     }
   }
 

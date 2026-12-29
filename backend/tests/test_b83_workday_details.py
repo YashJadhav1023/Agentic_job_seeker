@@ -63,3 +63,20 @@ def test_workday_shell_with_detail_http_error(chromium, monkeypatch, status, cod
         assert not result["submission_attempted"] and requests.count(endpoint) == 1
     finally:
         page.close()
+
+
+def test_workday_localized_entry_uses_exact_requisition(chromium):
+    page = chromium.new_page()
+    try:
+        page.route("**/*", lambda r: r.fulfill(content_type="text/html", body=HEADER))
+        page.goto(URL)
+        wrong = f'<a role="button" data-automation-id="adventureButton" href="{URL}8/apply">Apply</a>'
+        correct = f'<a role="button" data-automation-id="adventureButton" href="{URL}/apply">Postuler</a>'
+        page.set_content(HEADER + wrong)
+        assert not browser._apply_candidates(page)
+        page.set_content(HEADER + wrong + correct * 2)
+        assert [b["href"] for b in browser._apply_candidates(page)] == [URL + "/apply"]
+        page.set_content(HEADER + correct.replace("role=", 'aria-disabled="true" role='))
+        assert not browser._apply_candidates(page)
+    finally:
+        page.close()

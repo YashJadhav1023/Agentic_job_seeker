@@ -35,6 +35,8 @@ _PLAIN_REASONS = {
     "resume_not_selected": "The bot could not confirm your resume on LinkedIn. Check the resume saved in your LinkedIn account, then retry.",
     "apply_yourself": "Naukri did not open this job for the bot. Open it and apply yourself.",
     "account_required": "This company's site asks you to create an account or sign in.",
+    "ambiguous_posting": "Several Apply options were found. No single destination matched this job. Check the posting before applying.",
+    "resume_upload_required": "Choose your resume on the company site. The first step needs a file before registration.",
     "workday_apply_missing": "Workday showed no usable Apply button. Check the posting on your phone. Nothing was submitted.",
     "login_required": "Your sign-in for this site has expired; sign in again from the app.",
     "login_expired": "Your sign-in for this site has expired; sign in again from the app.",

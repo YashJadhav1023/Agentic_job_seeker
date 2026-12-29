@@ -1579,7 +1579,7 @@ _MODAL_INSPECT_JS = r"""() => {
     .filter(e => !e.matches('#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk,#CybotCookiebotDialog,#didomi-notice,#truste-consent-track,.qc-cmp2-container,.cky-consent-container,.osano-cm-window'));
   if (!modals.length) return null;
   // Pick the top-most visible non-form modal (ignore application wizards containing real inputs).
-  const formInputSel = 'input[type=text],input[type=email],input[type=tel],input[type=password],input[type=file],input[type=number],input[type=url],input:not([type]),textarea,select,[role=combobox]';
+  const formInputSel = 'input[type=text],input[type=email],input[type=tel],input[type=password],input[type=file],input[type=number],input[type=url],input[type=radio],input:not([type]),textarea,select,[role=combobox],[role=radiogroup]';
   const blocking = modals.filter(m => !m.querySelector(formInputSel));
   if (!blocking.length) return null;
   const m = blocking[blocking.length - 1];
@@ -3821,7 +3821,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     why["required"] = bool(d.get("required"))
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
-                    blocking_modal = _describe_blocking_modal(page) if d.get("required") else ""
+                    if d.get("required"):
+                        failed_loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+                        blocking_modal = _describe_blocking_modal(page) if _is_cookie_overlay_blocking(failed_loc) else ""
+                    else:
+                        blocking_modal = ""
                     if blocking_modal:
                         res.update(status="unresolved", reason_code="blocked_by_modal",
                                    reason=f"Blocked by dialog on the form: {blocking_modal}")

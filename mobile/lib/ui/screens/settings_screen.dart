@@ -344,6 +344,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, setLocal) => AlertDialog(
+          scrollable: true,
           title: const Text('AI provider (BYOK)'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -356,6 +357,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: selected,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Provider'),
                 items: _byokPresets.entries
                     .map(
@@ -1243,33 +1245,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ] else ...[
-                    _SettingsTile(
-                      key: const ValueKey('settings-ai-provider'),
-                      enabled: connected && llm.containsKey('byok_provider'),
-                      leading: Icon(
-                        Icons.tune_rounded,
-                        color: AppTheme.primaryOf(context),
-                      ),
-                      title: const Text(
-                        'AI provider & model (BYOK)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
+                    if (llm.containsKey('byok_provider')) ...[
+                      _SettingsTile(
+                        key: const ValueKey('settings-ai-provider'),
+                        enabled: connected,
+                        leading: Icon(
+                          Icons.tune_rounded,
+                          color: AppTheme.primaryOf(context),
+                        ),
+                        title: const Text(
+                          'AI provider & model (BYOK)',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${(llm['display_provider'] ?? llm['provider'] ?? 'openai').toString().toUpperCase()} · ${llm['model'] ?? 'default'} (OpenAI / Gemini / Grok / Groq)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondaryOf(context),
+                          ),
+                        ),
+                        onTap: () => _selectAiProvider(
+                          (llm['display_provider'] ?? '').toString(),
+                          (llm['model'] ?? '').toString(),
                         ),
                       ),
-                      subtitle: Text(
-                        '${(llm['display_provider'] ?? llm['provider'] ?? 'openai').toString().toUpperCase()} · ${llm['model'] ?? 'default'} (OpenAI / Gemini / Grok / Groq)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                      onTap: () => _selectAiProvider(
-                        (llm['display_provider'] ?? '').toString(),
-                        (llm['model'] ?? '').toString(),
-                      ),
-                    ),
-                    const Divider(height: 1),
+                      const Divider(height: 1),
+                    ],
                     _SettingsTile(
                       enabled: connected,
                       leading: Icon(

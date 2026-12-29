@@ -576,7 +576,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       }
       // Load QA items
       _loadQa();
-      _loadAdditions();
     } catch (e) {
       _msg = 'Error loading profile: $e';
       _isError = true;
@@ -1808,6 +1807,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                     icon: Icons.auto_awesome_outlined,
                     iconColor: AppTheme.primaryOf(context),
                     title: 'Master Profile Prompt',
+                    onExpansionChanged: (open) {
+                      if (open) _loadAdditions();
+                    },
                     subtitle: _masterPromptCtrl.text.trim().isEmpty
                         ? 'Auto-generate once from your resume to answer open-ended questions'
                         : '${_masterPromptCtrl.text.trim().length} / 24000 chars · grounded AI answers',
@@ -2180,6 +2182,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     required String subtitle,
     required List<Widget> children,
     bool initiallyExpanded = false,
+    ValueChanged<bool>? onExpansionChanged,
   }) {
     return Card(
       key: key,
@@ -2193,6 +2196,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           initiallyExpanded: initiallyExpanded,
+          onExpansionChanged: onExpansionChanged,
           tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           leading: Container(

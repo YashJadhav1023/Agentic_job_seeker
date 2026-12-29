@@ -148,6 +148,36 @@ def test_end_to_end_preview_chooses_resume_route_not_related_job(browser, monkey
         assert "13333" not in str([r["recipe"] for r in rows])
 
 
+def test_native_apply_remembers_only_the_control_actually_clicked(page, tmp_path, monkeypatch):
+    import core
+    import form_layouts
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "native.db")
+    monkeypatch.setattr(cb, "_navigation_url_refusal", lambda _: "")
+    url = "https://careers.example.org/jobs/12345"
+    page.goto(url)
+    page.set_content(HEADER + """
+        <button id="other" onclick="window.wrong=true">Apply</button>
+        <button id="apply-button" onclick="document.getElementById('fields').hidden=false">Apply</button>
+        <div id="fields" hidden>""" + FIELDS + "</div>")
+    result = dict(state(True), ats="", status="")
+    job = {"url": url, "title": "Infrastructure Specialist"}
+    _, scope, _ = cb._reach_form(page.context, page, job, result, on_stage=lambda _: None)
+    assert scope and not page.evaluate("!!window.wrong"), result
+    rows = form_layouts.list_layouts(host="careers.example.org")
+    assert len(rows) == 1 and rows[0]["recipe"]["selector_hint"] == "id=apply-button"
+
+
+def test_apply_memory_separates_sites_on_same_host_but_recognizes_another_job():
+    import form_layouts
+    def key(kind, url):
+        return form_layouts.entry_fingerprint(kind, form_layouts.normalize_host(url),
+                                             [{"tag": "button", "text": "Apply"}], url=url)
+    wd = "https://acme.wd1.myworkdayjobs.com/en-US/External/job/Remote/Engineer_R-13333"
+    for kind, url, site in [("avature", POST, "/jobs/"), ("workday", wd, "/External/")]:
+        assert key(kind, url) == key(kind, url.replace("13333", "45678"))
+        assert key(kind, url) != key(kind, url.replace(site, "/Internal/"))
+
+
 def test_query_posting_and_slug_share_duplicate_guard_but_not_related_roles(page):
     import selected_apply
     query = ROOT + "/jobs/JobDetail?jobId=13333&source=example"

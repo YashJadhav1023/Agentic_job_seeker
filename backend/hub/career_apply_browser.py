@@ -2806,7 +2806,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if platform == "career" and cands:
             import form_layouts
             cur_host = form_layouts.normalize_host(page.url)
-            cur_hash = form_layouts.entry_fingerprint(res.get("ats") or "", cur_host, cands)
+            cur_hash = form_layouts.entry_fingerprint(res.get("ats") or "", cur_host, cands, url=page.url)
             entry_recipe = form_layouts.lookup(res.get("ats") or "", cur_host, cur_hash, step_kind="entry")
             if entry_recipe:
                 cands = form_layouts.prefer_by_recipe(cands, entry_recipe)
@@ -2908,7 +2908,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                             }
                             import form_layouts
                             entry_host = entry_host or form_layouts.normalize_host(entry_url)
-                            entry_hash = entry_hash or form_layouts.entry_fingerprint("", entry_host, [entry_btn_used])
+                            entry_hash = entry_hash or form_layouts.entry_fingerprint(
+                                "", entry_host, [entry_btn_used], url=entry_url)
                             hops += 1
                             if _route_changed(job, res, page, after_click=True):
                                 return page, None, []
@@ -2931,7 +2932,10 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if res["submission_attempted"]:
             res.update(status="unconfirmed", reason="An application action was already taken; no second Apply action is permitted")
             return page, None, []
-        if _unique_apply(cands) is None:
+        # The verified native button can be later in DOM order. Pin and learn the
+        # same action that _open_apply will dispatch, never the unfiltered first one.
+        cands = _unique_apply(cands)
+        if cands is None:
             if platform == "career" and res.get("layout_entry_hint") and entry_hash:
                 import form_layouts
                 form_layouts.record_failure(res.get("ats") or "", entry_host, entry_hash, "entry", "ambiguous")

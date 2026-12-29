@@ -85,7 +85,21 @@ def _field_structural_key(d: dict) -> str:
     return f"q_{kind}"
 
 
-def entry_fingerprint(ats: str, host: str, buttons: list[dict]) -> str:
+def _site_key(kind: str, url: str) -> str:
+    """Separate career sites sharing a host while allowing different jobs on the same site."""
+    from ats import portals
+    posting = portals.identity(kind, url) if kind in portals.HOSTS else None
+    if posting:
+        return posting[0]
+    path = urlparse(url).path
+    if kind in ("workday", "avature"):
+        path = re.sub(r"^/[a-z]{2}[-_][a-z]{2}/", "/", path, flags=re.I)
+    if kind == "workday":
+        return path.strip("/").split("/job/")[0]
+    return path.strip("/").split("/")[0]
+
+
+def entry_fingerprint(ats: str, host: str, buttons: list[dict], *, url: str = "") -> str:
     """Hash only structural traits of candidate Apply controls (never posting URLs or titles)."""
     traits = sorted({
         (
@@ -97,7 +111,8 @@ def entry_fingerprint(ats: str, host: str, buttons: list[dict]) -> str:
         )
         for b in (buttons or [])
     })
-    raw = json.dumps({"a": _safe_str(ats, 32), "h": _safe_str(host, 120) if not ats else "", "t": traits}, sort_keys=True)
+    raw = json.dumps({"a": _safe_str(ats, 32), "h": _safe_str(host, 120),
+                      "site": _site_key(ats, url) if url else "", "t": traits}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
@@ -314,7 +329,7 @@ def lookup(ats: str, host: str, layout_hash: str = "", step_kind: str = "form") 
     try:
         with core.db() as db:
             _ensure(db)
-            if step_kind in _ACCOUNT_STEPS or (step_kind == "entry" and layout_hash):
+            if step_kind in _ACCOUNT_STEPS or step_kind == "entry":
                 # A changed layout or a different tenant must not inherit a navigation action.
                 row = db.execute(
                     """SELECT * FROM form_layouts
@@ -383,19 +398,11 @@ def select_account_control(url, step, buttons, roles=()):
     if step not in _ACCOUNT_STEPS or not buttons:
         return None, None
     import ats
-    from ats import portals
     kind = ats.detect(url) or ""
     host = normalize_host(url)
     if not host:
         return None, None
-    posting = portals.identity(kind, url) if kind in portals.HOSTS else None
-    tenant = posting[0] if posting else ""
-    # A path tenant on shared ATS hosts must be part of the layout fingerprint.
-    path = urlparse(url).path
-    if kind == "workday":
-        tenant = re.sub(r"^/[a-z]{2}-[A-Z]{2}/", "/", path).strip("/").split("/job/")[0]
-    if not tenant:
-        tenant = path.strip("/").split("/")[0]
+    tenant = _site_key(kind, url)
     controls = [_account_control(b) for b in buttons]
     shapes = sorted({(str(b.get("tag")), str(b.get("type")), bool(b.get("form"))) for b in buttons})
     key = _digest([step, tenant, sorted(roles), shapes])

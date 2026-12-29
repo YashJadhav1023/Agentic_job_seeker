@@ -24,11 +24,11 @@ _SURFACE_HELPERS = r"""
     return e.matches(known) || !!e.querySelector('[data-sdui-screen*=".easyapply." i]') || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
   };
   // Cookie/privacy popups are never the application surface, and their toggles are not application fields.
-  const cookieNamed = '[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk';
+  const cookieNamed = '[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,#didomi-notice,#truste-consent-track,#usercentrics-root,.qc-cmp2-container,.cky-consent-container,.osano-cm-window';
   const dialogSel = '[role=dialog],[role=alertdialog],dialog,[aria-modal=true]';
   const cookiePopup = e => {
     if (e === document.body || e === document.documentElement) return false;
-    if (e.matches('#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk')) return true;
+    if (e.matches('#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk,.onetrust-pc-dark-filter,#CybotCookiebotDialog,#CybotCookiebotDialogUnderlay,#didomi-notice,#truste-consent-track,#usercentrics-root,.qc-cmp2-container,.cky-consent-container,.osano-cm-window')) return true;
     const named = e.matches(cookieNamed), dialog = e.matches(dialogSel);
     if (!named && !dialog) return false;
     // A page or form wrapper whose class merely mentions cookies is not a popup.

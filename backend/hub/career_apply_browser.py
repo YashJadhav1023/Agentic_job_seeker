@@ -292,6 +292,18 @@ def _apply_candidates(page, platform="career", allowed_publication=None, *, resu
     if platform == "naukri":
         return [b for b in cands if not _external_control(b) and _native_apply_target(b, page.url)]
     if platform == "career":
+        # Workday translates the label, but its posting-specific link is stable.
+        # Never replay the original Apply on the subsequent Apply Manually chooser.
+        from ats_preflight import is_workday_host
+        if is_workday_host(urlparse(url).hostname or "") and not _workday_manual(cands, url):
+            links = [b for b in buttons if b.get("workday_entry")]
+            if links:
+                exact = [b for b in links if b.get("href") and not b.get("disabled") and not b.get("cookie")
+                         and not b.get("form") and not b.get("data_urls")
+                         and _workday_manual_link(url, b["href"], entry=True)]
+                if exact and not urlparse(url).path.rstrip("/").endswith("/apply"):
+                    return exact[:1]
+                cands = [b for b in cands if not b.get("workday_entry")]
         # Some layouts (including Ashby) wrap a visual button in its actual
         # link. Collapse the child only when both describe the same action.
         links = {b["i"]: b for b in cands if b.get("tag") == "a" and b.get("href") and b.get("i")}
@@ -1243,12 +1255,50 @@ def _navigation_url_refusal(url: str) -> str:
     return ""
 
 
+def _observe_workday_posting(page, url, res):
+    """Observe the existing Workday detail request. Never issue a second request or log its body."""
+    import ats_preflight
+    from urllib.parse import unquote
+    if not ats_preflight.is_workday_host(urlparse(url).hostname or "") or not hasattr(page, "on"):
+        return
+    endpoint = ats_preflight.endpoint(url)
+    if not endpoint:
+        return
+    expected = urlparse(endpoint)
+
+    def observe(response):
+        actual = urlparse(response.url)
+        if (actual.scheme == expected.scheme and actual.netloc == expected.netloc
+                and unquote(actual.path).rstrip("/") == unquote(expected.path).rstrip("/")
+                and response.request.method == "GET"):
+            res["workday_detail_http"] = response.status
+
+    page.on("response", observe)
+
+
+def _workday_detail_failed(res):
+    status = res.get("workday_detail_http")
+    if not status or status < 400 or res.get("submission_attempted"):
+        return False
+    code, message = {
+        429: ("rate_limited", "Workday limited requests. Wait before trying again."),
+        403: ("access_denied", "Workday denied access to this posting."),
+        401: ("access_denied", "Workday denied access to this posting."),
+        404: ("posting_unavailable", "Workday could not find this posting."),
+        410: ("posting_unavailable", "Workday removed this posting."),
+    }.get(status, ("http_error", "Workday could not load the job details."))
+    res.update(status="error", reason_code=code, http_status=status,
+               reason=f"{message} Job details returned HTTP {status}. Nothing was submitted.")
+    return True
+
+
 def _navigate_initial(page, url, res):
     """One bounded retry of initial GET navigation only; never retry an application action."""
     refusal = _navigation_url_refusal(url)
     if refusal:
         res.update(status="error", reason_code="unsafe_url", reason=refusal)
         return False
+    _observe_workday_posting(page, url, res)
     for attempt in range(NAVIGATION_RETRIES + 1):
         if (ROOT / "data" / "STOP").exists():
             res.update(status="stopped", reason="kill switch requested before opening posting")
@@ -1504,6 +1554,8 @@ def _blocked(page, res) -> bool:
     if b["challenge"]:
         res.update(status="captcha", reason_code="human_verification",
                    reason=f"Human check: apply by hand ({page.url})")
+        return True
+    if _workday_detail_failed(res):
         return True
     if b.get("denied"):
         res.update(status="error", reason_code="access_denied", reason="Site denied access; manual review required")
@@ -1779,7 +1831,7 @@ def _find_options(scope, loc, selector: str) -> list:
     return []
 
 
-def _workday_manual_link(source, href):
+def _workday_manual_link(source, href, *, entry=False):
     """Workday inserts a locale and may percent-encode commas in the location segment."""
     from urllib.parse import unquote, urljoin
     from ats_preflight import WORKDAY_REQ_RX, _safe_segments, is_workday_host
@@ -1810,9 +1862,10 @@ def _workday_manual_link(source, href):
         job_idx = src_segs.index("job")
         if job_idx < 1 or job_idx + 2 >= len(src_segs) or not WORKDAY_REQ_RX.search(src_segs[-1]):
             return False
-        if dst_segs[-2:] != ["apply", "applyManually"]:
+        suffix = ["apply"] if entry else ["apply", "applyManually"]
+        if dst_segs[-len(suffix):] != suffix:
             return False
-        dst_core = dst_segs[:-2]
+        dst_core = dst_segs[:-len(suffix)]
         if len(dst_core) != len(src_segs):
             return False
         if dst_core[:job_idx + 1] != src_segs[:job_idx + 1] or dst_core[-1] != src_segs[-1]:
@@ -3090,8 +3143,19 @@ def _set_sign_in_only(page, platform: str, res: dict, buttons=None) -> bool:
         )
     if not sign_in_only:
         return False
-    if _fillable_candidate_form(page, _blockers(page)):
+    blockers = _blockers(page)
+    if _fillable_candidate_form(page, blockers):
         return False
+    if res.get("ats") == "workday":
+        if _workday_detail_failed(res):
+            return True
+        # The permanent utility header also renders above a blank or partial SPA shell.
+        prompt = re.search(r"\b(?:sign|log)[ -]?in to (?:view|apply|start|access|complete|continue)\b|"
+                           r"\b(?:create|register) an account to (?:apply|continue)\b", blockers["body"], re.I)
+        if not prompt and not _login_required(page, blockers):
+            res.update(status="no_form", reason_code="workday_apply_missing",
+                       reason="Workday showed no usable Apply button. Open the posting to check whether applications are available. Nothing was submitted.")
+            return True
     from ats import portals
     site_name = portals.DISPLAY_NAMES.get((res.get("ats") or "").lower(), "company")
     res.update(
@@ -3417,6 +3481,76 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
         return fail()
 
 
+def _avature_resume_step(page, job, res, facts):
+    """Advance the first-time upload path next to Avature's unrelated existing-user login.
+
+    Only the exact original posting's resume form qualifies. Sending a file is a live
+    action, never a preview and never evidence that an application was submitted.
+    """
+    from ats import portals
+    if (res.get("ats") != "avature" or res.get("submission_attempted") or res.get("resume_action")
+            or res.get("status") not in ("login", "no_form") or res.get("reason_code") == "posting_mismatch"):
+        return False
+    source = job.get("_verified_origin") or job["url"]
+    start = page.url
+    expected = portals.identity("avature", source)
+    if (not expected or not _same_application_origin(source, start)
+            or portals.identity("avature", start) != expected
+            or not re.search(r"/ApplicationMethods/?$", urlparse(start).path, re.I)):
+        return False
+    blockers = _blockers(page)
+    if blockers.get("challenge") or blockers.get("denied"):
+        return False
+    trigger = page.locator(".uploadResumeTriggerFile, #methodButton--file")
+    form = page.locator("form#manualRegisterMethodsForm")
+    file = form.locator("input#resumeFile[type=file]:enabled")
+    if (trigger.count() != 1 or not trigger.is_visible() or form.count() != 1
+            or file.count() != 1 or form.locator("input[type=file],input[type=password]").count() != 1):
+        return False
+    action = form.evaluate("e => new URL(e.action || location.href, location.href).href")
+    if not _same_application_origin(start, action) or portals.identity("avature", action) != expected:
+        return False
+    if form.locator("input[name=jobId i]").evaluate_all(
+            "(els, id) => els.some(e => e.value !== id)", expected[1]):
+        return False
+    if res.get("dry_run"):
+        res.update(status="preview_ready", resume_action="would_upload",
+                   reason="The application starts with a resume upload. Preview stopped before sending files.")
+        return False
+    path = Path(facts.get("resume_path") or "")
+    if not path.is_file() or path.suffix.lower() not in {".pdf", ".docx", ".doc"}:
+        res.update(status="no_form", reason_code="resume_upload_required",
+                   reason="Choose a resume to begin the application. Nothing was submitted.")
+        return False
+    if _stop_requested() or page.url != start:
+        res.update(status="stopped", reason="Application stopped before the resume upload.")
+        return False
+    res["resume_action"] = "upload_attempted"
+    try:
+        file.set_input_files(str(path), timeout=8000)
+        settle(page, 5000, 600)
+        # The first-time flow must advance without a second upload or a click in the login panel.
+        if page.url == start and file.count() and trigger.is_visible():
+            page.wait_for_function("""() => !document.querySelector('form#manualRegisterMethodsForm #resumeFile')
+                || !document.querySelector('.uploadResumeTriggerFile, #methodButton--file')?.getClientRects().length""",
+                                   timeout=5000)
+        if _route_changed(job, res, page):
+            return False
+        if page.url != start or not file.count() or not trigger.is_visible():
+            res.pop("reason_code", None)
+            res.update(status="error", reason="", resume_action="upload_step_advanced")
+            return True
+    except Exception:  # A navigation during upload can detach the control. Never re-upload.
+        if _route_changed(job, res, page):
+            return False
+        if page.url != start:
+            res.update(status="error", reason="", resume_action="upload_step_advanced")
+            return True
+    res.update(status="no_form", reason_code="resume_upload_required",
+               reason="The resume step did not advance. Check the file on the company site. No application was submitted.")
+    return False
+
+
 def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHOTS, step_pause_ms: int = 700, human=None,
               account=None, ask_user=None, platform: str = "career", wait_mail=None) -> dict:
     """Try to apply to one job. Never raises. Result: {status, reason, filled, steps, screenshot}.
@@ -3545,6 +3679,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             scope, descs = None, []
         if page not in opened_pages:
             opened_pages.add(page)
+        if scope is None and platform == "career" and _avature_resume_step(page, job, res, F):
+            page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
+            opened_pages.add(page)
+
         def _open_portal_signin() -> bool:
             if res.get("ats") == "workday":
                 try:

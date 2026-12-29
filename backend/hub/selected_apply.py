@@ -830,7 +830,7 @@ def review_reason(result, method, url):
             and result.get("submission_attempted") is not True
             and result.get("reason_code") not in {
                 "rate_limited", "human_verification", "posting_closed", "access_denied",
-                "posting_mismatch", "account_required",
+                "posting_mismatch", "account_required", "workday_apply_missing",
             }):
         # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); preserve specific codes above.
         result = {**result, "reason_code": "company_site_manual",
@@ -916,8 +916,20 @@ def route(job: dict) -> dict:
 
 
 def _posting_urls(job: dict, target: str) -> set:
-    urls = {canonical_posting_url(value) for value in
-            (target, job.get("url", ""), job.get("board_url", ""), job.get("apply_url", "")) if value}
+    # Matching only. Never rewrite the browser destination, invitation or source parameters.
+    urls = set()
+    for url in (target, job.get("url"), job.get("board_url"), job.get("apply_url")):
+        if not url:
+            continue
+        urls.add(canonical_posting_url(url))
+        if ".avature.net" in url.lower():
+            from ats import portals
+            try:
+                posting = portals.identity("avature", url)
+            except ValueError:
+                posting = None
+            if posting:
+                urls.add(("avature", *posting))
     urls.discard("")
     return urls
 
@@ -927,7 +939,7 @@ def _matching_history(db, job: dict, target: str) -> list[dict]:
     urls = _posting_urls(job, target)
     return [dict(row) for row in db.execute(
         "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")
-        if canonical_posting_url(row["url"]) in urls]
+        if urls.intersection(_posting_urls({}, row["url"]))]
 
 
 def _parse_task_result(raw: str | None) -> dict:

@@ -96,12 +96,99 @@ def _safe_fields(profile: dict) -> dict:
     return {k: v for k, v in out.items() if v and v != "None"}
 
 
-def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
+def _surface_js(posting: str) -> str:
+    """A read-only probe, also run synchronously inside the filler to guard page changes."""
+    return r"""(() => {
+  const stop = state => ({state});
+  let job;
+  try { job = new URL(__POSTING__); } catch (_) { return stop('foreign'); }
+  const here = new URL(location.href);
+  if (job.protocol !== 'https:' || here.origin !== job.origin || here.username || here.password)
+    return stop('foreign');
+  const avature = job.hostname.endsWith('.avature.net');
+  const jobId = u => u.searchParams.get('jobId') ||
+      u.pathname.match(/\/(?:JobDetail|ApplicationMethods)\/(?:[^/]+\/)?(\d+)\/?$/i)?.[1];
+  const id = avature && jobId(job);
+  const site = u => u.pathname.replace(/^\/[a-z]{2}[_-][a-z]{2}\//i, '/').split('/')[1]?.toLowerCase();
+  if (avature && (!id || id !== jobId(here) || site(job) !== site(here) ||
+      here.searchParams.getAll('jobId').length > 1)) return stop('other_job');
+  if (job.hostname.endsWith('.myworkdayjobs.com')) {
+    const req = u => u.pathname.match(/_([\w-]*\d[\w-]*)(?:\/apply(?:\/.*)?)?\/?$/i)?.[1];
+    if (req(job) && req(here) && req(job) !== req(here)) return stop('other_job');
+  }
+  const text = (document.body?.innerText || '').trim();
+  const title = document.title.trim();
+  if (/^(?:429\b|too many requests\b)/i.test(text) || /^(?:429\b|too many requests\b)/i.test(title))
+    return stop('rate_limited');
+  if (/^(?:403\b|access denied\b|request blocked\b|forbidden\b)/i.test(text)) return stop('denied');
+  const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
+    !el.closest('[hidden],[inert],[aria-hidden=true]');
+  const all = [];
+  const scan = (node, depth) => {
+    for (const el of node.querySelectorAll('*')) {
+      if (el.shadowRoot && depth < 8) scan(el.shadowRoot, depth + 1);
+      if (el.matches('a,button,[role=button],input,textarea,select,iframe') && visible(el)) all.push(el);
+    }
+  };
+  scan(document, 0);
+  if (/^security check$/i.test(title) || /^security check\s+support id:/i.test(text) ||
+      /^(?:verify (?:that )?you are human|complete the security check)\b/i.test(text) ||
+      all.some(el => el.matches('iframe[src*="captcha-delivery.com/captcha"],input[autocomplete="one-time-code"]')))
+    return stop('verification');
+  // Avature's first-time path can be a hidden file input next to an unrelated returning-user login.
+  if (id && jobId(here) === id && /\/ApplicationMethods\/?$/i.test(here.pathname) &&
+      document.querySelectorAll('form#manualRegisterMethodsForm input#resumeFile[type=file]:enabled').length === 1 &&
+      all.some(el => el.matches('.uploadResumeTriggerFile,#methodButton--file'))) return stop('upload');
+  if (/\/(?:login|signin|sign-in|auth|register|signup)(?:[/.]|$)/i.test(here.pathname) ||
+      all.some(el => el.matches('input[type=password]'))) return stop('login');
+  if (/^(?:thank you for applying|your application (?:was submitted|has been (?:received|submitted))|application submitted successfully)\b/im.test(text))
+    return stop('receipt');
+  const controls = all.filter(el => el.matches('input,textarea,select') &&
+    !['hidden','button','image','submit','reset','search'].includes(el.type) &&
+    !el.closest('header,footer,nav,[role=search],[role=searchbox]') && !el.disabled && !el.readOnly);
+  const candidate = controls.filter(el => /first.?name|last.?name|given.?name|family.?name|full.?name|phone|linkedin|cover.?letter|mobile/i.test(
+    [el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label'),el.labels?.[0]?.innerText].join(' ')));
+  const buttons = all.filter(el => el.matches('a,button,[role=button],input[type=submit],input[type=button]') &&
+    !el.disabled && el.getAttribute('aria-disabled') !== 'true');
+  const label = el => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
+  const apply = buttons.filter(el => /^(?:apply(?: now| manually| for this (?:job|position))?|start application)$/i.test(label(el)));
+  const application = buttons.some(el => /^(?:submit|send|complete) application$/i.test(label(el)));
+  const upload = controls.some(el => el.type === 'file');
+  if (upload && controls.every(el => el.type === 'file')) return stop('upload');
+  if (!upload && !application && /^(?:sign in|log in|create (?:an? )?account) to (?:apply|continue)/im.test(text))
+    return stop('login');
+  if (candidate.length || application && controls.length || upload && controls.length > 1 ||
+      (controls.length && /\/(?:apply|applicationform|applymanually)(?:[/.]|$)/i.test(here.pathname) &&
+       !apply.length && !buttons.some(el => /^(?:sign in|log in|create account)$/i.test(label(el)) && !el.closest('header,nav'))))
+    return {state:'form', upload};
+  if (apply.length) {
+    // A repeated desktop/mobile CTA is safe to offer only for the exact same Avature job.
+    const targets = new Set(apply.map(el => el.href));
+    if (id && targets.size === 1 && apply[0].href) {
+      const link = new URL(apply[0].href, here);
+      if (link.origin === job.origin && site(link) === site(job) && !link.username && !link.password &&
+          jobId(link) === id && /\/(?:Login|ApplicationMethods)(?:\/\d+)?\/?$/i.test(link.pathname) &&
+          [...link.searchParams.keys()].every(k => k === 'jobId') && link.searchParams.getAll('jobId').length <= 1 && !link.hash)
+        return {state:'listing', next:link.href};
+    }
+    return stop('listing');
+  }
+  if (buttons.some(el => /^(?:sign in|log in|create account)$/i.test(label(el)) &&
+      !el.matches('[data-automation-id=utilityButtonSignIn]') && !el.closest('header,nav'))) return stop('login');
+  if (all.some(el => el.matches('iframe') && el.clientHeight > 180)) return stop('embedded');
+  return stop('empty');
+})()""".replace("__POSTING__", json.dumps(posting))
+
+
+def _build_autofill_js(fields: dict, saved_answers: list[dict], *, posting: str | None = None) -> str:
     data_json = json.dumps({"fields": fields, "answers": saved_answers}, ensure_ascii=False)
+    guard = _surface_js(posting) if posting is not None else "{state:'form'}"
     # Self-contained ES6 filler: walks open Shadow DOM, fires React/Angular/Vue events,
     # NEVER clicks any button/link, NEVER touches passwords/files/OTP/CAPTCHA/KYC,
     # and highlights remaining empty required inputs in amber.
     return f"""(() => {{
+  const surface = {guard};
+  if (surface.state !== 'form') return JSON.stringify({{...surface,filled:0,missing:0}});
   const DATA = {data_json};
   const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const skipRx = /\\b(password|passcode|otp|one.?time|verification code|captcha|recaptcha|pan\\b|aadhaar|aadhar|passport|form ?16|uan|bank account|ifsc|cvv|card number|ssn|social security)\\b/i;
@@ -172,12 +259,12 @@ def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
     ['headline', /\\b(headline|summary|bio)\\b/],
   ];
 
-  const pickValue = (rawLabel) => {{
+  const pickValue = (rawLabel, el) => {{
     const nl = norm(rawLabel);
     if (!nl || skipRx.test(rawLabel)) return null;
-    for (const a of (DATA.answers || [])) {{
-      if (a.key && (nl === a.key || (a.key.length >= 10 && nl.includes(a.key)))) return a.answer;
-    }}
+    const label = norm(el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.placeholder);
+    const answers = new Set(DATA.answers.filter(a => a.key && (nl === a.key || label === a.key)).map(a => a.answer));
+    if (answers.size) return answers.size === 1 ? [...answers][0] : null;
     for (const [k, rx] of rules) {{
       if (DATA.fields[k] && rx.test(rawLabel.toLowerCase())) return DATA.fields[k];
     }}
@@ -188,14 +275,14 @@ def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
     if (el.tagName === 'SELECT') {{
       const want = norm(val);
       const opts = [...el.options];
-      const hit = opts.find(o => o.value && norm(o.text) === want)
-        || opts.find(o => o.value && norm(o.value) === want)
-        || opts.find(o => o.value && want.length >= 3 && (norm(o.text).includes(want) || want.includes(norm(o.text))));
-      if (!hit) return false;
+      const matches = opts.filter(o => want && o.value && !o.disabled &&
+        (norm(o.text) === want || norm(o.value) === want));
+      if (matches.length !== 1) return false;
+      const hit = matches[0];
       el.value = hit.value;
       el.dispatchEvent(new Event('input', {{ bubbles: true }}));
       el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-      return true;
+      return el.value === hit.value;
     }}
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -204,7 +291,7 @@ def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
     el.dispatchEvent(new Event('input', {{ bubbles: true }}));
     el.dispatchEvent(new Event('change', {{ bubbles: true }}));
     el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
-    return true;
+    return el.value === String(val);
   }};
 
   let filled = 0;
@@ -215,13 +302,14 @@ def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
   for (const el of controls) {{
     if (!vis(el) || el.disabled || el.readOnly) continue;
     const t = (el.type || '').toLowerCase();
-    if (['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio'].includes(t)) continue;
+    if (['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'search'].includes(t)) continue;
+    if (el.closest('header,footer,nav,[role=search],[role=searchbox]')) continue;
     const rawLabel = labelFor(el);
-    if (skipRx.test(rawLabel)) continue;
+    if (skipRx.test(rawLabel) || /\\b(search|newsletter|subscribe|job alerts?|referral|referrer|emergency|reference|phone type|country code)\\b/i.test(rawLabel)) continue;
     const req = el.required || el.getAttribute('aria-required') === 'true' || /\\*/.test(rawLabel);
     const cur = String(el.value || '').trim();
     if (!cur) {{
-      const val = pickValue(rawLabel);
+      const val = pickValue(rawLabel, el);
       if (val !== null && setVal(el, val)) {{
         filled += 1;
         el.style.outline = '2px solid #16a34a';
@@ -238,7 +326,7 @@ def _build_autofill_js(fields: dict, saved_answers: list[dict]) -> str:
     }}
   }}
   if (firstMissing) firstMissing.scrollIntoView?.({{ behavior: 'smooth', block: 'center' }});
-  return JSON.stringify({{ filled, missing, missingLabels }});
+  return JSON.stringify({{ ...surface, filled, missing, missingLabels }});
 }})();"""
 
 
@@ -253,12 +341,12 @@ def payload(job_id: int, profile: dict | None = None) -> dict:
             (job_id,),
         ).fetchone()
         task = db.execute(
-            "SELECT id, target_url FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",
+            "SELECT id, target_url FROM application_tasks WHERE job_id=? AND dry_run=0 ORDER BY id DESC LIMIT 1",
             (job_id,),
         ).fetchone()
     if not job:
         raise LookupError("Job not found")
-    url = safe_url((task["target_url"] if task else "") or job["apply_url"] or job["url"] or "")
+    url = _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
     fields = _safe_fields(prof)
     saved = _company_answers(job["company"] or "", job["location"] or "")
     all_docs = documents.list_all().get("documents") or []
@@ -276,43 +364,72 @@ def payload(job_id: int, profile: dict | None = None) -> dict:
         "fields": fields,
         "saved_answers": saved,
         "auto_docs": auto_docs,
-        "js": _build_autofill_js(fields, saved),
+        "probe_js": f"JSON.stringify({_surface_js(url)})",
+        "js": _build_autofill_js(fields, saved, posting=url),
     }
 
 
 def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) -> dict:
-    """Record an owner-submitted Copilot application as `form_unconfirmed` for Gmail confirmation."""
+    """Record an owner-submitted Copilot application as `form_unconfirmed` for Gmail confirmation.
+
+    Safe to repeat. `url` is accepted from the caller but never stored; only server-known URLs are.
+    """
     if type(job_id) is not int or job_id <= 0:
         raise ValueError("Invalid job_id")
     with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")  # two concurrent taps must not both insert
         job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not job:
             raise LookupError("Job not found")
-        latest = db.execute(
-            "SELECT id, state FROM application_tasks WHERE job_id=? AND dry_run=0 ORDER BY id DESC LIMIT 1",
-            (job_id,),
-        ).fetchone()
-        if latest and latest["state"] in ("applied", "already_applied"):
-            return {"ok": True, "already_applied": True, "task_id": latest["id"], "state": latest["state"]}
-        target = safe_url(url) or safe_url(job["apply_url"] or "") or safe_url(job["url"] or "")
+        tasks = db.execute("SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC", (job_id,)).fetchall()
+        live = [t for t in tasks if not t["dry_run"]]
+        task = live[0] if live else None
+        done = next((t for t in live if t["state"] in _APPLIED_TASK_STATES), None)
+        if done or job["status"] in _APPLIED_JOB_STATUSES:
+            return {"ok": True, "already_applied": True,
+                    "task_id": done["id"] if done else task["id"] if task else None,
+                    "state": done["state"] if done else job["status"]}
+        if any(t["state"] in ("queued", "running") for t in live):
+            raise ValueError("An application attempt for this job is still active")
+        try:
+            old = json.loads(task["result"] or "{}") if task else {}
+        except ValueError:
+            old = {}
+        if not isinstance(old, dict):
+            old = {}
+        if task_id is not None:
+            valid = {task["id"]} if task else set()
+            # Older clients can supply the last preview id.
+            dry = next((t["id"] for t in tasks if t["dry_run"]), None)
+            if dry and (not task or dry > task["id"] or old.get("copilot")):
+                valid.add(dry)
+            if task_id not in valid:
+                raise ValueError("task_id does not match this job's current task")
+        if task and task["state"] == "form_unconfirmed" and old.get("copilot"):
+            return {"ok": True, "task_id": task["id"], "state": "form_unconfirmed"}
+        target = _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
         if not target:
             raise ValueError("Job has no valid posting URL")
         now = core.now_iso()
         result_obj = {
+            **old,
             "status": "unconfirmed",
             "state": "form_unconfirmed",
             "submission_attempted": True,
             "submission_confirmed": False,
             "copilot": True,
             "owner_help": True,
+            "owner_submitted_at": old.get("owner_submitted_at") or now,
             "reason": "Submitted by owner in WebView Copilot — waiting for email confirmation.",
         }
-        if task_id and latest and latest["id"] == task_id:
+        if "reason_code" in result_obj:  # the earlier stop is no longer the current outcome
+            result_obj["prior_reason_code"] = result_obj.pop("reason_code")
+        if task:
+            tid = task["id"]
             db.execute(
                 "UPDATE application_tasks SET state='form_unconfirmed', target_url=?, result=?, updated_at=? WHERE id=?",
-                (target, json.dumps(result_obj), now, task_id),
+                (target, json.dumps(result_obj), now, tid),
             )
-            tid = task_id
         else:
             tid = db.execute(
                 "INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,"
@@ -328,3 +445,23 @@ def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) ->
         platform="career",
     )
     return {"ok": True, "task_id": tid, "state": "form_unconfirmed"}
+
+
+_APPLIED_TASK_STATES = ("applied", "already_applied")
+_APPLIED_JOB_STATUSES = ("applied", "already_applied", "interview", "offer")
+_GATE_WORDS = {"login", "log-in", "signin", "sign-in", "sign_in", "signup", "sign-up", "register", "auth",
+               "authwall", "oauth", "oauth2", "sso", "saml", "redirect", "redir"}
+
+
+def _posting_url(*urls: str) -> str:
+    """First safe URL that does not look like a login or redirect page."""
+    for raw in urls:
+        url = safe_url(raw or "")
+        if not url:
+            continue
+        p = urlsplit(url)
+        segments = {s.split(".")[0] for s in p.path.lower().split("/")}
+        if segments & _GATE_WORDS or p.hostname.split(".")[0] in _GATE_WORDS | {"accounts"}:
+            continue
+        return url
+    return ""

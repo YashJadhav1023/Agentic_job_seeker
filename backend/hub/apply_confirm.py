@@ -180,9 +180,13 @@ def candidates(days: int, now=time.time) -> list:
             if is_open and result.get("submission_attempted") is not True:
                 continue
             job = {"url": r["job_url"], "apply_url": r["apply_url"], "company": r["company"]}
+            # A Copilot attempt starts when the owner submitted, not when its (reused) task was created.
+            # Open rows marked before owner_submitted_at existed carry that time in updated_at.
+            started = result.get("owner_submitted_at") or (
+                r["updated_at"] if is_open and result.get("copilot") else r["created_at"])
             out.append({"task_id": r["id"], "job_id": r["job_id"], "state": r["state"], "method": r["method"],
                         "target_url": r["target_url"], "title": r["title"] or "", "company": r["company"] or "",
-                        "attempt_at": _ts(r["created_at"]), "result": result, "open": is_open,
+                        "attempt_at": _ts(started), "result": result, "open": is_open,
                         "sites": _employer_sites(db, job, r["target_url"])})
     return out
 

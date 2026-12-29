@@ -14,6 +14,7 @@ from ats import kit
 
 # Scope portal-only labels to their actual recruiting hosts. Never guess an apply URL.
 HOSTS = {
+    "avature": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.avature\.net"),
     "smartrecruiters": re.compile(r"jobs\.smartrecruiters\.com"),
     "zohorecruit": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.zohorecruit\.(?:com|in|eu|com\.au)"),
     "icims": re.compile(r"(?:careers?|jobs?|recruiting)(?:-[a-z0-9-]+)?\.icims\.com"),
@@ -37,6 +38,7 @@ HOSTS = {
     "ukg": re.compile(r"(?!www\.|api\.)[a-z0-9][a-z0-9-]*\.rec\.pro\.ukg\.net"),
 }
 DISPLAY_NAMES = {
+    "avature": "Avature",
     "workday": "Workday", "greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
     "workable": "Workable", "smartrecruiters": "SmartRecruiters", "zohorecruit": "Zoho Recruit",
     "icims": "iCIMS", "successfactors": "SuccessFactors", "bamboohr": "BambooHR",
@@ -92,6 +94,27 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
     if any(part in {".", ".."} or "/" in part or "\\" in part for part in segments):
         return None
     host = (u.hostname or "").lower().rstrip(".")
+    if kind == "avature":
+        # Locale may be added on redirect. The employer, career site and requisition must stay the same.
+        if segments and re.fullmatch(r"[a-z]{2}[_-][a-z]{2}", segments[0], re.I):
+            segments = segments[1:]
+        if len(segments) < 2 or not re.fullmatch(r"[\w-]+", segments[0]):
+            return None
+        site = host + ":" + segments[0].lower()
+        ids = _ci_query(u.query).get("jobid", [])
+        if ids and (len(ids) != 1 or not re.fullmatch(r"[0-9]+", ids[0])):
+            return None
+        step = segments[1].lower()
+        if step == "jobdetail" and len(segments) == 2 and ids:
+            return site, ids[0]
+        if step == "jobdetail" and len(segments) in (3, 4) and re.fullmatch(r"[0-9]+", segments[-1]):
+            return (site, segments[-1]) if not ids or ids == [segments[-1]] else None
+        if step in ("applicationmethods", "login", "applicationform", "register", "apply", "application"):
+            if len(segments) == 2 and ids:
+                return site, ids[0]
+            if len(segments) == 3 and re.fullmatch(r"[0-9]+", segments[-1]) and not ids:
+                return site, segments[-1]
+        return None
     if kind == "smartrecruiters" and len(segments) >= 2:
         if segments[0] == "oneclick-ui":
             if len(segments) >= 5 and segments[1] == "company" and segments[3] == "publication":
@@ -229,6 +252,8 @@ def consistent(source: str, target: str, allowed_publication: str | None = None)
                     and before[0] == after[0] and after[1] == allowed_publication.lower()):
                 return True
             return False
+        if kind == "avature":
+            return False  # Require positive job identity on Avature login and upload steps.
         # A portal can navigate to an account or verification step without a posting ID.
         # A new tenant or a malformed job identifier is never such a transition.
         dest = urlsplit(target)
@@ -321,12 +346,24 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
             continue
         targets = [x for x in [b.get("href"), *b.get("data_urls", [])] if x]
         try:
+            if kind == "avature":
+                # Never accept a generic, script-only or unrelated button on a job list.
+                if (b.get("tag") != "a" or not b.get("href") or b.get("data_urls")
+                        or not re.search(r"/jobdetail(?:/|$)", urlsplit(url).path, re.I)):
+                    continue
+                dest = urlsplit(urljoin(url, b["href"]))
+                if (not re.search(r"/(?:login|applicationmethods)(?:/[0-9]+)?/?$", dest.path, re.I)
+                        or dest.fragment or set(parse_qs(dest.query, keep_blank_values=True)) - {"jobId"}):
+                    continue
             if any(not _same_or_publication(kind, posting, identity(kind, urljoin(url, target)), allowed_publication)
                    for target in targets):
                 continue
         except ValueError:
             continue
         choices.append(b)
+    if kind == "avature":
+        # Desktop/sticky copies can differ in whether the URL is absolute.
+        return list({urljoin(url, b["href"]): b for b in reversed(choices)}.values())
     # A detail page can render the same non-submit action above and below the description.
     # Collapse only two explicitly identified copies with matching tag, aria, no independent
     # routing metadata, and identical text.

@@ -101,6 +101,8 @@ def _answer_count(questions: list[dict], detail: str) -> int:
 
 def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) -> str:
     code = str(result.get("reason_code") or "").strip()
+    if not code and str(result.get("reason") or "").lower().startswith("several apply buttons"):
+        return _PLAIN_REASONS["ambiguous_posting"]
     if (code == "account_required" and result.get("submission_attempted") is False
             and "Workday portal shows Sign In only" in str(result.get("reason") or "")):
         # Legacy attempts could only see the utility header, which does not prove a login wall.

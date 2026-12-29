@@ -140,3 +140,18 @@ def test_end_to_end_preview_chooses_resume_route_not_related_job(browser, monkey
         assert not result["submission_attempted"]
         assert [u for m, u in seen if "ApplicationMethods" in u] == [METHODS]
         assert all(m == "GET" for m, u in seen)
+
+
+def test_query_posting_and_slug_share_duplicate_guard_but_not_related_roles(page):
+    import selected_apply
+    query = ROOT + "/jobs/JobDetail?jobId=13333&source=example"
+    assert portals.consistent(query, POST)
+    assert portals.consistent(query, METHODS)
+    assert not portals.consistent(query, METHODS.replace("13333", "20000"))
+    page.goto(query)
+    page.set_content(DETAIL)
+    assert [b["href"] for b in cb._apply_candidates(page)] == [METHODS]
+    keys = selected_apply._posting_urls({}, POST)
+    assert keys.intersection(selected_apply._posting_urls({}, query))
+    assert not keys.intersection(selected_apply._posting_urls({}, query.replace("13333", "20000")))
+    assert not keys.intersection(selected_apply._posting_urls({}, query.replace("acme.", "other.")))

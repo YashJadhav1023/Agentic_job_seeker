@@ -105,6 +105,8 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
         if ids and (len(ids) != 1 or not re.fullmatch(r"[0-9]+", ids[0])):
             return None
         step = segments[1].lower()
+        if step == "jobdetail" and len(segments) == 2 and ids:
+            return site, ids[0]
         if step == "jobdetail" and len(segments) in (3, 4) and re.fullmatch(r"[0-9]+", segments[-1]):
             return (site, segments[-1]) if not ids or ids == [segments[-1]] else None
         if step in ("applicationmethods", "login", "applicationform", "register", "apply", "application"):
@@ -347,7 +349,7 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
             if kind == "avature":
                 # Never accept a generic, script-only or unrelated button on a job list.
                 if (b.get("tag") != "a" or not b.get("href") or b.get("data_urls")
-                        or "/jobdetail/" not in urlsplit(url).path.lower()):
+                        or not re.search(r"/jobdetail(?:/|$)", urlsplit(url).path, re.I)):
                     continue
                 dest = urlsplit(urljoin(url, b["href"]))
                 if (not re.search(r"/(?:login|applicationmethods)(?:/[0-9]+)?/?$", dest.path, re.I)

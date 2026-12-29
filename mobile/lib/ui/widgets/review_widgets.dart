@@ -175,11 +175,24 @@ bool reviewCanRetry(Map<String, dynamic> job) =>
     job['manual_employer_link'] != true &&
     retryBlockedReason(job).isEmpty;
 
+/// Company-site jobs (excluding phone handoffs, unverified external links, and
+/// active cooldowns) can still be retried explicitly by the owner after bot fixes.
+bool canRetryCompanySite(Map<String, dynamic> job) =>
+    (job['need'] == 'company_site' ||
+        (job['need'] == 'answer' && editableQuestions(job).isEmpty) ||
+        '${jobDisplay(job)?['action'] ?? ''}' == 'open_site') &&
+    '${jobDisplay(job)?['action'] ?? ''}' != 'solve_on_site' &&
+    job['need'] != 'check_sent' &&
+    job['need'] != 'human_check' &&
+    phoneHandoffUrl(job) == null &&
+    job['manual_employer_link'] != true &&
+    retryBlockedReason(job).isEmpty;
+
 bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
     jobs.isNotEmpty &&
     jobs.every(
       (j) =>
-          reviewCanRetry(j) &&
+          (reviewCanRetry(j) || canRetryCompanySite(j)) &&
           j['need'] != 'check_sent' &&
           j['manual_employer_link'] != true &&
           phoneHandoffUrl(j) == null &&
@@ -282,6 +295,7 @@ class _ReviewWhatsNeededSectionState
   bool _busy = false;
   bool _confirmingNaukri = false;
   bool _confirmingCompanySite = false;
+  bool _emailNotFound = false;
   Timer? _retryTimer;
 
   List<Map<String, dynamic>> get _questions => editableQuestions(widget.job);
@@ -620,14 +634,78 @@ class _ReviewWhatsNeededSectionState
           ? 'Email check skipped: $reason.'
           : 'No confirmation email found yet.';
       if (confirmed > 0) {
+        _emailNotFound = false;
         ref.invalidate(reviewProvider);
         ref.invalidate(attentionProvider);
         ref.invalidate(jobsProvider);
         widget.onActionDone();
+      } else if (reason.isEmpty && mounted) {
+        setState(() => _emailNotFound = true);
       }
       if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(content: Text(msg)));
       }
+    } catch (error) {
+      if (mounted) {
+        showLaunchError(
+          context,
+          error,
+          messenger: messenger.mounted ? messenger : null,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _retryAfterEmailNotFound() async {
+    final id = jobId(widget.job);
+    if (_busy || id == null) return;
+    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
+    final router = widget.router ?? GoRouter.maybeOf(context);
+    final attempts = await confirmNotSent(context, [widget.job]);
+    if (!mounted || attempts == null) return;
+    final preview = await reviewApplications(context, [widget.job]);
+    if (!mounted || preview == null) return;
+    setState(() => _busy = true);
+    try {
+      final client = ref.read(clientProvider);
+      if (client == null) {
+        throw Exception('Server not configured - open Settings');
+      }
+      final notSentRes = await client.reviewAction(
+        'not_applied',
+        [id],
+        taskIds: attempts,
+      );
+      if (!mounted) return;
+      final cleared = (notSentRes['done'] as List? ?? const []).contains(id);
+      if (!cleared) {
+        showReviewActionFeedback(
+          context,
+          notSentRes,
+          action: 'not_applied',
+          messenger: messenger.mounted ? messenger : null,
+          router: router,
+        );
+        return;
+      }
+      final result = await client.reviewAction('retry', [id], dryRun: preview);
+      if (!mounted) return;
+      ref.invalidate(reviewProvider);
+      ref.invalidate(conversionProvider);
+      ref.invalidate(jobsProvider);
+      ref.invalidate(attentionProvider);
+      ref.invalidate(runsProvider);
+      ref.invalidate(queueProvider);
+      showReviewActionFeedback(
+        context,
+        result,
+        action: 'retry',
+        messenger: messenger.mounted ? messenger : null,
+        router: router,
+      );
+      widget.onActionDone();
     } catch (error) {
       if (mounted) {
         showLaunchError(
@@ -932,6 +1010,12 @@ class _ReviewWhatsNeededSectionState
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: const Text('Open company site'),
                 ),
+                if (canRetryCompanySite(widget.job))
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _runAction('retry'),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('Retry'),
+                  ),
                 OutlinedButton(
                   onPressed: _busy ? null : () => _runAction('skip'),
                   child: const Text('Skip job'),
@@ -943,6 +1027,12 @@ class _ReviewWhatsNeededSectionState
                 icon: const Icon(Icons.mark_email_read_outlined, size: 18),
                 label: const Text('Check email'),
               ),
+              if (_emailNotFound)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _retryAfterEmailNotFound,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Retry applying'),
+                ),
               OutlinedButton(
                 onPressed: _busy ? null : () => _runAction('not_applied'),
                 child: const Text('Not sent'),

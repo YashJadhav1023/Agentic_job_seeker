@@ -696,38 +696,79 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                         ? (counts[need] as num).toInt()
                         : groupItems.length;
                     final collapsed = _collapsedReviewGroups.contains(need);
-                    return InkWell(
-                      key: ValueKey('review-group-toggle:$need'),
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => setState(() {
-                        if (collapsed) {
-                          _collapsedReviewGroups.remove(need);
-                        } else {
-                          _collapsedReviewGroups.add(need);
-                          for (final hidden in groupItems) {
-                            _selected.remove(jobId(hidden));
-                          }
-                        }
-                      }),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: SectionHeader(
-                                title: '${reviewNeedLabel(need)} ($count)',
-                                padding: EdgeInsets.zero,
+                    final selectableGroup = <int, Map<String, dynamic>>{
+                      for (final item in groupItems.take(100))
+                        if (jobId(item) != null) jobId(item)!: item,
+                    };
+                    final groupAllSelected =
+                        selectableGroup.isNotEmpty &&
+                        selectableGroup.keys.every(_selected.containsKey);
+                    final selectLabel = groupAllSelected
+                        ? 'Clear'
+                        : groupItems.length > 100
+                        ? 'Select 100'
+                        : 'Select all';
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 10, 0, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              key: ValueKey('review-group-toggle:$need'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => setState(() {
+                                if (collapsed) {
+                                  _collapsedReviewGroups.remove(need);
+                                } else {
+                                  _collapsedReviewGroups.add(need);
+                                  for (final hidden in groupItems) {
+                                    _selected.remove(jobId(hidden));
+                                  }
+                                }
+                              }),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: SectionHeader(
+                                        title: '${reviewNeedLabel(need)} ($count)',
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                    ),
+                                    Icon(
+                                      collapsed
+                                          ? Icons.chevron_right_rounded
+                                          : Icons.expand_more_rounded,
+                                      size: 20,
+                                      color: AppTheme.textSecondaryOf(context),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            Icon(
-                              collapsed
-                                  ? Icons.chevron_right_rounded
-                                  : Icons.expand_more_rounded,
-                              size: 20,
-                              color: AppTheme.textSecondaryOf(context),
+                          ),
+                          if (selectableGroup.isNotEmpty)
+                            TextButton(
+                              key: ValueKey('review-select-all:$need'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 32),
+                              ),
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() {
+                                      if (groupAllSelected) {
+                                        selectableGroup.keys.forEach(_selected.remove);
+                                      } else {
+                                        _collapsedReviewGroups.remove(need);
+                                        _selected.addAll(selectableGroup);
+                                      }
+                                    }),
+                              child: Text(selectLabel),
                             ),
-                          ],
-                        ),
+                        ],
                       ),
                     );
                   },

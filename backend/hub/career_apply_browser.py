@@ -2313,6 +2313,9 @@ def _new_text(before: str, after: str) -> str:
 
 def _wait_render(page, title: str, ms: int = 10000) -> None:
     """Single-page apps (Workday, Oracle, SuccessFactors) show a shell first and render the job a few seconds later."""
+    wait = getattr(page, "wait_for_timeout", None)
+    if not callable(wait):
+        return
     end = time.time() + ms / 1000
     while time.time() < end:
         body = _blockers(page)["body"]
@@ -2320,7 +2323,7 @@ def _wait_render(page, title: str, ms: int = 10000) -> None:
             return
         if _blocked(page, {}):
             return
-        page.wait_for_timeout(800)
+        wait(800)
 
 
 def _report_stage(job: dict | None, stage: str) -> None:

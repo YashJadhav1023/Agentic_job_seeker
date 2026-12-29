@@ -40,7 +40,8 @@ void main() {
         'need': d['state'] == 'human_check' ? 'human_check' : 'company_site',
       };
       expect(reviewCanRetry(item), isFalse);
-      expect(canRetryReviewSelection([item]), isFalse);
+      // Owner explicitly requested bulk Retry on company_site jobs (Build 75), never on human_check.
+      expect(canRetryReviewSelection([item]), item['need'] == 'company_site');
     }
     final retry = {
       ..._job({

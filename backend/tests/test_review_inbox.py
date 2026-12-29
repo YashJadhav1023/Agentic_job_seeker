@@ -302,7 +302,7 @@ def test_not_applied_only_for_check_sent_and_allows_retry(monkeypatch, tmp_profi
 
     # Retry before not_applied refuses check_sent job
     called = []
-    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry, fresh_preview=False: called.append((ids, dry)) or {"run_id": "applications-selected-1", "routes": [{"job_id": i} for i in ids], "skipped": []})
+    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry, fresh_preview=False, owner_retry=False: called.append((ids, dry, owner_retry)) or {"run_id": "applications-selected-1", "routes": [{"job_id": i} for i in ids], "skipped": []})
     r1 = review_inbox.act("retry", [j_unconfirmed])
     assert r1["done"] == [] and len(r1["skipped"]) == 1 and r1["skipped"][0]["job_id"] == j_unconfirmed
     assert called == []
@@ -319,7 +319,7 @@ def test_not_applied_only_for_check_sent_and_allows_retry(monkeypatch, tmp_profi
     # Retry now succeeds
     r3 = review_inbox.act("retry", [j_unconfirmed], dry_run=True)
     assert r3 == {"done": [j_unconfirmed], "skipped": [], "run_id": "applications-selected-1"}
-    assert called == [([j_unconfirmed], True)]
+    assert called == [([j_unconfirmed], True, True)]
 
 
 def test_retry_calls_enqueue_respects_dry_run_default_and_caps(monkeypatch, tmp_profile):
@@ -330,9 +330,10 @@ def test_retry_calls_enqueue_respects_dry_run_default_and_caps(monkeypatch, tmp_
 
     seen = {}
 
-    def fake_enqueue(profile, ids, dry, fresh_preview=False):
+    def fake_enqueue(profile, ids, dry, fresh_preview=False, owner_retry=False):
         seen["ids"] = ids
         seen["dry"] = dry
+        seen["owner_retry"] = owner_retry
         return {
             "run_id": "applications-selected-abc",
             "routes": [{"job_id": j1}],

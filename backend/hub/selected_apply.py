@@ -567,11 +567,21 @@ def active_retry_cooldown(db, method: str, target: str, dry: bool = False, *, jo
 
 
 def retry_reason(db, method, target, dry, *, profile: dict | None = None, job: dict | None = None,
-                 fresh_preview: bool = False):
-    # Only explicit previews skip the normal preview delay. Closed postings and holds still apply.
+                 fresh_preview: bool = False, owner_retry: bool = False):
+    # Explicit owner retries lift route cooldowns (except closed postings and LinkedIn resume pause) and
+    # missing-info holds; duplicate submission guards in _submission_guard always stay enforced.
     cool = active_retry_cooldown(db, method, target, dry, job=job)
-    if cool and not (fresh_preview and dry and cool["status"] in PREVIEW_COOLDOWN_STATUSES):
-        return cool["reason"]
+    if cool:
+        skip_cool = (
+            (fresh_preview and dry and cool["status"] in PREVIEW_COOLDOWN_STATUSES)
+            or (owner_retry and cool["status"] not in ("closed", "resume_not_selected"))
+        )
+        if not skip_cool:
+            return cool["reason"]
+    if owner_retry:
+        hold = _active_hold(db, method, target, dry, profile=profile, job=job)
+        if hold and not (method == "linkedin" and hold.get("reason_code") == "resume_not_selected"):
+            return ""
     return hold_reason(db, method, target, dry, profile=profile, job=job)
 
 
@@ -723,7 +733,7 @@ def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[d
 
 
 def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None,
-                          fresh_preview: bool = False, allow_phone: bool = False) -> tuple[str, dict]:
+                          fresh_preview: bool = False, allow_phone: bool = False, owner_retry: bool = False) -> tuple[str, dict]:
     import autopilot
     active = active_task(db, job, chosen["target_url"])
     if active:
@@ -752,7 +762,7 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
     if pause and not employer_only and not phone_only:
         return "This platform is on cooldown; retry after it becomes available.", {"application_method": chosen["application_method"]}
     retry = retry_reason(db, chosen["application_method"], chosen["target_url"], dry, profile=profile, job=job,
-                         fresh_preview=fresh_preview)
+                         fresh_preview=fresh_preview, owner_retry=owner_retry)
     if retry:
         return retry, {"application_method": chosen["application_method"]}
     return "", {}
@@ -1264,7 +1274,7 @@ def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> Non
                             core.now_iso(), task["job_id"]))
 
 
-def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = False) -> dict:
+def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = False, owner_retry: bool = False) -> dict:
     import autopilot
     ids = job_ids(ids)
     dry = dry_mode(dry, profile)
@@ -1312,7 +1322,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 continue
             # An explicit selection may go to phone review. Autopilot's ranking must still skip held jobs.
             reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile,
-                                                  fresh_preview=fresh, allow_phone=True)
+                                                  fresh_preview=fresh, allow_phone=True, owner_retry=owner_retry)
             if reason:
                 skipped.append({"job_id": jid, "reason": reason, **extra})
                 continue
@@ -1332,6 +1342,11 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 lane = "board"
             batch_id = lane_batches.setdefault(lane, uuid.uuid4().hex)
             now = core.now_iso()
+            if owner_retry:
+                db.execute("DELETE FROM kv WHERE key IN (?, ?)", (
+                    _hold_key(chosen["application_method"], chosen["target_url"], dry),
+                    _retry_key(chosen["application_method"], chosen["target_url"], dry),
+                ))
             db.execute("INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?,?)",
                        (batch_id, jid, chosen["application_method"], chosen["target_url"], int(dry), job.get("status") or "new", now, now))
             if not dry:

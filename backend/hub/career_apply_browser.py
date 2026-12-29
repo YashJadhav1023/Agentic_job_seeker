@@ -2454,6 +2454,45 @@ def _naukri_posting_shows_applied(page, job: dict, res: dict) -> bool:
     return shown
 
 
+_REQUIRED_EXTRA_DOC_JS = r"""() => {
+  const isVis = e => {
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const cs = getComputedStyle(e);
+    return cs.display !== 'none' && cs.visibility !== 'hidden';
+  };
+  const labelRx = /(?:additional|supporting|other|extra|required)\s+documents?/i;
+  const btnRx = /^(?:add|upload|attach)\s+(?:an?\s+)?(?:attachment|document|file)s?\b/i;
+  const out = [];
+  for (const el of document.querySelectorAll('label,h1,h2,h3,h4,legend,span,div,p')) {
+    if (!isVis(el) || el.children.length > 4) continue;
+    // Skip container wrappers whose inner label/heading already holds the field title.
+    if (el.tagName === 'DIV' && el.querySelector('button,[role=button],label,h1,h2,h3,h4,legend')) continue;
+    const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 80 || !labelRx.test(t) || !/\*/.test(t)) continue;
+    const box = el.closest('div,section,fieldset') || el.parentElement;
+    if (!box) continue;
+    // Skip when a standard <input type="file"> already lives inside this widget or a file is already attached.
+    if (box.querySelector('input[type=file]')) continue;
+    const hasAttached = [...box.querySelectorAll('span,div,a,li')].some(n => isVis(n) && /\.(?:pdf|docx?|png|jpe?g)\b/i.test(n.innerText || ''));
+    if (hasAttached) continue;
+    const hasBtn = [...box.querySelectorAll('button,[role=button],a,label')].some(b => isVis(b) && btnRx.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
+    if (hasBtn && !out.includes(t)) out.push(t);
+  }
+  return out.slice(0, 4);
+}"""
+
+
+def _required_extra_documents(scope) -> list[str]:
+    """Detect visible required non-<input type=file> extra attachment controls (e.g. Keka Additional Documents *)."""
+    try:
+        hits = scope.evaluate(_REQUIRED_EXTRA_DOC_JS)
+        return [str(x).strip()[:80] for x in (hits or []) if str(x).strip()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _record_unfilled_questions(descs: list[dict], job: dict) -> None:
     """Record unfilled non-file/non-marketing controls blocking a disabled Submit in form_qa so users answer once."""
     try:
@@ -3686,6 +3725,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             preview_upload = False
             if not job_ctx.get("page_text") and any(intent(d) in ("expected_ctc", "current_ctc", "min_ctc") for d in descs):
                 job_ctx = dict(job, page_text=_salary_context_text(page))  # exclude unselected currency <select> options
+            if "documents" not in F:
+                try:
+                    import documents as _docs
+                    F = dict(F, documents=_docs.vault_paths())
+                except Exception:  # noqa: BLE001
+                    pass
             F_plan = _with_group_saved_yes(F, descs)
             for d in descs:
                 if resume_step and d.get("linkedin_resume"):
@@ -3711,6 +3756,39 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if bad:
                 captcha_missing = [d for d in missing if intent(d) == "captcha"]
                 other_missing = [d for d in missing if intent(d) != "captcha"]
+                # Always ask owner approval before attaching sensitive 'ask'-tier vault documents (payslips/offer/relieving).
+                if ask_user is not None and not dry and other_missing:
+                    from career_apply_fields import file_doc_intent
+                    import documents as _docs
+                    approved_any = False
+                    for md in other_missing:
+                        if md.get("kind") != "file" or intent(md) == "resume":
+                            continue
+                        dkey = file_doc_intent(md.get("label") or md.get("name") or "")
+                        if not dkey or _docs.tier_of(dkey) != "ask":
+                            continue
+                        entry = (F.get("documents") or {}).get(dkey)
+                        if not entry or not entry.get("path") or dkey in (F.get("_approved_docs") or set()):
+                            continue
+                        if budget["left"] <= 0:
+                            break
+                        budget["left"] -= 1
+                        spec_lbl = (_docs.DOC_TYPES.get(dkey) or {}).get("label") or dkey
+                        prompt = (
+                            f"Attach {entry.get('filename') or spec_lbl} ({spec_lbl}) "
+                            f"for {job.get('title') or 'this role'} at {job.get('company') or 'this employer'}?"
+                        )
+                        try:
+                            reply = str(ask_user(prompt, ["Yes", "No"]) or "").strip().casefold()
+                        except Exception:  # noqa: BLE001
+                            reply = ""
+                        if reply in ("yes", "y", "approve", "allow", "attach"):
+                            approved_set = set(F.get("_approved_docs") or ())
+                            approved_set.add(dkey)
+                            F = dict(F, _approved_docs=approved_set)
+                            approved_any = True
+                    if approved_any:
+                        continue
                 if other_missing:
                     if ask_user is not None:
                         _probe_combobox_options(scope, other_missing)
@@ -3898,6 +3976,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if next_controls and not nxt:
                 res.update(status="unresolved", reason="Next/Review is disabled after filling the form")
                 return res
+            if not nxt and submit_controls:
+                extra_docs = _required_extra_documents(scope)
+                if extra_docs:
+                    res.update(
+                        status="unresolved",
+                        reason_code="extra_document_required",
+                        reason="This employer requires extra documents to be uploaded manually: " + "; ".join(extra_docs),
+                    )
+                    return res
             if not nxt and submit_controls and not submit:
                 held_by = _unfilled_labels(refreshed)
                 _record_unfilled_questions(refreshed, job)

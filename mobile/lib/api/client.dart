@@ -302,6 +302,33 @@ class ApiClient {
       (await _send(() => _http.get(_u('/api/v1/resume'), headers: _headers)))
           as Map<String, dynamic>;
 
+  /// List Document Vault categories (auto / ask / blocked tiers) and upload status.
+  Future<Map<String, dynamic>> listDocuments() async =>
+      (await _send(() => _http.get(_u('/api/v1/documents'), headers: _headers)))
+          as Map<String, dynamic>;
+
+  /// Upload a non-resume application document into the vault (KYC types are rejected server-side).
+  Future<Map<String, dynamic>> uploadDocument(
+    String docType,
+    List<int> bytes,
+    String filename,
+  ) async {
+    final req = http.MultipartRequest('POST', _u('/api/v1/documents/$docType'))
+      ..headers.addAll(_headers)
+      ..files.add(
+        http.MultipartFile.fromBytes('file', bytes, filename: filename),
+      );
+    return (await _send(
+      () async => http.Response.fromStream(await _http.send(req)),
+    )) as Map<String, dynamic>;
+  }
+
+  /// Remove a stored document from the vault.
+  Future<Map<String, dynamic>> deleteDocument(String docType) async =>
+      (await _send(
+        () => _http.delete(_u('/api/v1/documents/$docType'), headers: _headers),
+      )) as Map<String, dynamic>;
+
   /// Analyze a temporary PDF or the existing server resume without replacing it.
   Future<Map<String, dynamic>> checkResumeAts(
     String keywords, {

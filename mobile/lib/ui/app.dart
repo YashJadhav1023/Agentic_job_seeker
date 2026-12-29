@@ -9,6 +9,7 @@ import '../notifications/fcm_service.dart';
 import '../state/providers.dart';
 
 import 'screens/contacts_screen.dart';
+import 'screens/documents_screen.dart';
 import 'screens/feature_menu_screen.dart';
 import 'screens/global_search_screen.dart';
 import 'screens/home_screen.dart';
@@ -92,6 +93,10 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
             GoRoute(
               path: '/settings/resume',
               builder: (_, _) => const SettingsScreen(resumeOnly: true),
+            ),
+            GoRoute(
+              path: '/documents',
+              builder: (_, _) => const DocumentsScreen(),
             ),
           ],
         ),

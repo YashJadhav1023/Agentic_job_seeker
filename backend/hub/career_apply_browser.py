@@ -3782,7 +3782,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="login", reason="needs an account / login")
 
         if scope is None and res["status"] in ("login", "captcha") and not res["submission_attempted"]:
-            if _route_changed(job, res, page):
+            # Validate the destination before any automated account action. A manual-only
+            # handoff can also be requested when the initial navigation did not complete.
+            if account is not None and _route_changed(job, res, page):
                 return res
             ok = past_login(res["reason"]) if res["status"] == "login" else hand_over("human_check", res["reason"])
             if ok:

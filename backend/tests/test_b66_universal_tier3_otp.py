@@ -125,13 +125,13 @@ def test_sms_otp_skips_gmail_wait_and_asks_app_immediately(monkeypatch):
     filled = []
     submitted = []
 
-    fake_scope = SimpleNamespace()
+    fake_scope = SimpleNamespace(url="https://example.com/verify")
     fake_fields = [{"i": "a1", "type": "text", "name": "otp", "id": "otp", "ac": "one-time-code", "label": "SMS Code"}]
     monkeypatch.setattr(account_step, "_scope", lambda page, want="password": (fake_scope, fake_fields))
     monkeypatch.setattr(account_step, "_blockers", lambda page: {"body": "Enter the 6-digit code sent via SMS to your mobile number"})
     monkeypatch.setattr(account_step, "_stopped", lambda: False)
     monkeypatch.setattr(account_step, "_fill", lambda sc, f, v: filled.append(v))
-    monkeypatch.setattr(account_step, "_submit", lambda sc, rx: submitted.append(True) or True)
+    monkeypatch.setattr(account_step, "_submit", lambda sc, rx, field_id: submitted.append((sc, field_id)) or True)
     monkeypatch.setattr(account_step, "_settle", lambda page: None)
 
     page = SimpleNamespace(url="https://example.com/verify")
@@ -145,7 +145,7 @@ def test_sms_otp_skips_gmail_wait_and_asks_app_immediately(monkeypatch):
     assert res == "ok"
     assert mail_called == []
     assert asked and asked[0][0] == "otp" and "SMS" in asked[0][2]
-    assert filled == ["482910"] and submitted == [True]
+    assert filled == ["482910"] and submitted == [(fake_scope, "a1")]
 
 
 def test_site_accounts_status_list_redacts_secrets(monkeypatch):

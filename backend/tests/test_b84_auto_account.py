@@ -125,3 +125,12 @@ def test_wrong_job_signup_is_ignored_even_when_host_matches(page):
     page.set_content(LOGIN_FORM + '<a href="Register?jobId=333">Register</a>')
     assert accounts.run(page, F, HOST, False) == "failed"
     assert page.url == LOGIN
+
+
+def test_otp_is_not_entered_on_another_employer_page(page):
+    page.goto("https://other.avature.net/verify")
+    page.set_content('<p>Enter the code sent via SMS</p><input autocomplete="one-time-code" id="otp">'
+                     '<button onclick="window.sent=true">Verify</button>')
+    result = accounts._verify(page, HOST, 0, lambda *a: "synthetic", lambda *a: {})
+    assert result == "failed"
+    assert page.input_value("#otp") == "" and not page.evaluate("!!window.sent")

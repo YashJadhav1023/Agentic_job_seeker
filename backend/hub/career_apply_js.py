@@ -608,6 +608,7 @@ BUTTONS_JS = r"""() => {
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
         .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
       workday_entry: el.matches('a[data-automation-id="adventureButton"]'),
+      phenom_entry: el.matches('a[data-ph-at-id="apply-link"][href]:not([download])'),
       smart_entry: el.matches('button[data-test="apply-button"],button[data-testid="apply-button"],a.js-oneclick[data-sr-track="apply"],#st-apply'),
       zoho_entry: el.matches('lyte-button#detail-page-applybtn > button') ? 'header'
         : el.matches('.cw-footer-action lyte-button > button.cw-aply-job-action') ? 'footer' : '',

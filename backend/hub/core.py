@@ -1247,7 +1247,7 @@ def _display_state(state: str, result: dict, has_questions) -> str:
         return "human_check"
     if state == "login_required":
         return "company_site" if code == "account_required" else "sign_in"
-    if code in ("step_stuck", "resume_not_selected") + NOT_SENT_CODES:
+    if code in ("step_stuck", "resume_not_selected", "posting_redirected") + NOT_SENT_CODES:
         return "failed"
     if code in _COMPANY_SITE_CODES or status == "no_form":
         return "company_site"
@@ -1266,6 +1266,8 @@ def application_display(state: str, result: dict | None = None, *, has_questions
     """-> {state, label, action, url}. has_questions=False: nothing to edit in the app, so the owner finishes on site."""
     key = _display_state(str(state or ""), result if isinstance(result, dict) else {}, has_questions)
     label, action = DISPLAY[key]
+    if key == "failed" and isinstance(result, dict) and result.get("reason_code") == "posting_redirected":
+        label = "Job link changed"
     return {"state": key, "label": label, "action": action, "url": url if action == "open_site" else ""}
 
 

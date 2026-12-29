@@ -42,6 +42,7 @@ _PLAIN_REASONS = {
     "login_expired": "Your sign-in for this site has expired; sign in again from the app.",
     "login": "Your sign-in for this site has expired; sign in again from the app.",
     "posting_unavailable": "This job posting is no longer available on the site.",
+    "posting_redirected": "This link now opens the employer's jobs list. Find a current link for this exact role.",
     "access_denied": "The site blocked the bot from opening this page.",
     "restricted": "The site blocked the bot from opening this page.",
     "rate_limited": "The site asked the bot to slow down; try again later.",
@@ -389,6 +390,7 @@ def items() -> list[dict]:
             fit = _funnel.fit_band(raw_score)
             copilot_ok = bool(
                 (apply_dest or row["url"] or "").startswith(("http://", "https://"))
+                and result.get("reason_code") != "posting_redirected"
                 and need in ("company_site", "human_check", "sign_in", "error")
             )
             out.append({

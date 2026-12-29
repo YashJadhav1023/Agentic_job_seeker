@@ -725,6 +725,25 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("skip", None, "resume already selected")
         if it == "resume":
             return ("upload", F["resume_path"], "resume") if F.get("resume_path") else unresolved("no resume file")
+        from career_apply_fields import file_doc_intent
+        import documents
+        doc_key = "cover_letter" if it == "cover_file" else file_doc_intent(label)
+        if doc_key == "kyc":
+            return unresolved("sensitive KYC document — upload manually on employer site")
+        if doc_key:
+            vault = F.get("documents")
+            if vault is None:
+                vault = documents.vault_paths()
+            entry = (vault or {}).get(doc_key)
+            tier = documents.tier_of(doc_key)
+            if tier == "auto" and entry and entry.get("path"):
+                return ("upload", entry["path"], f"vault:{doc_key}")
+            if tier == "ask":
+                approved = F.get("_approved_docs") or set()
+                if entry and entry.get("path") and doc_key in approved:
+                    return ("upload", entry["path"], f"vault_approved:{doc_key}")
+                spec_label = (documents.DOC_TYPES.get(doc_key) or {}).get("label") or doc_key
+                return unresolved(f"approval required to attach {spec_label}")
         return unresolved("cover letter file" if it == "cover_file" else "unidentified attachment (manual review required)")
     if kind == "checkbox":
         if it in SCREENING_BOOLEAN_INTENTS:

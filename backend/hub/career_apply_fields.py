@@ -354,6 +354,28 @@ RULES = [
 ]
 
 
+_FILE_DOC_RULES = [
+    ("kyc", re.compile(r"\b(?:pan\s*card|aadha?ar|passport(?!\s*(?:size\s*)?photo)|form[\s_-]*16|\buan\b|cancelled\s+cheque|bank\s+(?:details|statement|passbook))\b", re.I)),
+    ("payslips", re.compile(r"\b(?:pay\s*slips?|salary\s*slips?|pay\s*stubs?)\b", re.I)),
+    ("offer_letter", re.compile(r"\b(?:offer|appointment|appraisal|hike|increment)\s+letter\b", re.I)),
+    ("relieving_letter", re.compile(r"\b(?:relieving|experience)\s+letter\b", re.I)),
+    ("photo", re.compile(r"\b(?:passport[\s_-]*size\s+photo|headshot|candidate\s+photo|profile\s+photo|upload\s+photo|your\s+photo)\b", re.I)),
+    ("certifications", re.compile(r"\b(?:certifications?|certificates?)\b", re.I)),
+    ("degree", re.compile(r"\b(?:degree|mark\s*sheets?|transcripts?|provisional\s+certificate|diploma)\b", re.I)),
+    ("portfolio", re.compile(r"\b(?:portfolio|case\s+study|architecture\s+(?:pdf|doc))\b", re.I)),
+    ("cover_letter", re.compile(r"\bcover[\s_-]*letter\b", re.I)),
+]
+
+
+def file_doc_intent(label: str) -> str:
+    """Classify a file-upload control into a Document Vault type (or 'kyc' / ''). Never called on text fields."""
+    text = str(label or "")
+    for name, rx in _FILE_DOC_RULES:
+        if rx.search(text):
+            return name
+    return ""
+
+
 def _relocate_and_shifts(label: str) -> bool:
     """One yes/no that asks about moving AND shift work: neither profile fact answers it alone (a saved answer can)."""
     return bool(RELOCATE_RX.search(label) and SHIFT_WORK_RX.search(label))

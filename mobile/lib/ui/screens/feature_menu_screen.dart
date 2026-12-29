@@ -136,6 +136,15 @@ const featureGroups = <String, List<FeatureEntry>>{
   'Resume & profile': [
     resumeAndAts,
     FeatureEntry(
+      'Document Vault',
+      'Upload safe docs once; HR docs always ask first; KYC stays manual.',
+      Icons.folder_shared_outlined,
+      '/documents',
+      keywords:
+          'documents vault cover letter certifications degree photo portfolio payslips offer relieving attachments',
+      lucide: 'folder',
+    ),
+    FeatureEntry(
       'Candidate Profile',
       'Job preferences, experience, screening questions and saved form answers.',
       Icons.badge_outlined,

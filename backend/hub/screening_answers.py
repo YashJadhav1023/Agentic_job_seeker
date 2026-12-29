@@ -5,9 +5,24 @@ from datetime import date
 import math
 import re
 
-ALIASES = {"k8s": "kubernetes", "js": "javascript", "ts": "typescript",
-           "nodejs": "node.js", "node js": "node.js", "postgres": "postgresql",
-           "py": "python"}
+ALIASES = {
+    "k8s": "kubernetes",
+    "js": "javascript",
+    "ts": "typescript",
+    "nodejs": "node.js",
+    "node js": "node.js",
+    "postgres": "postgresql",
+    "py": "python",
+    "aws cloud": "aws",
+    "amazon web services": "aws",
+    "gcp cloud": "gcp",
+    "google cloud": "gcp",
+    "google cloud platform": "gcp",
+    "azure cloud": "azure",
+    "microsoft azure": "azure",
+    "docker containers": "docker",
+    "ci/cd pipelines": "ci/cd",
+}
 
 BOOL_FIELDS = ("can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
                "is_18_or_older", "previously_employed_here", "has_valid_passport")

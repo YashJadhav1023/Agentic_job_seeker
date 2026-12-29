@@ -779,6 +779,50 @@ def create_app() -> FastAPI:
             out["naukri_sync"] = await run_in_threadpool(server.sync_resume, {})
         return out
 
+    # ---- Document Vault (auto / ask / blocked tiers enforced in documents.py)
+    @app.get("/api/v1/documents", dependencies=auth)
+    def list_documents():
+        import documents
+        return documents.list_all()
+
+    @app.post("/api/v1/documents/{doc_type}", dependencies=auth)
+    async def upload_document(doc_type: str, file: UploadFile = File(...)):
+        import documents
+        try:
+            data = await file.read(documents.MAX_DOC_BYTES + 1)
+        finally:
+            await file.close()
+        if len(data) > documents.MAX_DOC_BYTES:
+            raise HTTPException(413, "document must be <= 5 MB")
+        try:
+            entry = await run_in_threadpool(documents.save_upload, doc_type, data, file.filename or "document")
+            return {"document": entry}
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/v1/documents/{doc_type}/file", dependencies=auth)
+    def get_document_file(doc_type: str):
+        import documents
+        try:
+            got = documents.get_file(doc_type)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if got is None:
+            raise HTTPException(404, "document not uploaded")
+        path, meta = got
+        return FileResponse(path, media_type=meta["mime_type"], filename=meta["filename"])
+
+    @app.delete("/api/v1/documents/{doc_type}", dependencies=auth)
+    def delete_document(doc_type: str):
+        import documents
+        try:
+            removed = documents.delete_doc(doc_type)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"deleted": removed, "doc_type": doc_type}
+
     @app.get("/api/v1/accounts", dependencies=auth)
     def accounts():
         p = core.load_profile()

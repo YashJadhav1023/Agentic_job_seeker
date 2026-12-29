@@ -20,8 +20,8 @@ from typing import Any
 import core
 import form_qa
 import llm
-from career_apply_fields import NO_LLM, intent, is_captcha_text
-from screening_answers import skill_threshold
+from career_apply_fields import NO_LLM, SALARY_INTENTS, facts, intent, is_captcha_text
+from screening_answers import month_skill, skill_question, skill_threshold, verified_skill_years
 
 MAX_MASTER_PROMPT_CHARS = 24_000
 MAX_BRIEF_CHARS = 6_000
@@ -224,6 +224,8 @@ def _build_generator_system_prompt() -> str:
         + "\n\n".join(cards)
         + "\n\n# FINAL COVERAGE CHECK (perform silently before outputting JSON)\n"
         "- Every project, employer, tool, degree, metric, and preference from DATA survived verbatim.\n"
+        "- Write individual facts as Label: value, one per line. For each explicitly stated skill duration, "
+        "use Skill: N years. Keep Total experience separate. Never infer a skill duration from total tenure.\n"
         "- Nothing was invented or guessed; missing recruiter facts appear in missing_items.\n"
         "- No system/JSON/rule instructions leaked into master_prompt.\n\n"
         "# OUTPUT CONTRACT\n"
@@ -316,20 +318,25 @@ def is_hard_gated(question: str, kind: str = "text", *, intent_name: str = "") -
     q = str(question or "").strip()
     k = str(kind or "text").strip().lower()
     if k in _BLOCKED_KINDS:
-        return f"Field type '{k}' is blocked from AI autofill."
+        return "Complete this step on the application page."
     if not q:
         return "Question label is empty."
+    if re.fullmatch(r"(?:(?:phone|telephone) )?device type[?*: ]*", q, re.I):
+        return "Choose the device type for this number in the app."
     if is_captcha_text(q):
         return "Security/CAPTCHA checks require manual completion."
     if _HARD_BLOCK_RX.search(q):
         return "Sensitive/KYC/declaration fields require manual review."
-    if form_qa.is_sensitive(q, intent_name):
-        return "Consent, legal, eligibility, or compensation fields require explicit user input."
     it = intent_name or intent({"kind": k, "label": q})
+    if it == "skill_years" or skill_threshold(q):
+        return ("Add a duration for this skill in your Master Profile, for example AWS: 1 year. "
+                "Check for conflicting entries or choices that don’t match.")
+    if it in SALARY_INTENTS:
+        return "Specify your salary and currency in the profile and question, for example expected CTC in INR."
+    if form_qa.is_sensitive(q, intent_name):
+        return "This question needs an explicit answer for the employer or location."
     if it in NO_LLM:
-        return f"Field '{it}' is restricted from AI inference."
-    if skill_threshold(q):
-        return "Numeric skill-year cutoffs require an explicit saved fact."
+        return "Add the exact detail to your Master Profile or save an answer to this question."
     return ""
 
 
@@ -669,6 +676,53 @@ def validate_qa_reply(
     ]
 
 
+def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
+    """Use the same explicit facts and option matching as the application worker, without a model."""
+    from career_apply_decide import decide_question
+
+    label, options = q["question"], q["options"]
+    if (not label or q["multi"] or q["kind"] not in {"text", "textarea", "number", "radio", "select", "tel", "email", "url"}
+            or _HARD_BLOCK_RX.search(label) or is_captcha_text(label)):
+        return None
+    it = intent({"kind": "radio" if options else "text", "label": label})
+    if it in {"captcha", "consent", "marketing", "demographic", "prev_employee"}:
+        return None
+    if it == "hear" and not (candidate.get("how_did_you_hear") or job.get("source")):
+        return None
+    if form_qa.is_sensitive(label, it) and it not in SALARY_INTENTS | {
+        "current_company", "work_auth", "sponsorship", "adult", "nationality",
+    }:
+        return None
+    simple_skills = re.fullmatch(r"(?:what are your |list your |your )?(?:technical )?(?:skills|technologies|tools|tech stack)[?*: ]*", label, re.I)
+    if it not in NO_LLM and it != "website" and not simple_skills and form_qa.answer_key(label) not in candidate["qa"]:
+        return None
+    threshold = skill_threshold(label)
+    skill = threshold[0] if threshold else skill_question(label) or month_skill(label)
+    answer = decide_question(label, options, candidate, job)
+    if skill and answer is None:
+        if skill in candidate["skill_years"] and candidate["skill_years"][skill] is None:
+            reason = f"Your Master Profile gives different durations for {skill.upper()}. Keep one duration and try again."
+        elif verified_skill_years(candidate, skill) is None:
+            reason = f"Add your actual {skill.upper()} duration on its own line in your Master Profile, in years or months."
+        else:
+            reason = "Your experience does not match the available choices. Review the options on the application."
+        return _abstain(q["id"], reason)
+    if answer is None or not str(answer).strip():
+        return None
+    text = str(answer)
+    if options and options.count(text) != 1:
+        return None
+    if type(q["max_chars"]) is int and 0 < q["max_chars"] < len(text):
+        return _abstain(q["id"], "The answer exceeds the field length. Enter a shorter answer.")
+    source = "Profile or saved answer"
+    if skill:
+        duration = verified_skill_years(candidate, skill)
+        if duration is not None:
+            source = f"{skill.upper()}: {duration:g} year" + ("" if duration == 1 else "s")
+    return {"id": q["id"], "status": "answered", "mode": "mapped" if options or threshold else "direct",
+            "answer": text, "confidence": 1.0, "source_quote": source, "missing_reason": "", "blocked": False}
+
+
 def answer_questions(
     questions: list[dict],
     *,
@@ -679,7 +733,7 @@ def answer_questions(
     retries: int = 0,
     primary_only: bool = True,
 ) -> list[dict[str, Any]]:
-    """Answer eligible questions strictly from Master Profile Prompt + scoped VERIFIED_ADDITIONS."""
+    """Resolve explicit facts first. Send only remaining eligible questions to the model."""
     prof = profile if profile is not None else core.load_profile()
     mp = str(
         master_prompt if master_prompt is not None else (prof.get("applicant") or {}).get("master_prompt") or ""
@@ -698,7 +752,20 @@ def answer_questions(
 
     results: dict[str, dict[str, Any]] = {}
     eligible: list[dict[str, Any]] = []
+    candidate = facts({**prof, "applicant": {**(prof.get("applicant") or {}), "master_prompt": mp}})
+    candidate["qa"] = form_qa.answers(str(job_info.get("company") or ""), location=str(job_info.get("location") or ""))
+    # The worker already has resume text. Read it at most once here, only for a missing skill duration.
     for q in normalized:
+        threshold = skill_threshold(q["question"])
+        skill = threshold[0] if threshold else skill_question(q["question"]) or month_skill(q["question"])
+        if skill and skill not in candidate["skill_years"] and verified_skill_years(candidate, skill) is None:
+            candidate["resume_text"] = _read_resume_safe(prof)
+            break
+    for q in normalized:
+        local = _local_answer(q, candidate, job_info)
+        if local is not None:
+            results[q["id"]] = local
+            continue
         gate = is_hard_gated(q["question"], q["kind"])
         if gate:
             results[q["id"]] = _abstain(q["id"], gate, blocked=True)

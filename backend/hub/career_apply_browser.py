@@ -3761,7 +3761,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if account is None:
             return "failed"
         try:
-            return account(page) or "failed"
+            outcome = account(page) or "failed"
+            issue = getattr(account, "last_issue", None)
+            if outcome == "failed" and isinstance(issue, str) and issue:
+                res["account_issue"] = issue
+            return outcome
         except Exception:  # noqa: BLE001 - a broken sign-up page falls back to the user
             return "failed"
 
@@ -3856,7 +3860,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 import account_step
                 import site_accounts
                 from urllib.parse import urljoin
-                saved = site_accounts.get(urlparse(page.url).hostname or "")
+                host = urlparse(page.url).hostname or ""
+                saved = site_accounts.get(host) or site_accounts.pending(host)
                 cands = [b for b in cands if account_step._account_action(b)
                          and (not b.get("href") or _same_application_origin(page.url, urljoin(page.url, b["href"])))]
                 preferred = [b for b in cands if bool(re.search(
@@ -3889,6 +3894,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             ok = past_login(res["reason"]) if res["status"] == "login" else hand_over("human_check", res["reason"])
             if ok:
                 settle(page, 6000, 700)
+                res.pop("account_issue", None)
                 _dismiss_cookies(page)
                 if res.get("reason_code") == "human_verification":
                     res.pop("reason_code")
@@ -4559,11 +4565,19 @@ def make_account(profile: dict, F: dict, job: dict):
 
     def account(page):
         host = urlparse(page.url).hostname or ""
+        account.last_issue = ""
+
+        def account_log(message):
+            match = re.search(r"\(([a-z_]{3,50})\)$", message)
+            if match:
+                account.last_issue = match[1]
+            print(message, flush=True)
+
         try:
             # N13: a sign-up or sign-in can make the site email a code that names no application: hold the
             # platform's mail lock from before that click until the code is used (one open challenge per platform).
             with verify_mail.challenge(host):
-                return account_step.run(page, F, host, False, ask_value=ask_account, wait_mail=wait_mail)
+                return account_step.run(page, F, host, False, ask_value=ask_account, wait_mail=wait_mail, log=account_log)
         except TimeoutError:
             return "failed"  # another lane keeps its challenge open on this platform
     # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if

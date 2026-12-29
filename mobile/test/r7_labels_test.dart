@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 
 import 'screen_regressions_test.dart'
     show fixtureClient, phoneSize, reveal, runnerApp, toolResponse, verifySpec;
+import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 void main() {
@@ -232,6 +233,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openProfileDetails(tester);
     final section = find.byKey(const ValueKey('screening-answers'));
     final scroll = find
         .descendant(

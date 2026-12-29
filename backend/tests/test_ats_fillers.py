@@ -45,7 +45,10 @@ def F(tmp_path):
     pdf.write_bytes(b"%PDF-1.4 test")
     p = dict(PROFILE)
     p["applicant"] = dict(PROFILE["applicant"], resume_path=str(pdf))
-    return ca.facts(p, "Worked at Beta Corp on Kubernetes")
+    facts = ca.facts(p, "Worked at Beta Corp on Kubernetes")
+    facts["how_did_you_hear"] = "Company Website"
+    facts["qa"] = {"phone device type": "Mobile"}
+    return facts
 
 
 @pytest.fixture
@@ -547,3 +550,38 @@ def test_workday_apply_that_shows_a_confirmation_is_applied(browser, F, tmp_path
              WD_JOB + "/apply": "<title>Acme Careers</title><h2>Thank you for applying</h2><p>Your application has been received.</p>"}
     res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
     assert res["status"] == "applied" and res["submission_confirmed"] is True and res["submission_attempted"] is True, res
+
+
+def test_source_search_reaches_leaf_and_does_not_overwrite_phone_type(browser, F):
+    from ats import workday
+    page = browser.new_page()
+    try:
+        page.set_content("""<div><label for=source--source>How Did You Hear About Us?*</label>
+          <div data-automation-id=multiselectInputContainer><input id=source--source placeholder=Search required
+          onclick="show('Job Boards')" oninput="if(this.value==='LinkedIn')show('LinkedIn')"></div>
+          <div id=selection></div><div id=choices></div></div>
+          <div><label for=phoneNumber--phoneType>Phone Device Type*</label>
+            <button aria-haspopup=listbox aria-required=true id=phoneNumber--phoneType onclick="phoneTypes(this)">Select One</button></div>
+          <script>
+          function show(t) {
+            choices.innerHTML='<div data-automation-id=promptOption>'+t+'</div>';
+            choices.firstChild.onclick=()=>{selection.innerHTML='<div data-automation-id=selectedItem>'+t+'</div>';choices.innerHTML=''}
+          }
+          function phoneTypes(b) {
+            choices.innerHTML='<div role=option>Mobile</div><div role=option>Landline</div>';
+            for(const opt of choices.children)opt.onclick=()=>{b.innerText=opt.innerText;choices.innerHTML=''}
+          }
+          document.onkeydown=e=>{if(e.key==='Escape')choices.innerHTML=''}
+          </script>""")
+        facts = {**F, "qa": {}, "how_did_you_hear": "LinkedIn"}
+        job = {"source": "career-freehire"}
+        missing = workday.prepare("workday", page, facts, job)
+        assert page.locator("#selection").inner_text() == "LinkedIn"
+        assert len(missing) == 1 and "Phone Device Type" in missing[0]
+        assert job["_missing_options"][missing[0]] == ["Mobile", "Landline"]
+        assert page.locator("button").inner_text() == "Select One"
+        facts["qa"]["phone device type"] = "Landline"
+        assert workday.prepare("workday", page, facts, job) == []
+        assert page.locator("button").inner_text() == "Landline"
+    finally:
+        page.close()

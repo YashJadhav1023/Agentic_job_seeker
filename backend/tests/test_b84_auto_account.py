@@ -187,3 +187,55 @@ def test_signup_memory_requires_verified_transition_and_never_overrides_differen
     assert all(set(r["recipe"]) == {"control"} for r in rows)
     links = [dict(tag="a", href=LOGIN), dict(tag="a", href=METHODS)]
     assert form_layouts.select_account_control(LOGIN, "open_signup", links) == (None, None)
+
+
+@pytest.mark.parametrize('control', [
+    '<div role="button" onclick="document.body.innerHTML=\'Done\'">Create Account</div>',
+    '<button type=button disabled id=register onclick="document.body.innerHTML=\'Done\'">Create Account</button>'
+    '<script>document.addEventListener("focusout",e=>{if(e.target.type==="password")'
+    'setTimeout(()=>document.getElementById("register").disabled=false,100)})</script>',
+])
+def test_custom_or_delayed_account_action_is_clicked_once(page, control):
+    page.goto(LOGIN)
+    page.set_content('<h1>Create Account</h1><form><input type=email><input type=password>'
+                     '<input type=password>' + control + '</form>')
+    assert accounts.run(page, F, HOST, False) == "ok"
+    assert page.locator("body").inner_text() == 'Done'
+    assert site_accounts.get(HOST) and not site_accounts.pending(HOST)
+
+
+def test_missing_submit_does_not_leave_phantom_signup_lock(page):
+    page.goto(LOGIN)
+    page.set_content('<form><input type=email><input type=password><input type=password></form>'
+                     '<form><div role=button onclick="window.wrong=true">Create Account</div></form>')
+    assert accounts.run(page, F, HOST, False) == "failed"
+    assert not site_accounts.pending(HOST) and not site_accounts.get(HOST)
+    assert not page.evaluate("window.wrong")
+
+
+def test_existing_pending_handoff_opens_sign_in_without_using_unverified_password(page, monkeypatch):
+    page.goto(BASE + "Choose")
+    page.set_content(CHOICE)
+    site_accounts.create(HOST, F["email"], pending=True)
+    monkeypatch.setattr(site_accounts, "create", lambda *a, **kw: pytest.fail("duplicate signup"))
+    assert accounts.run(page, F, HOST, False) == "failed"
+    assert page.url == LOGIN and page.input_value("#pw") == ""
+    assert site_accounts.pending(HOST)
+
+
+def test_registration_failure_reaches_the_application_review():
+    import selected_apply
+    result = selected_apply.review_reason(
+        {"status": "login", "ats": "workday", "account_issue": "unconfirmed_registration",
+         "submission_attempted": False}, "career", POST)
+    assert result["reason_code"] == "account_required"
+    assert "Sign in with your existing account" in result["reason"]
+
+
+def test_unsent_cleanup_keeps_replaced_or_confirmed_credentials(page):
+    old = site_accounts.create(HOST, F["email"], pending=True)
+    current = site_accounts.create(HOST, F["email"], pending=True)
+    assert not site_accounts.release_unsent(HOST, old)
+    assert site_accounts.confirm(HOST)
+    assert not site_accounts.release_unsent(HOST, current)
+    assert site_accounts.get(HOST)["password"] == current

@@ -1304,504 +1304,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  // Header Explanation Card with Sync Resume option
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceOf(context),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppTheme.borderOf(context)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.auto_awesome_rounded,
-                              color: AppTheme.textSecondaryOf(context),
-                              size: 24,
-                            ),
-                            SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Your application facts',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.textOf(context),
-                                    ),
-                                  ),
-                                  SizedBox(height: 2),
-                                  Text(
-                                    'Add facts you can confirm. Leave unknown details blank; forms that need them should ask you.',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: AppTheme.textSecondaryOf(context),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton.tonalIcon(
-                          onPressed: _syncingResume || _loading || _saving
-                              ? null
-                              : _syncResume,
-                          icon: _syncingResume
-                              ? SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: AppTheme.primaryOf(context),
-                                  ),
-                                )
-                              : const Icon(Icons.sync_rounded, size: 18),
-                          label: Text(
-                            _syncingResume
-                                ? 'Reviewing Resume with AI...'
-                                : 'Review suggestions from resume',
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 12,
-                              horizontal: 16,
-                            ),
-                            backgroundColor: AppTheme.primarySoftOf(context),
-                            foregroundColor: AppTheme.primaryOf(context),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // 1. Accordion: Compensation & Notice Period (PRIMARY FOCUS)
-                  _buildAccordion(
-                    icon: Icons.payments_outlined,
-                    iconColor: AppTheme.textSecondaryOf(context),
-                    title: 'Compensation & Notice Period',
-                    subtitle:
-                        'Current CTC, expected salary, and notice days for ATS',
-                    initiallyExpanded: true,
-                    children: [
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _currentCtcCtrl,
-                              label: 'Current CTC (INR)',
-                              hint: 'e.g. 600000',
-                              keyboardType: TextInputType.number,
-                              prefixIcon: Icons.currency_rupee_rounded,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _expectedCtcCtrl,
-                              label: 'Expected CTC (INR)',
-                              hint: 'e.g. 1200000',
-                              keyboardType: TextInputType.number,
-                              prefixIcon: Icons.trending_up_rounded,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _minCtcCtrl,
-                              label: 'Minimum CTC (INR)',
-                              hint: 'e.g. 900000',
-                              keyboardType: TextInputType.number,
-                              prefixIcon: Icons.lock_outline_rounded,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _noticeDaysCtrl,
-                              label: 'Notice Period (Days)',
-                              hint: 'e.g. 15, 30, 60, 90',
-                              keyboardType: TextInputType.number,
-                              prefixIcon: Icons.calendar_today_rounded,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildDropdown(
-                              label: 'Currently Serving Notice?',
-                              value: _servingNotice,
-                              items: const ['No', 'Yes', 'Immediate'],
-                              onChanged: (v) =>
-                                  setState(() => _servingNotice = v ?? ''),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _lastWorkingDayCtrl,
-                              label: 'Last Working Day (if any)',
-                              hint: 'YYYY-MM-DD',
-                              prefixIcon: Icons.event_available_rounded,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 2. Accordion: Role & Experience
-                  _buildAccordion(
-                    icon: Icons.work_outline_rounded,
-                    iconColor: AppTheme.primaryOf(context),
-                    title: 'Current Role & Experience',
-                    subtitle: 'Current title, company, years, and target roles',
-                    children: [
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _currentTitleCtrl,
-                              label: 'Current Job Title',
-                              hint: 'e.g. DevOps Engineer',
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _currentCompanyCtrl,
-                              label: 'Current Company',
-                              hint: 'e.g. Acme Tech',
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            flex: 1,
-                            child: _buildTextField(
-                              controller: _experienceYearsCtrl,
-                              label: 'Total Exp (Years)',
-                              hint: 'e.g. 2.5',
-                              keyboardType: TextInputType.number,
-                              onChanged: (_) => setState(() {
-                                _prefilledExpFromResume = false;
-                              }),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            flex: 2,
-                            child: _buildTextField(
-                              controller: _headlineCtrl,
-                              label: 'Professional Headline',
-                              hint: 'e.g. DevOps & Cloud Engineer',
-                            ),
-                          ),
-                        ],
-                      ),
-                      ..._buildResumeExperienceHint(context),
-                      const SizedBox(height: 12),
-                      _buildJobYearsSection(context),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _keywordsCtrl,
-                        label: 'Target Job Titles (comma separated)',
-                        hint: 'DevOps Engineer, Cloud Engineer, SRE, Platform Engineer',
-                        helperText: 'Titles searched and matched on LinkedIn, Naukri, & Career pages',
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _skillsCtrl,
-                        label: 'Core Skills (comma separated)',
-                        hint: 'AWS, Docker, Kubernetes, Terraform, CI/CD, Python, Linux',
-                        helperText: 'Used to score job match relevance',
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 3. Accordion: Location & Contact
-                  _buildAccordion(
-                    icon: Icons.location_on_outlined,
-                    iconColor: AppTheme.textSecondaryOf(context),
-                    title: 'Location & Contact Details',
-                    subtitle:
-                        'Full name, email, phone, and relocation preferences',
-                    children: [
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _nameCtrl,
-                              label: 'Full Name',
-                              hint: 'Candidate Name',
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _phoneCtrl,
-                              label: 'Phone Number',
-                              hint: '+91 9876543210',
-                              keyboardType: TextInputType.phone,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _emailCtrl,
-                        label: 'Email Address',
-                        hint: 'you@example.com',
-                        keyboardType: TextInputType.emailAddress,
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _cityCtrl,
-                              label: 'City',
-                              hint: 'Your city',
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _stateCtrl,
-                              label: 'State',
-                              hint: 'State or region',
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _countryCtrl,
-                              label: 'Country',
-                              hint: 'Your country',
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _postalCodeCtrl,
-                              label: 'Postal Code',
-                              hint: 'Postal / ZIP code',
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildDropdown(
-                              label: 'Willing to Relocate?',
-                              value: _willingToRelocate,
-                              items: const [
-                                'Yes',
-                                'No',
-                                'Remote Only',
-                                'Hybrid Only',
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => _willingToRelocate = v ?? ''),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _prefLocationsCtrl,
-                        label: 'Preferred Target Locations (comma separated)',
-                        hint: 'Any city, state, country, or Remote',
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 4. Accordion: Education & Work Eligibility (ATS EEO)
-                  _buildAccordion(
-                    icon: Icons.school_outlined,
-                    iconColor: AppTheme.primaryOf(context),
-                    title: 'Education & Work Eligibility',
-                    subtitle: 'Education, eligibility and optional demographic answers',
-                    children: [
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _degreeCtrl,
-                              label: 'Degree',
-                              hint: 'B.Tech / B.E. / BCA / M.S.',
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _branchCtrl,
-                              label: 'Branch / Major',
-                              hint: 'Computer Science',
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _universityCtrl,
-                        label: 'College / University',
-                        hint: 'e.g. Pune University',
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _gradYearCtrl,
-                              label: 'Graduation Year',
-                              hint: '2024',
-                              keyboardType: TextInputType.number,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildTextField(
-                              controller: _gpaCtrl,
-                              label: 'GPA / Percentage',
-                              hint: '8.2 or 78%',
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildDropdown(
-                              label:
-                                  'Authorized to work in the country you live in?',
-                              value: _workAuth,
-                              items: const ['Yes', 'No'],
-                              onChanged: (v) =>
-                                  setState(() => _workAuth = v ?? ''),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildDropdown(
-                              label: 'Requires Sponsorship?',
-                              value: _sponsorship,
-                              items: const ['No', 'Yes'],
-                              onChanged: (v) =>
-                                  setState(() => _sponsorship = v ?? ''),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _ResponsiveFields(
-                        children: [
-                          Expanded(
-                            child: _buildDropdown(
-                              label: 'Gender (EEO)',
-                              value: _gender,
-                              items: const [
-                                'Prefer not to say',
-                                'Male',
-                                'Female',
-                                'Non-binary',
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => _gender = v ?? ''),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _buildDropdown(
-                              label: 'Disability Status',
-                              value: _disability,
-                              items: const ['Prefer not to say', 'No', 'Yes'],
-                              onChanged: (v) =>
-                                  setState(() => _disability = v ?? ''),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 5. Accordion: Links & Portfolio
-                  _buildAccordion(
-                    icon: Icons.link_rounded,
-                    iconColor: AppTheme.textSecondaryOf(context),
-                    title: 'Social & Portfolio Links',
-                    subtitle:
-                        'LinkedIn, GitHub, portfolio website, and cover note',
-                    children: [
-                      _buildTextField(
-                        controller: _linkedinCtrl,
-                        label: 'LinkedIn Profile URL',
-                        hint: 'https://linkedin.com/in/username',
-                        prefixIcon: Icons.business_center_rounded,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _githubCtrl,
-                        label: 'GitHub Profile URL',
-                        hint: 'https://github.com/username',
-                        prefixIcon: Icons.code_rounded,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _portfolioCtrl,
-                        label: 'Portfolio / Personal Website',
-                        hint: 'https://yourwebsite.com',
-                        prefixIcon: Icons.language_rounded,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildTextField(
-                        controller: _coverNoteCtrl,
-                        label: 'Default Cover Note / Note to Recruiter',
-                        hint: 'Hello! I am excited to apply for this role. My resume is attached...',
-                        maxLines: 3,
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 5b. Accordion: Master Profile Prompt (BYOK grounded autonomous Q&A)
                   _buildAccordion(
                     key: const ValueKey('master-profile-prompt'),
                     icon: Icons.auto_awesome_outlined,
@@ -1811,24 +1313,13 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                       if (open) _loadAdditions();
                     },
                     subtitle: _masterPromptCtrl.text.trim().isEmpty
-                        ? 'Auto-generate once from your resume to answer open-ended questions'
-                        : '${_masterPromptCtrl.text.trim().length} / 24000 chars · grounded AI answers',
+                        ? 'Add your experience, skills and preferences in one place'
+                        : '${_masterPromptCtrl.text.trim().length} / 24000 characters · edit or test answers',
                     children: _buildMasterPromptChildren(),
                   ),
 
                   const SizedBox(height: 12),
 
-                  // 6. Accordion: Pre-Answered ATS Screening Questions (form_qa)
-                  _buildAccordion(
-                    key: const ValueKey('screening-answers'),
-                    icon: Icons.fact_check_outlined,
-                    iconColor: AppTheme.primaryOf(context),
-                    title: 'Screening answers',
-                    subtitle:
-                        'Reusable answers for common application questions',
-                    children: _screeningFields(),
-                  ),
-                  const SizedBox(height: 12),
                   _buildAccordion(
                     key: _savedAnswersKey,
                     initiallyExpanded: widget.initialSection == 'answers',
@@ -1852,44 +1343,562 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
 
                   const SizedBox(height: 12),
 
-                  // 7. Accordion: Raw YAML View
                   _buildAccordion(
-                    icon: Icons.code_rounded,
+                    key: const ValueKey('advanced-profile-details'),
+                    icon: Icons.tune_rounded,
                     iconColor: AppTheme.textSecondaryOf(context),
-                    title: 'Advanced: Raw YAML File',
-                    subtitle:
-                        'View and manually edit profile.yaml directly on disk',
+                    title: 'Advanced details',
+                    subtitle: 'Contact, pay, eligibility, job filters and other individual fields',
                     children: [
-                      TextField(
-                        controller: _yamlCtrl,
-                        maxLines: 15,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          height: 1.4,
-                          color: AppTheme.textOf(context),
+                      // Header Explanation Card with Sync Resume option
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceOf(context),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppTheme.borderOf(context)),
                         ),
-                        decoration: const InputDecoration(
-                          hintText: '# YAML profile contents',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  color: AppTheme.textSecondaryOf(context),
+                                  size: 24,
+                                ),
+                                SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Your application facts',
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.textOf(context),
+                                        ),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'These fields fill gaps in your Master Profile. You can also review suggestions from your resume.',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: AppTheme.textSecondaryOf(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            FilledButton.tonalIcon(
+                              onPressed: _syncingResume || _loading || _saving
+                                  ? null
+                                  : _syncResume,
+                              icon: _syncingResume
+                                  ? SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppTheme.primaryOf(context),
+                                      ),
+                                    )
+                                  : const Icon(Icons.sync_rounded, size: 18),
+                              label: Text(
+                                _syncingResume
+                                    ? 'Reviewing Resume with AI...'
+                                    : 'Review suggestions from resume',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                  horizontal: 16,
+                                ),
+                                backgroundColor: AppTheme.primarySoftOf(context),
+                                foregroundColor: AppTheme.primaryOf(context),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+
+                      // Structured details remain available for clients that use individual fields.
+                      _buildAccordion(
+                        icon: Icons.payments_outlined,
+                        iconColor: AppTheme.textSecondaryOf(context),
+                        title: 'Compensation & Notice Period',
+                        subtitle:
+                            'Current CTC, expected salary, and notice days for ATS',
+                        initiallyExpanded: true,
                         children: [
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: const Text('Save form & refresh YAML'),
-                            onPressed: _saving ? null : _saveForm,
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _currentCtcCtrl,
+                                  label: 'Current CTC (INR)',
+                                  hint: 'e.g. 600000',
+                                  keyboardType: TextInputType.number,
+                                  prefixIcon: Icons.currency_rupee_rounded,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _expectedCtcCtrl,
+                                  label: 'Expected CTC (INR)',
+                                  hint: 'e.g. 1200000',
+                                  keyboardType: TextInputType.number,
+                                  prefixIcon: Icons.trending_up_rounded,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.save_rounded, size: 16),
-                            label: const Text('Save Raw YAML'),
-                            onPressed: _saving ? null : _saveRawYaml,
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _minCtcCtrl,
+                                  label: 'Minimum CTC (INR)',
+                                  hint: 'e.g. 900000',
+                                  keyboardType: TextInputType.number,
+                                  prefixIcon: Icons.lock_outline_rounded,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _noticeDaysCtrl,
+                                  label: 'Notice Period (Days)',
+                                  hint: 'e.g. 15, 30, 60, 90',
+                                  keyboardType: TextInputType.number,
+                                  prefixIcon: Icons.calendar_today_rounded,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildDropdown(
+                                  label: 'Currently Serving Notice?',
+                                  value: _servingNotice,
+                                  items: const ['No', 'Yes', 'Immediate'],
+                                  onChanged: (v) =>
+                                      setState(() => _servingNotice = v ?? ''),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _lastWorkingDayCtrl,
+                                  label: 'Last Working Day (if any)',
+                                  hint: 'YYYY-MM-DD',
+                                  prefixIcon: Icons.event_available_rounded,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
+
+                      const SizedBox(height: 12),
+
+                      // 2. Accordion: Role & Experience
+                      _buildAccordion(
+                        icon: Icons.work_outline_rounded,
+                        iconColor: AppTheme.primaryOf(context),
+                        title: 'Current Role & Experience',
+                        subtitle: 'Current title, company, years, and target roles',
+                        children: [
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _currentTitleCtrl,
+                                  label: 'Current Job Title',
+                                  hint: 'e.g. DevOps Engineer',
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _currentCompanyCtrl,
+                                  label: 'Current Company',
+                                  hint: 'e.g. Acme Tech',
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                flex: 1,
+                                child: _buildTextField(
+                                  controller: _experienceYearsCtrl,
+                                  label: 'Total Exp (Years)',
+                                  hint: 'e.g. 2.5',
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) => setState(() {
+                                    _prefilledExpFromResume = false;
+                                  }),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                flex: 2,
+                                child: _buildTextField(
+                                  controller: _headlineCtrl,
+                                  label: 'Professional Headline',
+                                  hint: 'e.g. DevOps & Cloud Engineer',
+                                ),
+                              ),
+                            ],
+                          ),
+                          ..._buildResumeExperienceHint(context),
+                          const SizedBox(height: 12),
+                          _buildJobYearsSection(context),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _keywordsCtrl,
+                            label: 'Target Job Titles (comma separated)',
+                            hint: 'DevOps Engineer, Cloud Engineer, SRE, Platform Engineer',
+                            helperText: 'Titles searched and matched on LinkedIn, Naukri, & Career pages',
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _skillsCtrl,
+                            label: 'Core Skills (comma separated)',
+                            hint: 'AWS, Docker, Kubernetes, Terraform, CI/CD, Python, Linux',
+                            helperText: 'Used to score job match relevance',
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      // 3. Accordion: Location & Contact
+                      _buildAccordion(
+                        icon: Icons.location_on_outlined,
+                        iconColor: AppTheme.textSecondaryOf(context),
+                        title: 'Location & Contact Details',
+                        subtitle:
+                            'Full name, email, phone, and relocation preferences',
+                        children: [
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _nameCtrl,
+                                  label: 'Full Name',
+                                  hint: 'Candidate Name',
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _phoneCtrl,
+                                  label: 'Phone Number',
+                                  hint: '+91 9876543210',
+                                  keyboardType: TextInputType.phone,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _emailCtrl,
+                            label: 'Email Address',
+                            hint: 'you@example.com',
+                            keyboardType: TextInputType.emailAddress,
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _cityCtrl,
+                                  label: 'City',
+                                  hint: 'Your city',
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _stateCtrl,
+                                  label: 'State',
+                                  hint: 'State or region',
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _countryCtrl,
+                                  label: 'Country',
+                                  hint: 'Your country',
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _postalCodeCtrl,
+                                  label: 'Postal Code',
+                                  hint: 'Postal / ZIP code',
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildDropdown(
+                                  label: 'Willing to Relocate?',
+                                  value: _willingToRelocate,
+                                  items: const [
+                                    'Yes',
+                                    'No',
+                                    'Remote Only',
+                                    'Hybrid Only',
+                                  ],
+                                  onChanged: (v) =>
+                                      setState(() => _willingToRelocate = v ?? ''),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _prefLocationsCtrl,
+                            label: 'Preferred Target Locations (comma separated)',
+                            hint: 'Any city, state, country, or Remote',
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      // 4. Accordion: Education & Work Eligibility (ATS EEO)
+                      _buildAccordion(
+                        icon: Icons.school_outlined,
+                        iconColor: AppTheme.primaryOf(context),
+                        title: 'Education & Work Eligibility',
+                        subtitle: 'Education, eligibility and optional demographic answers',
+                        children: [
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _degreeCtrl,
+                                  label: 'Degree',
+                                  hint: 'B.Tech / B.E. / BCA / M.S.',
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _branchCtrl,
+                                  label: 'Branch / Major',
+                                  hint: 'Computer Science',
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _universityCtrl,
+                            label: 'College / University',
+                            hint: 'e.g. Pune University',
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _gradYearCtrl,
+                                  label: 'Graduation Year',
+                                  hint: '2024',
+                                  keyboardType: TextInputType.number,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildTextField(
+                                  controller: _gpaCtrl,
+                                  label: 'GPA / Percentage',
+                                  hint: '8.2 or 78%',
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildDropdown(
+                                  label:
+                                      'Authorized to work in the country you live in?',
+                                  value: _workAuth,
+                                  items: const ['Yes', 'No'],
+                                  onChanged: (v) =>
+                                      setState(() => _workAuth = v ?? ''),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildDropdown(
+                                  label: 'Requires Sponsorship?',
+                                  value: _sponsorship,
+                                  items: const ['No', 'Yes'],
+                                  onChanged: (v) =>
+                                      setState(() => _sponsorship = v ?? ''),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _ResponsiveFields(
+                            children: [
+                              Expanded(
+                                child: _buildDropdown(
+                                  label: 'Gender (EEO)',
+                                  value: _gender,
+                                  items: const [
+                                    'Prefer not to say',
+                                    'Male',
+                                    'Female',
+                                    'Non-binary',
+                                  ],
+                                  onChanged: (v) =>
+                                      setState(() => _gender = v ?? ''),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildDropdown(
+                                  label: 'Disability Status',
+                                  value: _disability,
+                                  items: const ['Prefer not to say', 'No', 'Yes'],
+                                  onChanged: (v) =>
+                                      setState(() => _disability = v ?? ''),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      // 5. Accordion: Links & Portfolio
+                      _buildAccordion(
+                        icon: Icons.link_rounded,
+                        iconColor: AppTheme.textSecondaryOf(context),
+                        title: 'Social & Portfolio Links',
+                        subtitle:
+                            'LinkedIn, GitHub, portfolio website, and cover note',
+                        children: [
+                          _buildTextField(
+                            controller: _linkedinCtrl,
+                            label: 'LinkedIn Profile URL',
+                            hint: 'https://linkedin.com/in/username',
+                            prefixIcon: Icons.business_center_rounded,
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _githubCtrl,
+                            label: 'GitHub Profile URL',
+                            hint: 'https://github.com/username',
+                            prefixIcon: Icons.code_rounded,
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _portfolioCtrl,
+                            label: 'Portfolio / Personal Website',
+                            hint: 'https://yourwebsite.com',
+                            prefixIcon: Icons.language_rounded,
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _coverNoteCtrl,
+                            label: 'Default Cover Note / Note to Recruiter',
+                            hint: 'Hello! I am excited to apply for this role. My resume is attached...',
+                            maxLines: 3,
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      // 6. Accordion: Pre-Answered ATS Screening Questions (form_qa)
+                      _buildAccordion(
+                        key: const ValueKey('screening-answers'),
+                        icon: Icons.fact_check_outlined,
+                        iconColor: AppTheme.primaryOf(context),
+                        title: 'Screening answers',
+                        subtitle:
+                            'Reusable answers for common application questions',
+                        children: _screeningFields(),
+                      ),
+                      const SizedBox(height: 12),
+                      // 7. Accordion: Raw YAML View
+                      _buildAccordion(
+                        icon: Icons.code_rounded,
+                        iconColor: AppTheme.textSecondaryOf(context),
+                        title: 'Advanced: Raw YAML File',
+                        subtitle:
+                            'View and manually edit profile.yaml directly on disk',
+                        children: [
+                          TextField(
+                            controller: _yamlCtrl,
+                            maxLines: 15,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              height: 1.4,
+                              color: AppTheme.textOf(context),
+                            ),
+                            decoration: const InputDecoration(
+                              hintText: '# YAML profile contents',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.refresh_rounded, size: 16),
+                                label: const Text('Save form & refresh YAML'),
+                                onPressed: _saving ? null : _saveForm,
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.icon(
+                                icon: const Icon(Icons.save_rounded, size: 16),
+                                label: const Text('Save Raw YAML'),
+                                onPressed: _saving ? null : _saveRawYaml,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+
                     ],
                   ),
 
@@ -1943,6 +1952,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           : <String>[];
       setState(() {
         if (draft.isNotEmpty) _masterPromptCtrl.text = draft;
+        _previewResult = null;
         _missingMasterItems = missing;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1966,6 +1976,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   Future<void> _previewMasterPrompt() async {
     final q = _previewQuestionCtrl.text.trim();
     if (q.isEmpty || _previewingQa) return;
+    final draft = _masterPromptCtrl.text.trim();
     setState(() {
       _previewingQa = true;
       _previewResult = null;
@@ -1974,12 +1985,12 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       final res = await requireClientFrom(ref).previewMasterPromptQa(
         question: q,
         kind: 'textarea',
-        masterPrompt: _masterPromptCtrl.text.trim(),
+        masterPrompt: draft,
       );
-      if (!mounted) return;
+      if (!mounted || draft != _masterPromptCtrl.text.trim()) return;
       setState(() => _previewResult = _safeMap(res['result']));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || draft != _masterPromptCtrl.text.trim()) return;
       setState(() => _previewResult = {
         'status': 'needs_user',
         'missing_reason': '$e',
@@ -1994,9 +2005,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final muted = AppTheme.textSecondaryOf(context);
     return [
       Text(
-        'Used by your selected AI provider (Settings > Smart assistant) to draft grounded '
-        'scenario answers and match dropdown options. KYC, OTP, passwords, CAPTCHAs, '
-        'visa/legal disclosures, and consent checkboxes stay manual.',
+        'Enter one fact per line, such as “AWS: 1 year” or “Notice period: 30 days”. '
+        'Test a question before saving. Your AI provider can draft longer answers. '
+        'Keep passwords and codes out of your profile.',
         style: TextStyle(fontSize: 12, color: muted),
       ),
       const SizedBox(height: 12),
@@ -2042,7 +2053,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             borderRadius: BorderRadius.circular(10),
           ),
           child: Text(
-            'Missing details to fill in:\n• ${_missingMasterItems.join('\n• ')}',
+            'Optional details to review\n• ${_missingMasterItems.join('\n• ')}',
             style: TextStyle(fontSize: 12, color: AppTheme.textOf(context)),
           ),
         ),
@@ -2054,9 +2065,12 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         hint:
             'Tap Generate from resume above, or paste your structured profile facts here...',
         helperText:
-            'Drafts are never saved automatically — review and tap Save Profile.',
+            'Tap Save Profile to use these changes in applications.',
         maxLines: 8,
-        onChanged: (_) => setState(() {}),
+        onChanged: (_) => setState(() {
+          _previewResult = null;
+          _missingMasterItems = const [];
+        }),
       ),
       const SizedBox(height: 14),
       Row(
@@ -2064,6 +2078,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           Expanded(
             child: TextField(
               controller: _previewQuestionCtrl,
+              minLines: 1,
+              maxLines: 5,
+              onChanged: (_) => setState(() => _previewResult = null),
               enabled: !_previewingQa,
               decoration: const InputDecoration(
                 labelText: 'Test a question',
@@ -2074,7 +2091,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           const SizedBox(width: 8),
           OutlinedButton(
             key: const ValueKey('preview-master-prompt'),
-            onPressed: _previewingQa ? null : _previewMasterPrompt,
+            onPressed: _previewingQa || _previewQuestionCtrl.text.trim().isEmpty
+                ? null
+                : _previewMasterPrompt,
             child: _previewingQa
                 ? const SizedBox(
                     width: 14,
@@ -2102,8 +2121,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             children: [
               Text(
                 preview['status'] == 'answered'
-                    ? 'Answered (${preview['mode'] ?? ''} · ${((preview['confidence'] is num ? preview['confidence'] as num : 0) * 100).round()}%)'
-                    : 'Needs you',
+                    ? 'Answer'
+                    : 'Needs your input',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -2119,7 +2138,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
               if ('${preview['source_quote'] ?? ''}'.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
-                  'Source: "${preview['source_quote']}"',
+                  'Based on ${preview['source_quote']}',
                   style: TextStyle(fontSize: 11, color: muted),
                 ),
               ],

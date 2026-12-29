@@ -5,7 +5,8 @@ Pure functions (unit tested). career_apply re-exports every name.
 from __future__ import annotations
 
 import re
-from screening_answers import BOOL_FIELDS, skill_key, skill_question, number
+from master_profile_facts import apply_master_facts
+from screening_answers import BOOL_FIELDS, month_skill, skill_key, skill_question, skill_threshold, total_threshold, number
 
 
 ALREADY_APPLIED_RX = re.compile(r"\b(?:you(?:'ve| have)? already applied|already applied to this (?:job|position|role)|"
@@ -157,6 +158,7 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "current_ctc": comp.get("current_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
         "notice_days": comp.get("notice_period_days"),
         "serving_notice": comp.get("serving_notice"),
+        "last_working_day": comp.get("last_working_day"),
         "work_auth": a.get("work_authorization"),
         "sponsorship": a.get("requires_sponsorship"),
         "adult": a.get("at_least_18"),
@@ -189,6 +191,7 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     for k in (*BOOL_FIELDS, "earliest_start_date", "work_mode", "willing_to_travel_percent",
               "nationality", "how_did_you_hear", "languages", "reason_for_change"):
         f[k] = s.get(k)
+    apply_master_facts(f)
     if not f["cover_note"] and name:
         bits = [f"Hello, I am {name}" + (f", a {f['headline']}" if f["headline"] else "") +
                 (f" with {f['years']} years of experience" if f["years"] else "") + "."]
@@ -244,7 +247,7 @@ def is_captcha_text(text) -> bool:
 NO_LLM = {"captcha", "first", "last", "name", "middle", "email", "phone", "linkedin", "github", *SALARY_INTENTS, "notice", "grad_year",
           "gpa", "state", "country", "city", "postal_code", "current_company", "current_title", "university", "degree", "degree_level", "branch",
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
-          "preferred_locations", "can_join_immediately", "notice_negotiable", "earliest_start_date",
+          "preferred_locations", "can_join_immediately", "notice_negotiable", "serving_notice", "last_working_day", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
           "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill", "f2f_interview"}
 
@@ -272,6 +275,7 @@ SCREENING_RULES = [
     ("nationality", re.compile(r"\bnationality\b")),
     ("preferred_locations", re.compile(r"\b(?:prefer(?:red)?|desired|target) (?:work |job )?(?:locations?|cities|city)\b")),
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
+    ("last_working_day", re.compile(r"^(?:(?:what is|what was|when is|when was) (?:your )?)?last working (?:day|date)[? :*]*$")),
     ("can_join_immediately", re.compile(r"(?:can|could|able to|available to|ready to|willing to|i can) .{0,15}(?:join|start)(?: work)? (?:immediately|right away)|immediate joiner")),
     ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),
     ("work_mode", re.compile(r"(?:prefer(?:red)?|desired|what).{0,20}(?:work mode|work arrangement|working model|work setup|work location type)|\bwork mode\b")),
@@ -281,7 +285,7 @@ SCREENING_RULES = [
     ("shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}(?:" + SHIFT_WORK + ")")),
     ("has_valid_passport", re.compile(r"^(?:do you have|have you got|do you hold|i have|i hold|valid passport(?: available)?)\s*(?:a )?(?:valid passport)?[? *]*$")),
     ("languages", re.compile(r"languages? (?:spoken|known|you speak|proficienc(?:y|ies))|(?:what|which) languages|^languages?$")),
-    ("reason_for_change", re.compile(r"reason (?:for|of) (?:a )?(?:job |career )?change|why (?:are you|do you want to) (?:leav|chang|switch)")),
+    ("reason_for_change", re.compile(r"reason (?:for|of) (?:a )?(?:job |career )?change|why (?:are you|do you want to) (?:leav|chang|switch|looking for a change)")),
 ]
 
 
@@ -444,7 +448,14 @@ def intent(d: dict) -> str | None:
         return None
     if re.fullmatch(r"zip\s*[:*]?", label):
         return "postal_code"
-    if skill_question(label) or SKILL_EXP_RX.search(label):
+    # A request for an example is a writing task, even if it says "experience with AWS".
+    if (re.match(r"^(?:please )?(?:briefly )?(?:describe|explain|summari[sz]e|tell us about) your "
+                 r"(?:(?:work |professional |hands.on )?experience (?:with|in|on|using) |current (?:role|job|position)\b)", label)
+            and not re.search(r"\b(?:years?|yrs?|months?|duration|how long)\b", label)):
+        return None
+    if total_threshold(label) or re.fullmatch(r"(?:what is your )?(?:total|overall)(?: work| professional)? experience \(?(?:in )?months?\)?[?* ]*", label):
+        return "years"
+    if skill_question(label) or month_skill(label) or skill_threshold(label) or SKILL_EXP_RX.search(label):
         return "skill_years"
     if _relocate_and_shifts(label):
         return "relocate_and_shifts"

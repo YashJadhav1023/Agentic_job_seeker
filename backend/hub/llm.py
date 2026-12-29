@@ -150,10 +150,14 @@ def available(c: dict) -> tuple:
         return (True, "") if c.get("model") else (False, "llm.model is empty (e.g. qwen3:8b)")
     if p == "openai":
         if not _openai_key(c):
+            if c.get("byok_provider"):
+                return False, "Save the API key for your selected provider in Settings."
             return False, "LLM_API_KEY / GROQ_API_KEY is not set (Settings > Secrets > llm_api_key, or the server .env)"
         if c.get("_isolated"):
             cooling = (keys.failed("groq")
                        if _is_groq(c) and not keys._clean(os.environ.get("JOBHUB_FALLBACK_API_KEY")) else "")
+        elif c.get("byok_provider"):
+            cooling = keys.failed(c["byok_provider"])
         elif _is_groq(c) and keys._own("groq"):
             cooling = keys.failed("groq")
         else:
@@ -172,6 +176,14 @@ def _openai_key(c: dict | None = None) -> str:
         if _is_groq(c):
             return keys.get("groq")
         return ""
+    if c and c.get("byok_provider"):
+        # Never send the previous provider's generic key to a newly selected host.
+        from master_profile_qa import PROVIDER_PRESETS
+        name = str(c["byok_provider"])
+        preset = PROVIDER_PRESETS.get(name)
+        if not preset or str(c.get("base_url") or "").rstrip("/") != preset["base_url"]:
+            return ""
+        return keys.get(name)
     if c is not None and _is_groq(c):
         own_groq = keys.get("groq")
         if own_groq:
@@ -368,6 +380,8 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
         if c.get("_isolated")
         else ("groq" if provider == "openai" and _is_groq(c) else {"kiro": "kiro", "openai": "llm"}.get(provider))
     )
+    if provider == "openai" and not c.get("_isolated") and c.get("byok_provider"):
+        key_name = c["byok_provider"]
     retries_left = max(0, int(retries))
     switched = False
     last = None
@@ -553,6 +567,8 @@ def status(profile: dict | None = None) -> dict:
     c = cfg(profile)
     ok, why = available(c)
     return {"provider": c["provider"], "display_provider": _display_provider(c), "model": c.get("model") or "(default)",
+            "byok_provider": c.get("byok_provider") or "",
+            "byok_saved": bool(c.get("byok_provider") and _openai_key(c)),
             "ready": ok, "reason": why,
             "usage": _usage_read(), "daily": resilience.metrics_today(),
             "breaker": resilience.breaker_state(_breaker_name(c))}

@@ -401,6 +401,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       await requireClientFrom(ref).patchProfile({
         'llm': {
           'provider': 'openai',
+          'byok_provider': result.$1,
           'base_url': preset.url,
           'model': model,
         },
@@ -547,6 +548,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final res = ((status?['resume'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final llm = ((status?['llm'] as Map?) ?? const {}).cast<String, dynamic>();
+    final byok = (llm['byok_provider'] ?? '').toString();
+    final preset = _byokPresets[byok];
+    final keyName = preset == null ? 'llm_api_key' : '${byok}_api_key';
+    final keySaved = preset == null ? creds['llm_api_key'] == true : llm['byok_saved'] == true;
     final runs = ((status?['runs'] as Map?) ?? const {})
         .cast<String, dynamic>();
     final gmailUser = '${creds['gmail_user'] ?? ''}';
@@ -1240,7 +1245,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ] else ...[
                     _SettingsTile(
                       key: const ValueKey('settings-ai-provider'),
-                      enabled: connected,
+                      enabled: connected && llm.containsKey('byok_provider'),
                       leading: Icon(
                         Icons.tune_rounded,
                         color: AppTheme.primaryOf(context),
@@ -1279,18 +1284,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                       subtitle: Text(
-                        creds['llm_api_key'] == true
+                        keySaved
                             ? 'Saved on server'
-                            : 'API key for OpenAI / Gemini / Grok / Groq / OpenRouter',
+                            : 'Enter the key for ${preset?.label ?? "your selected provider"}',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppTheme.textSecondaryOf(context),
                         ),
                       ),
                       onTap: () => _setSecret(
-                        'llm_api_key',
-                        'AI API key',
-                        'Key for the cloud assistant configured in your server profile.',
+                        keyName,
+                        '${preset?.label ?? "AI"} API key',
+                        'Used only for the selected AI provider.',
                       ),
                     ),
                   ],

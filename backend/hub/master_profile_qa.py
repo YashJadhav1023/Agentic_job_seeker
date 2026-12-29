@@ -677,7 +677,7 @@ def answer_questions(
     job: dict | None = None,
     cfg: dict | None = None,
     retries: int = 0,
-    primary_only: bool = False,
+    primary_only: bool = True,
 ) -> list[dict[str, Any]]:
     """Answer eligible questions strictly from Master Profile Prompt + scoped VERIFIED_ADDITIONS."""
     prof = profile if profile is not None else core.load_profile()

@@ -1,1 +1,1 @@
-Copilot now distinguishes job listings, sign-in, resume upload and application fields. Workday and Avature links are checked against the job you selected. Android updates now use one version sequence across builds.
+Sign in to LinkedIn, Naukri and Indeed inside NextRole. Create and review a Master Profile Prompt, test an answer and choose an AI provider in Settings. NextRole now follows verified application links and flags vacancies that redirect to a jobs list.

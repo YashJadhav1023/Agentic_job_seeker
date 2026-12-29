@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 HUB = Path(__file__).resolve().parents[1] / "hub"
 if str(HUB) not in sys.path:
@@ -79,6 +83,37 @@ def test_browser_session_inapp_and_attention_lookup_keep_vnc_default(tmp_path, m
     assert got.json()["attention_id"] == rid
     assert got.json()["status"] == "open"
     assert got.json()["site"] == "naukri"
+    assert attention.get(rid)["notified"] == 1
+    assert not attention._notify(rid, {})
 
     # 5. Rejects invalid mode
     assert client.post("/api/v1/browser/session", json={"platform": "naukri", "mode": "bogus"}).status_code == 422
+
+
+@pytest.mark.parametrize("current,stored,status,ok", [
+    ("old", True, "done", False), ("new", False, "done", False),
+    ("new", True, "skipped", False), ("new", True, "done", True),
+])
+def test_inapp_requires_new_persisted_login(tmp_path, monkeypatch, current, stored, status, ok):
+    import playwright.sync_api
+    import remote_view
+    values = iter(["old", current])
+    def cookies(sites):
+        assert sites == [login_helper.URLS["linkedin"]]
+        return [{"name": "li_at", "value": next(values), "expires": -1}]
+    page = SimpleNamespace(goto=lambda *a, **kw: None)
+    ctx = SimpleNamespace(pages=[page], cookies=cookies, close=lambda: None)
+    pw = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda **kw: ctx))
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", lambda: nullcontext(pw))
+    monkeypatch.setattr(login_helper, "ROOT", tmp_path)
+    monkeypatch.setattr(login_helper.browser_runtime, "executable", lambda p: "test")
+    monkeypatch.setattr(login_helper.browser_runtime, "launch_args", lambda *a, **kw: [])
+    monkeypatch.setattr(attention, "request", lambda *a, **kw: 12)
+    monkeypatch.setattr(attention, "get", lambda rid: {"status": status})
+    monkeypatch.setattr(remote_view, "session", lambda *a: nullcontext(lambda: True))
+    monkeypatch.setattr(login_helper, "has_cookie", lambda d, names, since: stored and since > 0)
+    monkeypatch.setattr(login_helper, "saved", lambda d: True)
+    finished = []
+    monkeypatch.setattr(login_helper, "_finish_login_success", finished.append)
+    assert login_helper.run_inapp("linkedin") == (0 if ok else 1)
+    assert finished == (["linkedin"] if ok else [])

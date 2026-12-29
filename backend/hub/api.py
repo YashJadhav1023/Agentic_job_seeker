@@ -45,6 +45,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 import browser_access  # noqa: E402
 import core  # noqa: E402
 import keys  # noqa: E402
+import llm  # noqa: E402
 import resume  # noqa: E402
 import selected_apply  # noqa: E402
 import conversion  # noqa: E402
@@ -58,6 +59,7 @@ MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_PROFILE_BYTES = 64 * 1024
 ALLOWED_SECRETS = {
     "gmail_app_password", "reacher.env", "kiro_api_key", "llm_api_key", "groq_api_key",
+    "openai_api_key", "gemini_api_key", "grok_api_key",
     "telegram_bot_token", "firecrawl_api_key", "jina_api_key",
     "openwebninja_api_key", "serpapi_api_key",
 }
@@ -688,8 +690,7 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except (master_profile_qa.StructuredOutputError, llm.LLMError) as exc:
-            msg = exc.reason if isinstance(exc, master_profile_qa.StructuredOutputError) else str(exc)
-            raise HTTPException(502, keys.redact(msg)[:300]) from exc
+            raise HTTPException(502, "Could not generate a profile draft. Check your AI provider and key.") from exc
 
     @app.post("/api/v1/qa/preview", dependencies=auth)
     async def post_qa_preview(body: dict = Body(...)):

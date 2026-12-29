@@ -55,6 +55,40 @@ def _base_profile(master_prompt: str = "") -> dict:
     }
 
 
+@pytest.mark.parametrize("provider", ["openai", "gemini", "grok", "groq"])
+def test_byok_only_uses_selected_providers_key_on_its_own_endpoint(monkeypatch, provider):
+    import keys
+    preset = mpq.PROVIDER_PRESETS[provider]
+    config = dict(provider="openai", byok_provider=provider, base_url=preset["base_url"], model="local-test")
+    monkeypatch.setattr(keys, "_own", lambda name: "old" if name == "llm" else "")
+    assert not llm._openai_key(config)
+    monkeypatch.setattr(keys, "_own", lambda name: "synthetic-" + name)
+    assert llm._openai_key(config) == "synthetic-" + provider
+    assert not llm._openai_key(dict(config, base_url="https://other.invalid/v1"))
+
+
+def test_master_provider_error_stays_private_and_no_fallback(tmp_path, monkeypatch):
+    import api
+    from fastapi.testclient import TestClient
+    _tmp_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("JOBHUB_API_TOKEN", "t" * 40)
+    monkeypatch.setattr(core, "load_profile", lambda: _base_profile("Some experience with Kubernetes"))
+    monkeypatch.setattr(llm, "available", lambda cfg: (True, ""))
+    calls = []
+    def fail(*a, **kw):
+        calls.append(kw.get("primary_only"))
+        raise llm.LLMError("synthetic private provider response")
+    monkeypatch.setattr(llm, "chat_json", fail)
+    client = TestClient(api.create_app(), headers={"Authorization": "Bearer " + "t"*40})
+    reply = client.post("/api/v1/master-prompt/generate", json={"brief": "Kubernetes"})
+    assert reply.status_code == 502 and "private provider" not in reply.text
+    preview = client.post("/api/v1/qa/preview", json={"question": "Describe a cloud challenge", "kind": "textarea"})
+    assert preview.status_code == 200 and "private provider" not in preview.text
+    assert calls == [True, True]
+    for bad in ([123], [{"id": "x"}, {"id": "x"}], [{"options": 1}]):
+        assert client.post("/api/v1/copilot/draft-answers", json={"job_id": 1, "questions": bad}).status_code == 422
+
+
 def test_rule_cards_follow_four_line_contract():
     card = mpq.prompt_rule_card("TITLE", "rule body", "when X", "good", "bad")
     assert mpq.is_prompt_rule_card(card)

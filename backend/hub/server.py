@@ -104,6 +104,14 @@ def login_platform(a):
                 live, _ = _running_login()
                 if live:
                     r = {"run_id": live, "reused": True}
+        if r is not None:
+            # An existing browser cannot be switched between VNC and an in-app viewer.
+            with core.db() as c:
+                running = c.execute("SELECT args FROM runs WHERE id=? UNION ALL "
+                                    "SELECT args FROM run_queue WHERE id=? LIMIT 1",
+                                    (r["run_id"], r["run_id"])).fetchone()
+            if running and bool(core._parse_run_args(running["args"]).get("inapp")) != inapp:
+                return {"error": "A different sign-in window is already open. Finish or cancel it before trying again."}
         if r is None:
             import browser_runtime
             argv = [core.PY, str(core.ROOT / "hub" / "login_helper.py"), pl]

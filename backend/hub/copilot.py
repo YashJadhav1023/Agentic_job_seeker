@@ -380,6 +380,14 @@ def draft_answers(job_id: int, questions: list[dict], profile: dict | None = Non
         raise ValueError("Invalid job_id")
     if not isinstance(questions, list) or not questions:
         raise ValueError("questions must be a non-empty list")
+    ids = set()
+    for i, item in enumerate(questions):
+        if not isinstance(item, dict) or not isinstance(item.get("options", []), list):
+            raise ValueError("Each question must have a valid field and optional list of choices")
+        qid = str(item.get("id") if item.get("id") not in ("", None) else i)
+        if qid in ids:
+            raise ValueError("Each question needs a unique field ID")
+        ids.add(qid)
     prof = profile if profile is not None else core.load_profile()
     with core.db() as db:
         job = db.execute(

@@ -81,14 +81,14 @@ def _clear_login_block(platform: str) -> None:
         db.execute("DELETE FROM kv WHERE key=?", (f"session_check:{platform}",))
 
 
-def _ctx_signed_in(ctx, names) -> set[tuple[str, str]]:
+def _ctx_signed_in(ctx, names, site="") -> set[tuple[str, str]]:
     """Return unexpired matching `(name, value)` auth cookies from a live Playwright context."""
     if not names:
         return set()
     now = time.time()
     out: set[tuple[str, str]] = set()
     try:
-        for c in ctx.cookies():
+        for c in (ctx.cookies([site]) if site else ctx.cookies()):
             name = c.get("name")
             if name not in names:
                 continue
@@ -153,11 +153,11 @@ def run_inapp(platform: str) -> int:
                 executable_path=exe,
                 headless=not bool(os.environ.get("DISPLAY")),
                 args=list(args),
-                ignore_default_args=["--enable-automation"],
                 viewport={"width": 1280, "height": 880},
             )
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            initial = _ctx_signed_in(ctx, names)
+            initial = _ctx_signed_in(ctx, names, URLS[platform])
+            started = time.time()
             if initial:
                 print(f"you are already signed in to {platform}; sign in again to refresh the session", flush=True)
             try:
@@ -171,14 +171,15 @@ def run_inapp(platform: str) -> int:
                     active = tick()
                     row = attention.get(rid)
                     status = (row or {}).get("status")
-                    if status == "done":
-                        if not names or bool(_ctx_signed_in(ctx, names)):
-                            signed_in = True
+                    if status not in ("open", "done"):
                         break
-                    if status != "open":
-                        break
-                    cur = _ctx_signed_in(ctx, names) if names else set()
+                    cur = _ctx_signed_in(ctx, names, URLS[platform])
                     fresh = cur - initial
+                    if status == "done":
+                        signed_in = bool(fresh)
+                        break
+                    if not fresh:
+                        seen_at = None
                     if fresh and seen_at is None:
                         seen_at = time.time()
                         print(f"signed in to {platform} - saving the session", flush=True)
@@ -193,7 +194,7 @@ def run_inapp(platform: str) -> int:
                 pass
             ctx = None
     except Exception as exc:  # noqa: BLE001
-        print(f"ERROR: in-app sign-in browser failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"ERROR: in-app sign-in browser failed: {type(exc).__name__}", flush=True)
         signed_in = False
     finally:
         if ctx is not None:
@@ -201,9 +202,14 @@ def run_inapp(platform: str) -> int:
                 ctx.close()
             except Exception:  # noqa: BLE001
                 pass
+        if signed_in and not has_cookie(d, names, since=started):
+            signed_in = False
         row = attention.get(rid)
         if row and row.get("status") == "open":
-            attention.resolve(rid, "done" if signed_in else "expired")
+            if not attention.resolve(rid, "done" if signed_in else "expired"):
+                signed_in = False
+        elif not row or row.get("status") != "done":
+            signed_in = False
 
     if not signed_in:
         print(f"ERROR: no new sign-in confirmed for {platform}. Try again.", flush=True)

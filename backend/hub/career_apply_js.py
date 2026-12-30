@@ -190,36 +190,65 @@ COLLECT_JS = r"""() => {
     const ls = [];
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) ls.push(l); }
     (el.getAttribute('aria-labelledby') || '').split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) ls.push(x); });
-    const g = el.closest('fieldset,[role=radiogroup],[role=group]'); if (g && g.querySelector('legend')) ls.push(g.querySelector('legend'));
+    const g = el.closest('fieldset,[role=radiogroup],[role=group]');
+    if (g) {
+      if (g.querySelector('legend')) ls.push(g.querySelector('legend'));
+      if (g.id) { const gl = document.querySelector('label[for="' + CSS.escape(g.id) + '"]'); if (gl) ls.push(gl); }
+    }
     const fe = el.closest('[class*=fieldEntry],[class*=field-entry]');
     if (fe) ls.push(...fe.querySelectorAll(':scope > label,:scope > legend,:scope > [class*=question-title]'));
     return ls.some(isReqEl);
   };
+  const isOptionLabel = (node, container) => {
+    if (!node) return true;
+    if (node.closest('[class*=radio-module_selector],[class*=selector-label],[class*=option-label],[role=option]')) return true;
+    const forId = node.tagName === 'LABEL' ? node.getAttribute('for') : '';
+    if (forId) {
+      const target = document.getElementById(forId);
+      if (target && ['radio', 'checkbox'].includes((target.type || '').toLowerCase()) && (!container || container.contains(target))) return true;
+    }
+    return false;
+  };
+  const promptIn = (box, el) => {
+    if (!box) return '';
+    for (const q of box.querySelectorAll('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p')) {
+      if (el && q.contains(el)) continue;
+      if (isOptionLabel(q, box)) continue;
+      const t = txt(q);
+      if (t) return t;
+    }
+    return '';
+  };
   const groupQuestion = el => {
     const g = el.closest('fieldset,[role=radiogroup],[role=group]');
     if (g) {
-      const lg = g.querySelector('legend'); if (lg) return txt(lg);
-      const a = g.getAttribute('aria-label'); if (a) return a;
+      const lg = g.querySelector('legend'); if (lg && txt(lg)) return txt(lg);
+      const a = g.getAttribute('aria-label'); if (a && a.trim()) return a.trim();
       const ab = g.getAttribute('aria-labelledby');
       if (ab) {
-        const parts = ab.split(/\s+/).map(id => txt(document.getElementById(id))).filter(Boolean);
+        const parts = ab.split(/\s+/).map(id => { const n = document.getElementById(id); return n ? txt(n) : ''; }).filter(Boolean);
         if (parts.length) return parts.join(' ').trim();
       }
-      const iq = g.querySelector('label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
-      if (iq && !iq.contains(el) && txt(iq)) return txt(iq);
+      if (g.id) {
+        const gl = document.querySelector('label[for="' + CSS.escape(g.id) + '"]');
+        if (gl && txt(gl)) return txt(gl);
+      }
+      const iq = promptIn(g, el);
+      if (iq) return iq;
     }
-    let w = el.closest('div,li'); 
-    for (let i = 0; i < 3 && w; i++, w = w.parentElement) {
-      const q = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
-      if (q && !q.contains(el) && txt(q)) return txt(q);
+    const own = el.name || el.id;
+    let w = (g && g.parentElement) || el.closest('div,li');
+    for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+      if (own && [...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
+      const t = promptIn(w, el);
+      if (t) return t;
     }
     // Lever cards put the question text one or two boxes higher. Go on only while the box holds this question alone,
     // so a group never borrows another field's label.
-    const own = el.name || el.id;
     for (let i = 0; own && i < 3 && w && w !== document.body; i++, w = w.parentElement) {
       if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
-      const q = w.querySelector('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p');
-      if (q && !q.contains(el) && txt(q)) return txt(q);
+      const t = promptIn(w, el);
+      if (t) return t;
     }
     return '';
   };
@@ -235,6 +264,7 @@ COLLECT_JS = r"""() => {
     const hasAlertBtn = btns.some(b => /\b(?:add job alert|create (?:a )?job alert|sign up for (?:job )?alerts?|subscribe|join (?:our )?talent (?:community|network))\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
     return hasAlertBtn && !!form.querySelector('input[name*="interestPicker" i],input[id*="jobalert" i],[class*="interest-picker" i],[class*="job-alert" i]');
   };
+  const unnamedRadioGroups = new Map();
   for (const el of queryDeep(root, 'input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     if (el.closest('[data-ajs-skip]') || unrelated(el)) continue;
@@ -257,27 +287,40 @@ COLLECT_JS = r"""() => {
     if (!visible && !labelledFile && !labelledControl) continue;   // hidden text inputs and unlabelled file inputs are honeypots
     if (el.parentElement?.closest('[hidden],[aria-hidden=true],[inert]')) continue;
     if (type !== 'file' && (el.closest('[hidden],[aria-hidden=true],[inert]') || el.tabIndex === -1 && type !== 'radio' && type !== 'checkbox')) continue;
-    if (el.readOnly) continue;
+    // Per HTML spec, readonly only applies to text-editing inputs; UI kits (e.g. Eightfold)
+    // put readonly="" on radio/checkbox/file/select controls that are still interactive.
+    if (el.readOnly && el.tagName !== 'SELECT' && !['radio','checkbox','file'].includes(type)) continue;
     const d = {tag: el.tagName.toLowerCase(), type, name: el.name || '', id: el.id || '', required: false, value: el.value || '',
                checked: !!el.checked, maxlength: el.maxLength > 0 ? el.maxLength : 0, role: el.getAttribute('role') || '',
                autocomplete: el.getAttribute('autocomplete') || '', options: [], label: ''};
     if (type === 'radio') {
-      const key = el.name || ('r' + n);
-      if (seenGroup.has(key)) continue; seenGroup.add(key);
-      const radios = [...root.querySelectorAll('input[type=radio]')].filter(r => (r.name || '') === (el.name || '') && !r.disabled);
+      const group = el.closest('fieldset,[role=radiogroup],[role=group]');
+      let key = el.name || '';
+      let radios;
+      if (key) {
+        if (seenGroup.has(key)) continue;
+        seenGroup.add(key);
+        radios = [...root.querySelectorAll('input[type=radio]')].filter(r => (r.name || '') === key && !r.disabled);
+      } else if (group) {
+        if (unnamedRadioGroups.has(group)) continue;
+        unnamedRadioGroups.set(group, true);
+        radios = [...group.querySelectorAll('input[type=radio]')].filter(r => !r.name && !r.disabled);
+      } else {
+        radios = [el];
+      }
       const optText = r => {
-        const t = txt(r.closest('label') || document.querySelector('label[for="' + CSS.escape(r.id || '_') + '"]') || r.parentElement);
+        const t = txt(r.closest('label') || (r.id ? document.querySelector('label[for="' + CSS.escape(r.id) + '"]') : null) || r.parentElement);
         if (t) return t;
         // LinkedIn 2026: an empty <label> and the option text in a sibling box; use the nearest box holding only this radio
         for (let w = r.parentElement, i = 0; i < 4 && w && w !== document.body; i++, w = w.parentElement) {
           if (w.querySelectorAll('input,select,textarea').length !== 1) break;
           const x = txt(w); if (x) return x;
         }
-        return r.value;
+        const aria = (r.getAttribute('aria-label') || '').split(',')[0].trim();
+        return aria || r.value;
       };
       d.options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'), text: optText(r), value: r.value, checked: r.checked}; });
       d.label = groupQuestion(el);
-      const group = el.closest('fieldset,[role=radiogroup],[role=group]');
       d.required = radios.some(r => r.required || r.getAttribute('aria-required') === 'true')
           || group?.getAttribute('aria-required') === 'true' || /[*\u2731]|required/i.test(d.label) || reqLabel(el);
       d.checked = radios.some(r => r.checked);
@@ -781,3 +824,89 @@ LINKEDIN_ALERTS_JS = r"""() => {
     .filter(vis).map(txt).filter(Boolean).map(t => t.slice(0, 200)).slice(0, 5);
 }
 """
+
+# Defense-in-depth pre-submit audit: catch any visible required radio group or required checkbox
+# still unanswered on the active form (even if a custom wrapper hid it from COLLECT_JS or an adapter).
+UNANSWERED_REQUIRED_JS = r"""() => {
+""" + _SURFACE_HELPERS + r"""
+  const missing = [];
+  const seen = new Set();
+  const add = (label) => {
+    const clean = (label || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    if (clean && !missing.includes(clean)) missing.push(clean);
+  };
+  const labelForGroup = (g, el) => {
+    if (g) {
+      const lg = g.querySelector('legend'); if (lg && txt(lg)) return txt(lg);
+      const al = g.getAttribute('aria-label'); if (al && al.trim()) return al.trim();
+      const ab = g.getAttribute('aria-labelledby');
+      if (ab) {
+        const parts = ab.split(/\s+/).map(id => { const n = document.getElementById(id); return n ? txt(n) : ''; }).filter(Boolean);
+        if (parts.length) return parts.join(' ').trim();
+      }
+      if (g.id) {
+        const gl = document.querySelector('label[for="' + CSS.escape(g.id) + '"]');
+        if (gl && txt(gl)) return txt(gl);
+      }
+    }
+    const base = g || el;
+    let w = base ? base.parentElement : null;
+    for (let i = 0; i < 4 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+      for (const q of w.querySelectorAll('legend,label:not(:has(input)),[class*=question],h3,h4,p')) {
+        if (base && q.contains(base)) continue;
+        if (q.closest('[class*=radio-module_selector],[class*=selector-label],[class*=option-label],[role=option]')) continue;
+        const forId = q.tagName === 'LABEL' ? q.getAttribute('for') : '';
+        if (forId) {
+          const target = document.getElementById(forId);
+          if (target && ['radio', 'checkbox'].includes((target.type || '').toLowerCase())) continue;
+        }
+        const t = txt(q);
+        if (t) return t;
+      }
+    }
+    return (el && (el.getAttribute('aria-label') || el.name || el.id)) || 'required choice';
+  };
+  const byKey = new Map();
+  for (const r of queryDeep(root, 'input[type=radio]')) {
+    if (r.disabled || unrelated(r) || r.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    const g = r.closest('fieldset,[role=radiogroup],[role=group]');
+    const k = r.name ? ('n:' + r.name) : g ? g : r;
+    if (!byKey.has(k)) byKey.set(k, {g, items: []});
+    byKey.get(k).items.push(r);
+  }
+  for (const {g, items} of byKey.values()) {
+    const anyVis = items.some(r => vis(r) || [...(r.labels || [])].some(vis));
+    if (!anyVis) continue;
+    const isReq = items.some(r => r.required || r.getAttribute('aria-required') === 'true')
+      || g?.getAttribute('aria-required') === 'true';
+    if (!isReq) continue;
+    if (items.some(r => r.checked || r.getAttribute('aria-checked') === 'true')) continue;
+    add(labelForGroup(g, items[0]));
+  }
+  for (const g of queryDeep(root, '[role=radiogroup]')) {
+    if (!vis(g) || unrelated(g) || g.querySelector('input[type=radio]')) continue;
+    const radios = [...g.querySelectorAll('[role=radio]')].filter(r => vis(r) && r.getAttribute('aria-disabled') !== 'true');
+    if (!radios.length) continue;
+    const isReq = g.getAttribute('aria-required') === 'true' || radios.some(r => r.getAttribute('aria-required') === 'true');
+    if (!isReq) continue;
+    if (radios.some(r => r.getAttribute('aria-checked') === 'true')) continue;
+    add(labelForGroup(g, radios[0]));
+  }
+  for (const c of queryDeep(root, 'input[type=checkbox]')) {
+    if (c.disabled || unrelated(c) || c.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    if (!(vis(c) || [...(c.labels || [])].some(vis))) continue;
+    const isReq = c.required || c.getAttribute('aria-required') === 'true';
+    if (!isReq || c.checked) continue;
+    const g = c.closest('fieldset,[role=group]');
+    const siblings = g ? [...g.querySelectorAll('input[type=checkbox]')].filter(x => !x.disabled) : [];
+    const sameName = c.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === c.name && !x.disabled) : [];
+    if (siblings.length > 1 && siblings.some(x => x.checked)) continue;
+    if (sameName.length > 1 && sameName.some(x => x.checked)) continue;
+    const key = (siblings.length > 1 ? g : sameName.length > 1 ? c.name : c);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    add((siblings.length > 1 || sameName.length > 1) ? labelForGroup(g, c)
+        : (c.labels?.[0]?.innerText || c.getAttribute('aria-label') || c.name || 'required checkbox'));
+  }
+  return missing.slice(0, 6);
+}"""

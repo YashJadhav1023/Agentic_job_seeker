@@ -15,7 +15,8 @@ from urllib.parse import urlparse
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
-from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SALARY_CONTEXT_JS, SURFACE_JS, UPLOAD_BUSY_JS
+from career_apply_js import (BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SALARY_CONTEXT_JS,
+                             SURFACE_JS, UNANSWERED_REQUIRED_JS, UPLOAD_BUSY_JS)
 
 CONFIRMATION_WAIT_MS = 12000
 UPLOAD_EVAL_MS = 2000  # B45 review 4 (L8): a detached upload input must not hang 30 s
@@ -4361,6 +4362,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
+            if final:
+                try:
+                    missed_req = scope.evaluate(UNANSWERED_REQUIRED_JS) or []
+                except Exception:  # noqa: BLE001
+                    missed_req = []
+                if missed_req:
+                    res.update(
+                        status="unresolved",
+                        reason_code="input_required",
+                        submission_attempted=False,
+                        missing_questions=missed_req[:6],
+                        reason="Required choices are still unanswered before Submit: " + "; ".join(missed_req[:5]),
+                    )
+                    return res
             if final and not dry:
                 _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
             if final or nxt is None:

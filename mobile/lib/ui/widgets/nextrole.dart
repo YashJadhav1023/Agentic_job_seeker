@@ -73,7 +73,7 @@ class NrCard extends StatelessWidget {
         child: content,
       );
     }
-    return Container(
+    final card = Container(
       decoration: BoxDecoration(
         color: color ?? AppTheme.surfaceOf(context),
         borderRadius: shape,
@@ -88,6 +88,12 @@ class NrCard extends StatelessWidget {
           child: ClipRRect(borderRadius: shape, child: content),
         ),
       ),
+    );
+    if (semanticLabel == null) return card;
+    return Semantics(
+      label: semanticLabel,
+      button: onTap != null,
+      child: card,
     );
   }
 }
@@ -153,13 +159,6 @@ class NrGradientButton extends StatelessWidget {
             decoration: BoxDecoration(
               gradient: AppTheme.buttonGradient,
               borderRadius: BorderRadius.circular(12),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x241D4ED8),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ],
             ),
             child: Material(
               type: MaterialType.transparency,
@@ -230,8 +229,8 @@ class NrSoftButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       onTap: onPressed,
       child: ConstrainedBox(
-        // Comfortable mobile touch target (UI/UX Pro Max touch guidance).
-        constraints: const BoxConstraints(minHeight: 36),
+        // 44dp minimum touch target for reliable thumb taps.
+        constraints: const BoxConstraints(minHeight: 44),
         child: Padding(
           padding: padding,
           child: Center(
@@ -280,45 +279,50 @@ class NrSwitch extends StatelessWidget {
         (AppTheme.isDark(context)
             ? const Color(0xFF334155)
             : const Color(0xFFCBD5E1));
+    final disabled = onChanged == null;
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
     return Semantics(
       toggled: value,
-      enabled: onChanged != null,
+      enabled: !disabled,
       label: semanticLabel,
       button: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onChanged == null ? null : () => onChanged!(!value),
-        child: Transform.scale(
-          scale: scale,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            width: 44,
-            height: 25,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              color: value ? onTrack : off,
-              gradient: value && onTrack == null
-                  ? AppTheme.buttonGradient
-                  : null,
-            ),
-            child: AnimatedAlign(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutBack,
-              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
-                width: 19,
-                height: 19,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Color(0x2E000000),
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
+      child: Opacity(
+        opacity: disabled ? 0.55 : 1,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: disabled ? null : () => onChanged!(!value),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Transform.scale(
+              scale: scale,
+              child: AnimatedContainer(
+                duration: motion,
+                width: 44,
+                height: 25,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: value ? onTrack : off,
+                  gradient: value && onTrack == null
+                      ? AppTheme.buttonGradient
+                      : null,
+                ),
+                child: AnimatedAlign(
+                  duration: motion,
+                  curve: Curves.easeOut,
+                  alignment: value
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: Container(
+                    width: 19,
+                    height: 19,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -601,7 +605,7 @@ class NrSegmented<T> extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: () => onChanged(s.value),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 34),
+            constraints: const BoxConstraints(minHeight: 44),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
             decoration: on
                 ? BoxDecoration(
@@ -662,7 +666,7 @@ InputDecoration nrInputDecoration(
     border: border,
     enabledBorder: border,
     focusedBorder: border.copyWith(
-      borderSide: BorderSide(color: AppTheme.primarySkyOf(context)),
+      borderSide: BorderSide(color: AppTheme.primarySkyOf(context), width: 1.8),
     ),
   );
 }

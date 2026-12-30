@@ -114,8 +114,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             _queued = true;
             _pendingUrl = null;
             _message = pos > 0
-                ? 'Waiting in queue — another browser task is active (position $pos). In-app sign-in opens automatically once ready.'
-                : 'Waiting in queue — another browser task is active. In-app sign-in opens automatically once ready.';
+                ? 'Waiting in queue: another browser task is active (position $pos). In-app sign-in opens automatically once ready.'
+                : 'Waiting in queue: another browser task is active. In-app sign-in opens automatically once ready.';
           });
           _watchQueue(platform, runId, null, opToken, inApp: true);
         }
@@ -139,8 +139,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           _queued = true;
           _pendingUrl = url;
           _message = pos > 0
-              ? 'Waiting in queue — another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
-              : 'Waiting in queue — another browser task is active. Sign-in opens automatically once Chrome starts.';
+              ? 'Waiting in queue: another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
+              : 'Waiting in queue: another browser task is active. Sign-in opens automatically once Chrome starts.';
         });
         _watchQueue(platform, runId, url, opToken);
       }
@@ -368,8 +368,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           setState(() {
             _queued = true;
             _message = pos > 0
-                ? 'Waiting in queue — another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
-                : 'Waiting in queue — another browser task is active. Sign-in opens automatically once Chrome starts.';
+                ? 'Waiting in queue: another browser task is active (position $pos). Sign-in opens automatically once Chrome starts.'
+                : 'Waiting in queue: another browser task is active. Sign-in opens automatically once Chrome starts.';
           });
           return;
         }

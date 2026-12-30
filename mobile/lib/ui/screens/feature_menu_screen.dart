@@ -1063,35 +1063,41 @@ class _GuardrailsCardState extends ConsumerState<_GuardrailsCard> {
   }) => InkWell(
     borderRadius: BorderRadius.circular(12),
     onTap: onTap,
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: nrText(context, size: 12.5, weight: FontWeight.w700),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: nrText(context, size: 12.5, weight: FontWeight.w700),
+                  ),
+                  Text(
+                    subtitle,
+                    style: nrText(
+                      context,
+                      size: 10.5,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                subtitle,
-                style: nrText(
-                  context,
-                  size: 10.5,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            // Bounded so a long value (e.g. an irregular send window) clips
+            // instead of overflowing the row.
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 170),
+              child: trailing,
+            ),
+          ],
         ),
-        const SizedBox(width: 8),
-        // Bounded so a long value (e.g. an irregular send window) clips
-        // instead of overflowing the row.
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 170),
-          child: trailing,
-        ),
-      ],
+      ),
     ),
   );
 
@@ -1148,14 +1154,14 @@ class _GuardrailsCardState extends ConsumerState<_GuardrailsCard> {
           _row(
             'Send window',
             'Live sends only go out in this window',
-            _chip(window.isEmpty ? '—' : window),
+            _chip(window.isEmpty ? '-' : window),
             onTap: () => context.push('/settings/profile'),
           ),
           const SizedBox(height: 12),
           _row(
             'Company blocklist',
             'Never apply to these employers',
-            _chip(profile == null ? '—' : blocked),
+            _chip(profile == null ? '-' : blocked),
             onTap: () => context.push('/settings/profile'),
           ),
         ],

@@ -21,6 +21,8 @@ class AppTheme {
   static const lightSurface = Color(0xFFFFFFFF);
   static const lightSurfaceSoft = Color(0xFFEEF2F6);
   static const lightBorder = Color(0xFFDCE4EE);
+  // Non-text boundary for light-mode form controls (>= 3.0:1 on white and #EEF2F6).
+  static const lightFieldBorder = Color(0xFF748499);
   static const lightOutline = Color(0xFFCBD5E1);
   static const lightTextPrimary = Color(0xFF0F172A);
   static const lightTextSecondary = Color(0xFF3E4C5E);
@@ -97,9 +99,9 @@ class AppTheme {
   static Color borderOf(BuildContext context) =>
       isDark(context) ? darkCardBorder : lightBorder;
 
-  /// Form-field outline: HTML --border in Light, a 3:1 boundary in Dark.
+  /// Form-field outline: >= 3:1 boundary contrast in both Light and Dark modes.
   static Color fieldBorderOf(BuildContext context) =>
-      isDark(context) ? borderSubtle : lightBorder;
+      isDark(context) ? borderSubtle : lightFieldBorder;
 
   static Color textOf(BuildContext context) =>
       isDark(context) ? textPrimary : lightTextPrimary;
@@ -153,9 +155,9 @@ class AppTheme {
   static Color navBgOf(BuildContext context) =>
       isDark(context) ? const Color(0xF20E1420) : const Color(0xF2FFFFFF);
 
-  /// HTML --warn used for accents (borders, icons): #d97706 / #fbbf24.
+  /// Warning accent used for borders and icons (>= 4.5:1 on soft warning fills).
   static Color warnAccentOf(BuildContext context) =>
-      isDark(context) ? warning : const Color(0xFFD97706);
+      isDark(context) ? warning : lightWarning;
 
   static Color lavenderOf(BuildContext context) =>
       isDark(context) ? darkLavender : lightLavender;
@@ -163,15 +165,7 @@ class AppTheme {
   static Color lavenderSoftOf(BuildContext context) =>
       isDark(context) ? darkLavenderSoft : lightLavenderSoft;
 
-  static List<BoxShadow> cardShadowOf(BuildContext context) => isDark(context)
-      ? const []
-      : const [
-          BoxShadow(
-            color: Color(0x080F172A),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ];
+  static List<BoxShadow> cardShadowOf(BuildContext context) => const [];
 
   static BoxDecoration cardDecoration(
     BuildContext context, {
@@ -193,24 +187,11 @@ class AppTheme {
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
-    boxShadow: const [
-      BoxShadow(
-        color: Color(0x1F0F1F3A),
-        blurRadius: 14,
-        offset: Offset(0, 6),
-      ),
-    ],
   );
 
-  /// Subtle top-right rim light on the slate-cobalt hero card (no neon glow).
-  static BoxDecoration heroHighlight({double radius = 18}) => BoxDecoration(
-    borderRadius: BorderRadius.circular(radius),
-    gradient: const RadialGradient(
-      center: Alignment(0.75, -0.7),
-      radius: 1.15,
-      colors: [Color(0x2E93C5FD), Color(0x0093C5FD)],
-    ),
-  );
+  /// Kept flat to avoid decorative radial glow while preserving the hero API.
+  static BoxDecoration heroHighlight({double radius = 18}) =>
+      BoxDecoration(borderRadius: BorderRadius.circular(radius));
 
   static const LinearGradient buttonGradient = LinearGradient(
     colors: [Color(0xFF1E40AF), Color(0xFF1D4ED8)],
@@ -366,6 +347,10 @@ class AppTheme {
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: error),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: error, width: 1.8),
         ),
         labelStyle: const TextStyle(color: textSecondary),
         hintStyle: const TextStyle(color: textMuted),
@@ -654,11 +639,11 @@ class AppTheme {
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: lightBorder),
+          borderSide: const BorderSide(color: lightFieldBorder),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: lightBorder),
+          borderSide: const BorderSide(color: lightFieldBorder),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -667,6 +652,10 @@ class AppTheme {
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: lightError),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: lightError, width: 1.8),
         ),
         labelStyle: const TextStyle(color: lightTextSecondary),
         hintStyle: const TextStyle(color: lightTextMuted),
@@ -695,7 +684,7 @@ class AppTheme {
           foregroundColor: lightTextPrimary,
           minimumSize: const Size(48, 48),
           tapTargetSize: MaterialTapTargetSize.padded,
-          side: const BorderSide(color: lightBorder),
+          side: const BorderSide(color: lightFieldBorder),
           backgroundColor: lightSurface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),

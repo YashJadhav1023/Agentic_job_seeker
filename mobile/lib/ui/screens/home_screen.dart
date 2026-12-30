@@ -260,36 +260,42 @@ class _HomeHeader extends StatelessWidget {
             isScrollControlled: true,
             builder: (_) => const _HomeAlertsSheet(),
           ),
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceOf(context),
-              shape: BoxShape.circle,
-              border: Border.all(color: AppTheme.borderOf(context)),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                LucideIcon('bell', size: 18, color: AppTheme.textOf(context)),
-                if (pending > 0)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppTheme.surfaceOf(context),
-                          width: 2,
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceOf(context),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppTheme.borderOf(context)),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    LucideIcon('bell', size: 18, color: AppTheme.textOf(context)),
+                    if (pending > 0)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppTheme.surfaceOf(context),
+                              width: 2,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -370,8 +376,8 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
               const SizedBox(width: 8),
               _busy
                   ? const SizedBox(
-                      width: 38,
-                      height: 22,
+                      width: 44,
+                      height: 45,
                       child: Center(
                         child: SizedBox(
                           width: 16,
@@ -467,13 +473,6 @@ class _HeroButton extends StatelessWidget {
               ? BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(12),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x0F0F172A),
-                      blurRadius: 6,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
                 )
               : null,
           child: Row(
@@ -643,7 +642,7 @@ class _CapCard extends StatelessWidget {
             TextSpan(
               children: [
                 TextSpan(
-                  text: v == null ? '—' : '$v',
+                  text: v == null ? '-' : '$v',
                   style: nrText(
                     context,
                     size: 22,
@@ -698,7 +697,7 @@ class _SetupCard extends ConsumerWidget {
     ].where((done) => done).length;
     final success = AppTheme.successOf(context);
     Widget check(bool done) => done
-        ? LucideIcon('circle-check', size: 16, color: const Color(0xFF10B981))
+        ? LucideIcon('circle-check', size: 16, color: success)
         : LucideIcon(
             'circle-alert',
             size: 16,
@@ -838,7 +837,7 @@ class _PendingCard extends ConsumerWidget {
         child: Row(
           children: [
             LucideIcon(
-              'party-popper',
+              'circle-check',
               size: 24,
               color: AppTheme.successOf(context),
             ),
@@ -875,7 +874,6 @@ class _PendingCard extends ConsumerWidget {
         '$reviewTotal job${reviewTotal == 1 ? '' : 's'} need${reviewTotal == 1 ? 's' : ''} review';
     return NrCard(
       key: const ValueKey('home-pending'),
-      leftAccent: AppTheme.warnAccentOf(context),
       onTap: () => context.go('/jobs?stage=review'),
       child: Row(
         children: [
@@ -1083,7 +1081,6 @@ class _AlertRow extends StatelessWidget {
   Widget build(BuildContext context) => NrCard(
     padding: const EdgeInsets.all(12),
     radius: 14,
-    leftAccent: AppTheme.warnAccentOf(context),
     onTap: onTap,
     child: Row(
       children: [

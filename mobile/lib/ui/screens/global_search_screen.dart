@@ -1206,14 +1206,14 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       bg = AppTheme.warnSoftOf(context);
       fg = AppTheme.warnOf(context);
       badgeText = 'Unlinked';
-      subtitle = 'Gateway ready — link your WhatsApp number before sending.';
+      subtitle = 'Gateway ready. Link your WhatsApp number before sending.';
       onTap = () => context.push('/whatsapp');
     } else {
       final isDark = Theme.of(context).brightness == Brightness.dark;
       bg = AppTheme.successSoftOf(context);
       fg = isDark ? AppTheme.successOf(context) : const Color(0xFF047857);
       badgeText = 'Ready';
-      subtitle = 'Evolution Go connected — open bulk outreach.';
+      subtitle = 'Evolution Go connected. Open bulk outreach.';
       onTap = () => context.push('/whatsapp');
     }
 

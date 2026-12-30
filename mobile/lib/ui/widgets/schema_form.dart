@@ -139,8 +139,8 @@ class SchemaFormState extends State<SchemaForm> {
         subtitle: name == 'dry_run'
             ? Text(
                 _values[name] == true
-                    ? 'Preview only — no emails or applications submitted.'
-                    : 'Live mode — requires your confirmed profile.',
+                    ? 'Preview only. No emails or applications submitted.'
+                    : 'Live mode. Requires your confirmed profile.',
               )
             : help == null
             ? null
@@ -160,7 +160,7 @@ class SchemaFormState extends State<SchemaForm> {
         ),
         items: [
           if (!req)
-            const DropdownMenuItem(value: null, child: Text('— default —')),
+            const DropdownMenuItem(value: null, child: Text('(default)')),
           ...enumVals.map((e) => DropdownMenuItem(value: e, child: Text(e))),
         ],
         validator: (v) => req && v == null ? 'required' : null,

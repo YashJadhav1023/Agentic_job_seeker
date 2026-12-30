@@ -1958,7 +1958,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Draft ready — review it and tap Save Profile to keep it.',
+            'Draft ready. Review it and tap Save Profile to keep it.',
           ),
         ),
       );

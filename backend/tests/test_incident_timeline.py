@@ -455,17 +455,42 @@ def test_a_required_question_the_form_does_not_mark(browser, world, message):
     assert employer.received[0]["question_130"] == "Ledger One"
 
 
-def test_a_form_that_sends_over_an_open_socket_is_not_pressed_again(browser, world):
-    """No request is visible, but a socket carried something away at Submit: that may have been the application."""
-    html = page_html(fields=WITH_LATER, later="question_120").replace("const form =", "const line = new WebSocket('wss://live.example.com/x'); const form =")
-    html = html.replace("if (bad) return;", "if (bad) { line.send('application'); return; }")
-    employer = Employer(browser, html)
+@pytest.fixture
+def socket_server():
+    """The smallest WebSocket server: accepts the connection and counts the frames it gets."""
+    import base64
+    import hashlib
+    import re
+    import socketserver
     frames = []
-    employer.ctx.route_web_socket("wss://live.example.com/x", lambda ws: ws.on_message(frames.append))
-    add_job(url=FORM)
-    result, state, _ = apply(world, employer, lambda row, n: answer_for(row), url=FORM)
-    assert frames == ["application"]
-    assert employer.presses == 1 and state == "form_unconfirmed" and not sa.likely_not_sent(result)
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self):
+            head = ""
+            while "\r\n\r\n" not in head:
+                head += self.request.recv(4096).decode()
+            key = re.search(r"Sec-WebSocket-Key: (\S+)", head, re.I)[1]
+            accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            self.request.sendall(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode())
+            while data := self.request.recv(4096):
+                frames.append(len(data))
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"ws://127.0.0.1:{server.server_address[1]}/live", frames
+    server.shutdown()
+
+
+def test_a_form_that_sends_over_an_open_socket_is_not_pressed_again(browser, world, socket_server):
+    """No request is visible, but a socket carried something away at Submit: that may have been the application."""
+    url, frames = socket_server
+    html = page_html(fields=WITH_LATER, later="question_120").replace("const form =", f"const line = new WebSocket('{url}'); const form =")
+    employer = Employer(browser, html.replace("if (bad) return;", "if (bad) { line.send('application'); return; }"))
+    employer.ctx.grant_permissions(["local-network-access"])  # the socket server runs on this machine
+    add_job()
+    result, state, _ = apply(world, employer, lambda row, n: answer_for(row))
+    assert frames[0] == 17  # the socket really carried it: "application" in one masked frame
+    assert employer.presses == 1 and state == "form_unconfirmed" and result["maybe_sent"] is True and not sa.likely_not_sent(result)
 
 
 @pytest.mark.parametrize("thanks", [
@@ -491,6 +516,38 @@ def test_a_failed_request_stays_unconfirmed(browser, world, reply):
     assert not sa.likely_not_sent(result)
 
 
+def test_stop_after_a_refused_press(browser, world, tmp_path):
+    employer = Employer(browser, page_html(fields=WITH_LATER, later="question_120"))
+    employer.on_press = lambda: ((tmp_path / "data").mkdir(exist_ok=True), (tmp_path / "data" / "STOP").write_text("x"))
+    add_job()
+    result, state, owner = apply(world, employer, lambda row, n: answer_for(row))
+    assert employer.presses == 1 and employer.received == [] and not owner.asked(VISA)
+
+
+def test_accepted_with_a_new_required_question_beside_the_form(browser, world):
+    """The server took the application; a survey question now stands next to the still filled form. Never a second press."""
+    html = page_html(fields=WITH_LATER).replace("document.getElementById('root').innerHTML = THANKS", "document.getElementById('w-question_120').hidden = false")
+    employer = Employer(browser, html)
+    add_job()
+    result, state, owner = apply(world, employer, lambda row, n: answer_for(row))
+    assert employer.presses == 1 and len(employer.received) == 1 and state == "form_unconfirmed" and result["maybe_sent"] is True
+
+
+def test_the_server_refuses_and_the_page_asks_one_more_question(browser, world):
+    """HTTP 422 is the server's own "not accepted": the new question is answered and the form goes out once more."""
+    html = page_html(fields=WITH_LATER).replace("if (!r.ok) {", "if (!r.ok) { document.getElementById('w-question_120').hidden = false;")
+    employer = Employer(browser, html, reply=422)
+
+    def script(row, n):
+        if row["reason"].startswith(VISA[:20]):
+            employer.reply = 200
+            return "Ledger One"
+        return answer_for(row)
+    add_job()
+    result, state, owner = apply(world, employer, script)
+    assert state == "applied" and employer.presses == 2 and [r.get("question_120") for r in employer.received] == [None, "Ledger One"]
+
+
 # ------------------------------------------------------------------------------------------------ two phones, two boards
 def test_two_phones_answer_at_the_same_moment(world):
     """One answer wins: the form, the saved answer and what each phone is told all agree."""
@@ -511,6 +568,42 @@ def test_two_phones_answer_at_the_same_moment(world):
         saved = form_qa.answers(COMPANY, **where).get(form_qa.answer_key(question))
         assert [v for v, r in told.items() if r["closed"]] == [got] and saved == got, (i, told, got, saved)
         assert [r.get("already_answered") for v, r in told.items() if v != got] == [True]
+
+
+@pytest.mark.parametrize("round_", range(6))
+def test_a_linkedin_posting_that_leads_to_the_form_another_lane_just_opened(world, monkeypatch, round_):
+    """LinkedIn only shows where it leads after its page was opened. By then another lane may be on that form."""
+    import career_resolve
+    monkeypatch.setattr(career_resolve, "verify_explicit_route", lambda job, link, detail=None: FORM)
+    monkeypatch.setattr(autopilot, "block_platform", lambda *a, **k: None)
+    monkeypatch.setattr(autopilot, "platform_blocked", lambda *a, **k: "")
+    linkedin = "https://www.linkedin.com/jobs/view/4300000001/"
+    add_job(1, linkedin, "linkedin", title="Platform role", location="India")
+    add_job(2, SHORT, "indeed", title="DevOps Engineer, Ledger (Pune)", location="Remote")
+    batches, gate, sent, out = {1: queue(1, linkedin, "linkedin"), 2: queue(2, SHORT)}, threading.Barrier(2), [], {}
+
+    def execute(job, method, dry):
+        if method == "linkedin":
+            gate.wait(10)
+            return {"status": "no_form", "reason_code": "external_route", "external_url": FORM, "external_evidence": "explicit_apply_link",
+                    "reason": "Apply on the company site", "submission_attempted": False, "submission_confirmed": False}
+        if job["id"] == 2:
+            gate.wait(10)
+            time.sleep(0.02 * round_)
+        blocked = sa.reserve_redirect(job, FORM, dry=False)
+        if blocked:
+            return blocked
+        time.sleep(0.2)
+        sent.append(job["id"])
+        return {"status": "applied", "reason": "ok", "submission_attempted": True, "submission_confirmed": True, "filled": 9, "verified_url": FORM}
+    lanes = [threading.Thread(target=lambda j=j: out.update({j: sa.run(batches[j], profile=world, execute=execute, emit=lambda *a, **k: None, session_ok=lambda *a: True)}))
+             for j in (1, 2)]
+    [t.start() for t in lanes]
+    [t.join() for t in lanes]
+    assert len(sent) == 1 and len(out) == 2, out
+    with core.db() as db:
+        lost = json.loads(db.execute("SELECT result FROM application_tasks WHERE job_id<>? ORDER BY id DESC", (sent[0],)).fetchone()[0])
+    assert lost["submission_attempted"] is False and lost["blocking_job_id"] == sent[0] and lost["state"] == "cancelled"
 
 
 def test_linkedin_and_indeed_rows_of_one_vacancy_at_the_same_moment(world):

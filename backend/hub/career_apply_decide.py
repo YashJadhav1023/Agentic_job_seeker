@@ -557,6 +557,8 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
 def _decide_english(english: dict, F: dict, job: dict, ask) -> tuple:
     """The answer to the English reading, written the way the form in its own language needs it."""
     again = decide_as_written(english, F, job, ask)
+    if again[0] not in ("unresolved", "skip") and _owner_refused(english, again[2], job):
+        return ("unresolved", None, "the owner said that the saved answer does not belong here")
     if again[0] != "fill" or english["_language"] in ("en", "hi-Latn", ""):
         return again
     if again[1] in ("Yes", "No"):
@@ -565,6 +567,15 @@ def _decide_english(english: dict, F: dict, job: dict, ask) -> tuple:
     if len(str(again[1]).split()) > 4 and re.search(r"[a-z]{3} [a-z]{2}", str(again[1])):
         return ("unresolved", None, "a written answer in the language of the form is needed")
     return again
+
+
+def _owner_refused(english: dict, note, job: dict) -> bool:
+    """His "No" to a saved answer was stored for the wording on the form, which the English reading does not have."""
+    saved = re.fullmatch(r"saved answer(?: \(from: (.*)\))?", str(note or ""), re.S)
+    if not saved:
+        return False
+    import question_guard
+    return question_guard.rejected(english["_original"], saved[1] or english["label"], job.get("company", ""))
 
 
 def _foreign(d: dict, job: dict) -> bool:
@@ -611,7 +622,7 @@ def _in_english(d: dict, job: dict, allow_model: bool = False) -> dict | None:
         meanings = options
     if not read.usable or (form_qa._full_norm(read.text) == form_qa._full_norm(label) and meanings == options):
         return None
-    return dict(d, label=read.text, _language=read.language,
+    return dict(d, label=read.text, _language=read.language, _original=label,
                 options=[dict(o, text=m) for o, m in zip(d.get("options") or [], meanings)])
 
 
@@ -1213,6 +1224,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         days = F.get("notice_days")
         if days is None:
             return unresolved("notice period unknown")
+        if not _asks_own_notice(label):
+            return unresolved("not certainly a question for the length of the notice period")
+        if re.search(r"\b(?:previous|former|last|past) (?:job|employer|company|role|position|employment)\b|\b(?:spouse|partner|manager|husband|wife)\b", norm(label)):
+            return unresolved("the notice period of another job or person")
         if opts:
             if any("within" in norm(o.get("text", "")) for o in opts if not o.get("placeholder")):
                 # "Within N" promises a start by N days, so never pick a window shorter than the notice period.
@@ -1225,6 +1240,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 i = min(fits)[1] if fits else None
             else:
                 i = nearest_numeric(opts, float(days), parse_days)
+                # An option with a number in words that cannot be read may be the right one: then only an exact one will do.
+                if i is not None and parse_days(opts[i].get("text", "")) != float(days) and any(
+                        parse_days(o.get("text", "")) is None and re.search(r"\d", str(o.get("text", ""))) for o in opts if not o.get("placeholder")):
+                    i = None
             return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
         if re.search(r"\bweeks?\b", norm(label)) and not re.search(r"\bdays?\b", norm(label)):
             if float(days) % 7:
@@ -1239,7 +1258,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return unresolved("skill experience unknown")
         months = round(duration * 12, 8)
         if opts:
-            i = containing_range(opts, months)
+            i = containing_range(opts, months, "month")
             return ("select" if kind == "select" else "choose", i, "skill_months") if i is not None else unresolved("no containing month range")
         value = format(months, "g")
     elif it == "skill_years" and not skill_question(label):
@@ -1291,7 +1310,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 return unresolved("ambiguous duration units")
             yf = round(yf * 12, 8)
         if opts:
-            i = containing_range(opts, yf)
+            i = containing_range(opts, yf, "month" if re.search(r"\bmonths?\b", norm(label)) else "year")
             return ("select" if kind == "select" else "choose", i, "years") if i is not None else unresolved("experience options")
         value = str(int(yf)) if yf == int(yf) else str(yf)
     elif it == "degree_level":
@@ -1354,7 +1373,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         pct = number(F.get(it), 100)
         if pct is not None:
             if opts:
-                i = containing_range(opts, pct)
+                i = containing_range(opts, pct, "")
                 return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching travel percentage")
             value = format(pct, "g")
     elif it in ("can_join_immediately", "notice_negotiable", "serving_notice", "shift_ok", "night_shift_ok", "has_valid_passport"):
@@ -1509,6 +1528,22 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     return unresolved("cannot answer from the profile")
 
 
+_NOTICE_WORDS = frozenset(
+    "what whats which is are the your you ur my a an i am do does have has need must should required to of in on at with for by and or if any "
+    "please specify enter provide mention confirm state select choose share indicate give serve tell us how long much many number total "
+    "notice period duration length time current currently present official standard contractual contract company employer organisation "
+    "organization job role position employment day days week weeks month months applicable when joining optional mandatory".split())
+
+
+def _asks_own_notice(label: str) -> bool:
+    """Is this about how long the owner's notice period is? "How many days of it are left", "... before an interview" and
+    "... in hours" also say "notice". A word that is not in the list is one that may change the question; a misspelt one
+    is read again by decide() after its spelling is repaired."""
+    text = norm(str(label or "").split("|")[0])
+    words = re.findall(r"[a-z]+", re.sub(r"['\u2019]s\b", " ", text))
+    return "notice" not in words or not {w for w in words if sorted(w) != sorted("days")} - _NOTICE_WORDS
+
+
 def _notice_start(F: dict) -> str:
     """Today plus the recorded notice period (YYYY-MM-DD): the first day the candidate can start. '' when unknown."""
     from datetime import date, timedelta
@@ -1518,15 +1553,37 @@ def _notice_start(F: dict) -> str:
     return (date.today() + timedelta(days=int(days))).isoformat()
 
 
-def containing_range(options: list, value: float):
-    """Choose a range only when it contains the real number; never round up."""
-    for i, option in enumerate(options):
+_PER_YEAR = {"year": 1, "month": 12, "week": 52, "day": 365}
+
+
+def _option_units(options: list) -> list[tuple[str, str]]:
+    """[(option text in English when all of them can be read, its time unit in any language)]; '?' for two units."""
+    texts = [str(o.get("text") or "") for o in options]
+    try:
+        import question_canonical as qc
+        from question_canonical_data import UNITS
+        language = qc.options_language(texts)
+        if language not in ("", "en"):
+            texts = [qc.option_english(t, language) or t for t in texts]
+        table = {w: u for units in UNITS.values() for w, u in units.items()} | {"mo": "month", "mos": "month", "months": "month"}
+        found = [{table[w] for w in qc._words(re.sub(r"\d", " ", qc._fold(t))) if w in table} for t in texts]
+    except Exception:  # noqa: BLE001 - optional: the options are read as written
+        found = [{u for u in _PER_YEAR if re.search(rf"\b{u}s?\b", norm(t))} for t in texts]
+    return [(t, "?" if len(u) > 1 else next(iter(u), "")) for t, u in zip(texts, found)]
+
+
+def containing_range(options: list, value: float, unit: str = "year"):
+    """Choose a range only when it contains the real number; never round up. `unit` is what `value` counts, so that
+    three years are never "3-5 months"."""
+    asked = value
+    for i, (option, (shown, its)) in enumerate(zip(options, _option_units(options))):
         if option.get("placeholder"):
             continue
-        text = norm(option.get("text")).replace("%", "")
+        text = norm(shown).replace("%", "")
         bounds = parse_years_range(text)
-        if bounds is None:
+        if bounds is None or unit and its and its not in _PER_YEAR:
             continue
+        value = round(asked * _PER_YEAR[its] / _PER_YEAR[unit], 8) if unit and its else asked
         lo, hi = bounds
         if re.search(r"more than|over|above|>", text) and value == lo:
             continue

@@ -411,8 +411,16 @@ def _marker(pattern: str) -> re.Pattern:
     return re.compile(rf"(?:^|(?<={_GAP}))(?:{pattern.replace(chr(92) + 'w*', _LETTERS)})(?=$|{_GAP})")
 
 
+def _or_not(text: str) -> str:
+    """The text without a closing "or not?", which is part of the question and no negation."""
+    said = _fold(text)
+    cut = re.search(rf"[\s,]+(?:{data.OR_NOT})[\s?!.।]*$", said)
+    return text if not cut else " ".join(text.split()[:len(said[:cut.start()].split())])
+
+
 def negated(text: str, language: str = "en") -> bool | None:
     """Does the text contain a negation? None when this language has no table, so nobody can tell."""
+    text = _or_not(text)
     if language == "en":
         text = re.sub(r"\bat least\b|\bno\.? ?of\b|\byes ?(?:/|or|,) ?no\b|\blast but not least\b", " ", text, flags=re.I)
         return bool(NEGATION_RX.search(text))
@@ -425,6 +433,32 @@ def negated(text: str, language: str = "en") -> bool | None:
     no = "|".join(re.escape(_fold(k)) for k, v in data.OPTIONS[language].items() if v == "No")
     folded = re.sub(rf"(?:^|(?<={_GAP}))(?:{yes})\s*(?:/|,|\boder\b|\bou\b|\bo\b|\bof\b|\blub\b|या|\bya\b)\s*(?:{no})(?=$|{_GAP})", " ", folded)
     return bool(set(_words(folded)) & set(data.NEGATION[language].split()))
+
+
+def _polarity_kept(source: str, english: str, language: str) -> bool | None:
+    """Do both sides say the same about yes and no? "Fehlt Ihnen ...?" denies without a negation, so "Do you have ...?"
+    is no translation of it, but "Do you not have ...?" is. None when this language has no table."""
+    english_rx, foreign = re.compile(data.DENIAL[0], re.I), data.DENIAL[1]
+    if language not in foreign:
+        said = negated(source, language)
+        return None if said is None else said == negated(english)
+    rx, folded = _marker(foreign[language]), _fold(source)
+    there = bool(negated(rx.sub(" ", folded), language)), bool(rx.search(folded))
+    here = negated(english_rx.sub(" ", english)), bool(english_rx.search(english))
+    return there == here or sum(there) == sum(here) == 1
+
+
+def _lost_name(source: str, english: str, language: str) -> str:
+    """'Swarm' when "Docker Swarm" became "Docker": the word that makes another product of a known one."""
+    words, kept = _words(source), set(_words(_fold(english)))
+    known = _phrase_words(language) | set(data.FUNCTION_WORDS.get(language, "").split()) if language in data.LANGUAGES else set()
+    for skill, word in zip(words, words[1:]):
+        low = _fold(word)
+        if low in kept or low in known or not low.isascii() or len(low) < 3 or not _named_skills(skill, language):
+            continue
+        if low in _SKILL_WORDS or language != "de" and word[:1].isupper():  # every German noun has a capital letter
+            return word
+    return ""
 
 
 def _city(text: str) -> tuple[str, set]:
@@ -492,11 +526,16 @@ def _numbers(text: str) -> list:
 def conflicts(source: str, english: str, language: str, company: str = "") -> list[str]:
     """What the translation changed or cannot be shown to have kept. An empty list means every check agrees."""
     out = []
-    polarity = negated(source, language)
-    if polarity is None:
+    source, english = _or_not(source), _or_not(english)
+    kept = _polarity_kept(source, english, language)
+    if kept is None:
         out.append(f"cannot check a translation from {language}")
-    elif polarity != negated(english):
+    elif not kept:
         out.append("negation differs")
+    if len(_words(source)) > 3 * len(_words(english)):
+        out.append("most of the question is missing")  # "Yes" is an answer and no translation
+    if lost := _lost_name(source, english, language):
+        out.append(f"name lost: {lost}")
     if _numbers(source) != _numbers(english):
         out.append("numbers differ")
     without_cities, cities = _city(source)
@@ -517,7 +556,7 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
             return _marker(table[language].replace(" ", "[ -]")).sub(" ", said) if language in table else said
         plain = without(data.FIXED, folded)
         for name, (en, foreign) in data.FACTS.items():
-            said = plain
+            said = folded if name == "notice" else plain  # FIXED holds "aviso previo"
             if name == "past" and re.search(r"\bhave you\b", low) and not re.search(en, low):
                 said = without(data.ALREADY, said)
             if name == "at most" and re.search(r"\bhighest\b", low):  # "hochster Abschluss" is a degree and no limit
@@ -529,6 +568,15 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
                     said = without(data.WILLING, said)
             if bool(re.search(en, low)) != bool(_marker(foreign[language]).search(said)):
                 out.append(f"'{name}' differs")
+        if _marker(data.SENSITIVE[language]).search(folded) and not category(english):
+            out.append("a sensitive meaning was lost")
+        if re.search(data.HAVING[0], low) and not _marker(data.HAVING[1][language]).search(folded):
+            out.append("not a question about having something")
+        out += [f"'{name}' was lost" for name, (en, foreign) in data.KEPT.items()
+                if _marker(foreign[language]).search(folded) and not re.search(en, low)]
+        for foreign_word, wrong in data.FALSE_FRIENDS[language].items():
+            if re.search(rf"(?:{wrong})\b" if wrong[0] == "^" else rf"\b(?:{wrong})\b", low) and _marker(foreign_word).search(folded):
+                out.append(f"false friend: {foreign_word}")
     party = {w for w in _words(_fold(company)) if len(w) > 2}
     if party & set(_words(folded)) != party & set(_words(_fold(english))):
         out.append("company differs")
@@ -740,6 +788,7 @@ def _lookup(text: str, vocabulary: _Vocabulary, languages=data.LANGUAGES) -> dic
     """{language: English} for every table that knows this complete question."""
     if len(text) > 400:
         return {}
+    text = _or_not(text)
     text = re.sub(r"(?<=[^\W\d_])(?:\((?:e|a|s|es|in|as|er|r|n)\)|[·*](?:e|in|s)\b)+", "", text)  # both genders: 'autorisé(e)'
     text = re.sub(r"\b([^\W\d_]+?)(kenntnisse|sprachkenntnisse|sprachniveau|niveau)\b",
                   lambda m: f"{m[1]} {m[2]}" if any(_fold(m[1]) in names.split() for names in data.LANGUAGE_NAMES.values()) else m[0], text, flags=re.I)
@@ -975,17 +1024,31 @@ def _keep(c, key: str, model: str, english: str, now: float) -> None:
 BATCH, BATCH_CHARS = 20, 5000
 
 
+def _no_time() -> bool:
+    """This job's own clock runs on during a translation: near its end the rest is needed for the form itself."""
+    try:
+        from selected_apply import job_time_left
+        left = job_time_left()
+    except Exception:  # noqa: BLE001 - outside a job there is no limit
+        return False
+    return left is not None and left < JOB_RESERVE_SEC
+
+
+JOB_RESERVE_SEC = 45  # one request takes up to 15 seconds
+
+
 def translate_missing(questions, seconds: float = 20) -> int:
-    """Translate the questions [(text, company)] that no local rule and no saved translation can read, many in one
-    request. Stops at `seconds`; a failure is retried after RETRY_SEC, so a slow or paused provider is asked once and not
-    once per question. -> how many translations were added."""
+    """Translate the questions [(text, company)] that no local rule and no saved translation can read, those of one
+    employer in one request: a translation is kept for all employers, so the text of one must not influence another's.
+    Stops at `seconds`; a failure is retried after RETRY_SEC, so a slow or paused provider is asked once and not once per
+    question. -> how many translations were added."""
     now, wanted, vocabulary = time.monotonic(), {}, _learned({})
     for text, company in dict.fromkeys((str(q or ""), str(c or "")) for q, c in questions):
         for part in (_clean(p) for p in text.split("|")):
             if len(part) > (2 if part.isascii() else 1) and _may_send(part) and not _PLACEHOLDER_RX.fullmatch(part):
                 result = _segment(part, "", company, vocabulary)
                 if result.source == "none" and result.language != "en":
-                    wanted[source_hash(part)] = part
+                    wanted.setdefault(source_hash(part), (part, company))
     if not wanted:
         return 0
     added = 0
@@ -998,17 +1061,28 @@ def translate_missing(questions, seconds: float = 20) -> int:
         with _store() as c:
             known = {r[0] for r in c.execute("SELECT source_hash FROM question_translation UNION SELECT source_hash FROM "
                                              "question_translation_retry WHERE retry_at>?", (time.time(),))}
-        todo = [part for key, part in wanted.items() if key not in known]
-        while todo and time.monotonic() - now < seconds:
+        todo = [item for key, item in wanted.items() if key not in known]
+        while todo and time.monotonic() - now < seconds and not _no_time():
+            same = [part for part, company in todo if company == todo[0][1]]
             size = 1
-            while size < min(BATCH, len(todo)) and sum(map(len, todo[:size + 1])) <= BATCH_CHARS:
+            while size < min(BATCH, len(same)) and sum(map(len, same[:size + 1])) <= BATCH_CHARS:
                 size += 1
-            batch, todo = todo[:size], todo[size:]
-            if len(batch) == 1:
-                added += bool(_translate(batch[0]))
-                continue
+            batch = same[:size]
+            todo = [item for item in todo if item[0] not in batch]
             try:
-                found, failed = question_english._translate_batch(batch), False
+                found, failed = question_english._translate_batch(batch) if len(batch) > 1 else None, False
+                if found is None:  # one question, or a reply whose numbers can not be trusted: each on its own
+                    for part in batch:
+                        if time.monotonic() - now >= seconds or _no_time():
+                            break
+                        english, failed = _ask_model(part)
+                        added += bool(english)
+                        if failed:
+                            break
+                    if failed:
+                        _pause([part for part, _ in todo] + batch, str(cfg["model"]))
+                        break
+                    continue
             except Exception as exc:  # noqa: BLE001
                 _log.info("Question translation failed: %s", type(exc).__name__)
                 found, failed = [""] * len(batch), True
@@ -1017,11 +1091,25 @@ def translate_missing(questions, seconds: float = 20) -> int:
                 for part, english in zip(batch, found):
                     _keep(c, source_hash(part), str(cfg["model"]), english, time.time())
             added += sum(map(bool, found))
-            if failed:
+            if failed:  # the provider is down: not one more request for the other questions either
+                _pause([part for part, _ in todo], str(cfg["model"]))
                 break
     except Exception as exc:  # translation is optional and must never stop a form
         _log.warning("Question translation unavailable: %s", type(exc).__name__)
     return added
+
+
+@lru_cache(maxsize=16384)
+def local_english(text: str) -> str:
+    """The first part of a label in English by the local rules alone, '' when they cannot read it. The same text always
+    gives the same result: no saved question, translation or profile changes it."""
+    read = _segment(str(text or "").split("|")[0].strip(), "", "", _vocabulary())
+    return read.text if read.confidence >= AUTO_USE and read.source != "none" or read.language == "en" else ""
+
+
+def mostly_english(text: str) -> bool:
+    """Plain Latin letters and mostly English words, though the language is not certain ("Fav IaC tool?")."""
+    return str(text).isascii() and _english_share(str(text), _vocabulary()) >= .5
 
 
 def is_foreign(question: str, options=(), company: str = "") -> bool:
@@ -1032,37 +1120,51 @@ def is_foreign(question: str, options=(), company: str = "") -> bool:
     return read.language != "und" or any(ch.isalpha() and not ch.isascii() for ch in read.original)
 
 
+def _pause(parts: list, model: str) -> None:
+    """These questions wait RETRY_SEC as well, without counting as a failure of their own."""
+    until = time.time() + RETRY_SEC
+    with _store() as c:
+        c.executemany("INSERT INTO question_translation_retry VALUES(?,?,0,?) ON CONFLICT(source_hash) DO UPDATE SET "
+                      "retry_at=MAX(retry_at,excluded.retry_at)", [(source_hash(p), model, until) for p in parts])
+
+
 def _translate(text: str) -> str:
-    """Translate with the model question_english already uses and approves. Only the question text is sent."""
+    return _ask_model(text)[0]
+
+
+def _ask_model(text: str) -> tuple[str, bool]:
+    """(English, did the provider fail?) from the model question_english already uses and approves. Only the question
+    text is sent."""
     import question_english
-    if not _may_send(text):
-        return ""
+    if not _may_send(text) or _no_time():
+        return "", False
     key = source_hash(text)
     try:
         import llm
         cfg = llm.cfg()
         if not question_english._approved(cfg):
-            return ""
+            return "", False
         model, now = str(cfg["model"]), time.time()
         with _store() as c:
             row = c.execute("SELECT retry_at FROM question_translation_retry WHERE source_hash=?", (key,)).fetchone()
         if row and row[0] > now:
-            return ""
+            return "", False
         # The undecorated call: its in-process cache would also keep an empty (failed) result.
         call = getattr(question_english._translate, "__wrapped__", question_english._translate)
+        failed = False
         try:
             english = call(text, str(cfg["base_url"]).rstrip("/"), model)
         except Exception as exc:
             _log.info("Question translation failed: %s", type(exc).__name__)
-            english = ""
+            english, failed = "", True
         if english and _english_share(english, _vocabulary()) < .5:
             english = ""  # not English: a failed translation
         with _store() as c:
             _keep(c, key, model, english, now)
-        return english
+        return english, failed
     except Exception as exc:  # translation is optional and must never stop a form
         _log.warning("Question translation unavailable: %s", type(exc).__name__)
-        return ""
+        return "", True
 
 
 # ------------------------------------------------------------------------------------------------ learned vocabulary

@@ -396,6 +396,12 @@ def job_deadline(seconds: float):
         clock["timer"].cancel()
 
 
+def job_time_left() -> float | None:
+    """Seconds on this job's own clock, which runs on while the bot works or waits for a model; None = no limit."""
+    clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
+    return None if clock is None else max(0.0, clock["left"]())
+
+
 def owner_time_left() -> float | None:
     """Seconds this job can still wait for the owner (the pause budget plus the rest of its own clock); None = no limit.
     A question is never shown with more time than this: on 30 Dec 2026 one that promised 15 minutes was closed after 24 s."""

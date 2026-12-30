@@ -481,6 +481,16 @@ nl: [@what] (huidige locatie|huidige woonplaats); waar (woont u|woon je) (moment
 pl: [@what] (obecna lokalizacja|aktualna lokalizacja|obecne miejsce zamieszkania|aktualne miejsce zamieszkania); gdzie (obecnie|aktualnie) mieszkasz
 hi: [@your] (वर्तमान स्थान|वर्तमान पता शहर) [क्या है]; आप (अभी|वर्तमान में) कहां रहते हैं
 hi-Latn: @your current location [kya|kahan] [hai]; (aap|tum) (abhi|currently|filhaal) kahan (rehte|rahte|rehti) (hain|ho|hai)
+= In which city do you currently live?
+de: in welcher stadt (wohnen sie|wohnst du|leben sie|lebst du) (derzeit|aktuell|zurzeit|momentan)
+fr: dans quelle ville (habitez vous|residez vous|vivez vous) actuellement
+es: en que ciudad (vive|vives|reside|resides) [usted] actualmente
+pt: em que cidade [voce] (mora|reside|vive) atualmente
+it: in quale citta (vive|vivi|abita|abiti|risiede|risiedi) attualmente
+nl: in welke stad (woont u|woon je) (momenteel|nu)
+pl: w (jakim|ktorym) miescie (obecnie|aktualnie) mieszkasz
+hi: आप (अभी|वर्तमान में) किस शहर में रहते हैं
+hi-Latn: (aap|tum) (abhi|currently|filhaal) (kis|kaunsi|kaun si) (city|shahar|sheher) (me|mein) (rehte|rahte|rehti) (hain|ho|hai)
 = Notice period
 de: [@what] (kündigungsfrist|aktuelle kündigungsfrist); wie lange ist @your [aktuelle] kündigungsfrist; welche kündigungsfrist haben sie
 fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis|duree du preavis|duree de votre preavis)
@@ -492,15 +502,15 @@ pl: [@what] (okres wypowiedzenia|aktualny okres wypowiedzenia); jaki masz okres 
 hi: [@your] (नोटिस अवधि|नोटिस पीरियड|सूचना अवधि) [क्या है|कितना है|कितनी है|कितने दिन का है]
 hi-Latn: @your [current] notice period [kya|kitna] [hai]; notice period (kya|kitna) hai
 = Notice period in days
-de: [@what] (kündigungsfrist|aktuelle kündigungsfrist) in tagen; wie viele tage beträgt @your kündigungsfrist
-fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis|duree de votre preavis) en jours; (combien de jours de preavis|nombre de jours de preavis) [@have]
-es: [@what] (preaviso|periodo de preaviso|plazo de preaviso|tiempo de preaviso) en dias; (dias de preaviso|cuantos dias de preaviso [@have])
-pt: [@what] (aviso previo|periodo de aviso previo|prazo de aviso previo|tempo de aviso previo) em dias; (dias de aviso previo|quantos dias de aviso previo [@have])
-it: [@what] (preavviso|periodo di preavviso) in giorni; (giorni di preavviso|quanti giorni di preavviso [@have])
-nl: [@what] (opzegtermijn|huidige opzegtermijn) in dagen; hoeveel dagen opzegtermijn @have
+de: [@what] (kündigungsfrist|aktuelle kündigungsfrist) (in tagen|tage); wie viele tage beträgt @your kündigungsfrist
+fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis|duree de votre preavis) (en jours|jours); (combien de jours de preavis|nombre de jours de preavis) [@have]
+es: [@what] (preaviso|periodo de preaviso|plazo de preaviso|tiempo de preaviso) (en dias|dias); (dias de preaviso|cuantos dias de preaviso [@have])
+pt: [@what] (aviso previo|periodo de aviso previo|prazo de aviso previo|tempo de aviso previo) (em dias|dias); (dias de aviso previo|quantos dias de aviso previo [@have])
+it: [@what] (preavviso|periodo di preavviso) (in giorni|giorni); (giorni di preavviso|quanti giorni di preavviso [@have])
+nl: [@what] (opzegtermijn|huidige opzegtermijn) (in dagen|dagen); hoeveel dagen opzegtermijn @have
 pl: [@what] (okres wypowiedzenia|aktualny okres wypowiedzenia|dlugosc okresu wypowiedzenia) w dniach; ile dni [wynosi|trwa] @your okres wypowiedzenia
 hi: [@your] (नोटिस अवधि|नोटिस पीरियड|सूचना अवधि) (दिनों में|कितने दिन की है|कितने दिनों की है|कितने दिन का है|कितने दिनों का है)
-hi-Latn: @your [current] notice period (kitne din|kitne dino|kitne dinon|kitne days) (ka|ki) (hai|h); notice period (kitne din|kitne dino|kitne days) (ka|ki) (hai|h)
+hi-Latn: @your [current] notice period (kitne din|kitne dino|kitne dinon|kitne days) (ka|ki) (hai|h); notice period (kitne din|kitne dino|kitne days) (ka|ki) (hai|h); [@your] notice period (kitna|kitne) (hai|h) (days|din|dino) (me|mein|main)
 = Notice period in months
 de: [@what] (kündigungsfrist|aktuelle kündigungsfrist) in monaten
 fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis) en mois
@@ -613,13 +623,13 @@ pl: ile lat (odpowiedniego|istotnego) doswiadczenia [zawodowego] (masz|posiadasz
 = How many years of experience do you have with {skills}?
 de: wie viele jahre [an] @exp @have @in {skills}; wie viele jahre @have @exp @in {skills}; wie viele jahre @exp @in {skills} (haben sie|hast du|besitzen sie|bringen sie mit); (jahre @exp|jahre an @exp|@exp in jahren) @in {skills}; wie viel @exp in jahren @have @in {skills}; seit wie vielen jahren arbeiten sie @in {skills}; wie viele jahre {skills} erfahrung @have
 fr: combien d annees d @exp @have @in {skills}; combien d annees @exp @have @in {skills}; (annees d @exp|nombre d annees d @exp) @in {skills}; depuis combien d annees (travaillez vous|utilisez vous) [avec] {skills}
-es: cuantos anos de @exp @have @in {skills}; (anos de @exp) @in {skills}; cuantos anos @have de @exp @in {skills}
-pt: quantos anos de @exp @have @in {skills}; (anos de @exp) @in {skills}; ha quantos anos voce trabalha @in {skills}
-it: quanti anni di @exp @have @in {skills}; (anni di @exp) @in {skills}; da quanti anni (lavora|lavori) @in {skills}
+es: cuantos anos de @exp @have @in {skills}; (anos de @exp) @in {skills}; cuantos anos @have de @exp @in {skills}; cuantos anos (lleva|llevas) (trabajando @in|usando|utilizando) {skills}; desde hace cuantos anos (trabaja @in|trabajas @in|usa|usas|utiliza|utilizas) {skills}
+pt: quantos anos de @exp @have @in {skills}; (anos de @exp) @in {skills}; ha quantos anos [voce] (trabalha @in|usa|utiliza) {skills}
+it: quanti anni di @exp @have @in {skills}; (anni di @exp) @in {skills}; da quanti anni (lavora @in|lavori @in|usa|usi|utilizza|utilizzi) {skills}; quanti anni di @exp (ha|hai) maturato @in {skills}
 nl: hoeveel jaar @exp @have @in {skills}; (jaren @exp|aantal jaren @exp) @in {skills}; hoeveel jaar @have @exp @in {skills}
-pl: ile lat @exp (masz|posiadasz|ma pan pani|posiada pan pani) @in {skills}; ile lat @exp @in {skills} (masz|posiadasz); ile masz lat @exp @in {skills}; (lata @exp|liczba lat @exp) @in {skills}; ile lat (pracujesz|pracuje pan pani) @in {skills}
+pl: ile lat @exp (masz|posiadasz|ma pan pani|posiada pan pani) @in {skills}; ile lat @exp @in {skills} (masz|posiadasz); ile masz lat @exp @in {skills}; (lata @exp|liczba lat @exp) @in {skills}; [od] ile lat (pracujesz|pracuje pan pani) @in {skills}; od ilu lat (pracujesz @in|pracuje pan pani @in|uzywasz|korzystasz z) {skills}
 hi: [आपके पास|आपको] {skills} @in कितने (साल|वर्ष|वर्षों) का @exp है
-hi-Latn: [aapke paas|apke paas|aapke pas|apke pas|aapko|apko|tumhare paas] {skills} @in kitne (saal|years|sal) ka @exp (hai|h); [aapke paas|apke pas|aapko|apko] {skills} @in kitna @exp (hai|h) (saal|years) me[in]; {skills} @in kitne (saal|years|sal) ka @exp (hai|h)
+hi-Latn: [aapke paas|apke paas|aapke pas|apke pas|aapko|apko|tumhare paas] {skills} @in kitne (saal|years|sal) ka @exp (hai|h); [aapke paas|apke pas|aapko|apko] {skills} @in kitna @exp (hai|h) (saal|years) me[in]; {skills} @in kitne (saal|years|sal) ka @exp (hai|h) [aapka|apka|aapko|aapke paas]; (aap|tum) {skills} (par|pe) kitne (saal|sal|years) se kaam kar (rahe|rahi) (hain|ho|hai)
 = Do you have experience with {skills}?
 de: @have [bereits|praktische] @exp @in {skills}
 fr: @have [deja] [une|de l|de la|des] @exp @in {skills}
@@ -723,7 +733,7 @@ pl: @ready (do pracy zmianowej|pracowac w systemie zmianowym|pracowac na zmiany|
 hi: क्या आप शिफ्ट में काम करने के लिए तैयार हैं
 hi-Latn: kya (aap|tum) (shift|shifts|rotational shift|rotational shifts) (me|mein) kaam (kar sakte|kar sakti|karne ke liye ready|karne ke liye taiyar) (hain|ho|hai)
 = Are you 18 years of age or older?
-de: (sind sie|bist du) (mindestens 18 [jahre alt]|18 [jahre alt] oder älter|über 18 [jahre alt]); (ich bin|sind sie) mindestens 18 jahre alt
+de: (sind sie|bist du) (mindestens 18 [jahre alt]|18 [jahre alt] oder älter|über 18 [jahre alt]); (ich bin|sind sie) mindestens 18 jahre alt; (haben sie|hast du) das 18 lebensjahr [bereits] vollendet
 fr: (avez vous|as tu) (18 ans ou plus|au moins 18 ans|plus de 18 ans); (etes vous|es tu) (age de 18 ans ou plus|age d au moins 18 ans)
 es: (tiene|tienes) [usted] (18 anos o mas|al menos 18 anos|mas de 18 anos|18 anos de edad o mas); (es|eres) [usted] mayor de 18 anos
 pt: [voce] tem (18 anos ou mais|pelo menos 18 anos|mais de 18 anos|no minimo 18 anos); [voce] e maior de 18 anos
@@ -831,8 +841,9 @@ es: @have [alguna|una] discapacidad
 pt: @have (alguma|uma) deficiencia; [voce] e pessoa com deficiencia
 it: @have [una] disabilita
 nl: @have een (beperking|handicap)
-pl: czy (posiadasz|masz) (orzeczenie o niepelnosprawnosci)
 hi: क्या आपको कोई विकलांगता है
+= Do you have a disability certificate?
+pl: czy (posiadasz|masz) orzeczenie o niepelnosprawnosci
 = I agree to the processing of my personal data.
 de: (ich stimme|hiermit stimme ich) der verarbeitung meiner [personenbezogenen] daten zu; (ich willige|hiermit willige ich) in die verarbeitung meiner [personenbezogenen] daten ein; ich bin mit der verarbeitung meiner [personenbezogenen] daten einverstanden
 fr: j accepte le traitement de mes donnees [personnelles|a caractere personnel]; je consens au traitement de mes donnees [personnelles|a caractere personnel]
@@ -962,12 +973,12 @@ FACTS = {
         "de": "\\w*wunsch\\w*|erwart\\w*|\\w*vorstellung\\w*|bevorzugt\\w*|mochten|angestrebt\\w*", "fr": "souhait\\w*|attend\\w*|attente\\w*|pretention\\w*|prefer\\w*|desir\\w*|voudri\\w*", "es": "dese\\w*|esper\\w*|expectativ\\w*|pretens\\w*|prefer\\w*|aspiracion\\w*|gustaria",
         "pt": "desej\\w*|esper\\w*|expectativ\\w*|pretend\\w*|pretens\\w*|prefer\\w*|gostaria", "it": "desider\\w*|aspett\\w*|prefer\\w*|pretes\\w*|vorre\\w*", "nl": "gewenst\\w*|verwacht\\w*|voorkeur\\w*|\\w*wens|zou willen|graag", "pl": "oczekiw\\w*|preferowan\\w*|pozadan\\w*|chcial\\w*", "hi": "अपेक्षित|पसंद\\w*", "hi-Latn": "expect\\w*|pasand"}),
     "past": (r"\b(?:previous(?:ly)?|former(?:ly)?|past|ever|before|already|last|prior|earlier)\b", {
-        "de": "bereits|fruher\\w*|zuvor|vorherig\\w*|ehemalig\\w*|jemals|schon|letzt\\w*|bisherig\\w*", "fr": "deja|precedent\\w*|anterieur\\w*|ancien\\w*|dernier\\w*|auparavant|avant", "es": "anterior\\w*|antes|previ\\w*|alguna vez|ultim\\w*|ya",
+        "de": "bereits|fruher\\w*|zuvor|vorherig\\w*|ehemalig\\w*|jemals|schon|letzt\\w*|zuletzt|bisherig\\w*", "fr": "deja|precedent\\w*|anterieur\\w*|ancien\\w*|dernier\\w*|auparavant|avant", "es": "anterior\\w*|antes|previ\\w*|alguna vez|ultim\\w*|ya",
         "pt": "anterior\\w*|antes|ja|ultim\\w*|alguma vez|previ\\w*", "it": "gia|precedent\\w*|prima|mai|ultim\\w*", "nl": "eerder\\w*|ooit|vorig\\w*|voormalig\\w*|laatst\\w*|al|reeds", "pl": "wczesniej\\w*|poprzedn\\w*|kiedykolwiek|ostatni\\w*|juz|byl\\w*", "hi": "पहले|पिछल\\w*|कभी|अंतिम|पूर्व", "hi-Latn": "pehle|pichl\\w*|kabhi|last"}),
     "future": (r"\bfuture\b", {"de": "zukunft\\w*|kunftig\\w*", "fr": "avenir|futur\\w*", "es": "futur\\w*", "pt": "futur\\w*", "it": "futur\\w*", "nl": "toekomst\\w*", "pl": "przyszl\\w*", "hi": "भविष्य", "hi-Latn": "future|aage"}),
     "at least": (r"\b(?:at least|minimum|min|more than|over|above|or more|older|greater|no less than)\b", {
         "de": "mindest\\w*|minimal\\w*|mehr als|oder mehr|alter|uber (?=\\d)", "fr": "au moins|minimum|minimal\\w*|plus de|ou plus|au minimum", "es": "al menos|como minimo|minim\\w*|mas de|o mas|mayor\\w*", "pt": "pelo menos|no minimo|minim\\w*|mais de|ou mais|maior\\w*",
-        "it": "almeno|minim\\w*|piu di|o piu|oltre|maggior\\w*", "nl": "minimaal|minimum|ten minste|minstens|meer dan|of meer|ouder", "pl": "co najmniej|minimum|minimaln\\w*|przynajmniej|powyzej|ponad|lub wiecej|wiecej niz", "hi": "कम से कम|से अधिक|या अधिक|न्यूनतम", "hi-Latn": "kam se kam|se zyada|minimum|se upar"}),
+        "it": "almeno|compiuto|minim\\w*|piu di|o piu|oltre|maggior\\w*", "nl": "minimaal|minimum|ten minste|minstens|meer dan|of meer|ouder", "pl": "co najmniej|minimum|minimaln\\w*|przynajmniej|ukoncz\\w*.{0,8} 18|powyzej|ponad|lub wiecej|wiecej niz", "hi": "कम से कम|से अधिक|या अधिक|न्यूनतम", "hi-Latn": "kam se kam|se zyada|minimum|se upar"}),
     "at most": (r"\b(?:less than|under|below|at most|maximum|max|up to|younger|fewer|no more than|within|until)\b", {
         "de": "hochst\\w*|maximal\\w*|weniger als|unter (?=\\d)|bis zu|junger|innerhalb", "fr": "au plus|maximum|maximal\\w*|moins de|jusqu a|dans les", "es": "como maximo|maxim\\w*|menos de|hasta|menor\\w*|dentro de", "pt": "no maximo|maxim\\w*|menos de|ate|menor\\w*|dentro de",
         "it": "al massimo|massim\\w*|meno di|fino a|entro|minoren\\w*", "nl": "maximaal|maximum|hoogstens|minder dan|tot|jonger|binnen", "pl": "maksymaln\\w*|maksimum|najwyzej|mniej niz|ponizej|w ciagu", "hi": "अधिकतम|से कम|तक", "hi-Latn": "se kam|maximum|tak"}),
@@ -978,6 +989,71 @@ FACTS = {
         "es": "acept\\w*|consent\\w*|consiento|privacidad|rgpd|declar\\w*|certific\\w*|autoriz\\w*|confirm\\w*|terminos", "pt": "aceit\\w*|consent\\w*|consinto|privacidade|lgpd|rgpd|declar\\w*|certific\\w*|autoriz\\w*|concord\\w*|confirm\\w*|termos",
         "it": "accett\\w*|consen\\w*|acconsent\\w*|privacy|gdpr|dichiar\\w*|certific\\w*|autorizz\\w*|conferm\\w*|termini", "nl": "akkoord|toestemming|privacy\\w*|avg|verklaar|bevestig\\w*|accepteer|voorwaarden|instem\\w*",
         "pl": "zgod\\w*|zgadzam|wyrazam|prywatnosci|rodo|oswiadcz\\w*|akceptuj\\w*|potwierdz\\w*|regulamin\\w*", "hi": "सहमत\\w*|गोपनीयता|स्वीकार\\w*|घोषणा|शर्त\\w*", "hi-Latn": "agree|sehmat|sahmat|consent|privacy|manzoor"}),
+    # Whom or what the question is about. A translation that lost one of these asks for something else.
+    "relative": (r"\b(?:spouse|husband|wife|partner|father|mother|parents?|relatives?|family(?! name)|child(?:ren)?|brother|sister|siblings?)\b", {
+        "de": "partner\\w*|lebenspartner\\w*|ehefrau|ehemann|ehepartner\\w*|ehegatt\\w*|familie|vater|mutter|eltern|kind|kinder|bruder|schwester|geschwister|verwandt\\w*|angehorig\\w*", "fr": "conjoint\\w*|epou\\w*|mari|femme|partenaire|(?<!nom de )famille|pere|mere|parents?|enfants?|freres?|soeurs?|proches?",
+        "es": "conyuge|espos\\w*|pareja|familia|familiar(es)?|padres?|madre|hij\\w*|herman\\w*|parientes?|parentesco", "pt": "conjuge|espos\\w*|parceir\\w*|companheir\\w*|familia|familiar(es)?|pai|mae|filh\\w*|irma\\w*|parente\\w*",
+        "it": "coniuge|mogli\\w*|marito|partner|famiglia|familiar[ei]|padre|madre|figli\\w*|fratell\\w*|sorell\\w*|parent[ei]|genitor\\w*", "nl": "partner|echtgeno\\w*|vrouw|man|gezin|familie|familielid|familieleden|vader|moeder|ouders|kind|kinderen|broer|zus",
+        "pl": "malzon\\w*|maz|meza|zona|zony|partner\\w*|rodzin\\w*|ojciec|ojca|matk\\w*|rodzic\\w*|dzieck\\w*|dzieci|brat|brata|siostr\\w*|krewn\\w*", "hi": "पति|पत्नी|जीवनसाथी|परिवार|पिता|माता|बच्च\\w*|भाई|बहन|रिश्तेदार\\w*", "hi-Latn": "pati|patni|wife|husband|spouse|partner|family|papa|pita|father|mata|mother|parents|bachche|bhai|behen|rishtedar\\w*"}),
+    "birth": (r"\b(?:born|birth\w*)\b", {"de": "gebor\\w*|geburt\\w*", "fr": "naissance|nee|etes.vous ne", "es": "nacid[oa]|nacio|naciste|nacimiento", "pt": "nascid[oa]|nasceu|nascimento", "it": "nat[oa]|nascita", "nl": "geboren|geboorte\\w*", "pl": "urodz\\w*", "hi": "जन्म\\w*|पैदा", "hi-Latn": "janm\\w*|paida|birth|born|dob"}),
+    "vehicle": (r"\b(?:cars?|vehicles?|trucks?|lorry|lorries|motorcycles?|motorbikes?|bikes?|two.wheeler|fork ?lift|hgv)\b", {
+        "de": "autos?|kfz|pkw|lkw|\\w*fahrzeug\\w*|motorrad\\w*|\\w*stapler\\w*|\\w*wagen", "fr": "voitures?|vehicules?|camions?|motos?|poids lourds?|cariste|chariot|scooter", "es": "coches?|carros?|vehiculos?|camion\\w*|moto|motos|motocicleta\\w*|carretilla\\w*", "pt": "carros?|veiculos?|caminh\\w*|camiao|motos?|motociclet\\w*|empilhadeira\\w*",
+        "it": "auto|automobil\\w*|macchina|veicol\\w*|camion|moto|motociclet\\w*|muletto", "nl": "auto|voertuig\\w*|vrachtwagen\\w*|motor|motorfiets\\w*|heftruck\\w*", "pl": "samoch\\w*|pojazd\\w*|ciezarow\\w*|motocykl\\w*|wozek|wozk\\w*", "hi": "गाड़ी|गाडी|वाहन|कार|ट्रक|बाइक", "hi-Latn": "gaadi|gadi|car|bike|truck|vehicle"}),
+    "category": (r"\b(?:categor(?:y|ies)|class(?:es)?)\b", {"de": "\\w*klassen?|kategorien?", "fr": "categories?|classes?", "es": "categorias?|clases?", "pt": "categorias?|classes?", "it": "categori[ae]|class[ei]", "nl": "categorie\\w*|klassen?", "pl": "kategori\\w*|klas\\w*", "hi": "श्रेणी|वर्ग", "hi-Latn": "category|class"}),
+    "passport": (r"\bpassports?\b", {"de": "\\w*reisep\\w*|pass", "fr": "pas+ep\\w*", "es": "pas+ap\\w*", "pt": "pas+ap\\w*", "it": "pas+ap\\w*", "nl": "pas+po\\w*", "pl": "pas+z?po\\w*", "hi": "पासपोर्ट", "hi-Latn": "pas+p\\w*"}),
+    "driving license": (r"\bdriv(?:er|ers|ing)['’]?s? (?:licen[cs]e|permit)", {"de": "\\w*fuhrersch\\w*|fahrerl\\w*", "fr": "permis (de conduire|[a-e]|poids lourds?)", "es": "(carne|carnet|licencia|permiso) (de|para) (conducir|conduccion|manejo|manejar)",
+        "pt": "cnh|carteira de motorista|carteira (nacional )?de habilitacao|carta de conducao|habilitacao", "it": "patent[ei]", "nl": "rijb\\w*", "pl": "praw\\w* jaz\\w*", "hi": "ड्राइविंग", "hi-Latn": "driv\\w*|dl"}),
+    "notice": (r"(?<!privacy )(?<!legal )\bnotice\b", {"de": "\\w*frist\\w*", "fr": "preavis", "es": "preaviso|aviso|antelacion", "pt": "aviso", "it": "preavviso", "nl": "opzeg\\w*", "pl": "wypowiedzeni\\w*", "hi": "नोटिस|सूचना", "hi-Latn": "notice"}),
+}
+
+# Words that deny without a negation: "Fehlt Ihnen ...?", "¿Está caducado ...?". English side first.
+DENIAL = (r"\b(?:lack\w*|missing|invalid|void|expired|lapsed|revoked|withdrawn|suspended|cancell?ed|refus\w*|reject\w*|declin\w*|inexperienced|avoid\w*|lost|new to|novice|beginner|rarely|seldom|hardly|taken away|a minor|minors|underage)\b", {
+    "de": "fehl(t|en)|mangel\\w*|ungultig\\w*|abgelaufen\\w*|verfallen|entzogen|widerrufen|verweiger\\w*|abgelehnt|ablehn\\w*|lehn(en|st|e)|unerfahren|verloren|vermied\\w*|vermeide\\w*|selten|kaum|anfanger\\w*|minderjahrig\\w*", "fr": "manqu\\w*|invalides?|perime\\w*|expire|expiree?s?|depourvu\\w*|retiree?|suspendu\\w*|revoque\\w*|refus\\w*|rejet\\w*|annulee?s?|perdue?s?|evite\\w*|novice|rarement|debutante?|mineure?s?|inexperimente\\w*",
+    "es": "carec\\w*|faltan?|invalid[oa]s?|caducad\\w*|vencid\\w*|expirad\\w*|revocad\\w*|suspendid\\w*|retirad\\w*|rechaz\\w*|niega\\w*|anulad\\w*|cancelad\\w*|perdid\\w*|evita\\w*|novat[oa]|rara vez|apenas|principiante|menor de edad|inexpert\\w*", "pt": "carec\\w*|faltam?|invalid[oa]s?|vencid\\w*|expirad\\w*|caducad\\w*|revogad\\w*|suspens\\w*|cassad\\w*|recus\\w*|rejeit\\w*|retirad\\w*|cancelad\\w*|perdeu|perdid\\w*|evita\\w*|novat[oa]|raramente|iniciante|principiante|menor de idade|inexperiente",
+    "it": "manca|mancano|priv[oa]|sprovvist\\w*|invalid[oaie]|scadut\\w*|revocat\\w*|sospes\\w*|rifiut\\w*|respint\\w*|ritirat\\w*|annullat\\w*|pers[oa]|evita\\w*|raramente|principiante|prime armi|minorenn[ei]|inespert\\w*", "nl": "ontbre\\w*|mist|verlopen|ongeldig\\w*|ingetrokken|geschorst|weiger\\w*|afgewezen|ingenomen|verloren|kwijt|vermijd\\w*|vermeden|zelden|nauwelijks|beginner|minderjarig\\w*|onervaren",
+    "pl": "brak|brakuje|niewazn\\w*|uniewaznion\\w*|przetermin\\w*|wygas\\w*|cofniet\\w*|zawieszon\\w*|odmow\\w*|odmawia\\w*|odrzuc\\w*|odebran\\w*|strac\\w*|utrac\\w*|unika\\w*|rzadko|poczatkujac\\w*|niepelnoletni\\w*|nieletni\\w*|niedoswiadcz\\w*", "hi": "अमान्य|अवैध|समाप्त|रद्द|निरस्त|कमी|नाबालिग|इनकार|एक्सपायर", "hi-Latn": "expired?|khatam|khatm|radd|cancel|invalid|kami|mana|beginner|minor"})
+# "Do you have ...?" needs a word of having in the original: "Votre permis a-t-il été annulé ?" has none.
+HAVING = (r"^(?:do you (?:currently |already )?(?:have|hold|possess|own)\b(?! to\b)|are you in possession\b)", {
+    "de": "habe|haben|hast|habt|besitz\\w*|verfug\\w*|vorhanden|inhaber\\w*", "fr": "avez|as|ai|possed\\w*|dispos\\w*|titulaire|deten\\w*", "es": "tiene|tienes|tengo|cuent[ao]s?|dispon\\w*|pose\\w*|titular|posesion",
+    "pt": "tem|tens|tenho|possu\\w*|dispoes?|conta|titular|posse|portador\\w*", "it": "ha|hai|ho|possied\\w*|dispon\\w*|possesso|titolare", "nl": "heeft|heb|hebt|bezit\\w*|beschik\\w*|houder", "pl": "masz|mam|ma|posiad\\w*|dyspon\\w*",
+    "hi": "पास|अनुभव|रखते", "hi-Latn": "paas|pas|hai|h|rakhte|experience|exp"})
+# Named in the original, so the English text must show it too; the other way round it may be a free translation.
+KEPT = {
+    "ago": (r"\b(?:ago|last|since|before|previous\w*|earlier|former\w*|ever|already|prior|first)\b", {"de": "vor wie viel\\w*", "fr": "il y a combien", "es": "hace cuanto", "pt": "atras", "it": "fa", "nl": "geleden", "pl": "temu", "hi": "पहले", "hi-Latn": "pehle"}),
+    "required": (r"\b(?:requir\w*|need\w*|necessary|must|mandatory|demand\w*)\b", {"de": "erforder\\w*|verlang\\w*|benotig\\w*", "fr": "exig\\w*|requi[st]\\w*", "es": "exig\\w*|requer\\w*|requier\\w*", "pt": "exig\\w*|requer\\w*", "it": "richied\\w*|richiest\\w*", "nl": "vereis\\w*",
+        "pl": "wymaga\\w*", "hi": "आवश्यक|जरूरी", "hi-Latn": "zaroori|jaruri|required"}),
+    "wants": (r"\b(?:want\w*|wish\w*|like|desir\w*|prefer\w*|willing\w*|plan\w*|intend\w*|expect\w*|looking|interested)\b", {"de": "mochten|mochtest|wollen|willst", "fr": "voulez|veux|souhait\\w*", "es": "quiere|quieres|desea\\w*", "pt": "quer|queres|deseja\\w*",
+        "it": "vuole|vuoi|vorre\\w*|desidera\\w*", "nl": "wilt|wil", "pl": "chcesz|chce|chcial\\w*", "hi": "चाहते|चाहेंगे|चाहती", "hi-Latn": "chahte|chahti|chahoge|chahenge"}),
+    "employer": (r"\b(?:employers?|compan(?:y|ies)|organi[sz]ations?|firms?)\b", {
+        "de": "\\w*arbeitgeber\\w*", "fr": "employeurs?", "es": "empleador\\w*", "pt": "empregador\\w*", "it": "datore di lavoro|datori di lavoro", "nl": "werkgever\\w*", "pl": "pracodawc\\w*", "hi": "नियोक्ता", "hi-Latn": "employer|company"}),
+    "team": (r"\b(?:team\w*|people|persons|staff|employees)\b", {"de": "team\\w*|mannschaft\\w*", "fr": "equipes?", "es": "equipos?", "pt": "equipes?|equipas?|times?", "it": "team|squadr\\w*", "nl": "team\\w*|ploeg", "pl": "zespo\\w*", "hi": "टीम", "hi-Latn": "team"}),
+}
+# Consent, work authorization and protected facts. When the English text shows none of them, the translation lost what
+# keeps such a question away from a model and from answers to other questions.
+SENSITIVE = {
+    "de": "arbeitserlaubnis\\w*|arbeitsgenehmigung\\w*|aufenthalts\\w*|arbeitsberechtig\\w*|staatsangehorig\\w*|staatsburger\\w*|\\w*visum\\w*|visa\\w*|\\w*behinder\\w*|religio\\w*|konfession\\w*|ethni\\w*|geschlecht\\w*|schwanger\\w*|vorstraf\\w*|vorbestraft|familienstand|verheiratet|krankheit\\w*|gewerkschaft\\w*|einwillig\\w*|willige|einverstanden|datenschutz\\w*",
+    "fr": "(permis|autorisation) de (travail|travailler|sejour)|visas?|nationalite|citoyen\\w*|handicap\\w*|rqth|religi\\w*|ethni\\w*|enceinte|casier|condamn\\w*|mariee?|situation (familiale|matrimoniale)|maladies?|syndica\\w*|consen\\w*|sexe",
+    "es": "(permiso|autorizacion) (de|para) (trabaj\\w*|residencia)|visas?|visados?|nacionalidad|ciudadan\\w*|discapac\\w*|minusval\\w*|religi\\w*|etnia|etnic\\w*|embaraz\\w*|antecedentes penales|condenad\\w*|estado civil|casad[oa]|enfermedad\\w*|sindica\\w*|consent\\w*|consiento|sexo|genero",
+    "pt": "(autorizacao|permissao) (de|para) (trabalh\\w*|residencia)|vistos?|nacionalidade|cidadan\\w*|deficien\\w*|pcd|religi\\w*|etnia|etnic\\w*|raca|gravid\\w*|antecedentes criminais|condenad\\w*|estado civil|casad[oa]|doencas?|sindica\\w*|consent\\w*|consinto|sexo|genero",
+    "it": "permesso di (lavoro|soggiorno)|visto|visti|nazionalita|cittadin\\w*|disabil\\w*|invalidita|categori[ae] protett[ae]|religio\\w*|etni\\w*|incinta|precedenti penali|condannat\\w*|stato civile|sposat\\w*|malatti\\w*|sindaca\\w*|consen\\w*|acconsent\\w*|sesso",
+    "nl": "werkvergunning\\w*|verblijfs\\w*|\\w*visum\\w*|nationaliteit\\w*|staatsburger\\w*|handicap\\w*|\\w*beperking\\w*|religi\\w*|geloof\\w*|etni\\w*|zwanger\\w*|strafblad|veroordeeld|burgerlijke staat|getrouwd|gehuwd|ziekte\\w*|vakbond\\w*|toestemming|geslacht",
+    "pl": "pozwoleni\\w* na prac\\w*|wiz[aye]|wizow\\w*|obywatel\\w*|narodowos\\w*|niepelnospraw\\w*|religi\\w*|wyznani\\w*|etnicz\\w*|ciaz[ay]|\\w*karan[aey]?|stan cywilny|zonat\\w*|zamezn\\w*|chorob\\w*|zwiazk\\w* zawodow\\w*|zgod\\w*|zgadzam|plec|plci",
+    "hi": "वीजा|वर्क परमिट|नागरिक\\w*|राष्ट्रीयता|विकलांग\\w*|दिव्यांग\\w*|धर्म|जाति|गर्भवती|आपराधिक|वैवाहिक|विवाहित|सहमत\\w*|लिंग",
+    "hi-Latn": "visa|work permit|citizen\\w*|nagrik\\w*|viklang\\w*|disab\\w*|dharm|religion|jaati|jati|caste|pregnant|criminal|shaadi|shadi|married|sehmat|sahmat|agree|gender",
+}
+# "... ya nahi?", "... oder nicht?" at the end asks for a yes or a no and denies nothing.
+OR_NOT = "oder nicht|ou non|ou pas|o no|o meno|ou nao|of niet|czy nie|lub nie|ya nahin?|ya nhi|ki nahin?|या नहीं|या नही|कि नहीं|or not"
+
+# Words that look like an English word and mean something else -> the English word that shows a wrong translation.
+FALSE_FRIENDS = {
+    "de": {"promotion": "promotions?|promoted", "praktikum\\w*|praktika": "practices?|practicals?", "gymnasium": "gym\\w*", "chef\\w*": "chefs?", "eventuell\\w*": "eventual\\w*", "handy\\w*": "handy", "\\w*noten?": "notes?", "wie": "^who", "wo": "^who", "wer": "^where", "aktuell\\w*": "actual\\w*"},
+    "fr": {"stages?|stagiaires?": "stages?", "licences?": "licen[cs]es?", "formations?": "formations?", "locations?": "locations?", "actuel\\w*": "actual\\w*", "eventuel\\w*": "eventual\\w*", "college": "college", "demand(e|es|er|ez)": "demand\\w*"},
+    "es": {"colegio": "college", "carrera(?! profesional)": "careers?|race", "embarazad\\w*": "embarrass\\w*|employed", "actual\\w*": "actual|actually", "asist(e|io|ir|ido)": "assist\\w*", "pretend\\w*|pretensi\\w*": "pretend\\w*|pretension\\w*", "oficio": "office|official", "exito": "exit", "eventual\\w*": "eventual\\w*", "practicas": "practices?", "compromiso": "compromise\\w*"},
+    "pt": {"colegio": "college", "oficio": "office|official", "pretend\\w*|pretens\\w*": "pretend\\w*|pretension\\w*", "atual\\w*|actual\\w*": "actual|actually", "assist(e|iu|ir)": "assist\\w*", "parentes?": "parents?", "eventual\\w*": "eventual\\w*", "data (de|do|da)": "data", "estagi\\w*": "stages?", "compromisso": "compromise\\w*"},
+    "it": {"parent[ei]": "parents?", "patent[ei]": "patents?", "firma": "firms?|compan(?:y|ies)", "attual\\w*": "actual|actually", "data (di|della|del)": "data", "stage": "stages?", "eventual\\w*": "eventual\\w*", "camera": "camera"},
+    "nl": {"stages?": "stages?", "wie": "^how", "eventue\\w*": "eventual\\w*", "actue\\w*": "actual|actually", "chef": "chef", "rente": "rent"},
+    "pl": {"aktualn\\w*": "actual|actually", "ewentualn\\w*": "eventual\\w*", "praktyk\\w*": "practices?", "gimnazj\\w*": "gym\\w*", "dat[ay]": "data", "szef\\w*": "chef"},
+    "hi": {}, "hi-Latn": {},
 }
 
 # Fixed expressions that contain a word of FACTS in another sense: "aviso previo" is a notice period, not something past.

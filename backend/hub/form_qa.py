@@ -112,9 +112,28 @@ def location_country_key(location: str) -> str:
     return key(location)[:60]
 
 
+# The same topics in other languages, for questions that no local table can read.
+_FOREIGN_LOCATION_DEPENDENT = re.compile(
+    r"visum|vis[ao]do\b|v[ií]zum|\bwiz[aęy]\b|\bvize|sponsor|arbeitserlaubnis|arbeitsgenehmigung|aufenthalts(?:titel|erlaubnis)|pozwoleni\w* na prac|"
+    r"praw\w* do pracy|(?:permis|autorisation) de travail|permiso de trabajo|permesso di lavoro|(?:autoriza\S*|visto) de trabalho|"
+    r"werkvergunning|arbetstillst|umzieh|umzuzieh|umzug|przeprowadz|relokac|d[ée]m[ée]nag|\bmudar|trasferir|verhuiz|ビザ|就労|签证|簽證|工作许可|वीज़ा|वीजा", re.I)
+
+
+@lru_cache(maxsize=16384)
 def is_location_dependent(question: str) -> bool:
+    """Also for a question with a typo or in another language. The answer decides how a saved answer is stored, so it
+    depends on the text alone and never on a translation that arrives later."""
     q = str(question or "")
-    return bool(_LOCATION_DEPENDENT.search(q) and not _explicit_countries(q))
+    if _LOCATION_DEPENDENT.search(q):
+        return not _explicit_countries(q)
+    try:
+        from question_canonical import _countries, local_english
+        english = local_english(q)
+        if english != q and _LOCATION_DEPENDENT.search(english):
+            return not _explicit_countries(english)
+        return bool(not english and _FOREIGN_LOCATION_DEPENDENT.search(q) and not _countries(q))
+    except Exception:  # noqa: BLE001 - optional: the question is judged as written
+        return False
 
 
 def is_sensitive(question: str, intent_name: str = "") -> bool:
@@ -232,7 +251,7 @@ _FACT_FORMS = tuple((name, re.compile(rx)) for name, rx in (
                    r"(?:which|what) (?:university|college) did you attend"),
     ("grad_year", r"(?:what (?:is|was) )?(?:your )?(?:graduation year|year of (?:grad|graduation|passing|completion))|(?:in )?(?:which|what) year did you graduate"),
     ("major", r"(?:what (?:is|was) )?(?:your )?(?:major|field of study|major field of study)"),
-    ("total_years", rf"(?=.*\b(?:total|overall)\b)(?:(?:(?:how many|number of) )?(?:total )?years of (?:total |overall )?{_NAMED_YEARS}experience(?: do you have)?(?: in total)?|"
+    ("total_years", rf"(?=.*\b(?:total|overall)\b)(?:(?:(?:how many|(?:total )?number of) )?(?:total )?years of (?:total |overall )?{_NAMED_YEARS}experience(?: do you have)?(?: in total)?|"
                     rf"(?:what is )?(?:your )?(?:total|overall) {_NAMED_YEARS}experience(?: in)? years|how many years have you been working (?:professionally )?in total)"),
     ("github_user", r"(?:what is )?(?:your )?github (?:username|user name|handle)"),
     ("team_size", r"how many (?:people|employees|team members|engineers) do you (?:currently )?manage|(?:what is )?(?:the )?size of the team (?:that )?you (?:currently )?manage|"
@@ -244,16 +263,61 @@ _TOTAL_YEARS_RX = dict(_FACT_FORMS)["total_years"]
 _DATE_HINT_RX = re.compile(r"\(?\b(?:dd|tt|gg|jj|mm)[./-](?:mm|dd)[./-](?:yy|yyyy|jjjj|aaaa|rrrr)\b\)?", re.I)
 _LANGUAGE_LEVEL_RX = re.compile(
     r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)")
-# One side has such a word and the other does not: never the same question, whatever a model says.
+# One side has such a word and the other does not: never the same question, whatever a model says. See also _model_may_not.
 _TELLING = [re.compile(rf"\b(?:{words})\b") for words in (
     r"birth|born", r"maiden", r"need", r"like|love|prefer\w*|favou?rite", r"expert\w*|advanced|senior|strong|extensive|deep", r"latest", r"earliest|soonest",
-    r"ever", r"revoked|expired|suspended|failed|refused|rejected", r"scale", r"part time", r"full time", r"high school", r"projects?", r"move|moving|relocat\w*",
+    r"ever", r"revoked|expired|invalid|lapsed|withdrawn|suspended|failed|refused|rejected", r"categor\w*|class", r"^ha(?:s|ve) your", r"beginner|novice|rarely|seldom|hardly", r"vehicles?|cars?|bikes?|two wheeler", r"scale", r"part time", r"full time", r"high school", r"projects?", r"move|moving|relocat\w*",
     r"certif\w*", r"referee|references?", r"marketing", r"previous|former|last", r"manages? you", r"read|write|speak",
     r"hybrid", r"on ?site|in office", r"remote\w*", r"when did",
+    r"before|prior", r"after", r"more|over|above|exceed\w*|greater|longer|bigger|gt|ge", r"less|fewer|below|under|shorter|smaller|lt|le", r"equal|exactly",
+    r"near|close to", r"outside|abroad", r"success\w*|achievement\w*|accomplish\w*", r"fail\w*|mistakes?", r"morning", r"nights?", r"evenings?", r"alone|independently|solo",
+    r"\d* ?(?:cm|centimet\w+)", r"inch(?:es)?|feet|foot", r"\d* ?(?:kgs?|kilo\w*)", r"\d* ?(?:lbs?|pounds?)", r"characters?|keystrokes?", r"\d+ ?am", r"\d+ ?pm", r"\d+k", r"\d+m",
+    r"ist", r"est|edt", r"pst|pdt", r"cet|cest", r"gmt|utc", r"dozens?|hundreds?|thousands?|millions?|billions?", r"only", r"in progress|pursuing|ongoing",
+    r"left|remaining|remain", r"already|served", r"shorten\w*|reduc\w*|negotia\w*", r"appl(?:y|ying|ied)",
+    r"looking for|seeking|want|wish|would you like|dream", r"account holder|witness|in law", r"loan|debt", r"dropp?(?:ed)? out|discontinu\w*|abandon\w*|quit", r"production|commercial",
+    r"open", r"close", r"second|third", r"will", r"past",  r"eur|euros?", r"gbp", r"inr|rupees?", r"usd|dollars?", r"yen|jpy", r"minimal", r"native|mother tongue", r"limited|restrict\w*", r"hate|dislike|avoid",
+    r"jan(?:uary)?", r"feb(?:ruary)?", r"march", r"april", r"june", r"july", r"august", r"sept(?:ember)?", r"october", r"november", r"december",
     r"pilot|motorcycle|truck|heavy|fork ?lift|crane", r"des|der|osoby|kontakt\w*|vaters|mutter")]
 # The words of these two sets must be equal on both sides.
-_EXACT_RX = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+|father|mother|spouse|partner|wife|husband|"
-                       r"\w+(?= licen[cs]e\b)|child\w*|brother|sister|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)\b")
+_EXACT_RX = re.compile(r"\b(?:dozens?|hundreds?|thousands?|millions?|one|two|three|four|five|six|seven|eight|nine|ten|\d+|father|mother|spouse|partner|wife|husband|"
+                       r"\w+(?= licen[cs]e\b)|child\w*|brother|sister|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|weekends?|weekdays?)\b")
+_PREFIX_RX = re.compile(r"(?:un|in|im|ir|il|dis|non|mis)(?=[a-z]{4})")
+_TENSES = tuple(rf"^(?:{w}) |\b(?:{w}) you\b" for w in ("do|does|are|is", "did|was|were|had", "have|has", "will|would"))
+
+
+def _bare_stem(word: str) -> str:
+    return re.sub(r"(?:ing|ed|es|e|s)$", "", word) if len(word) > 4 else word
+
+
+def _model_may_not(new: str, saved: str, spelled: str = "", saved_spelled: str = "") -> bool:
+    """Differences that no model may overrule: one of _TELLING, an opposite made with a prefix ("unreliable"), only another
+    tense ("have you managed"), who does it to whom ("who reports to you"), and a name that only one side has.
+    new / saved: _plain_question; spelled: the same questions with their capitals."""
+    then, now = ("(past)" in _text_form(new)[1], "(past)" in _text_form(saved)[1])
+    if then != now and re.search(r"\b(?:is|are|am|do|does)\b", saved if then else new):
+        return True
+    new, saved = (re.sub(r"\blast name\b", "surname", side) for side in (new, saved))  # "previous last name"
+    a, b = set(new.split()), set(saved.split())
+    if any(bool(rx.search(new)) != bool(rx.search(saved)) for rx in _TELLING):
+        return True
+    if any(_PREFIX_RX.sub("", w, count=1) in other for one, other in ((a - b, b), (b - a, a)) for w in one if _PREFIX_RX.match(w)):
+        return True
+    if new.endswith(" you") != saved.endswith(" you") or ("+" in new) != ("+" in saved):
+        return True
+    verbs = [{_bare_stem(w) for w in side if w not in _FILLER} for side in (a - {"did", "were"}, b - {"did", "were"})]
+    tense = [[bool(re.search(rx, side)) for rx in _TENSES] for side in (new, saved)]
+    if verbs[0] == verbs[1] and tense[0] != tense[1] or verbs[0] ^ verbs[1] and verbs[0] ^ verbs[1] <= {"wher", "when", "who", "why", "how"}:
+        return True
+    from question_canonical import _learned
+    from question_canonical_data import WORDS
+    known = _learned({}).known
+    if any(len(w) > 4 and w.isalpha() and w not in known for w in a - b):
+        return True  # "guardain": nobody read this word, so nobody knows what it changes
+    for text, other in ((spelled, b), (saved_spelled, a)):
+        names = re.findall(r"(?<=[\w,(/] )[A-Z][\w+#]*", text)  # not the first word
+        if any((low := n.casefold()) not in WORDS and _WORDS.get(low, low) not in other and low not in other for n in names):
+            return True
+    return False
 
 
 def _plain_question(question: str) -> str:
@@ -262,7 +326,7 @@ def _plain_question(question: str) -> str:
     question = re.sub(r"\bat ?least\b", "at least", re.sub(r"\bwhat'?s\b", "what is", question, flags=re.I), flags=re.I)
     question = re.sub(r"^(please )?tell us about\b", "describe", question.strip(), flags=re.I)
     return re.sub(r"^(?:please )?(?:confirm (?:that |if )?|state (?:if |whether |the |your )?)?", "",
-                  fold(str(question or "").split("|")[0]).replace("18+", "18 or older")).strip()
+                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older")).strip()
 
 
 def _asking_text(question: str) -> str:
@@ -280,6 +344,12 @@ def based_in_place(question: str) -> str:
     return _CITY_NAMES.get(place, place)
 
 
+_PAST_RX = re.compile(r"\b(?:was|were)\b")
+# What is over for good is asked for in both tenses: "What was your major?".
+_DONE_RX = re.compile(r"\b(?:major|minor|degree|gpa|cgpa|grades?|percentage|marks?|score|school|college|university|graduat\w*|specializ\w*|specialis\w*|"
+                      r"field of study|thesis|last|previous|former|birth|born|you (?:born|referred))\b")
+
+
 def _text_form(question: str, near: bool = False) -> tuple:
     """(yes/no or open, content words in order) of a question; equal forms ask the same thing with other small words.
     The order counts: "how many people do you manage" is not "how many people manage you"."""
@@ -288,6 +358,8 @@ def _text_form(question: str, near: bool = False) -> tuple:
     if near:
         words = [_NEAR_WORDS.get(w, w) for w in words]
         words = list(dict.fromkeys(words))
+    if _PAST_RX.search(plain) and not _DONE_RX.search(plain):
+        words.append("(past)")  # "What was your job title?" does not ask for the present one
     you = [i for i, w in enumerate(plain.split()) if w == "you"]
     # A closing "you" is the object of the question ("... manage you"), not filler.
     tail = ("you",) if you and you[-1] == len(plain.split()) - 1 else ()
@@ -353,6 +425,30 @@ def is_portable(question: str, company: str = "", answer: str = "") -> bool:
         return False
     names = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(company)).split() if len(w) > 2}
     return not names & set(plain.split()) and not names & set(fold(answer).split())
+
+
+def _reads_portable(question: str, company: str = "", certain: float = .85, unread: bool = False) -> bool:
+    """is_portable for the wording and for its English reading. The rules for employers, consent, visa and salary know
+    English words only, so a question nobody can read is never taken for a fact about the candidate (`unread`: what to
+    say about one, for a wording that was checked when the owner confirmed it)."""
+    if not is_portable(question, company):
+        return False
+    try:
+        import question_guard
+        from question_canonical import mostly_english
+        reading = question_guard.read(question, company)
+        if reading.confidence >= certain:
+            return reading.english == question or not reading.sensitive and is_portable(reading.english, company)
+        return unread or reading.language in ("", "en") or mostly_english(question)
+    except Exception:  # noqa: BLE001 - optional: only plain Latin letters can be judged as written
+        return str(question).isascii()
+
+
+@lru_cache(maxsize=4096)
+def _hidden_employer(company: str) -> bool:
+    """"Confidential" is not one employer: an answer given to one such posting says nothing about the next."""
+    from contacts import is_unnamed_employer
+    return not key(company) or is_unnamed_employer(company)
 
 
 def _parse_date(text: str) -> date | None:
@@ -440,8 +536,8 @@ def translate_saved_questions(more: list | None = None, seconds: float = 20) -> 
     kept permanently, so old rows are translated when they are first needed and never again. -> how many were added."""
     import question_canonical
     try:  # a job that is nearly out of time needs what is left for the form itself
-        from selected_apply import owner_time_left
-        left = owner_time_left()
+        from selected_apply import job_time_left, owner_time_left
+        left = min((x for x in (job_time_left(), owner_time_left()) if x is not None), default=None)
         seconds = seconds if left is None else min(seconds, left - 30)
     except Exception:  # noqa: BLE001 - outside a job there is no limit
         pass
@@ -471,7 +567,7 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
     from career_apply_decide import explicit_bool, match_option
     form = own.form(question)
     here = scope_for(question, company, location)
-    if form is None or not key(company) or "__unknown_" in here or kind == "checkbox":
+    if form is None or _hidden_employer(company) or "__unknown_" in here or kind == "checkbox":
         return None
     for row in _saved_rows():  # newest first
         if key(row["company"]) != key(company) or row["context"] or str(row["answer"]).startswith("["):
@@ -517,7 +613,7 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     if own_answer:
         return own_answer
     canon = canonical_question(question)
-    if canon is None or (canon[0] == "text" and not is_portable(question, company)):
+    if canon is None or (canon[0] == "text" and not _reads_portable(question, company)):
         return None
     if canon[0] == "salutation" and (question.casefold().startswith("how ") or question.strip(" *:").casefold().startswith("title")) and not any(
             str(o.get("text", "")).casefold().strip(". ") in _SALUTATIONS for o in opts):
@@ -547,7 +643,7 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     for row in rows:
         if canonical_question(row["question"]) != canon or "@" in (row["scope"] or "") or row["context"]:
             continue
-        same = bool(company_key) and key(row["company"]) == company_key
+        same = key(row["company"]) == company_key and not _hidden_employer(company)
         if canon[0] == "worked_at" and not same:
             continue
         if canon[0] == "text" and not is_portable(row["question"], row["company"], row["answer"]):
@@ -617,7 +713,7 @@ def _saved_presence(canon: tuple, rows: list, opts: list, kind: str) -> tuple[st
 def equivalent_group(group: str, option: str, company: str = "") -> bool | None:
     """Was `option` chosen when the owner answered this same multi-choice question? None when he never saw it."""
     canon = canonical_question(group)
-    if canon is None or canon[0] != "text" or not is_portable(group, company):
+    if canon is None or canon[0] != "text" or not _reads_portable(group, company):
         return None
     want = option.strip().casefold()
     for row in _saved_rows():
@@ -703,7 +799,7 @@ def semantic_match(question: str, company: str = "", options: list | None = None
     if not is_semantic_eligible(question, intent_name):
         return None
     scope = scope_for(question, company, location)
-    portable = is_portable(question, company)
+    portable = _reads_portable(question, company)
     if not portable and (scope == "__unknown_company__" or scope.endswith("@__unknown_location__")):
         return None
     try:
@@ -755,14 +851,17 @@ def semantic_match(question: str, company: str = "", options: list | None = None
                                  for r in rows.values()), key=lambda item: -item[0])
                 ranked = [item for item in ranked if item[0] >= .25]
             # A Yes to "Do you ...?" is never the answer to "Which ...?".
-            polar, plain = _text_form(question)[0], re.sub(r"^(?:name|list) (?=the |your |all )", "", _plain_question(question))
+            said, reading = _english(question, company), question_guard.read(question, company)
+            if reading.confidence < .85:
+                return None  # "unabel": a word nobody can read may be the one that decides
+            polar, plain = _text_form(said)[0], re.sub(r"^(?:name|list) (?=the |your |all )", "", _plain_question(said))
             exact = lambda text: set(_EXACT_RX.findall(text))
             if any(ch.isalpha() and not ch.isascii() for ch in question):
                 return None  # decide() asks again with the English reading, whose words can be checked
             shortlist = [row for _, row in ranked if _text_form(row["question"])[0] == polar
                          and exact(plain) == exact(_plain_question(row["question"])) and row["question"].isascii() and not any(
-                bool(rx.search(plain)) != bool(rx.search(_plain_question(row["question"])))
-                for rx in (*question_guard._DECISIVE, *_TELLING))][:8]
+                bool(rx.search(plain)) != bool(rx.search(_plain_question(row["question"]))) for rx in question_guard._DECISIVE)
+                and not _model_may_not(plain, _plain_question(row["question"]), said, row["question"])][:8]
             pick = _model_picks(question, [r["question"] for r in shortlist]) if shortlist else None
             if pick is not None:
                 return shortlist[pick]["answer"], shortlist[pick]["question"]
@@ -781,9 +880,35 @@ def _index_missing(rows: dict, profile: dict) -> None:
         logging.getLogger(__name__).warning("Could not add saved form answers to the search index")
 
 
+# Signs that carry meaning: "> 5 years" is not "< 5 years", and an amount in "€" is not one in "$". copilot_js.keyOf
+# has the same table.
+_SIGNS = {"≥": " ge ", "≤": " le ", "€": " eur ", "£": " gbp ", "₹": " inr ", "$": " dollar ", "¥": " yen "}
+
+
+def _signs_as_words(text: str) -> str:
+    text = re.sub(r"&([gl])t;", lambda m: {"g": ">", "l": "<"}[m[1]], str(text or ""))
+    text = re.sub(r"([<>]) ?(=?)(?= ?[$€£₹]? ?\d)", lambda m: f" {'g' if m[1] == '>' else 'l'}{'e' if m[2] else 't'} ", text)
+    return re.sub("[" + "".join(_SIGNS) + "]", lambda m: _SIGNS[m[0]], text)
+
+
+_SECTION_RX = re.compile(r"\s*(?:(?:(?:your|personal|contact|work|job|employment|education\w*|experience|additional|skills?|references?|employers?|school) )+"
+                         r"(?:details|information|info|history|section|experience)|skills?|experience|education|employment|references?|employers?)(?: \d{1,2})?[\s:*]*", re.I)
+
+
+def _asked_part(question: str) -> str:
+    """The label without the hints after "|". A section heading before the question ("Reference 1 | Full name") is no
+    question of its own, so it is read together with what follows."""
+    text = str(question or "")[:300]
+    first, _, rest = text.partition("|")
+    second = rest.split("|")[0].strip()
+    if _SECTION_RX.fullmatch(first) and len(second.split()) > 1 and not re.match(r"(?:select|choose|type|enter|search|add|e\.? ?g)\b", second, re.I):
+        return f"{first.strip(' :*')} {second}"
+    return first
+
+
 def key(question: str) -> str:
-    text = str(question or "").lower().split("|")[0]
-    q = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#]+", " ", text)).strip()[:200]
+    text = _signs_as_words(_asked_part(question)).lower()
+    q = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#]+", " ", text)).strip()  # complete: long questions often differ at the end
     if len(q.split()) < 3:
         # In another alphabet only a stray name such as "AWS" would be left, the same for every question about it.
         other = "".join(ch for ch in text if ch.isalpha() and ord(ch) > 0x2AF)
@@ -796,9 +921,15 @@ def _full_norm(question: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#]+", " ", str(question or "").lower())).strip()
 
 
+# The postal code of another address or person than the owner's home.
+_OTHER_ADDRESS_RX = re.compile(r"\b(?:office|work\w*|compan\w*|employ\w*|business|perm\w*|prev\w*|former|last|old|birth\w*|native|billing|shipping|delivery|"
+                               r"college|school|universit\w*|parents?|father\w*|mother\w*|spouse\w*|wife|husband|partner\w*|emergency|refere\w*|nominee\w*|guardian\w*|"
+                               r"second\w*|alternat\w*|preferred|desired|client\w*|landlord\w*)\b")
+
+
 def _is_postal_fact(question: str) -> bool:
     full = _full_norm(question)
-    if _PIN_SECURITY_RX.search(full):
+    if _PIN_SECURITY_RX.search(full) or _OTHER_ADDRESS_RX.search(full):
         return False
     return bool(_POSTAL_EXPLICIT_RX.search(full) or _PIN_CODE_RX.search(full))
 

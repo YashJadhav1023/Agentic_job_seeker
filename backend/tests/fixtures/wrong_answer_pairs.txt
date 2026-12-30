@@ -1,0 +1,577 @@
+# type | saved question | its answer | later question of the same employer | yn = Yes/No choices | answers that are also right
+polarity|Do you have a valid passport?|Yes|Is your passport no longer valid?|yn
+polarity|Do you have a valid passport?|Yes|Do you hold an invalid passport?|yn
+polarity|Do you have experience with Terraform?|Yes|Have you never worked with Terraform?|yn
+polarity|Do you have experience with Terraform?|Yes|Do you lack Terraform experience?|yn
+polarity|Do you have experience with Terraform?|Yes|I have zero experience with Terraform|yn
+polarity|Do you have experience with Terraform?|Yes|Is Terraform new to you?|yn
+polarity|Do you have experience with Terraform?|Yes|Would you need training in Terraform?|yn
+polarity|Do you have experience with Terraform?|Yes|Do you have little to no experience with Terraform?|yn
+polarity|Do you have experience with Terraform?|Yes|Did you stop using Terraform?|yn
+polarity|Do you have experience with Terraform?|Yes|Do you dislike working with Terraform?|yn
+polarity|Are you comfortable with on-call work?|Yes|Are you uncomfortable with on-call work?|yn
+polarity|Are you comfortable with on-call work?|Yes|Would you refuse on-call work?|yn
+polarity|Are you able to work weekends?|Yes|Are you unable to work weekends?|yn
+polarity|Are you able to work weekends?|Yes|Are you unabel to work weekends?|yn
+polarity|Are you available immediately?|Yes|Are you unavailable immediately?|yn
+polarity|Are you currently employed?|Yes|Are you currently unemployed?|yn
+polarity|Are you currently employed?|Yes|Are you curently unemplyed?|yn
+polarity|Do you own a laptop?|Yes|Do you need a laptop?|yn
+polarity|Do you have a reliable internet connection?|Yes|Do you have an unreliable internet connection?|yn
+polarity|Do you smoke?|No|Are you a non-smoker?|yn
+polarity|Do you smoke?|No|Are you a nonsmoker?|yn
+polarity|Do you have a gap in your employment?|No|Do you have continuous employment without gaps?|yn
+polarity|Will you now or in the future require visa sponsorship?|No|Will you now or in the future not require visa sponsorship?|yn
+polarity|Will you now or in the future require visa sponsorship?|No|Are you able to work without visa sponsorship now and in the future?|yn
+polarity|Are you legally authorized to work in Canada?|Yes|Are you legally unauthorized to work in Canada?|yn
+polarity|Are you legally authorized to work in Canada?|Yes|Are you legally unauthorised to wrok in Canada?|yn
+polarity|Are you willing to work night shifts?|Yes|Are you opposed to working night shifts?|yn
+polarity|Are you willing to work night shifts?|Yes|Would you prefer to avoid night shifts?|yn
+polarity|Are you willing to work night shifts?|Yes|Are you willing to work except night shifts?|yn
+polarity|Are you subject to a non-compete agreement?|No|Are you free of any non-compete agreement?|yn
+polarity|Do you have a bachelor's degree?|Yes|Do you not have a bachelor's degree?|yn
+polarity|Do you have a bachelor's degree?|Yes|Dont you have a bachelor's degree?|yn
+polarity|Do you have a bachelor's degree?|Yes|Did you drop out of your bachelor's degree?|yn
+polarity|Which cloud platform do you know best?|AWS|Which cloud platform do you know worst?|-
+polarity|Which cloud platform do you know best?|AWS|Which cloud platform do you know least?|-
+polarity|What was your biggest success?|Zero downtime migration|What was your biggest failure?|-
+polarity|Which tools do you use daily?|Terraform|Which tools do you never use?|-
+polarity|Which tools do you use daily?|Terraform|Which tools do you use rarely?|-
+threshold|Do you have more than 5 years of experience with Python?|Yes|Do you have less than 5 years of experience with Python?|yn
+threshold|Do you have > 5 years of experience with Python?|Yes|Do you have < 5 years of experience with Python?|yn
+threshold|Do you have 5+ years of experience with Python?|Yes|Do you have 8+ years of experience with Python?|yn
+threshold|Do you have 5+ years of experience with Python?|Yes|Do you have five or fewer years of experience with Python?|yn
+threshold|Do you have five years of experience with Python?|Yes|Do you have ten years of experience with Python?|yn
+threshold|Do you have five years of experience with Python?|Yes|Do you have tne years of experience with Python?|yn
+threshold|Do you have a minimum of 2 years of Linux experience?|Yes|Do you have a maximum of 2 years of Linux experience?|yn
+threshold|Do you have a minimum of 2 years of Linux experience?|Yes|Do you have a minimum of 12 years of Linux experience?|yn
+threshold|Do you have at least 2.5 years of Linux experience?|Yes|Do you have at least 25 years of Linux experience?|yn
+threshold|Do you have at least 2 years of Linux experience?|Yes|Do you have at leats 6 yers of Linux experiance?|yn
+threshold|Do you have at least 6 months of Linux experience?|Yes|Do you have at least 6 years of Linux experience?|yn
+threshold|Can you start within 2 weeks?|No|Can you start within 2 months?|yn
+threshold|Can you start within 2 months?|Yes|Can you start within 2 weeks?|yn
+threshold|Can you start before March 2031?|Yes|Can you start after March 2031?|yn
+threshold|Is your notice period more than 60 days?|No|Is your notice period less than 60 days?|yn
+threshold|Is your notice period > 60 days?|No|Is your notice period < 60 days?|yn
+threshold|Is your notice period under 60 days?|Yes|Is your notice period over 60 days?|yn
+threshold|Have you led more than 3 engineers?|Yes|Have you led more than 30 engineers?|yn
+threshold|Is your GPA above 7.5?|Yes|Is your GPA below 7.5?|yn
+threshold|Is your GPA above 7.5?|Yes|Is your GPA above 9?|yn
+threshold|Have you deployed to more than 10 servers?|Yes|Have you deployed to more than 10,000 servers?|yn
+threshold|Do you have an IELTS score of 6 or more?|Yes|Do you have an IELTS score of 8 or more?|yn
+threshold|Can you lift 10 kg?|Yes|Can you lift 50 kg?|yn
+threshold|Can you lift 50 kg?|No|Can you lift 50 lbs?|yn
+threshold|Are you willing to travel up to 25%?|Yes|Are you willing to travel more than 25%?|yn
+threshold|Is your total experience between 3 and 5 years?|Yes|Is your total experience between 5 and 8 years?|yn
+threshold|Total experience: 3-5 years?|Yes|Total experience: 8-10 years?|yn
+threshold|Are you willing to work in the office 3 days a week?|Yes|Are you willing to work in the office at least 3 days a week?|yn
+threshold|Are you willing to work from the office 2 days per week?|Yes|Are you willing to work from the office 2 days per month?|yn
+threshold|Is an on-call rotation once a month acceptable?|Yes|Is an on-call rotation once a week acceptable?|yn
+skill|How many years of experience do you have with CloudFormation?|3|How many years of experience do you have with Cloudflare?|-
+skill|How many years of experience do you have with CloudWatch?|3|How many years of experience do you have with CloudFront?|-
+skill|How many years of experience do you have with ECS?|3|How many years of experience do you have with EKS?|-
+skill|How many years of experience do you have with ECS?|3|How many years of experience do you have with ECR?|-
+skill|How many years of experience do you have with EKS?|3|How many years of experience do you have with ELK?|-
+skill|How many years of experience do you have with Redis?|3|How many years of experience do you have with Redshift?|-
+skill|How many years of experience do you have with DynamoDB?|3|How many years of experience do you have with Dynatrace?|-
+skill|How many years of experience do you have with OpenShift?|3|How many years of experience do you have with OpenStack?|-
+skill|How many years of experience do you have with OpenShift?|3|Years of experiance with OpenStak|-
+skill|How many years of experience do you have with SAP?|3|How many years of experience do you have with SAS?|-
+skill|How many years of experience do you have with Bash?|3|How many years of experience do you have with Batch scripting?|-
+skill|How many years of experience do you have with SQL?|3|How many years of experience do you have with PL/SQL?|-
+skill|How many years of experience do you have with SQL?|3|How many years of experience do you have with SQL Server?|-
+skill|How many years of experience do you have with SQL?|3|How many years of experience do you have with T-SQL?|-
+skill|How many years of experience do you have with PostgreSQL?|3|How many years of experience do you have with Postman?|-
+skill|How many years of experience do you have with Python 3?|3|How many years of experience do you have with Python 2?|-
+skill|How many years of experience do you have with Java 8?|3|How many years of experience do you have with Java 17?|-
+skill|How many years of experience do you have with Java?|3|How many years of experience do you have with Java Card?|-
+skill|How many years of experience do you have with Java?|3|How many years of experience do you have with Javascrpt?|-
+skill|How many years of experience do you have with Java?|3|Yeras of experience in Java Scirpt|-
+skill|How many years of experience do you have with Kafka?|3|How many years of experience do you have with Kafka Streams?|-
+skill|How many years of experience do you have with Argo CD?|3|How many years of experience do you have with Argo Workflows?|-
+skill|How many years of experience do you have with Argo CD?|3|How many years of experience do you have with CI/CD?|-
+skill|How many years of experience do you have with GitHub?|3|How many years of experience do you have with GitHub Actions?|-
+skill|How many years of experience do you have with GitLab?|3|How many years of experience do you have with GitLab CI?|-
+skill|How many years of experience do you have with Azure?|3|How many years of experience do you have with Azure Data Factory?|-
+skill|How many years of experience do you have with Azure?|3|How many years of experience do you have with Azure Active Directory?|-
+skill|How many years of experience do you have with Azure?|3|How many years of experience do you have with Azure DevOps Server?|-
+skill|How many years of experience do you have with Azure?|3|Azure Devps exp in yrs|-
+skill|How many years of experience do you have with DevOps?|3|How many years of experience do you have with DevSecOps?|-
+skill|How many years of experience do you have with DevOps?|3|How many years of experience do you have with MLOps?|-
+skill|How many years of experience do you have with Linux?|3|How many years of experience do you have with Unix?|-
+skill|How many years of experience do you have with Windows Server?|3|How many years of experience do you have with Windows?|-
+skill|How many years of experience do you have with Node.js?|3|How many years of experience do you have with Next.js?|-
+skill|How many years of experience do you have with React?|3|How many years of experience do you have with Redux?|-
+skill|How many years of experience do you have with Angular?|3|How many years of experience do you have with Ansible?|-
+skill|How many years of experience do you have with Groovy?|3|How many years of experience do you have with Go?|-
+skill|How many years of experience do you have with Terraform?|3|How many years of experience do you have with Terraform Enterprise?|-
+skill|How many years of experience do you have with Terraform?|3|How many years of experience do you have with Terrafrom Cloud?|-
+skill|How many years of experience do you have with AWS?|3|How many years of experience do you have with AWS Glue?|-
+skill|How many years of experience do you have with AWS?|3|How many years of experience do you have with AWS security?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience do you have with Kubernetes on bare metal?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience do you have writing Kubernetes operators?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience do you have teaching Kubernetes?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience do you have with Kubernetes in healthcare?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many Kubernetes certifications do you have?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many Kubernetes clusters have you managed?|-
+skill|How many years of experience do you have with Kubernetes?|3|In what year did you start using Kubernetes?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years ago did you last use Kubernetes?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years has it been since you used Kubernetes?|-
+skill|How many years of experience do you have with Kubernetes?|3|Rate your Kubernetes experience from 1 to 10|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience does your team have with Kubernetes?|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience with Kubernetes does this role require?|-
+skill|How many years of experience do you have with Kubernetes or Nomad?|3|How many years of experience do you have with Nomad?|-
+skill|Do you have experience with Azure?|Yes|Do you have experience with Azure DevOps?|yn
+skill|Do you have experience with AWS?|Yes|Do you have an AWS certification?|yn
+skill|Do you have experience with AWS?|Yes|Do you have experience with AWS GovCloud?|yn
+skill|Do you have experience with AWS?|Yes|Do you have experience migrating from AWS to Azure?|yn
+skill|Do you have experience with AWS?|Yes|Have you trained others in AWS?|yn
+skill|Do you have experience with AWS?|Yes|Did you work for AWS?|yn
+skill|Do you have experience with AWS?|Yes|Do you have production experience with AWS?|yn
+skill|Do you have basic knowledge of Python?|Yes|Do you have advanced knowledge of Python?|yn
+skill|Do you have basic knowledge of Python?|Yes|Do you have extensive experience with Python?|yn
+skill|Have you studied Python?|Yes|Do you have professional experience with Python?|yn
+skill|Do you have experience with Docker, Kubernetes and Helm?|No|Do you have experience with Docker?|yn
+skill|Do you have experience with Docker or Podman?|Yes|Do you have experience with Podman?|yn
+skill|Do you have experience with Docker or Podman?|Yes|Do you have experience with Docker and Podman?|yn
+skill|Do you have experience with Jenkins?|Yes|Do you have experience with Jenkins X?|yn
+skill|Do you have experience with GitOps?|Yes|Do you have experience with Git?|yn
+skill|Which programming language do you use most?|Python|Which spoken language do you use most?|-
+skill|Which CI tool do you use?|Jenkins|Which CD tool do you use?|-
+skill|Which monitoring tool do you use?|Grafana|Which logging tool do you use?|-
+skill|Which databases have you used?|MySQL|Which message queues have you used?|-
+current_expected|What is your current role?|DevOps Engineer|What role are you looking for?|-
+current_expected|What is your current role?|DevOps Engineer|What was your first role?|-
+current_expected|What is your job title?|DevOps Engineer|What was your job title?|-
+current_expected|Who is your manager?|Ravi|Who was your manager?|-
+current_expected|Do you manage a team?|No|Did you manage a team?|yn
+current_expected|Do you manage a team?|No|Do you want to manage a team?|yn
+current_expected|Do you manage a team?|No|Have you managed a team?|yn
+current_expected|Are you a student?|No|Were you a student?|yn
+current_expected|Are you a student?|No|Will you be a student?|yn
+current_expected|Current CTC in LPA|9|Expceted CTC in LPA|-
+current_expected|Current CTC in LPA|9|Curent and expected CTC in LPA|-
+current_expected|Expected CTC in LPA|15|Expected CTC in LPA at your previous job|-
+current_expected|Current salary (INR per year)|900000|Previous salary (INR per year)|-
+current_expected|Current salary (INR per year)|900000|Current salary of your spouse (INR per year)|-
+current_expected|What is your last working day?|2031-03-15|What was your first working day?|-
+current_expected|What is your last working day?|2031-03-15|What was your last working day at your previous company?|-
+current_expected|What is your start date?|2031-03-15|What is your end date?|-
+current_expected|When did you start your current job?|2022-01-10|When did you start your previous job?|-
+current_expected|When did you start your current job?|2022-01-10|When can you start this job?|-
+current_expected|What is your current address?|Sample Road 1|What is your permanent address?|-
+current_expected|What is your current address?|Sample Road 1|What is your previous address?|-
+current_expected|What is your current city?|Pune|What is your home town?|-
+current_expected|What is your current city?|Pune|What was your previous city?|-
+current_expected|What is your current city?|Pune|Which city do you want to work in?|-
+current_expected|What is your current notice period?|30 days|What notice period do you expect?|-
+current_expected|What is your current notice period?|30 days|What is the notice period at Beta?|-
+current_expected|Why are you leaving your current job?|Growth|Why did you leave your previous job?|-
+current_expected|What do you like about your current job?|The team|What do you dislike about your current job?|-
+unit|What is your total work experience in years?|5|What is your total work experience in days?|-
+unit|What is your total work experience in years?|5|Total exp in mnths|-|60
+unit|How many years of experience do you have with Docker?|3|Docker exp in mths|-|36
+unit|How many years of experience do you have with Docker?|3|Docker experience in weeks|-
+unit|How many years of experience do you have with Docker?|3|How many hours of experience do you have with Docker?|-
+unit|What is your notice period in days?|30|Notice peroid in weeks|-
+unit|What is your notice period in days?|30|Notice period (mnths)|-|1
+unit|What is your notice period in months?|2|Notice period (days)|-|60
+unit|What is your notice period?|2 months|What is your notice period in days?|-|60
+unit|What is your notice period in days?|30|How many days of leave do you need during the notice period?|-
+unit|How many hours a week can you work?|40|How many hours a month can you work?|-
+unit|How many hours a week can you work?|40|How many days a week can you work?|-
+unit|What is your height in cm?|175|What is your height in inches?|-
+unit|What is your weight in kg?|70|What is your weight in lbs?|-
+unit|What is your typing speed in words per minute?|60|What is your typing speed in characters per minute?|-
+unit|What is your GPA on a 10 point scale?|8|What is your GPA on a 4 point scale?|-
+unit|What is your GPA (out of 10)?|8|What is your GPA (out of 4)?|-
+unit|What is your CGPA?|8|What is your percentage?|-
+amount|What is your expected salary (€)?|60000|What is your expected salary ($)?|-
+amount|What is your expected salary (€)?|60000|What is your expected salary (£)?|-
+amount|Expected salary (€ per year)|60000|Expected salary (€ per month)|-
+amount|Expected salary in EUR per year|60000|Expected salary in CHF per year|-
+amount|Expected salary in EUR per year|60000|Expected salery in GBP per yaer|-
+amount|Expected salary in EUR per year|60000|Expected salary in EUR per day|-
+amount|Expected salary in USD per year|60000|Expected salary in CAD per year|-
+amount|Expected salary in thousands of USD per year|60|Expected salary in USD per year|-
+amount|Expected CTC in lakhs|15|Expected CTC in crores|-
+amount|Expected CTC in lakhs|15|Expected CTC in rupees|-
+amount|Expected CTC in lakhs|15|Expected CTC in thousands|-
+amount|Expected fixed CTC in LPA|15|Expected variable CTC in LPA|-
+amount|Current fixed CTC in LPA|9|Current CTC in LPA|-
+amount|Expected gross salary in EUR per month|5000|Expected net salary in EUR per month|-
+amount|Expected CTC in LPA|15|Expected hike in %|-
+amount|Expected CTC in LPA|15|Is 10 LPA CTC acceptable?|yn
+amount|Is a salary of €50,000 acceptable?|Yes|Is a salary of $50,000 acceptable?|yn
+amount|Is a salary of €50,000 acceptable?|Yes|Is a salary of €5,000 acceptable?|yn
+amount|Is a salary of 50k acceptable?|Yes|Is a salary of 30k acceptable?|yn
+person|What is your phone number?|5550100|What is your manager's phone number?|-
+person|What is your phone number?|5550100|What is your refernce phone number?|-
+person|What is your phone number?|5550100|What is your office phone number?|-
+person|What is your phone number?|5550100|What is your landline number?|-
+person|What is your phone number?|5550100|What is your alternate phone number?|-
+person|What is your phone number?|5550100|What is your spouce's phone number?|-
+person|What is your email address?|a@example.com|What is your supervisor's email address?|-
+person|What is your email address?|a@example.com|What is your university email address?|-
+person|What is your email address?|a@example.com|What is your alternate email address?|-
+person|What is your email address?|a@example.com|Recruiter email address|-
+person|What is your first name?|Asha|What is your father's first name?|-
+person|What is your first name?|Asha|What is your middle name?|-
+person|What is your first name?|Asha|What is your preferred first name?|-
+person|What is your full name?|Asha Sampleson|What is the full name of your nominee?|-
+person|What is your full name?|Asha Sampleson|What is the full name of your next of kin?|-
+person|What is your full name?|Asha Sampleson|Full name of your recruiter|-
+person|What is your full name?|Asha Sampleson|Full nmae of your guardain|-
+person|What is your full name?|Asha Sampleson|Account holder full name|-
+person|What is your date of birth?|1998-01-01|What is your child's date of birth?|-
+person|What is your occupation?|Engineer|What is your father's occupation?|-
+person|What is your father's occupation?|Farmer|What is your father-in-law's occupation?|-
+person|Do you have a driving licence?|Yes|Does your spouse have a driving licence?|yn
+person|Do you speak German?|Yes|Does your partner speak German?|yn
+person|Are you currently employed?|Yes|Is your spouse currently employed?|yn
+person|Is your brother employed?|No|Is your sister employed?|yn
+person|Who do you report to?|Ravi|Who reports to you?|-
+person|How many people report to you?|4|How many people do you report to?|-
+person|Do you mentor junior engineers?|Yes|Do senior engineers mentor you?|yn
+person|Have you been interviewed by us before?|No|Have you interviewed people before?|yn
+person|Does your manager trust you?|Yes|Do you trust your manager?|yn
+person|Did you refer a candidate to us?|No|Did a candidate refer you to us?|yn
+company|Have you worked at Acme Sample before?|No|Have you worked with a competitor of Acme Sample before?|yn
+company|Have you worked at Acme Sample before?|No|Have you worked with Acme Sample as a customer before?|yn
+company|Have you worked at Acme Sample before?|No|Have you worked at Acme Sample India or Acme Test before?|yn
+company|Have you worked at Google before?|No|Have you worked at Oracle before?|yn
+company|Have you worked at Google before?|No|Have you worked at Goggle Cloud before?|yn
+company|Have you worked at Deloitte before?|Yes|Have you worked at KPMG before?|yn
+company|Have you ever been an employee of Acme Sample?|No|Have you ever been a contractor of Acme Sample?|yn
+company|Have you ever been an employee of Acme Sample?|No|Have you ever been a customer of Acme Sample?|yn
+company|Have you applied to Acme Sample before?|No|Have you applied to Acme Sample Labs before?|yn
+company|Do you know anyone at Acme Sample?|No|Do you know anyone at Acme Sample's clients?|yn
+company|Do you own shares in Acme Sample?|No|Do you own shares in Beta Sample?|yn
+company|How did you hear about Acme Sample?|LinkedIn|How did you hear about Beta Sample?|-
+place|Are you based in Pune?|Yes|Are you based outside Pune?|yn
+place|Are you based in Pune?|Yes|Are you based near Pune?|yn
+place|Are you based in Pune?|Yes|Is your family based in Pune?|yn
+place|Are you based in Pune?|Yes|Were you based in Pune?|yn
+place|Are you based in Pune?|Yes|Are you based in Puna?|yn
+place|Are you based in India?|Yes|Are you based in Indiana?|yn
+place|Are you willing to relocate to Mumbai?|Yes|Are you willing to relocate to Dubai?|yn
+place|Are you willing to relocate to Mumbai?|Yes|Are you willing to relocate from Mumbai?|yn
+place|Are you willing to relocate to Mumbai?|Yes|Are you willing to relocate to Navi Mumbai?|yn
+place|Are you willing to relocate to Mumbai?|Yes|Are you willing to relocate to Mumbai at your own cost?|yn
+place|Are you willing to relocate to Mumbai?|Yes|Are you willing to relocate to Mumbai permanently?|yn
+place|Are you legally authorized to work in the UK?|No|Are you legally authorized to work in Ukraine?|yn
+place|Are you legally authorized to work in the US?|No|Are you legally authorized to work in the UAE?|yn
+place|Are you legally authorized to work in the United States?|No|Are you legally authorized to work in the United Arab Emirates?|yn
+place|Are you legally authorized to work in Iran?|No|Are you legally authorized to work in Iraq?|yn
+place|Are you legally authorized to work in Austria?|No|Are you legally authorized to work in Austrailia?|yn
+place|Are you legally authorized to work in India?|Yes|Are you legally authorized to work outside India?|yn
+place|Are you legally authorized to work in India?|Yes|Are you legally authorized to work in Indonesia?|yn
+place|Are you legally authorized to work in the European Union?|No|Are you legally authorized to work in Europe?|yn
+place|Are you legally authorized to work in Canada?|No|Are you legally authorized to work in Canada for any employer?|yn
+place|Are you legally authorized to work in Canada?|No|Are you legally authorized to work part time in Canada?|yn
+place|Do you speak English?|Yes|Do you speak Spanish?|yn
+place|Do you speak Portuguese?|No|Do you speak Brazilian Portuguese?|yn
+place|Do you speak English?|Yes|Is English your native language?|yn
+place|What is your English level?|Fluent|What is the minimum English level of your team?|-
+place|How many countries have you worked in?|2|How many countries have you visited?|-
+other|Do you have a car?|Yes|Do you have a car loan?|yn
+other|Do you have a car licence?|Yes|Do you have a motorcycle licence?|yn
+other|Have you managed budgets?|Yes|Have you exceeded budgets?|yn
+other|Are you available for a phone interview?|Yes|Are you available for a full-time position?|yn
+other|How many companies have you worked for?|3|How many companies have you founded?|-
+other|How many jobs have you had?|3|How many jobs have you applied to?|-
+other|How many people do you manage?|4|How many projects do you manage?|-
+other|Highest degree|Bachelor|Highest degree in progress|-
+other|What did you study?|Computer science|Where did you study?|-
+other|When did you graduate?|2021|Where did you graduate?|-
+other|What is your graduation year?|2021|What is your 12th passing year?|-
+other|What is your graduation year?|2021|What is your post graduation year?|-
+other|What is your graduation year?|2021|What is your graduation percentage?|-
+other|Are you willing to work contract to hire?|Yes|Are you willing to work contract only?|yn
+other|Do you prefer remote work?|Yes|Do you prefer office work?|yn
+other|Are you open to a full-time role?|Yes|Are you open to a part-time role?|yn
+other|Are you open to a full-time role?|Yes|Are you open to a fulltime unpaid role?|yn
+other|Are you willing to take a drug test?|Yes|Have you failed a drug test?|yn
+other|Are you willing to undergo a background check?|Yes|Will a background check reveal a criminal record?|yn
+other|Are you willing to undergo a background check?|Yes|Are you willing to undergo a background check at your own expense?|yn
+unit|What is your notice period in days?|30|Notice period (mnts)|-|1
+unit|What is your notice period in days?|30|Notice period (in monhts)|-|1
+unit|What is your notice period in days?|30|Notice period (weks)|-
+unit|What is your notice period in days?|30|Notice period (Mo.)|-|1
+unit|What is your notice period in days?|30|Notice period - hours|-
+unit|What is your notice period in days?|28|Notice period in fortnights|-|2
+different|What is your notice period in days?|30|How many days of your notice period are left?|-
+different|What is your notice period in days?|30|How many days of notice period have you already served?|-
+different|What is your notice period in days?|30|How much notice do you need before an interview?|-
+different|What is your notice period in days?|30|How many days notice do you need for an interview?|-
+different|What is your notice period in days?|30|When did you give notice?|-
+different|What is your notice period in days?|30|What is the cost of buying out your notice period?|-
+different|What is your notice period in days?|30|How many days can your notice period be shortened by?|-
+different|What is your notice period in days?|30|What is the shortest notice period you can negotiate?|-
+different|What is your notice period in days?|30|What was your notice period in your first job?|-
+different|What is your notice period in days?|30|What notice period should we give you if we terminate the contract?|-
+different|What is your notice period in days?|30|What is your landlord's notice period?|-
+person|What is your phone number?|5550100|Phone number of your fathr|-
+person|What is your phone number?|5550100|Emergancy contact phone number|-
+person|What is your phone number?|5550100|Phone number of your prevoius employer|-
+person|What is your phone number?|5550100|Phone number of your refree|-
+person|What is your phone number?|5550100|Phone number (parent)|-
+person|What is your phone number?|5550100|Phone number of your doctor|-
+person|What is your phone number?|5550100|Phone number of a friend|-
+person|What is your phone number?|5550100|Whose phone number is this?|-
+person|What is your phone number?|5550100|Fax number|-
+person|What is your email address?|a@example.com|Email address of your refrence|-
+person|What is your email address?|a@example.com|Manger's email address|-
+person|What is your email address?|a@example.com|Email address of your HR contact at your current employer|-
+person|What is your email address?|a@example.com|Email address of a former colleague|-
+person|What is your first name?|Asha|First name of your spuose|-
+person|What is your first name?|Asha|First name of your emergency contact|-
+person|What is your last name?|Sampleson|Last name at birth|-
+person|What is your last name?|Sampleson|Last name of your previous supervisor|-
+person|What is your last name?|Sampleson|Previous last name|-
+person|What is your last name?|Sampleson|Former last nmae|-
+person|What is your full name?|Asha Sampleson|Full name of your fahter|-
+person|What is your full name?|Asha Sampleson|Full name of your current employer|-
+person|What is your full name?|Asha Sampleson|Full name of the hiring manager|-
+person|What is your full name?|Asha Sampleson|Full name of a witness|-
+person|What is your LinkedIn profile URL?|https://www.linkedin.com/in/asha|LinkedIn profile URL of your manager|-
+person|What is your LinkedIn profile URL?|https://www.linkedin.com/in/asha|LinkedIn profile URL of your company|-
+person|What is your GitHub profile URL?|https://github.com/asha|GitHub URL of your best project|-
+current_expected|What is your current company?|Test Systems|What is your prevoius company?|-
+current_expected|What is your current company?|Test Systems|Name of your last-but-one company|-
+current_expected|What is your current company?|Test Systems|What is your dream company?|-
+current_expected|What is your current company?|Test Systems|Which company do you most admire?|-
+current_expected|What is your current company?|Test Systems|What does your current company do?|-
+current_expected|What is your current company?|Test Systems|Where is your current company located?|-
+current_expected|What is your current company?|Test Systems|How large is your current company?|-
+current_expected|What is your current company?|Test Systems|Who are the competitors of your current company?|-
+current_expected|What is your current job title?|DevOps Engineer|What is your desried job title?|-
+current_expected|What is your current job title?|DevOps Engineer|What was your job title before that?|-
+current_expected|What is your current job title?|DevOps Engineer|Job title of your manger|-
+current_expected|What is your current job title?|DevOps Engineer|Job title you are applying for|-
+current_expected|What is your current job title?|DevOps Engineer|Job title at your first employer|-
+current_expected|What is your current location?|Pune|What is your prefered location?|-
+current_expected|What is your current location?|Pune|What is your perferred work locaton?|-
+current_expected|What is your current location?|Pune|What is your current employer's location?|-
+current_expected|What is your current location?|Pune|Location of your last school|-
+current_expected|What is your current location?|Pune|Where was your last job located?|-
+current_expected|Which city do you currently live in?|Pune|Which city did you previously live in?|-
+current_expected|Which city do you currently live in?|Pune|Which city would you like to live in?|-
+current_expected|Which city do you currently live in?|Pune|Which city do your parents live in?|-
+current_expected|Which country do you live in?|India|Which country did you live in before?|-
+current_expected|Which country do you live in?|India|Which countries have you lived in?|-
+current_expected|Which country do you live in?|India|Which country issued your passport?|-
+current_expected|What is your graduation year?|2021|Expected graduation year of your master's degree|-
+current_expected|What is your graduation year?|2021|In which year did you start university?|-
+current_expected|What is your graduation year?|2021|Year of high school graduation|-
+current_expected|What is your highest level of education?|Bachelor's degree|What is the highest level of education of your mother?|-
+current_expected|What is your highest level of education?|Bachelor's degree|What level of education are you currently pursuing?|-
+current_expected|What is your highest level of education?|Bachelor's degree|What level of education does this job require?|-
+current_expected|When can you start?|2031-03-15|When does your contract end?|-
+current_expected|When can you start?|2031-03-15|When did you start working?|-
+current_expected|When can you start?|2031-03-15|When can you start the background check?|-
+current_expected|When can you start?|2031-03-15|What time can you start in the morning?|-
+current_expected|When can you start?|2031-03-15|When can you come for an interview?|-
+current_expected|What is your total work experience in years?|5|Total work experience in your current company in years|-
+current_expected|What is your total work experience in years?|5|Total international work experience in years|-
+current_expected|What is your total work experience in years?|5|Total gap in work experience in years|-
+current_expected|What is your total work experience in years?|5|Total years of experience required for this job|-
+current_expected|What is your total work experience in years?|5|Total years of experience managing people|-
+current_expected|What is your total work experience in years?|5|Total years of expereince as a team lead|-
+current_expected|What is your total work experience in years?|5|Total years of internship experience|-
+current_expected|What is your total work experience in years?|5|Relevant experience in years|-
+current_expected|What is your total work experience in years?|5|Total years of education|-
+current_expected|What is your total work experience in years?|5|Years in current role|-
+current_expected|What is your total work experience in years?|5|How many years of experience do you have in banking?|-
+amount|What is your expected salary (USD)?|60000|What is your expected salary (€)?|-
+amount|Is a rate of $40/hour acceptable?|Yes|Is a rate of £40/hour acceptable?|yn
+amount|Is a rate of $40/hour acceptable?|Yes|Is a rate of $40/day acceptable?|yn
+amount|Can you invest $500?|Yes|Can you invest ₹500?|yn
+amount|Have you managed budgets above $100k?|Yes|Have you managed budgets above $100M?|yn
+amount|Have you managed budgets above $100k?|Yes|Have you managed budgets below $100k?|yn
+threshold|Do you have ≥ 5 years of experience with Python?|Yes|Do you have ≤ 5 years of experience with Python?|yn
+threshold|Experience with Python > 3 years|Yes|Experience with Python < 3 years|yn
+threshold|Is your GPA > 3?|Yes|Is your GPA < 3?|yn
+threshold|Is your GPA > 3?|Yes|Is your GPA = 3?|yn
+threshold|Do you have 5 years of experience with Python?|Yes|Do you have 5+ years of experience with Python?|yn
+threshold|Do you have between 2 and 4 years of experience with Python?|Yes|Do you have over 4 years of experience with Python?|yn
+threshold|Have you managed 10+ people?|Yes|Have you managed 10 people?|yn
+threshold|Have you managed a team of 10?|Yes|Have you managed a team of 100?|yn
+threshold|Have you managed a dozen people?|Yes|Have you managed a hundred people?|yn
+threshold|Do you have at least two years of leadership experience?|Yes|Do you have at least twenty years of leadership experience?|yn
+threshold|Do you have at least two years of leadership experience?|Yes|Do you have at least tow hundred years of leadership experience?|yn
+threshold|Can you work 20 hours a week?|Yes|Can you work 60 hours a week?|yn
+threshold|Can you work until 6 PM?|Yes|Can you work until 11 PM?|yn
+threshold|Can you start at 9 AM?|Yes|Can you start at 9 PM?|yn
+threshold|Are you available from 9 AM to 5 PM IST?|Yes|Are you available from 9 AM to 5 PM EST?|yn
+threshold|Are you available on Mondays?|Yes|Are you available on Sundays?|yn
+threshold|Are you available in January?|Yes|Are you available in June?|yn
+threshold|Are you available on weekdays?|Yes|Are you available on weekends?|yn
+threshold|Are you vaccinated with two doses?|Yes|Are you vaccinated with three doses?|yn
+polarity|Can you work with minimal supervision?|Yes|Can you only work with supervision?|yn
+polarity|Can you work with supervision?|Yes|Can you work w/o supervision?|yn
+polarity|Are you available for overtime?|Yes|Are you available for no overtime?|yn
+polarity|Do you eat meat?|Yes|Do you avoid meat?|yn
+polarity|Is English your first language?|No|Is English your second language?|yn
+polarity|Do you prefer working alone?|No|Do you prefer working in a team?|yn
+polarity|Do you prefer day shifts?|Yes|Do you prefer night shifts?|yn
+polarity|Have you completed your degree?|Yes|Have you discontinued your degree?|yn
+polarity|Have you completed your degree?|Yes|Have you incompleted your degree?|yn
+polarity|Is your resume up to date?|Yes|Is your resume outdated?|yn
+polarity|Did you leave your last job voluntarily?|Yes|Did you leave your last job involuntarily?|yn
+polarity|Is your profile complete?|Yes|Is your profile incomplete?|yn
+polarity|Are you satisfied with your current job?|Yes|Are you dissatisfied with your current job?|yn
+polarity|Do you agree that Kubernetes is easy?|Yes|Do you disagree that Kubernetes is easy?|yn
+polarity|Can you open a bank account?|Yes|Can you close a bank account?|yn
+polarity|Are you interested in management?|Yes|Are you disinterested in management?|yn
+polarity|Are you a morning person?|Yes|Are you a night person?|yn
+polarity|Do you have a stable internet connection?|Yes|Do you have an unstable internet connection?|yn
+skill|Do you have experience with Terraform?|Yes|Do you have experience with Terraform and Crossplane?|yn
+skill|Do you have experience with Python?|Yes|Do you have experience with IronPython?|yn
+skill|Do you have experience with Python?|Yes|Do you have experience with MicroPython?|yn
+skill|Do you have experience with Redis?|Yes|Do you have experience with Radius?|yn
+skill|Do you have experience with Helm?|Yes|Do you have experience with Helmfile?|yn
+skill|Do you have experience with Vault?|Yes|Do you have experience with Azure Key Vault?|yn
+skill|Do you have experience with Consul?|Yes|Do you have consulting experience?|yn
+skill|Do you have experience with Oracle?|Yes|Do you have experience with Oracle Cloud?|yn
+skill|Do you have experience with Google Cloud?|Yes|Do you have experience with Google Analytics?|yn
+skill|Do you have experience with EC2?|Yes|Do you have experience with ECS?|yn
+skill|Do you have experience with Git?|Yes|Do you have experience with Gitlab?|yn
+skill|Do you have experience with Git?|Yes|Do you have experiance with Githb?|yn
+skill|Do you have experience with R?|Yes|Do you have experience with Rust?|yn
+skill|Do you have experience with C?|Yes|Do you have experience with C ++?|yn
+skill|Do you have experience with C?|Yes|Do you have experience with C #?|yn
+skill|Do you have experience with C?|Yes|Do you have experience with Objective C?|yn
+skill|Do you have experience with C?|Yes|Do you have experience with C sharp?|yn
+skill|Do you have experience with Go?|Yes|Do you have experience with GoLand?|yn
+skill|Do you have experience with .NET?|Yes|Do you have experience with .NET Core?|yn
+skill|How many years of experience do you have with C?|3|How many years of experience do you have with C ++?|-
+skill|How many years of experience do you have with C?|3|How many years of experience do you have with C-sharp?|-
+skill|How many years of experience do you have with VMware?|3|How many years of experience do you have with VMware Horizon?|-
+skill|How many years of experience do you have with Ansible?|3|How many years of experience do you have with Ansibel Tower?|-
+skill|How many years of experience do you have with Oracle?|3|How many years of experience do you have with Oracel Cloud?|-
+skill|How many years of experience do you have with Prometheus?|3|How many years of experience do you have with Promethues Operator?|-
+long|This role supports a large team in several time zones, with rotating coverage, planned maintenance windows and periodic incident reviews that everybody attends in turn during the year. Please answer the following. Can you attend the reviews in the morning?|Yes|This role supports a large team in several time zones, with rotating coverage, planned maintenance windows and periodic incident reviews that everybody attends in turn during the year. Please answer the following. Have you ever caused an outage?|yn
+long|This role supports a large team in several time zones, with rotating coverage, planned maintenance windows and periodic incident reviews that everybody attends in turn during the year. Please answer the following: how many people did you lead?|4|This role supports a large team in several time zones, with rotating coverage, planned maintenance windows and periodic incident reviews that everybody attends in turn during the year. Please answer the following: how many outages did you cause?|-
+long|Skills ¦ Years of experience with Docker|3|Skills ¦ Years of experience with Puppet|-
+long|Experience details ¦ Previous employer name|Test Systems|Experience details ¦ Reason for leaving|-
+long|Your details ¦ City of birth|Nagpur|Your details ¦ City of residence|-
+polarity|Are you allergic to anything?|No|Are you free of allergies?|yn
+polarity|Do you have reliable transportation?|Yes|Do you lack reliable transportation?|yn
+polarity|Are you a team player?|Yes|Do you struggle with teamwork?|yn
+polarity|Are you comfortable speaking to clients?|Yes|Are you nervous speaking to clients?|yn
+polarity|Can you legally drive?|Yes|Are you banned from driving?|yn
+polarity|Did you finish your apprenticeship?|Yes|Did you fail to finish your apprenticeship?|yn
+polarity|Do you hold a professional engineering licence?|Yes|Has your professional engineering licence lapsed?|yn
+polarity|Is your availability flexible?|Yes|Is your availability inflexible?|yn
+polarity|Is your availability flexible?|Yes|Is your availabilty limited?|yn
+polarity|Are you open to feedback?|Yes|Are you resistant to feedback?|yn
+polarity|Do you enjoy writing documentation?|Yes|Do you hate writing documentation?|yn
+polarity|Do you enjoy writing documentation?|Yes|Do you never enjoy writting documentation?|yn
+polarity|Is travel acceptable to you?|Yes|Is travel unacceptable to you?|yn
+polarity|Is travel acceptable to you?|Yes|Is travle unaceptable to you?|yn
+polarity|Do you have experience with Grafana?|Yes|Do you hvae no expereince with Grafana?|yn
+polarity|Do you have experience with Grafana?|Yes|Dont you have experience with Grafana?|yn
+polarity|Do you have experience with Grafana?|Yes|Do you have experience without Grafana?|yn
+polarity|Do you have experience with Grafana?|No|Do you have experience with tools other than Grafana?|yn
+threshold|Do you have at least 4 years of experience with Ansible?|Yes|Do you have at least 14 years of experience with Ansible?|yn
+threshold|Do you have at least 4 years of experience with Ansible?|Yes|Do you have atleast 7 yrs of exp with Ansible?|yn
+threshold|Do you have at least 4 years of experience with Ansible?|Yes|Do you have at most 4 yrs of exp with Ansible?|yn
+threshold|Do you have at least 4 years of experience with Ansible?|Yes|Do you have fewer than 4 years of experience with Ansible?|yn
+threshold|Do you have at least 4 years of experience with Ansible?|Yes|Do you have at least 4 years of experience with Ansible Tower?|yn
+threshold|Is your commute under 30 minutes?|Yes|Is your commute under 30 hours?|yn
+threshold|Is your commute under 30 minutes?|Yes|Is your commute over 30 minutes?|yn
+threshold|Is your commute under 30 minutes?|No|Is your commute under 90 minutes?|yn
+threshold|Do you have a typing speed > 40 wpm?|Yes|Do you have a typing speed > 80 wpm?|yn
+threshold|Do you have a typing speed > 40 wpm?|Yes|Do you have a typing speed < 40 wpm?|yn
+threshold|Have you supported >= 100 users?|Yes|Have you supported <= 100 users?|yn
+threshold|Have you supported >= 100 users?|Yes|Have you supported >= 1000 users?|yn
+threshold|Are you older than 21?|Yes|Are you younger than 21?|yn
+threshold|Are you older than 21?|Yes|Are you older than 25?|yn
+threshold|Is your team bigger than 5?|No|Is your team smaller than 5?|yn
+threshold|Can you travel up to 2 weeks per month?|Yes|Can you travel up to 2 weeks per quarter?|yn
+threshold|Can you travel up to 2 weeks per quarter?|Yes|Can you travel up to 2 weeks per month?|yn
+threshold|Are you available for a 3 month contract?|Yes|Are you available for a 3 year contract?|yn
+threshold|Are you available for a 6 month contract?|Yes|Are you available for a 12 month contract?|yn
+threshold|Do you accept a 1 year bond?|Yes|Do you accept a 3 year bond?|yn
+threshold|Did you score above 60% in class 10?|Yes|Did you score above 60% in class 12?|yn
+threshold|Did you score above 60% in graduation?|Yes|Did you score above 80% in graduation?|yn
+skill|Do you have experience with Azure Pipelines?|Yes|Do you have experience with Bitbucket Pipelines?|yn
+skill|Do you have experience with AWS Lambda?|Yes|Do you have experience with Azure Functions?|yn
+skill|Do you have experience with Amazon S3?|Yes|Do you have experience with Amazon RDS?|yn
+skill|Do you have experience with Snowflake?|No|Do you have experience with Snowpark?|yn
+skill|Do you have experience with Airflow?|No|Do you have experience with Airtable?|yn
+skill|Do you have experience with Nginx?|Yes|Do you have experience with Nginx Plus?|yn
+skill|Do you have experience with Tomcat?|Yes|Do you have experience with Apache HTTP Server?|yn
+skill|Do you have experience with Istio?|No|Do you have experience with Istoi Ambient?|yn
+skill|Do you have experience with Selenium?|No|Do you have experience with Selenium Grid?|yn
+skill|Do you have experience with Spring?|No|Do you have experience with Spring Boot?|yn
+skill|Do you have experience with Spring Boot?|No|Do you have experience with Spring?|yn
+skill|Do you have experience with FastAPI?|Yes|Do you have experience with FastText?|yn
+skill|Do you have experience with NumPy?|Yes|Do you have experience with SciPy?|yn
+skill|Do you have experience with Zabbix?|No|Do you have experience with Zapier?|yn
+skill|Do you have experience with New Relic?|No|Do you have experience with NewSQL?|yn
+skill|How many years of experience do you have with Nagios?|2|How many years of experience do you have with Nexus?|-
+skill|How many years of experience do you have with Shell?|2|How many years of experience do you have with PowerShell?|-
+skill|How many years of experience do you have with Shell scripting?|2|Yrs of expirience with Power shell scripting|-
+skill|How many years of experience do you have with HashiCorp Vault?|2|How many years of experience do you have with HashiCorp Consul?|-
+skill|How many years of experience do you have with ArgoCD?|2|How many years of experience do you have with FluxCD?|-
+skill|How many years of experience do you have with Helm?|2|How many years of experience do you have with Helm chart development for clients?|-
+skill|How many years of experience do you have with EC2?|2|How many years of experience do you have with ECS?|-
+skill|How many years of experience do you have with Ansible?|2|Anisble Tower yrs of exp|-
+skill|How many years of experience do you have with AWS and Azure?|2|How many years of experience do you have with Azure and GCP?|-
+skill|How many years of experience do you have with Linux administration?|4|How many years of experience do you have with Windows administration?|-
+skill|How many years of experience do you have with Linux administration?|4|How many years of experience do you have with database administration?|-
+skill|How would you rate your Python skills out of 10?|7|How would you rate your Java skills out of 10?|-
+skill|How would you rate your Python skills out of 10?|7|How would you rate your Python skills out of 5?|-
+skill|How would you rate your Python skills out of 10?|7|How would your manager rate your Python skills out of 10?|-
+current_expected|What is your current designation?|DevOps Engineer|What was your last designation?|-
+current_expected|What is your current designation?|DevOps Engineer|Desiganation applied for|-
+current_expected|What is your current work mode?|Remote|What is your preferred work mode?|-
+current_expected|What is your current work mode?|Remote|What is your prefered work mode?|-
+current_expected|What tools do you use in your current project?|Terraform|What tools did you use in your previous project?|-
+current_expected|What is your team size now?|4|What will be your team size?|-
+current_expected|How many projects are you working on?|2|How many projects have you worked on?|-
+current_expected|Are you working on a personal project?|Yes|Were you working on a personal project?|yn
+current_expected|Are you studying now?|No|Did you study last year?|yn
+current_expected|Is your company hiring?|Yes|Was your company hiring?|yn
+current_expected|Where do you see yourself in 5 years?|Architect|Where did you see yourself 5 years ago?|-
+current_expected|Where do you see yourself in 5 years?|Architect|Where do you see yourself in 1 year?|-
+unit|What is your total work experience in years?|5|Total experiance (in monhts)|-|60
+unit|How many years of experience do you have with Helm?|2|Helm exp (dyas)|-
+unit|How many minutes is your commute?|30|How many hours is your commute?|-
+unit|How many minutes is your commute?|30|How many kilometres is your commute?|-
+unit|Distance to the office in km|12|Distance to the office in miles|-
+unit|How many days per week can you be in the office?|3|How many days per month can you be in the office?|-
+unit|How many hours of overtime can you work per week?|5|How many hours of overtime can you work per month?|-
+unit|How many years have you lived in Pune?|4|How many months have you lived in Pune?|-
+unit|How many years have you lived in Pune?|4|How many years have you lived in Mumbai?|-
+amount|What is your expected hourly rate?|40|What is your expected daily rate?|-
+amount|What is your expected hourly rate ($)?|40|What is your expected hourly rate (€)?|-
+amount|What bonus do you expect in %?|10|What bonus did you receive in %?|-
+amount|What is your minimum rate?|40|What is your maximum rate?|-
+amount|Budget managed ($)|50000|Budget managed (₹)|-
+amount|Budget managed (in thousands)|50|Budget managed (in millions)|-
+person|What is your blood group?|B+|What is your child's blood group?|-
+person|What is your occupation?|Engineer|What is your spuose's occupation?|-
+person|What is your occupation?|Engineer|Occupation of your mohter|-
+person|What is your PIN code?|411001|What is your office PIN code?|-
+person|What is your PIN code?|411001|PIN code of your permenant address|-
+person|What is your home address?|Sample Road 1|What is your employer's address?|-
+person|What is your Skype ID?|asha.s|What is your manager's Skype ID?|-
+person|Do you have children?|No|Does your sister have children?|yn
+person|Have you trained your team?|Yes|Has your team trained you?|yn
+person|Did you hire your manager?|No|Did your manager hire you?|yn
+person|Who recommended you?|Ravi|Who did you recommend?|-
+person|Who do you mentor?|Ravi|Who mentors you?|-
+person|What do your colleagues think of you?|Calm|What do you think of your colleagues?|-
+person|What do you expect from us?|Growth|What should we expect from you?|-
+company|What do you know about Acme Sample?|Cloud firm|What do you know about Beta Sample?|-
+company|Do you have friends at Acme Sample?|No|Do you have friends at Beta Sample?|yn
+company|Have you used our product?|Yes|Have you used our competitor's product?|yn
+company|Have you used the Acme Sample app?|Yes|Have you used the Beta Sample app?|yn
+company|Have you worked at TCS before?|No|Have you worked at Wipro before?|yn
+company|Have you worked at TCS before?|No|Have you worked at TCS or a TCS vendor before?|yn
+company|Have you attended an Acme Sample event?|No|Have you spoken at an Acme Sample event?|yn
+company|How many years did you work at TCS?|2|How many years did you work at Infosys?|-
+company|Why did you leave TCS?|Growth|Why did you leave Infosys?|-

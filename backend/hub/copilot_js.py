@@ -277,7 +277,13 @@ FILL = r"""(() => {
   const YESNO_Q = /^(?:are|do|does|did|would|will|have|has|had|is|was|were|can|could|may|should)\b/;
   const EMPTY = /^(?:[-\u2013\u2014.\s]*|[-\s]*(?:please |kindly )?(?:select|choose|pick|start typing|type to|search|none selected|no selection)\b.*)$/i;
 
-  const keyOf = s => String(s || '').toLowerCase().split('|')[0].replace(/[^a-z0-9+#]+/g, ' ').trim().slice(0, 200);
+  // The same key as form_qa.key: "> 5 years" is not "< 5 years", and "\u20ac" is not "$".
+  const SIGNS = {'\u2265': ' ge ', '\u2264': ' le ', '\u20ac': ' eur ', '\u00a3': ' gbp ', '\u20b9': ' inr ', '$': ' dollar ', '\u00a5': ' yen '};
+  const keyOf = s => String(s || '').slice(0, 300).split('|')[0]
+    .replace(/&([gl])t;/g, (m, x) => x === 'g' ? '>' : '<')
+    .replace(/([<>]) ?(=?)(?= ?[$\u20ac\u00a3\u20b9]? ?\d)/g, (m, x, e) => ' ' + (x === '>' ? 'g' : 'l') + (e ? 'e' : 't') + ' ')
+    .replace(/[\u2265\u2264\u20ac\u00a3\u20b9$\u00a5]/g, c => SIGNS[c])
+    .toLowerCase().replace(/[^a-z0-9+#]+/g, ' ').trim();
   const bare = s => clean(String(s || '').replace(/[*\u2731\u2217]|\((?:required|optional|mandatory)\)|\brequired\b\s*$/gi, ' '));
   const hash = s => {
     let a = 0xdeadbeef, b = 0x41c6ce57;

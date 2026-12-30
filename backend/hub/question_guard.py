@@ -80,7 +80,8 @@ def _open_fact(text: str) -> bool:
 @lru_cache(maxsize=16384)
 def norm(question: str) -> str:
     """Comparable text in any alphabet: 'Kündigungsfrist *' -> 'kundigungsfrist'."""
-    text = unicodedata.normalize("NFKD", str(question or "").split("|")[0]).casefold()
+    import form_qa
+    text = unicodedata.normalize("NFKD", form_qa._signs_as_words(form_qa._asked_part(question))).casefold()
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     return " ".join(re.sub(r"[^\w+#]+", " ", text).split())[:300]
 
@@ -243,7 +244,7 @@ def compare(new: Question, saved: Question) -> str:
         return SAME
     if "@" in new_scope or "@" in saved_scope:
         return DIFFERENT  # visa, relocation, office attendance: one employer, one country, one wording
-    same_employer = bool(form_qa.key(new.company)) and form_qa.key(new.company) == form_qa.key(saved.company)
+    same_employer = not form_qa._hidden_employer(new.company) and form_qa.key(new.company) == form_qa.key(saved.company)
     a, b = read(new.text, new.company), read(saved.text, saved.company)
     trusted = min(a.confidence, b.confidence) >= _TRUSTED
     named = _named(a.english)
@@ -274,7 +275,7 @@ def compare(new: Question, saved: Question) -> str:
 def _alias_scope(question: str, company: str) -> str | None:
     """Where an alias of this wording holds: '' everywhere, an employer key, or None (never stored)."""
     import form_qa
-    if _portable(question, company) and _portable(read(question, company).english, company):
+    if form_qa._reads_portable(question, company, _READABLE):  # the owner confirms what an uncertain reading says
         return ""
     scope = form_qa.scope_for(question, company)
     return None if "@" in scope or scope == "__unknown_company__" else scope
@@ -328,7 +329,7 @@ def aliased(question: str, company: str = "", options: list | None = None, kind:
                          "WHERE a.alias=? AND a.verdict=? AND a.scope IN ('',?) AND q.answer IS NOT NULL AND TRIM(q.answer)<>'' "
                          "ORDER BY a.scope DESC", (norm(question), SAME, form_qa.key(company))).fetchall()
     for row in rows:
-        if not row["alias_scope"] and not (form_qa.is_portable(question, company) and (
+        if not row["alias_scope"] and not (form_qa._reads_portable(question, company, _READABLE, unread=True) and (
                 not row["scope"] or form_qa.is_portable(row["question"], row["company"], row["answer"]))):
             continue
         canon = form_qa.canonical_question(question) or ("text",)

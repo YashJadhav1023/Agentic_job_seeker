@@ -1,0 +1,874 @@
+"""Is an answer of the language model proven by the line of the profile it points to?
+
+may_ask_model() keeps questions away from the model that a profile can not answer. supports() works the answer out from the
+quoted line itself (yes or no, a number, a choice, a value) and compares: the model's own opinion never counts.
+prose_ok() checks every statement of a written text against single statements of the profile.
+
+The rule that keeps this safe without long lists: a word of the question, the choice or the text that the line does not say
+is a doubt, and a doubt goes to the owner. The word groups below only save questions; a missing word costs one.
+
+Pure functions: no page, no database, no model."""
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+from typing import NamedTuple
+
+import question_canonical as qc
+import question_meaning as qm
+from question_canonical_data import SKILLS
+from screening_answers import ALIASES, skill_key
+
+# ------------------------------------------------------------------------------------------------ words
+_STOP = frozenset("""a an the this that these those it its i me my myself you your yours do does did have has had having be been being is are was were hold possess got
+am to of in on at by with for into and or as so there any some ever please kindly what which who whom whose how when where whether also""".split())
+_GENERIC = "experience use work know knowledge familiar familiarity exposure utilise"  # any real use of a thing covers these words
+_GROUPS = """migrate move port|build create write author develop implement|configure setup install configuration|run operate maintain administer manage administration management
+lead head|solve resolve fix troubleshoot|certify certification certificate certified certifications|licence license licensed|company employer organisation organization firm
+people person persons employee employees staff member members|willing open ready happy comfortable prepared|customer client|cut reduce lower decrease
+document documentation|virtualise virtualize virtualisation virtualization|automate automation|deploy deployment|motivate motivation|strength strong|proud pride
+accomplish accomplishment achieve achievement|incident outage|driving driver drive""".replace("\n", "|").split("|")
+_IRREGULAR = dict(used="use", using="use", uses="use", built="build", ran="run", led="lead", wrote="write", written="write", held="hold", kept="keep", took="take", taken="take", gave="give",
+                  given="give", made="make", grew="grow", taught="teach", brought="bring", began="begin", oversaw="oversee", won="win", cut="cut", set="set",
+                  spoke="speak", spoken="speak", chose="choose", chosen="choose", found="find", knew="know", known="know", drove="drive", left="leave", sold="sell")
+_VERBS = frozenset("""migrate build write create develop implement configure install run operate maintain administer manage lead solve resolve fix automate
+deploy use work handle help set keep take give make grow teach bring begin oversee win cut design test monitor support improve reduce achieve
+hold speak choose find drive sell own serve clean train mentor release scale secure troubleshoot integrate operate analyse analyze plan report""".split())
+# A line with one of these does not say that he did it himself, or that it is done.
+_WEAK_WORDS = """help assist support shadow observe learn study course training tutorial theory plan want hope aim goal interest intend aspire look seek wish target would
+could should colleague friend father mother brother sister wife husband vendor pending expired lapsed progress preparing prepare except without unless until almost nearly attempt try fail
+beginner basic basics partly other others they he she his her their"""
+_NEGATIVE = frozenset("not no never none neither nor cannot without nothing nobody zero non lack lacks lacking".split())
+_NUMBER_WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
+_UNITS = {"yr": "year", "yrs": "year", "mos": "month", "%": "percent", "percentage": "percent"}
+# Product names that are ordinary words too: only a capital letter makes them the product.
+_ALSO_WORDS = frozenset("""r c go rest safe express shell less flux glue unity spring chef puppet vault consul nomad apex exchange hive helm packer bamboo jest
+athena oracle flask spark loki mocha soap swift rust ruby rails nexus cucumber julia dart excel react vault""".split())
+_PLAIN_SKILLS = frozenset("cloud networking sales marketing accounting agile windows api apis qa ai soc waterfall".split())  # the word means the skill
+
+
+def _suffix(word: str) -> str:
+    word = _IRREGULAR.get(word, word)
+    word = re.sub(r"is(e[ds]?|ing|ations?)$", r"iz\1", word) if len(word) > 6 else word
+    if len(word) <= 3:
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        word = word[:-3] + "y"
+    elif word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    for end in ("ing", "ed", "ion"):
+        cut = word[:-len(end)]
+        if word.endswith(end) and len(cut) >= (5 if end == "ion" else 3) and re.search(r"[aeiouy]", cut):
+            word = cut[:-1] if len(cut) > 3 and cut[-1] == cut[-2] and cut[-1] not in "lsz" else cut
+            break
+    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+
+
+_GROUP_OF = {_suffix(w): _suffix(g.split()[0]) for g in _GROUPS for w in g.split()}
+
+
+def _stem(word: str) -> str:
+    if word in ("engineers", "developers"):
+        return _GROUP_OF["peopl"]  # "4 engineers" are people, "Platform Engineer" is a title
+    base = _suffix(word)
+    return _GROUP_OF.get(base, base)
+
+
+_GENERIC_STEMS = frozenset(_stem(w) for w in _GENERIC.split())
+_VERB_STEMS = frozenset(_stem(w) for w in _VERBS)
+_WEAK = frozenset(_stem(w) for w in _WEAK_WORDS.split())
+_YEARS = frozenset(("year", "month", "week", "day", "percent"))
+
+
+def _token(skill: str) -> str:
+    return re.sub(r"[^a-z0-9+#]+", "_", skill_key(skill)) or skill
+
+
+_NAMES = {s: _token(s) for s in (*SKILLS, *ALIASES) if s not in _PLAIN_SKILLS and s not in ("driving",)}
+_NAME_TOKENS = frozenset(_NAMES.values())
+_LEXER = re.compile(r"(?P<name>(?<![\w.+#@/])(?:" + "|".join(re.escape(s) for s in sorted(_NAMES, key=len, reverse=True)) + r")(?![\w+#@]))"
+                    r"|(?P<number>(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?(?![^\W\d_]))|(?P<percent>%)|(?P<word>[^\W_]+(?:[.&'][^\W_]+)*)", re.I)
+
+
+class _Word(NamedTuple):
+    stem: str
+    raw: str
+    also: tuple = ()  # the words inside a longer name: "infrastructure as code" also says infrastructure and code
+
+
+@lru_cache(maxsize=4096)
+def _lex(text: str, names: bool = False) -> tuple:
+    """The words of a text by meaning. names: ordinary words that are products too ("go") are meant as the product here."""
+    text = qm.clean(text).replace("\u2019", "'").replace("*", " ")
+    text = re.sub(r"(?i)\bset(?:ting)? up\b", "setup", re.sub(r"(?i)n't\b", " not", re.sub(r"(?i)\bcan(?:'t|not)\b", "can not", re.sub(r"(?i)\bwon't\b", "will not", text))))
+    text = re.sub(r"(?i)\b(i|you|we|they|it|he|she)'(?:m|re|ve|ll|d|s)\b|'s\b", r"\1", text)
+    out = []
+    for m in _LEXER.finditer(text):
+        raw = m[0]
+        low = raw.casefold()
+        if m["name"]:
+            first = not text[:m.start()].strip(" -\u2022(\"'") or re.search(r"[.!?]\s*$", text[:m.start()])
+            if low in _ALSO_WORDS and not names and (raw.islower() or first and low in ("go", "rest", "express", "spring", "exchange", "safe", "less")):
+                out.append(_Word(_stem(low), raw))
+            else:
+                parts = tuple(_stem(w) for w in re.split(r"[^a-z0-9+#]+", low) if len(w) > 1 and w not in _STOP and w not in SKILLS and w not in ALIASES)
+                out.append(_Word(_NAMES[low], raw, parts if " " in low else ()))
+        elif m["number"]:
+            out.append(_Word("#" + format(float(raw.replace(",", "")), "g"), raw))
+        elif m["percent"]:
+            out.append(_Word("percent", raw))
+        elif low in _NUMBER_WORDS and (low != "one" or re.match(r"\W+(?:years?|months?|weeks?|days?|person|people)\b", text[m.end():], re.I)):
+            out.append(_Word("#" + _NUMBER_WORDS[low], raw))
+        else:
+            out.append(_Word(_UNITS.get(low, _stem(low)), raw))
+    return tuple(out)
+
+
+_STOP_STEMS = frozenset(_STOP) | {_stem(w) for w in _STOP}
+
+
+def _hard(words) -> frozenset:
+    """The words that carry the meaning: everything but small words and general words for having used something."""
+    return frozenset(w.stem for w in words if w.stem not in _STOP_STEMS and w.stem not in _GENERIC_STEMS)
+
+
+@lru_cache(maxsize=8192)
+def _meaning(text: str, names: bool = False) -> frozenset:
+    return _hard(_lex(text, names))
+
+
+def _all(words) -> frozenset:
+    return frozenset(s for w in words for s in (w.stem, *w.also))
+
+
+# ------------------------------------------------------------------------------------------------ the profile, line by line
+class _Clause(NamedTuple):
+    text: str
+    words: tuple
+    says: frozenset
+    verb: bool
+    doubt: bool = False   # "My colleague migrated X and built Y": the second half is not his either
+
+
+class _Line(NamedTuple):
+    text: str
+    plain: str            # normalised, with spaces around it, to find a quote
+    label: str            # "" for a sentence
+    value: str
+    clauses: tuple
+    around: tuple         # what it stands under, each part whole: the title, the employer, the dates
+    kind: str             # flag | duration | list | value | prose
+    whole: frozenset      # the line and each of its sentences, to know a copied one
+
+
+_NEXT_VERB = re.compile(r"(?:(?:i|also|then|later|have|has|had|successfully)\s+)*([a-z]+)", re.I)
+_JOINT = re.compile(r"\s*,\s*(?:(?:and|then|but|where|which)\s+)?|\s+(?:and|but|then|while|whereas|where|which)\s+", re.I)
+
+
+def _is_verb(word: str) -> bool:
+    low = word.lower()
+    return low in _IRREGULAR and low not in ("known", "using", "uses", "set", "cut", "left") or low.endswith("ed") and len(low) > 4 and low not in ("need", "based", "hundred", "preferred", "required", "related", "advanced", "skilled", "certified", "interested", "excited", "impressed", "inspired") \
+        or low == "setup"
+
+
+def _does(word: _Word) -> bool:
+    return word.stem in _VERB_STEMS or _is_verb(word.raw) or word.raw.lower() in ("am", "have", "is", "are", "was", "were")
+
+
+def _does_first(words: tuple, i: int) -> bool:
+    """A verb and not the same word in a title: "Support Engineer"."""
+    word, after = words[i], words[i + 1:i + 2]
+    return _is_verb(word.raw) or word.stem in _VERB_STEMS and (word.raw.islower() or not i and not (after and after[0].raw[:1].isupper()))
+
+
+def _split(text: str) -> list[str]:
+    return [part for part, _ in _statements(text)]
+
+
+def _statements(text: str) -> list[tuple[str, bool]]:
+    """One verb with what belongs to it, and whether the sentence says something else before: "Migrated X and built Y" are two."""
+    text = re.sub(r"(?i)\bset up\b", "setup", text)
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+(?=[\"'(]?[A-Z0-9])|\s*[;\n]\s*|\s\|\s", text):
+        start, before = 0, []
+        for m in _JOINT.finditer(sentence):
+            follows = _NEXT_VERB.match(sentence, m.end())
+            if follows and m.start() > start and (_is_verb(follows[1]) or re.match(r"i\s", sentence[m.end():], re.I)):
+                out.append((sentence[start:m.start()], False if follows[0].lower().startswith("i ") else any(before)))
+                before.append(_not_his(sentence[start:m.start()]))
+                start = m.end()
+        out.append((sentence[start:], any(before) and not re.match(r"i\s", sentence[start:], re.I)))
+    return [s for s in out if s[0].strip()]
+
+
+def _not_his(part: str) -> bool:
+    """The words before the first verb deny it, only wish it or name somebody else; they count for the rest of the sentence too."""
+    first = part.split()
+    first = first[:next((i for i, w in enumerate(first) if _is_verb(w)), 0)]
+    return any(w.lower() in _NEGATIVE or _stem(w.lower()) in _WEAK for w in first) or bool(re.search(r"\b(?:who|whom)\b", part, re.I))
+
+
+def _clauses(text: str, names: bool = False) -> tuple:
+    out = []
+    for part, doubt in _statements(text):
+        words = _lex(part, names)
+        if words:
+            out.append(_Clause(part, words, _all(words), any(_does_first(words, i) for i in range(len(words))), doubt))
+    return tuple(out)
+
+
+def _parts(text: str) -> tuple:
+    """"AWS DevOps Engineer at CloudCo" -> the title, the title without its first word, the employer."""
+    out = []
+    for part in re.split(r",|\bat\b|\s[-\u2013|]\s", text):
+        words = [w for w in _lex(part) if w.stem not in _STOP_STEMS]
+        out += [frozenset(w.stem for w in words[i:]) for i in ((0, 1) if len(words) > 2 else (0,)) if words]
+    return tuple(out)
+
+
+def _norm(text) -> str:
+    return re.sub(r"[^a-z0-9+#]+", " ", str(text or "").lower()).strip()
+
+
+_TITLES = re.compile(r"(?:#+\s*(?P<title>.+)|(?P<plain>(?:(?:work|professional|employment|relevant|technical|key|core|personal|side|academic|additional) )*"
+                     r"(?:experience|employment|history|projects?|education|certifications?|certificates|skills|summary|profile|languages|awards|details|interests|publications)):?)\s*", re.I)
+_WORK_TITLE = re.compile(r"\b(?:experience|employment|work history|career)\b", re.I)
+_DATED = re.compile(r"\b(?:19|20)\d\d\b.*|\bpresent\b", re.I)
+_LIST_LABEL = re.compile(r"(?:(?:technical|key|core|main|primary|it|other|all) )*(?:skills?|technologies|tools?|tech stack|skill set)(?: (?:and|&) (?:tools|technologies|skills))?", re.I)
+_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|days?|weeks?|%|percent)?\.?", re.I)
+
+
+def _from_json(line: str) -> list[str]:
+    """The stored facts are one long JSON line. Read as one line, every word would stand beside every other word."""
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return [line]
+
+    def flat(key: str, value) -> list[str]:
+        if isinstance(value, dict):
+            return [x for k, v in value.items() for x in flat(f"{k} years" if key == "skill_years" else str(k), v)]
+        if isinstance(value, list):
+            value = ", ".join(map(str, value))
+        value = {True: "Yes", False: "No"}.get(value, value) if isinstance(value, bool) else value
+        unit = re.search(r"[_ ](days|years|percent)$", key)
+        return [f"{re.sub(r'[_ ](?:days|years|percent)$', '', key).replace('_', ' ')}: {value}{' ' + unit[1] if unit else ''}"]
+    return flat("", data) if isinstance(data, dict) else [line]
+
+
+@lru_cache(maxsize=16)
+def _profile(data: str) -> tuple:
+    out, header, work = [], (), False
+    for raw in str(data or "").splitlines():
+        for line in _from_json(raw.strip()) if raw.strip().startswith("{") else [raw]:
+            line = qm.clean(line).replace("**", "")
+            bullet = bool(re.match(r"[-\u2022\u25cf\u25aa*]\s*", line))
+            text = re.sub(r"^[-\u2022\u25cf\u25aa*]\s*", "", line)
+            if not text:
+                continue
+            title = None if bullet else _TITLES.fullmatch(text)
+            if title:
+                work, header = bool(_WORK_TITLE.search(text)), ()
+                continue
+            asked = re.fullmatch(r"(?:\[[^\]]*\] )?Q: (.+?) \| A: (.+)", text)
+            named = asked or re.fullmatch(r"([^:.!?|]{2,80}):\s+(\S.*)", text)
+            if named and not asked and len(named[1].split()) > 8:
+                named = None
+            label, value = (named[1].strip(), named[2].strip()) if named else ("", text)
+            kind = "prose"
+            if label:
+                kind = ("flag" if re.fullmatch(r"(?:yes|no|true|false)\.?", value, re.I) else "duration" if _AMOUNT.fullmatch(value) else
+                        "list" if _LIST_LABEL.fullmatch(label) else "value" if len(value.split()) <= 6 or value.count(",") >= 2 or asked else "prose")
+            clauses = _clauses(value, kind == "list")
+            if label:
+                own = _lex(label, kind == "duration")
+                clauses = tuple(_Clause(f"{label}: {c.text}", own + c.words, _all(own) | c.says, c.verb, c.doubt) for c in clauses)
+            if not bullet and not label and _DATED.search(text) and "," in text and not any(_is_verb(w.raw) for c in clauses for w in c.words):
+                header = _parts(text) if work else ()
+            # "DevOps Engineer at CloudCo. Migrated ...": the first part says where
+            around = (header if bullet else ()) + tuple(p for c in clauses if not c.verb and len(clauses) > 1 and not label for p in _parts(c.text))
+            out.append(_Line(text, f" {_norm(text)} ", label, value, clauses, around, kind,
+                             frozenset(_norm(t) for t in (text, value, *re.split(r"(?<=[.!?])\s+", value)))))
+    return tuple(out)
+
+
+def _quoted(quote: str, data: str) -> list[_Line]:
+    """The whole lines a quote was copied from; [] when one part of it is not in the profile word for word."""
+    parts = [p for p in (_norm(p) for p in re.split(r"\.{3,}|\u2026|\n|\s\|\s", str(quote or ""))) if p]
+    lines = _profile(data)
+    if asked := re.search(r"Q: .+? \| A: ", str(quote or "")):  # a saved question with its answer is one line
+        parts = [_norm(str(quote)[asked.start():])]
+    out = []
+    for part in parts:
+        hits = [x for x in lines if f" {part} " in x.plain]
+        if not hits or not re.search(r"[a-z]", part):
+            return []
+        out += [x for x in hits if x not in out]
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the question
+_SUPERLATIVE = frozenset(_stem(w) for w in "most best main primary primarily mainly strongest favourite favorite preferred".split())
+_HELD = frozenset(_stem(w) for w in "certification licence degree diploma visa permit clearance award patent publication membership qualification".split())
+_MODAL = re.compile(r"\b(?:willing|able|unable|comfortable|open to|ready|prepared|available|happy to|okay|interested|agree|plan|intend|want|prefer|like to|can|could|would|will|should|may)\b", re.I)
+_NARRATIVE = re.compile(
+    r"^(?:please |kindly )?(?:(?:can|could|would|will) you (?:please )?)?(?:briefly )?(?:describe|explain|outline|summari[sz]e|tell|share|elaborate|discuss|introduce|walk|"
+    r"list|give (?:us |me )?(?:an? )?(?:brief )?(?:example|overview|summary|description)|write (?:about|a (?:short|brief|cover))|why\b|how (?:do|did|have|would|will|are|can) you\b|"
+    r"what (?:is|was|are) your (?:\w+ )*(?:experience|approach|process|background|style)\b|what (?:do|did|would|have) you (?:do|done|enjoy|like|bring)\b|"
+    r"what (?:interests|excites|attracts|drives) you\b|what makes you\b|cover letter\b|about (?:you|me|yourself)\b)", re.I)
+# Words that say how to answer, not about what.
+_META = frozenset("""describe explain outline summarise summarize tell share give example overview summary walk through briefly brief time situation when
+project projects work worked role job challenge challenges problem problems solve solved professional practical own level competence yourself about us we our proud part one two
+three four want join apply applying interest interests interested position company here background why should hire how approach process style detail details more most best great good complex difficult list any what handle current real had""".split())
+_WHY = re.compile(r"\bwhy\b|\b(?:interests|attracts|excites|draws) you\b|\bcover letter\b", re.I)
+_VAGUE = frozenset(_stem(w) for w in "service system application production technical software tool technology thing team large scale environment good".split())
+_MANY = re.compile(r"\b(?:how many|how much|number of|no\.? of|total number of)\s+(.+)", re.I)
+_WHICH = re.compile(r"(?:(?:in|for|with|on) )?(?:which|what)(?: (?:of )?(?:these|the following|the|those))?(?: (?P<kind>.*?))?\s*\b(?P<rest>(?:do|does|did|have|has|had|are|is|was|were|best|describes?|would|will|can)\b.*)", re.I)
+_CLASSES = (  # what a form calls a kind of tool -> the tools of that kind
+    (r"\bcloud\b", "aws azure gcp oci oracle_cloud ibm_cloud digitalocean heroku"),
+    (r"\bbuild (?:server|tool|system)|\bci\b|\bcicd\b|\bcontinuous (?:integration|delivery|deployment)|\bpipeline tool", "jenkins gitlab_ci github_actions circleci travis_ci teamcity bamboo tekton spinnaker azure_devops"),
+    (r"\bmonitoring|\bobservability|\balerting", "prometheus grafana datadog splunk new_relic dynatrace appdynamics nagios zabbix elk cloudwatch"),
+    (r"\bconfiguration management", "ansible puppet chef saltstack"),
+    (r"\binfrastructure as code|\biac\b|\bprovisioning", "terraform opentofu terragrunt pulumi cloudformation bicep crossplane"),
+    (r"\borchestrat", "kubernetes openshift nomad ecs eks aks gke rancher"), (r"\bcontainer (?:runtime|engine|tool)", "docker podman containerd"),
+    (r"\bdatabases?\b", "mysql mariadb postgresql mssql sql_server oracle sqlite mongodb cassandra redis dynamodb cosmos_db neo4j couchbase db2 snowflake bigquery redshift"),
+    (r"\b(?:programming|scripting|coding) languages?", "java javascript typescript python ruby rust go golang scala kotlin swift perl php bash powershell groovy julia matlab r c c++ c# cobol lua dart"),
+    (r"\boperating systems?", "linux unix ubuntu debian centos rhel red_hat windows windows_server macos"), (r"\bversion control|\bsource control", "git svn"),
+)
+_CLOUD_WORDS = frozenset("aws azure gcp oci eks aks gke ec2 s3 rds vpc iam lambda ecs fargate cloudformation cloudwatch".split())
+_NO_CHOICE = re.compile(r"^(?:none|neither|all of|any of|other|others|n/?a|not applicable|not sure|unsure|don.?t know|prefer not|decline|i (?:do not|don.?t))\b", re.I)
+
+
+class _Question(NamedTuple):
+    form: str             # yesno | number | choice | value | prose
+    text: str             # the positive reading
+    turned: bool          # the question is asked the other way round
+    words: tuple
+    need: frozenset       # what the line has to say
+    noun: tuple           # number: what is counted
+    kind: str             # "Which build server ...": build server
+
+
+@lru_cache(maxsize=1024)
+def _question(a, options) -> _Question | None:
+    text = re.sub(r"\s+", " ", re.sub(r"\((?:required|optional|mandatory|yes ?/ ?no)\)", " ", qm.clean(a.english), flags=re.I)).strip(" *:")
+    turned = False
+    texts = {qm._fold(o) for o in options or ()}
+    yes_no = bool(options) and bool(texts & {"yes", "true"} or any(t.startswith("yes ") for t in texts)) and any(re.match(r"no\b|false\b", t) for t in texts)
+    if yes_no or not options and a.wants == "yesno" and not _NARRATIVE.match(text):
+        positive, count = qm._positive(qm._plain(text))
+        if a.negated is None or count > 1 or bool(count) != bool(a.negated):
+            return None
+        if count:  # the plain form is in small letters, so names are read from the question as it was asked
+            turned, text = True, " ".join(w for w in re.sub(r"(?i)n't\b", " not", text).split() if w.lower().strip("?,.") not in ("not", "never")) \
+                if re.search(r"(?i)\b(?:not|never)\b|n't\b", text) else positive
+        words = _lex(re.sub(r"\s*\b(?:before|previously|at work)\W*$", "", text, flags=re.I))
+        return _Question("yesno", text, turned, words, _hard(words), (), "")
+    if many := _MANY.search(text):
+        head = re.split(r"\b(?:do|does|did|have|has|had|are|is|was|were|can|will|would|you|in|with|for|on|at|to|report|reports)\b", many[1], maxsplit=1, flags=re.I)
+        noun = tuple(w.stem for w in _lex(head[0]) if w.stem not in _STOP_STEMS and w.stem not in _GENERIC_STEMS)
+        words = _lex(text)
+        need = _hard(words) - {"many", "much", "number", "how", "no"}
+        return _Question("number", text, False, words, need, noun, "") if noun or "experienc" in _all(words) else None
+    words = _lex(text)
+    if options:
+        which = _WHICH.match(text)
+        kind = which["kind"] or "" if which else ""
+        need = _meaning(which["rest"]) if which else _hard(words)
+        need |= _meaning(kind) & _HELD | _meaning(kind) & {"our", "we"}
+        return _Question("choice", text, False, words, need, (), kind if which else "")
+    if _NARRATIVE.match(text):
+        return _Question("prose", text, False, words, _hard([w for w in words if w.raw.lower() not in _META]), (), "")
+    which = _WHICH.match(text)
+    return _Question("value", text, False, words, _hard(words) - {"name"}, (), (which["kind"] or "") if which else "")
+
+
+# ------------------------------------------------------------------------------------------------ what a line says
+def _weak(clause: _Clause, allowed: frozenset) -> bool:
+    return clause.doubt or bool((clause.says & _WEAK) - allowed) or bool(re.match(r"(?:my|our|the) (?:\w+ )?(?:team|manager|company|colleagues?|group|lead)\b", clause.text, re.I)) or any(
+        two.raw.lower() == "by" and one.stem in allowed for one, two in zip(clause.words, clause.words[1:]))  # "a team led by a colleague"
+
+
+def _negatives(clause: _Clause) -> bool:
+    return any(w.raw.lower() in _NEGATIVE for w in clause.words)
+
+
+def _ways(words) -> set:
+    """(from | to, what): moving from one thing to another is not the same the other way round."""
+    out = set()
+    for i, w in enumerate(words):
+        if w.raw.lower() in ("from", "to"):
+            after = next((x.stem for x in words[i + 1:i + 4] if x.stem not in _STOP_STEMS and not x.stem.startswith("#")), "")
+            out.add((w.raw.lower(), after))
+    return out
+
+
+def _same_counts(words, clause: _Clause) -> bool:
+    """"12 clusters" is not said by "clusters for 12 services"."""
+    there = _pairs(clause.words)
+    return all(n in there or not n[1] and n[0] in {m[0] for m in there} for n in _pairs(words))
+
+
+def _turned_round(words, clause: _Clause) -> bool:
+    mine, theirs = _ways(words), _ways(clause.words)
+    return any(({"from": "to", "to": "from"}[way], what) in theirs and (way, what) not in theirs for way, what in mine)
+
+
+def _part_of_longer_name(need: frozenset, clause: _Clause) -> bool:
+    """"AWS Glue" is not AWS: a tool followed by one more name that nobody asked about is another product."""
+    if need & _HELD:
+        return False  # "Certified Kubernetes Administrator" is asked for as a whole
+    for one, two in zip(clause.words, clause.words[1:]):
+        if one.stem in need and one.stem in _NAME_TOKENS and two.raw[:1].isupper() and two.stem not in need and f"{one.raw} {two.raw}" in clause.text:
+            return True
+    return False
+
+
+def _is_used(name: str, line: _Line) -> bool | None:
+    """Has he used this one thing, according to this line? None: it does not say."""
+    return _states(frozenset((name,)), True, (), line)
+
+
+def _states(need: frozenset, general: bool, words, line: _Line) -> bool | None:
+    """True / False when the line says that / says that not, None when it does not say. general: the question only asks for use."""
+    if not need:
+        return None
+    if line.label:
+        own = _meaning(line.label, line.kind == "duration")
+        if line.kind == "flag":
+            turned = qm.negated(line.label)
+            if own != need or turned is None or not own:
+                return None
+            return (line.value[:1].lower() in "yt") != turned
+        if line.kind == "duration":
+            m = _AMOUNT.fullmatch(line.value)
+            return float(m[1]) > 0 if own == need and general and m[2] and m[2][0].lower() in "ymwd" else None
+        if line.kind == "list":
+            items = [_meaning(x.strip(" ."), True) for x in re.split(r"[,;|/]|\band\b", line.value)]
+            return True if general and all(any(i == {n} for i in items) for n in need) else None
+        if line.kind == "value":
+            return None
+    for clause in line.clauses:
+        if not need <= clause.says or not need & clause.says or _turned_round(words, clause) or not _same_counts(words, clause):
+            continue
+        if _negatives(clause) and not clause.doubt:
+            extra = _hard(clause.words) - need - {_stem(w) for w in _NEGATIVE} - _NEGATIVE - {"#0"}
+            if not extra and not _weak(clause, need | {_stem("without")}):
+                return False
+            continue
+        if _weak(clause, need) or general and not clause.verb or _part_of_longer_name(need, clause):
+            continue
+        return True
+    return None
+
+
+def _number_in(q: _Question, line: _Line) -> set:
+    """The numbers this line gives for exactly this count."""
+    unit = q.noun[0] if q.noun and q.noun[0] in _YEARS else ""
+    out = set()
+    if line.label and line.kind == "duration":
+        m = _AMOUNT.fullmatch(line.value)
+        own = _meaning(line.label, True)
+        has = _UNITS.get((m[2] or "").lower(), _stem((m[2] or "").lower()))
+        asks = q.need - ({unit} if unit else set())
+        same = own == asks or own == q.need or own - {"many", "how"} == q.need
+        if same and has == unit:
+            out.add(format(float(m[1]), "g"))
+        return out
+    for clause in line.clauses:
+        rest = q.need - set(q.noun)
+        if not rest <= clause.says or _negatives(clause) or _weak(clause, q.need):
+            continue
+        words = clause.words
+        for i, w in enumerate(words):
+            if not w.stem.startswith("#"):
+                continue
+            after = []
+            for x in words[i + 1:i + 5]:
+                if x.stem.startswith("#") or x.raw.lower() in ("to", "with", "for", "in", "from", "and", "by", "at"):
+                    break
+                after.append(x.stem)
+            before = " ".join(x.raw.lower() for x in words[max(0, i - 2):i])
+            if set(q.noun) <= set(after) and not re.search(r"\b(?:over|about|than|to|nearly|almost|around|approximately|least|most|under)$", before):
+                out.add(w.stem[1:])
+    return out
+
+
+def _years_of(name: str, data: str) -> set:
+    return {float(_AMOUNT.fullmatch(x.value)[1]) / (12 if "month" in x.value.lower() else 1) for x in _profile(data)
+            if x.kind == "duration" and _meaning(x.label, True) == {name}}
+
+
+def _most_used(name: str, rivals, data: str) -> bool:
+    """One of several was used most: only recorded durations can say so."""
+    others = [r for r in rivals if r != name and any(_is_used(r, x) for x in _profile(data))]
+    if not others:
+        return True
+    mine = _years_of(name, data)
+    return len(mine) == 1 and all(len(y := _years_of(o, data)) == 1 and max(y) < max(mine) for o in others)
+
+
+# ------------------------------------------------------------------------------------------------ the public checks
+_OWNER_ONLY = re.compile("|".join((
+    r"\brelatives?\b|\brelated to\b|\bfamily\b|\bfriends?\b|\bknow (?:anyone|anybody|someone|any)\b|\brefer(?:red|ral)\b|\bacquaint|\bspouse\b",
+    r"\bappl(?:ied|y|ication)\b.*\b(?:before|previously|past|earlier|already|us|with|to)\b|\binterviewed\b|\b(?:our|the|an?) (?:\w+ )?(?:interview|test|assessment|assignment)\b",
+    r"\b(?:worked|employed|interned|been an? \w*\s?employee)\b.*\b(?:us|here|this (?:company|organi[sz]ation|employer))\b|\b(?:former|current|previous|ex)[- ]employee\b",
+    r"\bdismiss|\b(?:been|were|ever|you) (?:\w+ )?(?:terminated|fired|suspended|disciplined)\b|\blaid off\b|\bmisconduct\b|\basked to (?:leave|resign)\b|\bdisciplinary\b",
+    r"\bhealth(?! ?checks?|care| care)\b|\bmedical\b|\bdisab\w+|\billness|\bsmok(?:e|er|ing)\b(?! tests?)|\balcohol|\bdrugs?\b|\btobacco|\bvaccin|\bpregnan|\bblood\b|\ballerg|\bhandicap",
+    r"\bcrim(?:e|es|inal)\b|\bconvict|\barrest|\bfelony|\boffen[cs]es?\b|\blawsuit|\blitigation|\bbankrupt|\bbackground (?:check|verif|screen|investig)|\bpolice\b",
+    r"\bvisas?\b|\bsponsor|\bwork (?:permit|authori[sz]ation)|\bright to work|\bauthori[sz]ed to work|\bcitizen|\bnationality|\bimmigra|\bgreen card|\b(?:security|sc|dv) clearance|\bresiden(?:t|cy)\b",
+    r"\bbond\b|\bnon[- ]?(?:compet|solicit|disclos)|\bconflicts? of interest|\bagreements?\b|\bnda\b",
+    r"\bsalary|\bctc\b|\bcompensation\b|\b(?:pay|bonus|stipend|hike|allowance)\b|\bremuneration",
+    r"\b(?:marital|married|children|religio\w*|caste|gender|sex|race|ethnic\w*|veteran|pronouns?|hometown|date of birth|born|birth|age)\b",
+    r"\b(?:passport|aadha?ar|pan (?:card|number)|ssn|social security|national id|voter id|bank account|otp|password|captcha)\b",
+    r"\bown (?:an? )?(?:car|vehicle|bike|laptop|computer|two.?wheeler)\b|\b(?:laptop|vehicle)\b.*\bown\b",
+    r"^(?:please )?(?:rate|score)\b|\bon a scale\b|\bavailab(?:le|ility)\b|\bnotice\b|\bwhen can you\b|\bhear(?:d)? about\b|\bdevice type\b",
+)), re.I)
+_ASK_KINDS = frozenset("text textarea number radio select checkbox".split())
+_ASKER = re.compile(r"\b(?:tell|give|share with|walk|help|show|let)\s+us\b", re.I)
+_THEIRS = re.compile(r"\b(?:us|our|we|here|this (?:company|organi[sz]ation|employer))\b", re.I)
+
+
+def may_ask_model(a, kind: str) -> bool:
+    """One filter for both model paths: is this a question the text of a profile can answer at all?"""
+    if (str(kind or "text").strip().lower() not in _ASK_KINDS or a.shape != "question" or a.subject != "me" or a.negated is None or a.entry > 1
+            or a.parts or a.wants == "rating" or not qm.stands_alone(a)):
+        return False
+    if a.topic and not a.rest and a.topic not in ("skill_presence", "skills"):
+        return False  # understood completely: the stored fact answers it, or the profile has none, or two that disagree
+    text = qm.clean(a.english)
+    if _OWNER_ONLY.search(text) or re.search(r"\bcaptcha\b|\bi (?:agree|accept|consent|confirm|certify|declare)\b", text, re.I):
+        return False
+    # "our office", "worked here": only an open text may talk about the employer.
+    return bool(_NARRATIVE.match(text)) or not _THEIRS.search(_ASKER.sub(" ", text))
+
+
+def supports(a, answer, quote: str, data: str, options: list | None = None) -> str:
+    """"" when the quoted line of the profile proves this answer to this question, else the reason. For a question with several
+    ticks `answer` may be the list of all chosen options."""
+    options = [str(o) for o in options or [] if str(o).strip()]
+    several = isinstance(answer, (list, tuple))
+    chosen = [str(x) for x in answer] if several else [str(answer or "").strip()]
+    if not any(x.strip() for x in chosen):
+        return "The answer is empty."
+    lines = _quoted(quote, data)
+    if not lines:
+        return "The quote is not in the profile."
+    q = _question(a, tuple(options))
+    if q is None:
+        return "The question can be read in two ways."
+    if options and any(sum(qm._fold(o) == qm._fold(x) for o in options) != 1 for x in chosen):
+        return "The answer is not one of the choices."
+    if q.form == "yesno":
+        return _check_yes_no(q, a, chosen[0], lines, data)
+    if q.form == "number":
+        return _check_number(q, chosen[0], lines, data)
+    if q.form == "choice":
+        return _check_choice(q, chosen, lines, data, options, several)
+    if q.form == "value":
+        return _check_value(q, chosen[0], lines, data)
+    if _WHY.search(q.text):  # what he likes about the job: the employer's name can not stand in his profile
+        q = q._replace(words=tuple(w for w in q.words if w.stem in _NAME_TOKENS or w.raw.islower()), need=q.need - {w.stem for w in q.words if not w.raw.islower() and w.stem not in _NAME_TOKENS})
+    named = {w.stem for w in q.words if w.stem in _NAME_TOKENS or w.raw[:1].isupper() and w is not q.words[0] and w.stem in q.need}
+    said = frozenset(s for x in lines for c in x.clauses for s in c.says.union(*x.around))
+    if q.need == {"cloud"} and said & _CLOUD_WORDS:
+        said |= {"cloud"}
+    if named and not named & said:
+        return "The quoted line does not name what the question asks about."
+    if not named and q.need - _VAGUE and not (q.need - _VAGUE) & said:
+        return "The quoted line is about something else."
+    if re.search(r"\b(?:current|present)\b", q.text, re.I) and any(re.search(r"\d{4}", " ".join(y := set().union(*x.around))) and "present" not in y for x in lines):
+        return "The quoted line is about an earlier job."
+    words = _lex(chosen[0])
+    return "" if len(words) >= 4 and any(_does(w) for w in words) else "A question like this needs a sentence."
+
+
+def _polarity(text: str) -> bool | None:
+    m = re.match(r"\W*(yes|yeah|yep|true|i have(?! not| never)|i do(?! not)|i am(?! not)|no|nope|false|i have not|i have never|i do not|i am not)\b", text.replace("n't", " not"), re.I)
+    return None if not m else m[1].lower() in ("yes", "yeah", "yep", "true", "i have", "i do", "i am")
+
+
+def _check_yes_no(q: _Question, a, answer: str, lines: list, data: str) -> str:
+    says = _polarity(answer)
+    if says is None:
+        return "The answer is neither yes nor no."
+    general = any(w.stem in _GENERIC_STEMS for w in q.words)
+    if _MODAL.search(q.text):  # what he would do stands in the profile as a preference, never in the story of his work
+        lines = [x for x in lines if x.kind == "flag"]
+    if a.topic == "skill_presence" and not a.rest and a.scope.skill:
+        names = [frozenset((_token(s),)) if _token(s) in _NAME_TOKENS else _meaning(s, True) for s in a.scope.skill.split(", ")]
+        if a.scope.limit == "strong" and not any({_stem(w) for w in ("strong", "expert", "advanced", "extensive", "solid", "deep")} & c.says for x in lines for c in x.clauses):
+            return "How strong the experience is stands nowhere in the profile."
+        if any(w.raw[:1].isupper() and w is not q.words[0] and w.stem in q.need and not any(w.stem in n for n in names) for w in q.words):
+            return "The question names more than the profile was searched for."
+        every = _profile(data)
+        proven = [({_states(n, True, (), x) for x in lines}, {_states(n, True, (), x) for x in every}) for n in names]
+        yes = [True in all_ and False not in all_ for _, all_ in proven]
+        no = [False in all_ and True not in all_ for _, all_ in proven]
+        if not any(True in here or False in here for here, _ in proven):
+            return "The quoted line does not say this."
+        if any(no) and not any(False in here for here, _ in proven):
+            return "The quoted line does not say this."  # a No has to be quoted itself
+        fact = (True if any(yes) else False if all(no) else None) if a.scope.limit == "any" else (True if all(yes) else False if any(no) else None)
+    else:
+        here = {_states(q.need, general, q.words, x) for x in lines} - {None}
+        if len(here) != 1:
+            return "The quoted line does not say this." if not here else "Two lines of the profile disagree."
+        fact = here.pop()
+        if (not fact) in {_states(q.need, general, q.words, x) for x in _profile(data)}:
+            return "Two lines of the profile disagree."
+    if fact is None:
+        return "The profile does not say this for everything the question names."
+    if says != (fact != q.turned):
+        return "The quoted line says the opposite."
+    extra = _meaning(re.sub(r"^\W*(?:yes|no|true|false|yeah|yep|nope)\b", "", answer, flags=re.I)) - q.need
+    said = frozenset(s for x in lines for c in x.clauses for s in c.says)
+    return "" if extra <= said else "The answer says more than the quoted line."
+
+
+def _check_number(q: _Question, answer: str, lines: list, data: str) -> str:
+    found = {n for x in lines for n in _number_in(q, x)}
+    if not found:
+        return "The quoted line gives no number for this question."
+    if len(found | {n for x in _profile(data) for n in _number_in(q, x)}) > 1:
+        return "The profile gives different numbers for this."
+    words = _lex(answer)
+    if [w.stem[1:] for w in words if w.stem.startswith("#")] != [found.pop()]:
+        return "The number is not the one in the quoted line."
+    said = frozenset(s for x in lines for c in x.clauses for s in c.says) | _all(q.words)
+    return "" if {w.stem for w in words if not w.stem.startswith("#")} <= said | _STOP_STEMS else "The answer says more than the quoted line."
+
+
+def _option_names(option: str) -> list[frozenset]:
+    outer = re.sub(r"\([^)]*\)", " ", option)
+    return [s for s in (_meaning(t, True) for t in dict.fromkeys((option, outer, *re.findall(r"\(([^)]{2,})\)", option)))) if s]
+
+
+def _check_choice(q: _Question, chosen: list, lines: list, data: str, options: list, several: bool) -> str:
+    if any(_NO_CHOICE.match(x.strip()) for x in chosen):
+        return "That none or another one applies stands nowhere in the profile."
+    if q.need & {"our", "we", "us"}:
+        return "The question is about the employer."
+    general = any(w.stem in _GENERIC_STEMS for w in q.words)
+    most = q.need & _SUPERLATIVE if general else frozenset()
+    need = q.need - most
+    loose = _meaning(q.kind) if q.kind else frozenset()
+
+    def named(option: str, where) -> bool:
+        for names in _option_names(option):
+            for x in where:
+                if len(names) == 1 and general and not need:
+                    if _is_used(next(iter(names)), x):
+                        return True
+                    continue
+                if x.label and x.kind in ("value", "duration", "flag"):
+                    label = _meaning(x.label, True)
+                    if x.kind == "value" and label and label <= need | loose and need <= label and names == _meaning(x.value, True):
+                        return True
+                    continue
+                for c in x.clauses:
+                    if names | need <= c.says and names & c.says and not _negatives(c) and not _weak(c, need | names) and (c.verb or need) and (need or general):
+                        return True
+        return False
+    here = [o for o in options if named(o, lines)]
+    longer = [o for o in here if any(o != p and set(_norm(o).split()) < set(_norm(p).split()) for p in here)]
+    here = [o for o in here if o not in longer]
+    picked = {qm._fold(x) for x in chosen}
+    every = [o for o in options if o not in longer and named(o, _profile(data))]
+    if several:
+        if {qm._fold(o) for o in every} != picked or not here:
+            return "The profile does not name exactly these choices."
+        return ""
+    if not here or picked - {qm._fold(o) for o in here}:
+        return "The quoted line does not name this choice."
+    if most:
+        name = next((next(iter(n)) for n in _option_names(chosen[0]) if len(n) == 1), "")
+        rivals = [next(iter(n)) for o in options for n in _option_names(o) if len(n) == 1]
+        return "" if name and _most_used(name, rivals, data) else "The profile does not say which one was used most."
+    return "" if len(every) == 1 else "More than one choice fits the profile."
+
+
+def _check_value(q: _Question, answer: str, lines: list, data: str) -> str:
+    tools = next((frozenset(names.split()) for rx, names in _CLASSES if q.kind and re.search(rx, q.kind.lower().replace("/", ""))), frozenset())
+    general = any(w.stem in _GENERIC_STEMS for w in q.words)
+    kind = _meaning(q.kind) if q.kind else frozenset()
+    given = _meaning(answer, True) if len(answer.split()) <= 4 else _meaning(answer)
+    if tools and general and len(answer.split()) <= 12 and given and given <= tools:
+        need = q.need - kind - _SUPERLATIVE
+        for name in given:
+            if not any(_is_used(name, x) and (not need or any(need | {name} <= c.says for c in x.clauses)) for x in lines):
+                return "The quoted line does not say this."
+        proven = {t for t in tools if any(_is_used(t, x) for x in _profile(data))}
+        if q.need & _SUPERLATIVE:
+            return "" if len(given) == 1 and _most_used(next(iter(given)), tools, data) else "The profile does not say which one was used most."
+        return "" if not re.search(r"s$", q.kind.strip()) or given == proven else "The profile names more of these."
+    for x in lines:
+        if x.label and x.kind != "prose":
+            label = _meaning(x.label) - {"name"}
+            if label and label == q.need and _norm(answer) == _norm(x.value):
+                others = {_norm(y.value) for y in _profile(data) if y.label and _meaning(y.label) - {"name"} == label}
+                return "" if len(others) == 1 else "Two lines of the profile disagree."
+            continue
+        if not _whole_piece(answer, x) or _norm(answer) not in x.whole and not q.need <= _all(_lex(answer)):
+            continue  # "2024" or "Kubernetes" cut out of a line on a certificate does not say which one it is
+        for c in x.clauses:
+            if q.need and q.need <= c.says and given and given <= c.says and not _negatives(c) and not _weak(c, q.need | given):
+                return _other_lines(q, x, given, data)
+        said = frozenset(s for c in x.clauses for s in c.says)
+        if q.need and q.need <= said and given <= said and _norm(answer) in x.plain:  # the whole line, copied
+            return _other_lines(q, x, given, data)
+    return "The quoted line does not name what the question asks about."
+
+
+def _whole_piece(answer: str, line: _Line) -> bool:
+    """The answer is the line or runs from one of its separators to another, so no word of a name or title is lost."""
+    pieces = [p for p in (_norm(t) for t in re.split(r"[,;()|]|\s-\s|(?<=[.!?])\s", line.value)) if p]
+    want = _norm(answer)
+    return want in line.whole or any(want == " ".join(pieces[i:j]) for i in range(len(pieces)) for j in range(i + 1, len(pieces) + 1))
+
+
+def _other_lines(q: _Question, line: _Line, given: frozenset, data: str) -> str:
+    """"Which certifications do you hold?" answered with one of two."""
+    if not q.kind or not q.kind.strip().lower().endswith("s"):
+        return ""
+    for x in _profile(data):
+        if x.plain != line.plain and any(q.need <= c.says and not _hard(c.words) - q.need <= given for c in x.clauses):
+            return "The profile names more of these."
+    return ""
+
+
+# ------------------------------------------------------------------------------------------------ written text
+_TEMPLATE = re.compile(r"\[[^\]]*\]|\{[^}]*\}|<[^>]+>|_{3,}|\.{4,}|\bx{3,}\b|\blorem ipsum\b|\b(?:insert|your|the) (?:company|name|achievement|role|job title) here\b|```", re.I)
+_LEAD_IN = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|okay|here (?:is|are)|here's|below is|answer|response|draft|as requested|suggested)\b\s*(?:[:,!.-]|(?:the|an?|my|your)\b)|"
+                      r"\blet me know if\b|\bhope this helps\b|\bfeel free to\b|\((?:most suitable|best (?:match|fit)|based on [^)]*)\)", re.I)
+_MACHINE = re.compile(r"\bas an? (?:ai|artificial|language model|llm|assistant|chatbot|virtual)\b|\blanguage model\b|\bchatgpt\b|\bopenai\b|\bi(?:'m| am) an? (?:ai|assistant|bot)\b|"
+                      r"\b(?:source_quote|missing_reason|system prompt|master profile|output contract)\b|\bRULE:|\b(?:according to|based on|in|from) (?:my|the|your) (?:profile|resume|cv|data)\b|\bthe (?:candidate|applicant)\b|"
+                      r"\bnot (?:stated|mentioned|specified|provided)\b", re.I)
+_PRIVATE = re.compile(r"\S+@\S+\.\w+|(?<!\w)\+?\d[\d ()-]{8,}\d(?!\w)|\b(?:ctc|salary|lpa|inr)\b|\u20b9|\bnotice period\b", re.I)
+_SOFT = _STOP_STEMS | _GENERIC_STEMS | frozenset(_stem(w) for w in """role job position project example such including include using use skill hand while during through along
+part way well very really bring apply contribute add value opportunity because since both then currently practical background thank""".split())
+_WISH = re.compile(r"\bi(?:'d| would| will|'ll)? ?(?:would )?(?:also )?(?:really )?(?:like to|love to|want to|look forward|am (?:very |really |also )?(?:excited|interested|keen|drawn|eager|looking forward|applying)|hope to|would be (?:glad|happy|excited)|"
+                   r"am confident|believe)\b|\bi(?:'m) (?:very |really )?(?:excited|interested|keen|drawn|eager)\b", re.I)
+_INTRO = re.compile(r"\W*(?:as|at|in|during|while|with|for|on|from|through|since|after|before|within)\b(?!.*\bi\b)", re.I)
+_OF_JOB = re.compile(r"^(?:your|this|the (?:role|position|job|team|company)|it|its|that)\b", re.I)
+_OWN_PART = re.compile(r"\b(?:my|i have|i've|i had|i can|i am an?|i'm an?|as an?|having|i bring|i also|i (?=\w+ed\b)|i (?=(?:" + "|".join(k for k in _IRREGULAR if k not in ("set", "left", "found")) + r")\b))(?!\s+(?:interest|application|next|career|goal)\b)\s*(.*?)(?=[,.;]|\b(?:to|for|at|because|and i)\b|$)", re.I)
+
+
+_language = lru_cache(maxsize=1024)(qc.detect_language)
+
+
+@lru_cache(maxsize=256)
+def _known(text: str) -> frozenset:
+    return _all(_lex(text)) | _all(_lex(text, True))
+
+
+def prose_ok(a, text: str, quote: str, data: str, job: dict) -> str:
+    """"" when a written answer can go to the employer, else the reason. The text is never repaired."""
+    text = qm.clean(text)
+    if not text:
+        return "The answer is empty."
+    for rx, why in ((_TEMPLATE, "The text still has a gap to fill in."), (_LEAD_IN, "The text talks about the answer instead of giving it."),
+                    (_MACHINE, "The text sounds like a machine or repeats its instructions."), (_PRIVATE, "The text gives a private detail nobody asked for.")):
+        if rx.search(text):
+            return why
+    if len(text.split()) > 3 and _language(text) != "en":
+        return "The text is not in the language of the form."
+    lines = _profile(data)
+    source = _quoted(quote, data)
+    if not source:
+        return "The quote is not in the profile."
+    job = job or {}
+    theirs = _known(" ".join([qm.clean(a.english), *(str(job.get(k) or "") for k in ("company", "title", "location", "description"))]))
+    own = _said(data)
+    said = frozenset(s for x in source for c in x.clauses for s in c.says)
+    words = _lex(text)
+    yes_no = re.match(r"\W*(?:yes|no)\b\W*", text, re.I)
+    if yes_no:
+        text = text[yes_no.end():]
+        words = _lex(text)
+    if _hard(words) - _SOFT and not (_hard(words) - _SOFT) & said:
+        return "The quoted line is about something else."
+    intro = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        wish = bool(_WISH.search(sentence)) or bool(_OF_JOB.match(sentence)) or _starts_with(sentence, str(job.get("company") or ""))
+        if wish:
+            if why := _check_wish(sentence, own, theirs, data):
+                return why
+            continue
+        if any(_norm(sentence) in x.whole for x in lines):
+            continue
+        for part in _split(sentence):
+            if _INTRO.match(part) and part.strip() != sentence.strip():
+                intro = part + ", "  # "At CloudCo, I ..." is told together with what follows
+                continue
+            if not _told(intro + part, data):
+                return "The text claims something the profile does not say."
+            intro = ""
+        if intro and not _told(intro, data):
+            return "The text claims something the profile does not say."
+        intro = ""
+    return ""
+
+
+@lru_cache(maxsize=16)
+def _said(data: str) -> frozenset:
+    return frozenset(s for x in _profile(data) for c in x.clauses for s in c.says)
+
+
+def _starts_with(sentence: str, name: str) -> bool:
+    return bool(name.strip()) and sentence.casefold().lstrip().startswith(name.casefold().strip())
+
+
+def _check_wish(sentence: str, own: frozenset, theirs: frozenset, data: str) -> str:
+    """What he hopes for or what the job is may use the words of the posting. What he is or has done may not."""
+    for i, w in enumerate(_lex(sentence)):
+        name = w.stem in _NAME_TOKENS or w.stem.startswith("#") or i and w.raw[:1].isupper() and w.stem not in _SOFT
+        if (name or _is_verb(w.raw)) and w.stem not in own | theirs | _SOFT:
+            return "The text names something that is in neither the profile nor the posting."
+    for m in _OWN_PART.finditer(sentence):
+        words = _lex(m[0])
+        if _hard(words) - _SOFT - _stems("skill interest application") and not _told(m[0], data):
+            return "The text claims something the profile does not say."
+    return ""
+
+
+def _stems(words: str) -> frozenset:
+    return frozenset(_stem(w) for w in words.split())
+
+
+def _pairs(words) -> set:
+    """(number, what it counts)."""
+    out = set()
+    for i, w in enumerate(words):
+        if w.stem.startswith("#"):
+            out.add((w.stem, next((x.stem for x in words[i + 1:i + 5] if x.stem not in _STOP_STEMS), "")))
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _told(claim: str, data: str) -> bool:
+    """One statement of the profile says all of this claim."""
+    lines = _profile(data)
+    words = _lex(claim)
+    hard = frozenset(w.stem for w in words if w.stem not in _SOFT)
+    if not hard:
+        return True
+    negative = any(w.raw.lower() in _NEGATIVE for w in words)
+    amounts = _pairs(words)
+    title = re.search(r"\bas an? ([^,.;]+)", claim, re.I)
+    role = _meaning(title[1]) if title and any(n[1] in _YEARS for n in amounts) else frozenset()
+    if role and role < hard and any(role <= c.says and not c.verb for x in lines for c in x.clauses):
+        hard -= role  # "3 years of experience as a DevOps Engineer": the title and the total are two lines
+    for x in lines:
+        for c in x.clauses:
+            if not hard <= c.says.union(*(p for p in x.around if p <= hard)) or not hard & c.says or _negatives(c) != negative or _weak(c, _all(words)) or _turned_round(words, c) or not _same_counts(words, c):
+                continue
+            if x.kind == "duration" and _meaning(x.label, True) - _stems("total overall work professional") - hard:
+                continue  # "Kubernetes: 3 years" is not "3 years of experience"
+            if x.kind == "flag" and x.value[:1].lower() in "nf":
+                continue
+            return True
+    names = {s for s in hard if s in _NAME_TOKENS}
+    only_names = hard == names and not amounts and not negative
+    return only_names and all(any(_is_used(n, x) for x in lines) for n in names)

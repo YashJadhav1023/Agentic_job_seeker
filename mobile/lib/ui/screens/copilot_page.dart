@@ -136,21 +136,15 @@ class CopilotResumeState {
   String get explanation => switch (reason) {
     'page_error' when message.isNotEmpty => 'The site said: “$message”',
     'page_error' => 'The site did not accept the file.',
-    'pdf_not_accepted' =>
-      'This site does not take a PDF here. Tap its upload button and choose another file.',
-    'several_file_fields' =>
-      'The page has more than one place for a file. Tap the one for your resume, then choose your saved resume.',
-    'page_cleared_file' =>
-      'The site removed the file. Tap its upload button and choose your saved resume.',
-    'browser_refused' =>
-      'The page blocked automatic upload. Tap its upload button and choose your saved resume.',
-    'still_uploading' =>
-      'The site is still uploading it. Check the file name on the page before you submit.',
+    'pdf_not_accepted' => 'This site does not take a PDF here. Tap its upload button and choose another file.',
+    'several_file_fields' => 'The page has more than one place for a file. Tap the one for your resume, then choose your saved resume.',
+    'page_cleared_file' => 'The site removed the file. Tap its upload button and choose your saved resume.',
+    'browser_refused' => 'The page blocked automatic upload. Tap its upload button and choose your saved resume.',
+    'still_uploading' => 'The site is still uploading it. Check the file name on the page before you submit.',
     'no_saved_resume' || 'download_failed' when message.isNotEmpty => message,
     'bad_file' =>
       'The saved resume could not be read. Upload it again in the app.',
-    _ when status == 'unclear' =>
-      'The page does not say which field is for the resume. Tap its upload button and choose your saved resume.',
+    _ when status == 'unclear' => 'The page does not say which field is for the resume. Tap its upload button and choose your saved resume.',
     _ when failed => 'The page changed before the resume was attached.',
     _ => '',
   };
@@ -221,21 +215,20 @@ class CopilotPage {
     CopilotResumeState? resume,
     List<CopilotQuestion>? questions,
     List<CopilotManualField>? manual,
-  }) =>
-      CopilotPage(
-        state,
-        next: next,
-        upload: upload,
-        filled: filled ?? this.filled,
-        missing: missing,
-        missingLabels: missingLabels,
-        drafted: drafted ?? this.drafted,
-        questions: questions ?? this.questions,
-        manual: manual ?? this.manual,
-        resume: resume ?? this.resume,
-        pending: pending,
-        detailed: detailed,
-      );
+  }) => CopilotPage(
+    state,
+    next: next,
+    upload: upload,
+    filled: filled ?? this.filled,
+    missing: missing,
+    missingLabels: missingLabels,
+    drafted: drafted ?? this.drafted,
+    questions: questions ?? this.questions,
+    manual: manual ?? this.manual,
+    resume: resume ?? this.resume,
+    pending: pending,
+    detailed: detailed,
+  );
 
   final String state;
   final String? next;
@@ -293,8 +286,7 @@ class CopilotPage {
       return parts.join(' ');
     }
     return switch (state) {
-      'embedded' when canOpen =>
-        'The form comes from the company’s application system. Open it on its own page so it can be filled.',
+      'embedded' when canOpen => 'The form comes from the company’s application system. Open it on its own page so it can be filled.',
       'listing' when canOpen => 'This is the job description. Open the application to continue. Sign-in may be required.',
       'listing' =>
         'Tap Apply on the job listing. When the form opens, tap Check page.',

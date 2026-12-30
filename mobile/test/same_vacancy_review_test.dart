@@ -80,8 +80,14 @@ void main() {
     tester,
   ) async {
     final opened = await _pump(tester, _unverified());
-    expect(find.textContaining('employer page says "Hyderabad"'), findsOneWidget);
-    expect(find.textContaining('role on job-boards.eu.greenhouse.io'), findsOneWidget);
+    expect(
+      find.textContaining('employer page says "Hyderabad"'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('role on job-boards.eu.greenhouse.io'),
+      findsOneWidget,
+    );
     expect(find.text('Open job-boards.eu.greenhouse.io'), findsOneWidget);
     expect(find.text('See the posting on linkedin.com'), findsOneWidget);
     await tester.tap(find.text('Autofill on job-boards.eu.greenhouse.io'));
@@ -104,7 +110,11 @@ void main() {
             'is_error': false,
             'result': {
               'jobs': [
-                {'id': 1, 'title': 'DevOps Engineer, Widgets', 'status': 'applied'},
+                {
+                  'id': 1,
+                  'title': 'DevOps Engineer, Widgets',
+                  'status': 'applied',
+                },
               ],
             },
           }),
@@ -113,7 +123,8 @@ void main() {
       }),
     );
     addTearDown(client.close);
-    const message = 'You already applied to this vacancy through another listing (job #1).';
+    const message =
+        'You already applied to this vacancy through another listing (job #1).';
     final job = {
       ..._unverified(),
       'reason': message,
@@ -141,12 +152,18 @@ void main() {
       'need': 'answer',
       'reason': 'Not sent: 2 answers missing.',
       'not_sent': true,
-      'missing': ['Do you hold any other offers?', 'Do any relatives work here?'],
+      'missing': [
+        'Do you hold any other offers?',
+        'Do any relatives work here?',
+      ],
       'questions': <Object>[],
       'apply_url': _page,
     });
     expect(find.text('Not sent: 2 answers missing.'), findsOneWidget);
-    expect(find.textContaining('Do you hold any other offers?'), findsOneWidget);
+    expect(
+      find.textContaining('Do you hold any other offers?'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Do any relatives work here?'), findsOneWidget);
     expect(find.textContaining('No question could be read'), findsNothing);
     expect(find.textContaining('no confirmation'), findsNothing);

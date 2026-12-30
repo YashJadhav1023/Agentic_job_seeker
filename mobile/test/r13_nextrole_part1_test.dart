@@ -216,39 +216,50 @@ void main() {
     });
   });
 
-  testWidgets('narrow Home says real sending is on exactly once, without overflow', (tester) async {
-    _phone(tester);
-    tester.view.physicalSize = const Size(320, 900);
-    await tester.pumpWidget(_app(
-      MediaQuery(
-        data: const MediaQueryData(size: Size(320, 900), textScaler: TextScaler.linear(1.3)),
-        child: const HomeScreen(),
-      ),
-      client: _client([]),
-      status: {
-        ..._status,
-        'dry_run_default': false,
-        'scheduler': {
-          'thread_running': true,
-          'autopilot': {'every_hours': 2, 'next_at': '2026-12-24T18:57:00+05:30'},
-        },
-      },
-    ));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('home-send-mode')),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    // The scheduled run uses the usual mode, so the warning is not repeated.
-    expect(find.text('Real sending is on'), findsOneWidget);
-    expect(
-      find.text('Applications and emails go out for real.'),
-      findsOneWidget,
-    );
-    expect(find.text('Full run, every 2 hours.'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'narrow Home says real sending is on exactly once, without overflow',
+    (tester) async {
+      _phone(tester);
+      tester.view.physicalSize = const Size(320, 900);
+      await tester.pumpWidget(
+        _app(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 900),
+              textScaler: TextScaler.linear(1.3),
+            ),
+            child: const HomeScreen(),
+          ),
+          client: _client([]),
+          status: {
+            ..._status,
+            'dry_run_default': false,
+            'scheduler': {
+              'thread_running': true,
+              'autopilot': {
+                'every_hours': 2,
+                'next_at': '2026-12-24T18:57:00+05:30',
+              },
+            },
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-send-mode')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // The scheduled run uses the usual mode, so the warning is not repeated.
+      expect(find.text('Real sending is on'), findsOneWidget);
+      expect(
+        find.text('Applications and emails go out for real.'),
+        findsOneWidget,
+      );
+      expect(find.text('Full run, every 2 hours.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Home shows the NextRole layout from real state', (tester) async {
     _phone(tester);
@@ -305,52 +316,55 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Home shows paused state, missing caps and first setup honestly', (
-    tester,
-  ) async {
-    _phone(tester);
-    final calls = <String>[];
-    await tester.pumpWidget(
-      _app(
-        const HomeScreen(),
-        mode: ThemeMode.dark,
-        client: ApiClient(
-          baseUrl: 'https://jobs.example.com',
-          token: 'x' * 40,
-          httpClient: MockClient((req) async {
-            calls.add(req.url.path);
-            return http.Response(jsonEncode({'questions': []}), 200);
-          }),
+  testWidgets(
+    'Home shows paused state, missing caps and first setup honestly',
+    (tester) async {
+      _phone(tester);
+      final calls = <String>[];
+      await tester.pumpWidget(
+        _app(
+          const HomeScreen(),
+          mode: ThemeMode.dark,
+          client: ApiClient(
+            baseUrl: 'https://jobs.example.com',
+            token: 'x' * 40,
+            httpClient: MockClient((req) async {
+              calls.add(req.url.path);
+              return http.Response(jsonEncode({'questions': []}), 200);
+            }),
+          ),
+          status: {
+            'candidate': '',
+            'resume': {'exists': false},
+            'autopilot': {'stopped': true, 'cooldowns': {}},
+            'today': {'applications': 0, 'emails_sent': 0, 'caps': {}},
+            'login_sessions_saved': {},
+          },
         ),
-        status: {
-          'candidate': '',
-          'resume': {'exists': false},
-          'autopilot': {'stopped': true, 'cooldowns': {}},
-          'today': {'applications': 0, 'emails_sent': 0, 'caps': {}},
-          'login_sessions_saved': {},
-        },
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Off. Scheduled searches and sending are paused.'),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<NrSwitch>(find.byKey(const ValueKey('home-autopilot-toggle')))
-          .value,
-      isFalse,
-    );
-    expect(find.text('Upload your resume'), findsOneWidget);
-    expect(find.text('0 of 3 done'), findsOneWidget);
-    expect(find.text('no daily limit'), findsNWidgets(2));
-    // Not "caught up" while there is no resume to work with.
-    expect(find.text('All caught up'), findsNothing);
-    expect(find.byKey(const ValueKey('home-pending')), findsNothing);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Off. Scheduled searches and sending are paused.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<NrSwitch>(
+              find.byKey(const ValueKey('home-autopilot-toggle')),
+            )
+            .value,
+        isFalse,
+      );
+      expect(find.text('Upload your resume'), findsOneWidget);
+      expect(find.text('0 of 3 done'), findsOneWidget);
+      expect(find.text('no daily limit'), findsNWidgets(2));
+      // Not "caught up" while there is no resume to work with.
+      expect(find.text('All caught up'), findsNothing);
+      expect(find.byKey(const ValueKey('home-pending')), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('Menu shows vault, resume, guardrails and grouped tools', (
     tester,
@@ -373,11 +387,8 @@ void main() {
         (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
       ),
     );
-    Future<void> show(Finder finder) => tester.scrollUntilVisible(
-      finder,
-      100,
-      scrollable: listScroll.first,
-    );
+    Future<void> show(Finder finder) =>
+        tester.scrollUntilVisible(finder, 100, scrollable: listScroll.first);
     await show(find.text('Blocked companies'));
     expect(find.byKey(const ValueKey('menu-guardrails')), findsOneWidget);
     expect(
@@ -410,7 +421,12 @@ void main() {
     for (final tab in const ['/', '/search', '/jobs', '/runs', '/menu']) {
       expect(targets, isNot(contains(tab)));
     }
-    for (final gone in const ['/schedule', '/contacts', '/whatsapp', '/review']) {
+    for (final gone in const [
+      '/schedule',
+      '/contacts',
+      '/whatsapp',
+      '/review',
+    ]) {
       expect(targets, isNot(contains(gone)));
     }
     for (final g in featureGroups.values) {
@@ -511,10 +527,7 @@ void main() {
     );
     for (final label in ['Home', 'Search', 'Jobs', 'Activity', 'More']) {
       expect(find.bySemanticsLabel(label), findsOneWidget);
-      expect(
-        find.text(label),
-        label == 'Home' ? findsOneWidget : findsNothing,
-      );
+      expect(find.text(label), label == 'Home' ? findsOneWidget : findsNothing);
     }
     for (final id in ['Home', 'Search', 'Jobs', 'Runs', 'Menu']) {
       final size = tester.getSize(find.byKey(ValueKey('nav:$id')));
@@ -628,7 +641,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-caught-up')), findsNothing);
-      expect(find.text('Pending review items could not be loaded.'), findsOneWidget);
+      expect(
+        find.text('Pending review items could not be loaded.'),
+        findsOneWidget,
+      );
     });
   });
 }

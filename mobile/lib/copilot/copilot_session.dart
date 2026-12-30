@@ -77,8 +77,7 @@ class CopilotSession extends ChangeNotifier {
 
   /// Something is changing the page. Looking up answers is not: the owner can
   /// carry on meanwhile.
-  bool get busy =>
-      work != CopilotWork.none && work != CopilotWork.drafting;
+  bool get busy => work != CopilotWork.none && work != CopilotWork.drafting;
 
   bool get newStep => freshFields >= 3;
 
@@ -359,10 +358,9 @@ class CopilotSession extends ChangeNotifier {
     }
   }
 
-  void _resumeProblem(String reason, String message) =>
-      page = page?.copyWith(
-        resume: CopilotResumeState('failed', reason: reason, message: message),
-      );
+  void _resumeProblem(String reason, String message) => page = page?.copyWith(
+    resume: CopilotResumeState('failed', reason: reason, message: message),
+  );
 
   Future<void> _attach(int turn) async {
     if (!_resumeAvailable) {
@@ -406,9 +404,7 @@ class CopilotSession extends ChangeNotifier {
     }
     final encoded = base64Encode(file.bytes);
     final result = CopilotResumeState.decode(
-      decodeCopilotJson(
-        await browser.run('(${_js('resume_js')})("$encoded")'),
-      ),
+      decodeCopilotJson(await browser.run('(${_js('resume_js')})("$encoded")')),
     );
     if (!_on(turn)) return;
     page = page?.copyWith(resume: result);
@@ -486,8 +482,7 @@ class CopilotSession extends ChangeNotifier {
     } on ApiException catch (e) {
       return switch (e.status) {
         422 => e.message,
-        null =>
-          'The answer did not reach the server. Check your connection and try again.',
+        null => 'The answer did not reach the server. Check your connection and try again.',
         404 || 405 => 'Fill this one in on the page. The server needs an update to do it here.',
         _ => 'The server could not take this answer. Try again.',
       };
@@ -549,8 +544,7 @@ class CopilotSession extends ChangeNotifier {
     } catch (_) {
       // Same as a page that cannot be checked.
     }
-    notice =
-        'Files are only added on the checked application form of this job. To upload here, open the page in Chrome.';
+    notice = 'Files are only added on the checked application form of this job. To upload here, open the page in Chrome.';
     _changed();
     return false;
   }

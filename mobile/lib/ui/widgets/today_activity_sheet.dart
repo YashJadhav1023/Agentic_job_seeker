@@ -163,8 +163,7 @@ class _List extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0)
-                Divider(indent: 58, color: AppTheme.borderOf(context)),
+              if (i > 0) Divider(indent: 58, color: AppTheme.borderOf(context)),
               rows[i],
             ],
           ],

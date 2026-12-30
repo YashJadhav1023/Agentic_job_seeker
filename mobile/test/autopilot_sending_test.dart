@@ -22,10 +22,7 @@ Map<String, dynamic> _profile({
   Object? dryRunDefault = true,
 }) => {
   'applicant': {'name': 'Fixture candidate'},
-  'safety': {
-    'confirmed_by_user': confirmed,
-    'dry_run_default': ?dryRunDefault,
-  },
+  'safety': {'confirmed_by_user': confirmed, 'dry_run_default': ?dryRunDefault},
   'autopilot': {'schedule_every_hours': 2},
   'limits': {'max_applies_per_day_total': 12},
 };
@@ -83,19 +80,14 @@ Widget _runApp(Map<String, dynamic> run, Map<String, dynamic> profile) {
     overrides: [
       clientProvider.overrideWithValue(
         testClient(
-          handler: (request) async => http.Response(
-            jsonEncode({'profile': profile, 'yaml': ''}),
-            200,
-          ),
+          handler: (request) async =>
+              http.Response(jsonEncode({'profile': profile, 'yaml': ''}), 200),
         ),
       ),
       runDetailProvider.overrideWith((ref, id) async => run),
       attentionProvider.overrideWith((ref) async => []),
     ],
-    child: MaterialApp.router(
-      theme: AppTheme.darkTheme,
-      routerConfig: router,
-    ),
+    child: MaterialApp.router(theme: AppTheme.darkTheme, routerConfig: router),
   );
 }
 
@@ -131,7 +123,7 @@ void main() {
           'Full Autopilot will send real applications every 2 hours, up to your '
           'daily limit of 12. This changes your shared default, so scheduled '
           'emails and scheduled application alarms that use the default also '
-          'become real. You can stop it any time with the Stop button on Home.',
+          'become real. You can stop it any time with the Autopilot switch on Home.',
         ),
         findsOneWidget,
       );
@@ -189,35 +181,37 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a finished preview says nothing was sent and links to the switch', (
-    tester,
-  ) async {
-    await tester.pumpWidget(_runApp(_previewRun, _profile(confirmed: true)));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Practice mode: nothing was sent to employers.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.widgetWithText(TextButton, 'Turn on sending'));
-    await tester.pumpAndSettle();
-    expect(find.text('profile-page'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'a finished preview says nothing was sent and links to the switch',
+    (tester) async {
+      await tester.pumpWidget(_runApp(_previewRun, _profile(confirmed: true)));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Practice mode: nothing was sent to employers.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Turn on sending'));
+      await tester.pumpAndSettle();
+      expect(find.text('profile-page'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('a preview with sending already on shows the line but no button', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _runApp(_previewRun, _profile(confirmed: true, dryRunDefault: false)),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Practice mode: nothing was sent to employers.'),
-      findsOneWidget,
-    );
-    expect(find.widgetWithText(TextButton, 'Turn on sending'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'a preview with sending already on shows the line but no button',
+    (tester) async {
+      await tester.pumpWidget(
+        _runApp(_previewRun, _profile(confirmed: true, dryRunDefault: false)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Practice mode: nothing was sent to employers.'),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(TextButton, 'Turn on sending'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('a live run shows nothing extra', (tester) async {
     await tester.pumpWidget(
@@ -359,7 +353,8 @@ void main() {
                 confirmed: true,
                 dryRunDefault: serverDryRunDefault,
               );
-              (prof['applicant'] as Map<String, dynamic>)['phone'] = serverPhone;
+              (prof['applicant'] as Map<String, dynamic>)['phone'] =
+                  serverPhone;
               return http.Response(
                 jsonEncode({'profile': prof, 'yaml': ''}),
                 200,

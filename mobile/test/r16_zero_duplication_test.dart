@@ -82,7 +82,10 @@ void main() {
       expect(find.text('Platform *'), findsNothing);
       // Technical switches are tucked under Advanced options.
       expect(find.text('Headless'), findsNothing);
-      expect(find.byKey(const ValueKey('tool-advanced-options')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('tool-advanced-options')),
+        findsOneWidget,
+      );
 
       await tester.tap(find.byKey(const ValueKey('apply-board:all')));
       await tester.pumpAndSettle();
@@ -138,7 +141,10 @@ void main() {
     expect(tabHomesMatching('alarm').single.route, '/runs?view=schedule');
     expect(tabHomesMatching('hr emails').single.label, 'Search > HR Emails');
     expect(tabHomesMatching('saved jobs').single.label, 'Jobs');
-    expect(tabHomesMatching('run history').single.label, 'Runs > Live Timeline');
+    expect(
+      tabHomesMatching('run history').single.label,
+      'Runs > Live Timeline',
+    );
     expect(tabHomesMatching('ab'), isEmpty);
   });
 

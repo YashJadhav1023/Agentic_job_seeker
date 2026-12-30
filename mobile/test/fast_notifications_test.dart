@@ -24,42 +24,47 @@ class _SyncFcm extends NoopFcmClient {
   Stream<Map<String, dynamic>> get onForegroundMessageData => controller.stream;
 }
 
-Widget _phoneAlerts({required int devices, bool fcmConfigured = true}) => ProviderScope(
-  overrides: [
-    clientProvider.overrideWithValue(
-      ApiClient(
-        baseUrl: 'https://example.invalid',
-        token: 'test-token',
-        httpClient: MockClient((r) async {
-          switch (r.url.path) {
-            case '/api/v1/notifications/status':
-              return http.Response(
-                jsonEncode({
-                  'ntfy': {'configured': true},
-                  'telegram': {'configured': false},
-                  'fcm': {'configured': fcmConfigured, 'devices': devices},
-                }),
-                200,
-              );
-            case '/api/v1/notifications/test':
-              return http.Response(
-                jsonEncode({
-                  'sent': true,
-                  'channels': {'ntfy': true, 'telegram': false, 'fcm': true},
-                }),
-                200,
-              );
-          }
-          return http.Response('{}', 404);
-        }),
+Widget _phoneAlerts({required int devices, bool fcmConfigured = true}) =>
+    ProviderScope(
+      overrides: [
+        clientProvider.overrideWithValue(
+          ApiClient(
+            baseUrl: 'https://example.invalid',
+            token: 'test-token',
+            httpClient: MockClient((r) async {
+              switch (r.url.path) {
+                case '/api/v1/notifications/status':
+                  return http.Response(
+                    jsonEncode({
+                      'ntfy': {'configured': true},
+                      'telegram': {'configured': false},
+                      'fcm': {'configured': fcmConfigured, 'devices': devices},
+                    }),
+                    200,
+                  );
+                case '/api/v1/notifications/test':
+                  return http.Response(
+                    jsonEncode({
+                      'sent': true,
+                      'channels': {
+                        'ntfy': true,
+                        'telegram': false,
+                        'fcm': true,
+                      },
+                    }),
+                    200,
+                  );
+              }
+              return http.Response('{}', 404);
+            }),
+          ),
+        ),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: PhoneAlertsScreen(openUrl: (_) async => false),
       ),
-    ),
-  ],
-  child: MaterialApp(
-    theme: AppTheme.darkTheme,
-    home: PhoneAlertsScreen(openUrl: (_) async => false),
-  ),
-);
+    );
 
 Finder _channel(String id, String text) => find.descendant(
   of: find.byKey(ValueKey('alert-channel:$id')),
@@ -97,31 +102,34 @@ void main() {
     });
   });
 
-  test('FcmController syncs on foreground push and stops after dispose', () async {
-    final fcm = _SyncFcm();
-    final seen = <Map<String, dynamic>>[];
-    final c = FcmController(
-      fcm: fcm,
-      onOpenRoute: (_) {},
-      permissionAlreadyPrompted: true,
-      onSyncMessage: seen.add,
-    );
-    await c.start();
-    fcm.controller.add({'kind': 'question'});
-    await Future<void>.delayed(Duration.zero);
-    expect(seen, [
-      {'kind': 'question'},
-    ]);
-    expect(fcm.controller.hasListener, isTrue);
+  test(
+    'FcmController syncs on foreground push and stops after dispose',
+    () async {
+      final fcm = _SyncFcm();
+      final seen = <Map<String, dynamic>>[];
+      final c = FcmController(
+        fcm: fcm,
+        onOpenRoute: (_) {},
+        permissionAlreadyPrompted: true,
+        onSyncMessage: seen.add,
+      );
+      await c.start();
+      fcm.controller.add({'kind': 'question'});
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, [
+        {'kind': 'question'},
+      ]);
+      expect(fcm.controller.hasListener, isTrue);
 
-    c.dispose();
-    await Future<void>.delayed(Duration.zero);
-    expect(fcm.controller.hasListener, isFalse);
-    fcm.controller.add({'kind': 'other'});
-    await Future<void>.delayed(Duration.zero);
-    expect(seen.length, 1);
-    await fcm.controller.close();
-  });
+      c.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(fcm.controller.hasListener, isFalse);
+      fcm.controller.add({'kind': 'other'});
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.length, 1);
+      await fcm.controller.close();
+    },
+  );
 
   testWidgets('server count does not hide a failed device registration', (
     t,

@@ -1,4 +1,4 @@
-﻿import 'package:agentic_job_seeker/api/client.dart';
+import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/models/automation_status.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
@@ -31,11 +31,13 @@ const job = <String, dynamic>{
 
 Widget app(Widget home, {int count = 1}) => ProviderScope(
   overrides: [
-    clientProvider.overrideWithValue(ApiClient(
-      baseUrl: 'https://example.org',
-      token: 'x' * 40,
-      httpClient: MockClient((_) async => http.Response('{}', 200)),
-    )),
+    clientProvider.overrideWithValue(
+      ApiClient(
+        baseUrl: 'https://example.org',
+        token: 'x' * 40,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+      ),
+    ),
     statusProvider.overrideWith((ref) async => status),
     attentionProvider.overrideWith((ref) async => []),
     runsProvider.overrideWith((ref) async => []),
@@ -43,10 +45,12 @@ Widget app(Widget home, {int count = 1}) => ProviderScope(
     pendingQuestionsProvider.overrideWith(
       (ref) async => List.generate(count, (i) => {'id': i}),
     ),
-    reviewProvider.overrideWith((ref) async => {
-      'items': [job],
-      'counts': {'answer': 1},
-    }),
+    reviewProvider.overrideWith(
+      (ref) async => {
+        'items': [job],
+        'counts': {'answer': 1},
+      },
+    ),
   ],
   child: MaterialApp.router(
     theme: AppTheme.lightTheme,
@@ -92,9 +96,12 @@ void main() {
   });
 
   test('Home retains a different alarm mode', () {
-    final automation = AutomationStatus(status, alarms: [
-      {'enabled': true, 'dry_run': true, 'next_at': '1960-01-01'},
-    ]);
+    final automation = AutomationStatus(
+      status,
+      alarms: [
+        {'enabled': true, 'dry_run': true, 'next_at': '1960-01-01'},
+      ],
+    );
     expect(automation.nextForHero, endsWith('Practice'));
   });
 
@@ -108,18 +115,28 @@ void main() {
   });
 
   for (final waited in [true, false]) {
-    testWidgets('Empty question fallback with waited reason $waited', (tester) async {
-      final reason = waited ? 'The form WAITED for your answer to "Interest Picker *".' : 'Form blocked';
-      await tester.pumpWidget(app(Scaffold(
-        body: ReviewWhatsNeededSection(
-          job: {...job, 'reason': reason},
-          onActionDone: () {},
+    testWidgets('Empty question fallback with waited reason $waited', (
+      tester,
+    ) async {
+      final reason = waited
+          ? 'The form WAITED for your answer to "Interest Picker *".'
+          : 'Form blocked';
+      await tester.pumpWidget(
+        app(
+          Scaffold(
+            body: ReviewWhatsNeededSection(
+              job: {...job, 'reason': reason},
+              onActionDone: () {},
+            ),
+          ),
         ),
-      )));
+      );
       await tester.pumpAndSettle();
       expect(find.text(reason), findsOneWidget);
-      expect(find.textContaining('No question could be read'),
-          waited ? findsNothing : findsOneWidget);
+      expect(
+        find.textContaining('No question could be read'),
+        waited ? findsNothing : findsOneWidget,
+      );
       final bottom = tester.getBottomLeft(find.text(job['detail'])).dy;
       final button = find.ancestor(
         of: find.text('Open company site'),
@@ -132,11 +149,15 @@ void main() {
     });
   }
 
-  testWidgets('Back from review details leaves filter unfocused', (tester) async {
+  testWidgets('Back from review details leaves filter unfocused', (
+    tester,
+  ) async {
     await tester.pumpWidget(app(const JobsScreen(reviewOnly: true)));
     await tester.pumpAndSettle();
     await tester.showKeyboard(find.byType(TextField));
-    final focus = tester.widget<EditableText>(find.byType(EditableText)).focusNode;
+    final focus = tester
+        .widget<EditableText>(find.byType(EditableText))
+        .focusNode;
     expect(focus.hasFocus, isTrue);
     await tester.tap(find.text('QA Engineer'));
     await tester.pumpAndSettle();

@@ -169,11 +169,14 @@ void main() {
   });
 
   test('batch distinguishes a missing link from an unchecked route', () {
-    expect(applicationRouteSummary([
-      {'application_method': 'linkedin'},
-      {'route_issue': 'Needs an employer link'},
-      {'company': 'No route yet'},
-    ]), '1 with an application link · 1 blocked · 1 awaiting a link check');
+    expect(
+      applicationRouteSummary([
+        {'application_method': 'linkedin'},
+        {'route_issue': 'Needs an employer link'},
+        {'company': 'No route yet'},
+      ]),
+      '1 with an application link · 1 blocked · 1 awaiting a link check',
+    );
   });
 
   test('review message says what is needed and why for each need', () {

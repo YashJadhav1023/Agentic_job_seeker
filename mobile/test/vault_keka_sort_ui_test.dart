@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
@@ -34,8 +34,10 @@ void main() {
         const JobFilter(sort: 'score').hashCode,
         const JobFilter(sort: 'score').hashCode,
       );
-      expect(const JobFilter(sort: 'score') == const JobFilter(sort: 'newest'),
-          isFalse);
+      expect(
+        const JobFilter(sort: 'score') == const JobFilter(sort: 'newest'),
+        isFalse,
+      );
       expect(const JobFilter(sort: 'score') == const JobFilter(), isFalse);
     });
 
@@ -61,7 +63,9 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      await container.read(jobsProvider(const JobFilter(sort: 'newest')).future);
+      await container.read(
+        jobsProvider(const JobFilter(sort: 'newest')).future,
+      );
       await container.read(jobsProvider(const JobFilter(sort: 'score')).future);
       await container.read(jobsProvider(const JobFilter()).future);
       expect(bodies[0], contains('"sort":"newest"'));
@@ -71,37 +75,39 @@ void main() {
   });
 
   group('JobsScreen sort + Needs Review count', () {
-    testWidgets('defaults to newest, Best match sends score, no overflow at 320px',
-        (t) async {
-      _phone(t);
-      final seen = <JobFilter>[];
-      await t.pumpWidget(
-        testApp(
-          const JobsScreen(),
-          jobs: (f) async {
-            seen.add(f);
-            return {
-              'jobs': [sampleJob],
-              'total': 40,
-              'offset': f.offset,
-            };
-          },
-        ),
-      );
-      await t.pumpAndSettle();
-      expect(seen.any((f) => f.sort == 'newest'), isTrue);
-      expect(seen.any((f) => f.sort == 'score'), isFalse);
-      expect(find.text('Newest'), findsOneWidget);
-      await t.tap(find.byKey(const ValueKey('jobs-sort-toggle')));
-      await t.pumpAndSettle();
-      expect(find.text('Best match'), findsOneWidget);
-      expect(t.takeException(), isNull);
+    testWidgets(
+      'defaults to newest, Best match sends score, no overflow at 320px',
+      (t) async {
+        _phone(t);
+        final seen = <JobFilter>[];
+        await t.pumpWidget(
+          testApp(
+            const JobsScreen(),
+            jobs: (f) async {
+              seen.add(f);
+              return {
+                'jobs': [sampleJob],
+                'total': 40,
+                'offset': f.offset,
+              };
+            },
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(seen.any((f) => f.sort == 'newest'), isTrue);
+        expect(seen.any((f) => f.sort == 'score'), isFalse);
+        expect(find.text('Newest'), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('jobs-sort-toggle')));
+        await t.pumpAndSettle();
+        expect(find.text('Best match'), findsOneWidget);
+        expect(t.takeException(), isNull);
 
-      await t.tap(find.text('Best match'));
-      await t.pumpAndSettle();
-      expect(seen.any((f) => f.sort == 'score' && f.offset == 0), isTrue);
-      expect(t.takeException(), isNull);
-    });
+        await t.tap(find.text('Best match'));
+        await t.pumpAndSettle();
+        expect(seen.any((f) => f.sort == 'score' && f.offset == 0), isTrue);
+        expect(t.takeException(), isNull);
+      },
+    );
 
     testWidgets('Needs Review pill count stays at the inbox total', (t) async {
       _phone(t, width: 900);
@@ -170,10 +176,10 @@ void main() {
         '3d ago',
       );
       expect(
-        jobRelativeDate(
-          {'posted': '2 days ago', 'updated_at': '2025-12-25T00:00:00Z'},
-          now: now,
-        ),
+        jobRelativeDate({
+          'posted': '2 days ago',
+          'updated_at': '2025-12-25T00:00:00Z',
+        }, now: now),
         '3d ago',
       );
       expect(jobRelativeDate({'posted': '2025-12-21'}, now: now), 'Dec 21');
@@ -181,17 +187,15 @@ void main() {
 
     test('1d ago for roughly one day old', () {
       expect(
-        jobRelativeDate(
-          {'found_at': '2025-12-27T00:00:00Z'},
-          now: DateTime.utc(2025, 12, 28, 23),
-        ),
+        jobRelativeDate({
+          'found_at': '2025-12-27T00:00:00Z',
+        }, now: DateTime.utc(2025, 12, 28, 23)),
         anyOf('1d ago', '2d ago'),
       );
       expect(
-        jobRelativeDate(
-          {'found_at': '2025-12-26T10:00:00Z'},
-          now: DateTime.utc(2025, 12, 27, 14),
-        ),
+        jobRelativeDate({
+          'found_at': '2025-12-26T10:00:00Z',
+        }, now: DateTime.utc(2025, 12, 27, 14)),
         '1d ago',
       );
     });
@@ -256,13 +260,17 @@ void main() {
   });
 
   group('RecruiterInboxScreen classification chip', () {
-    Future<void> pump(WidgetTester t, List<Map<String, dynamic>> replies) async {
+    Future<void> pump(
+      WidgetTester t,
+      List<Map<String, dynamic>> replies,
+    ) async {
       _phone(t);
       await t.pumpWidget(
         testApp(
           const RecruiterInboxScreen(),
           client: testClient(
-            handler: (request) async => request.url.path == '/api/v1/emails/replies'
+            handler: (request) async =>
+                request.url.path == '/api/v1/emails/replies'
                 ? http.Response(jsonEncode({'replies': replies}), 200)
                 : http.Response('{}', 404),
           ),
@@ -273,7 +281,12 @@ void main() {
 
     testWidgets('hides a duplicate classification chip', (t) async {
       await pump(t, [
-        {'id': 1, 'subject': 'Dup', 'status': 'ignored', 'classification': 'ignored'},
+        {
+          'id': 1,
+          'subject': 'Dup',
+          'status': 'ignored',
+          'classification': 'ignored',
+        },
       ]);
       expect(find.text('Dup'), findsOneWidget);
       expect(_chip('ignored'), findsOneWidget);
@@ -343,16 +356,16 @@ void main() {
       );
     }
 
-    Finder row(String key, Finder inner) => find.descendant(
-      of: find.byKey(ValueKey(key)),
-      matching: inner,
-    );
+    Finder row(String key, Finder inner) =>
+        find.descendant(of: find.byKey(ValueKey(key)), matching: inner);
 
     testWidgets('token saved without chat ID is not Linked', (t) async {
       await pump(t, {'telegram_ready': false, 'telegram_bot_token': true});
       expect(
-        row('settings-telegram',
-            find.text('Token saved \u00B7 add chat ID in profile')),
+        row(
+          'settings-telegram',
+          find.text('Token saved \u00B7 add chat ID in profile'),
+        ),
         findsOneWidget,
       );
       expect(row('settings-telegram', find.text('Linked')), findsNothing);

@@ -563,13 +563,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
 
   static const _progressLabel = 'View search progress';
 
-  void _openProgress() =>
-      context.push('/runs/${Uri.encodeComponent(_runId!)}');
+  void _openProgress() => context.push('/runs/${Uri.encodeComponent(_runId!)}');
 
-  Widget _progressLink() => TextButton(
-    onPressed: _openProgress,
-    child: const Text(_progressLabel),
-  );
+  Widget _progressLink() =>
+      TextButton(onPressed: _openProgress, child: const Text(_progressLabel));
 
   void _newSearch() {
     _timer?.cancel();
@@ -670,48 +667,46 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
 
   /// Role names from the profile. Tapping the chosen one clears the field, so
   /// the search goes back to every role in the profile.
-  Widget _roleChips(
-    TextEditingController field, {
-    bool several = false,
-  }) => ListenableBuilder(
-    listenable: field,
-    builder: (context, _) {
-      final chosen = several
-          ? _splitCsv(field.text).map((e) => e.toLowerCase()).toSet()
-          : {field.text.trim().toLowerCase()};
-      void toggle(String role) {
-        final on = chosen.contains(role.toLowerCase());
-        final text = !several
-            ? (on ? '' : role)
-            : on
-            ? _splitCsv(field.text)
-                  .where((e) => e.toLowerCase() != role.toLowerCase())
-                  .join(', ')
-            : [..._splitCsv(field.text), role].join(', ');
-        field.value = TextEditingValue(
-          text: text,
-          selection: TextSelection.collapsed(offset: text.length),
-        );
-      }
+  Widget _roleChips(TextEditingController field, {bool several = false}) =>
+      ListenableBuilder(
+        listenable: field,
+        builder: (context, _) {
+          final chosen = several
+              ? _splitCsv(field.text).map((e) => e.toLowerCase()).toSet()
+              : {field.text.trim().toLowerCase()};
+          void toggle(String role) {
+            final on = chosen.contains(role.toLowerCase());
+            final text = !several
+                ? (on ? '' : role)
+                : on
+                ? _splitCsv(field.text)
+                      .where((e) => e.toLowerCase() != role.toLowerCase())
+                      .join(', ')
+                : [..._splitCsv(field.text), role].join(', ');
+            field.value = TextEditingValue(
+              text: text,
+              selection: TextSelection.collapsed(offset: text.length),
+            );
+          }
 
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(nrGutter, 8, nrGutter, 0),
-        child: Row(
-          children: [
-            for (final (i, role) in _roles.indexed) ...[
-              if (i > 0) const SizedBox(width: 8),
-              NrChip(
-                label: role,
-                selected: chosen.contains(role.toLowerCase()),
-                onTap: () => toggle(role),
-              ),
-            ],
-          ],
-        ),
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(nrGutter, 8, nrGutter, 0),
+            child: Row(
+              children: [
+                for (final (i, role) in _roles.indexed) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  NrChip(
+                    label: role,
+                    selected: chosen.contains(role.toLowerCase()),
+                    onTap: () => toggle(role),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
       );
-    },
-  );
 
   List<Widget> _jobsForm() {
     final showPlaceField = _addingPlace || _cities.isEmpty;
@@ -847,11 +842,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
     labelPadding: const EdgeInsets.only(left: 9, right: 2),
     deleteButtonTooltipMessage: 'Remove $city',
-    deleteIcon: LucideIcon(
-      'x',
-      size: 16,
-      color: AppTheme.textMutedOf(context),
-    ),
+    deleteIcon: LucideIcon('x', size: 16, color: AppTheme.textMutedOf(context)),
     onDeleted: () => setState(() => _cities.remove(city)),
   );
 
@@ -1108,7 +1099,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                         : 'No contact matches "${_company.text.trim()}". Tap Find HR emails to look it up.',
                   ),
                 for (final c in best.take(10))
-                  HrContactRow(contact: c, showDivider: c != best.take(10).last),
+                  HrContactRow(
+                    contact: c,
+                    showDivider: c != best.take(10).last,
+                  ),
               ],
             );
           },
@@ -1280,7 +1274,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               ),
               const SizedBox(height: 4),
               Text(
-                _cities.isEmpty ? 'Places from your profile' : _cities.join(', '),
+                _cities.isEmpty
+                    ? 'Places from your profile'
+                    : _cities.join(', '),
                 style: nrText(context, size: 15, color: Colors.white),
               ),
               const SizedBox(height: 20),

@@ -93,9 +93,7 @@ void main() {
           },
         },
       ];
-      final client = testClient(
-        handler: (_) async => http.Response('{}', 200),
-      );
+      final client = testClient(handler: (_) async => http.Response('{}', 200));
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -192,14 +190,18 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
 
       // Applied includes emailed jobs.
-      await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:applied')));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('jobs-stage:applied')),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('jobs-stage:applied')));
       await tester.pumpAndSettle();
       expect(find.text('Emailed Role'), findsOneWidget);
 
       // Skipped tab shows skipped jobs.
-      await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:skipped')));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('jobs-stage:skipped')),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('jobs-stage:skipped')));
       await tester.pumpAndSettle();
@@ -370,7 +372,12 @@ void main() {
             },
           ],
         },
-        {'run_id': 'run-q', 'kind': 'career', 'state': 'queued', 'queued': true},
+        {
+          'run_id': 'run-q',
+          'kind': 'career',
+          'state': 'queued',
+          'queued': true,
+        },
       ];
       expect(runPhase(runs.first), 'finished');
       expect(runOutcomeText(runs.first), '1 applied, 2 need review');
@@ -387,10 +394,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.bySemanticsLabel(RegExp('Done')),
-        findsOneWidget,
-      );
+      expect(find.bySemanticsLabel(RegExp('Done')), findsOneWidget);
       expect(find.text('Needs review'), findsNothing);
       expect(find.text('1 applied, 2 need review'), findsOneWidget);
       expect(find.text('1 waiting to start'), findsOneWidget);
@@ -476,52 +480,55 @@ void main() {
     },
   );
 
-  testWidgets('Schedule renames Edit Features to Edit and keeps Run all daily tasks now', (
-    tester,
-  ) async {
-    _setPhoneViewport(tester, height: 1400);
-    final client = testClient(
-      handler: (req) async {
-        if (req.url.path.endsWith('/alarm_list')) {
+  testWidgets(
+    'Schedule renames Edit Features to Edit and keeps Run all daily tasks now',
+    (tester) async {
+      _setPhoneViewport(tester, height: 1400);
+      final client = testClient(
+        handler: (req) async {
+          if (req.url.path.endsWith('/alarm_list')) {
+            return http.Response(
+              jsonEncode({
+                'tool': 'alarm_list',
+                'is_error': false,
+                'result': {
+                  'alarms': [
+                    {
+                      'id': 'al-1',
+                      'label': 'Morning search',
+                      'time': '09:00',
+                      'days': ['mon'],
+                      'tasks': ['global_search'],
+                      'enabled': true,
+                      'dry_run': true,
+                    },
+                  ],
+                  'tasks': {'global_search': 'Search jobs'},
+                },
+              }),
+              200,
+            );
+          }
           return http.Response(
-            jsonEncode({
-              'tool': 'alarm_list',
-              'is_error': false,
-              'result': {
-                'alarms': [
-                  {
-                    'id': 'al-1',
-                    'label': 'Morning search',
-                    'time': '09:00',
-                    'days': ['mon'],
-                    'tasks': ['global_search'],
-                    'enabled': true,
-                    'dry_run': true,
-                  },
-                ],
-                'tasks': {'global_search': 'Search jobs'},
-              },
-            }),
+            jsonEncode({'tool': 'hub_status', 'is_error': false, 'result': {}}),
             200,
           );
-        }
-        return http.Response(
-          jsonEncode({'tool': 'hub_status', 'is_error': false, 'result': {}}),
-          200,
-        );
-      },
-    );
-    await tester.pumpWidget(testApp(const ScheduleScreen(), client: client));
-    await tester.pumpAndSettle();
-    expect(find.text('Run all daily tasks now'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('alarm-menu:al-1')));
-    await tester.pumpAndSettle();
-    expect(find.text('Edit'), findsOneWidget);
-    expect(find.text('Edit Features'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+        },
+      );
+      await tester.pumpWidget(testApp(const ScheduleScreen(), client: client));
+      await tester.pumpAndSettle();
+      expect(find.text('Run all daily tasks now'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('alarm-menu:al-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Edit Features'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('QueueBanner says Open Activity, not Open Progress', (tester) async {
+  testWidgets('QueueBanner says Open Activity, not Open Progress', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [

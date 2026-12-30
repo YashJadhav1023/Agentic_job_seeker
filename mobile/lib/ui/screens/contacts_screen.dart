@@ -204,10 +204,8 @@ String _confidenceLabel(Map<String, dynamic> contact) {
 }
 
 /// Drafts in practice mode first; sending is confirmed in the tool.
-void _draftEmail(BuildContext context, String email) => context.push(
-  '/tools/send_email',
-  extra: {'to': email, 'dry_run': true},
-);
+void _draftEmail(BuildContext context, String email) =>
+    context.push('/tools/send_email', extra: {'to': email, 'dry_run': true});
 
 /// One HR contact. The row opens every action; the envelope drafts an email.
 /// Brings its own side margin.
@@ -353,9 +351,8 @@ Future<void> _showContact(BuildContext page, Map<String, dynamic> contact) {
                   trailing: const SizedBox.shrink(),
                   onTap: () => then(() {
                     Clipboard.setData(ClipboardData(text: email));
-                    ScaffoldMessenger.of(page).showSnackBar(
-                      SnackBar(content: Text('Copied $email')),
-                    );
+                    ScaffoldMessenger.of(page)
+                        .showSnackBar(SnackBar(content: Text('Copied $email')));
                   }),
                 ),
                 NrListRow(

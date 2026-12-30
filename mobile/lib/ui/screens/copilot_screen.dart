@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +45,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
   WebViewController? _controller;
   Map<String, dynamic>? _payload;
   bool _submitting = false;
+  bool _picked = false;
   String _currentUrl = '';
   String? _loadError;
   late final CopilotSession _session = CopilotSession(
@@ -66,6 +69,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
     super.initState();
     _currentUrl = widget.url;
     CopilotResumeFile.sweep();
+    unawaited(_clearPicked());
     _session.addListener(_refresh);
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) =>
@@ -79,7 +83,17 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
     _lifecycle.dispose();
     _session.removeListener(_refresh);
     _session.dispose();
+    if (_picked) unawaited(_clearPicked());
     super.dispose();
+  }
+
+  /// The file picker copies the chosen file into the app's cache and leaves it there.
+  static Future<void> _clearPicked() async {
+    try {
+      await FilePicker.clearTemporaryFiles();
+    } catch (_) {
+      // Nothing to clear on this platform. The next Copilot screen tries again.
+    }
   }
 
   void _refresh() {
@@ -185,6 +199,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
         type: FileType.custom,
         allowedExtensions: ['pdf', 'doc', 'docx'],
       );
+      _picked = true;
       final path = picked.singleOrNull?.path;
       if (path == null ||
           path.isEmpty ||
@@ -371,51 +386,51 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
         ],
       ),
       // With no page there is nothing to check: Try again is the action.
-      bottomNavigationBar: _loadError != null ? null : NrActionBar(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final check = NrButton(
-              key: const ValueKey('copilot-autofill-btn'),
-              label: _session.action,
-              icon: page?.canOpen == true
-                  ? 'arrow-right'
-                  : _session.canAttachHere
-                  ? 'file-text'
-                  : page?.canFill == true
-                  ? 'sparkles'
-                  : 'refresh-cw',
-              busy: _session.busy,
-              onPressed: idle && !_session.busy
-                  ? _session.act
-                  : null,
-            );
-            if (page?.canRecord != true) return check;
-            final record = NrButton(
-              key: const ValueKey('copilot-submitted-btn'),
-              label: 'I submitted',
-              icon: 'check',
-              kind: NrButtonKind.tonal,
-              busy: _submitting,
-              onPressed: idle && !_session.busy ? _markSubmitted : null,
-            );
-            final narrow =
-                constraints.maxWidth <
-                310 * MediaQuery.textScalerOf(context).scale(1);
-            return narrow
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [check, const SizedBox(height: 8), record],
-                  )
-                : Row(
-                    children: [
-                      Expanded(child: check),
-                      const SizedBox(width: 10),
-                      Expanded(child: record),
-                    ],
+      bottomNavigationBar: _loadError != null
+          ? null
+          : NrActionBar(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final check = NrButton(
+                    key: const ValueKey('copilot-autofill-btn'),
+                    label: _session.action,
+                    icon: page?.canOpen == true
+                        ? 'arrow-right'
+                        : _session.canAttachHere
+                        ? 'file-text'
+                        : page?.canFill == true
+                        ? 'sparkles'
+                        : 'refresh-cw',
+                    busy: _session.busy,
+                    onPressed: idle && !_session.busy ? _session.act : null,
                   );
-          },
-        ),
-      ),
+                  if (page?.canRecord != true) return check;
+                  final record = NrButton(
+                    key: const ValueKey('copilot-submitted-btn'),
+                    label: 'I submitted',
+                    icon: 'check',
+                    kind: NrButtonKind.tonal,
+                    busy: _submitting,
+                    onPressed: idle && !_session.busy ? _markSubmitted : null,
+                  );
+                  final narrow =
+                      constraints.maxWidth <
+                      310 * MediaQuery.textScalerOf(context).scale(1);
+                  return narrow
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [check, const SizedBox(height: 8), record],
+                        )
+                      : Row(
+                          children: [
+                            Expanded(child: check),
+                            const SizedBox(width: 10),
+                            Expanded(child: record),
+                          ],
+                        );
+                },
+              ),
+            ),
     );
   }
 }
@@ -429,8 +444,14 @@ bool acceptsPdf(List<String> acceptTypes) {
   ];
   return types.isEmpty ||
       types.any(
-        const {'.pdf', 'pdf', 'application/pdf', 'application/*', '*/*', '*'}
-            .contains,
+        const {
+          '.pdf',
+          'pdf',
+          'application/pdf',
+          'application/*',
+          '*/*',
+          '*',
+        }.contains,
       );
 }
 

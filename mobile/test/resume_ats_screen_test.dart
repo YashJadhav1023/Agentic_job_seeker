@@ -69,8 +69,7 @@ void main() {
                     },
                   ],
                   'roles_source': 'ollama',
-                  'note':
-                      "This is a whole-resume ATS readiness check using extractable PDF text, not an employer's ATS score or hiring decision.",
+                  'note': "This is a whole-resume ATS readiness check using extractable PDF text, not an employer's ATS score or hiring decision.",
                 }),
                 200,
               );
@@ -112,52 +111,51 @@ void main() {
     },
   );
 
-  testWidgets(
-    'ATS shows whole-resume score alongside optional keyword match',
-    (tester) async {
-      tester.view.physicalSize = const Size(800, 1400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      var calls = 0;
-      await tester.pumpWidget(
-        testApp(
-          const ResumeAtsScreen(),
-          client: testClient(
-            handler: (request) async {
-              calls++;
-              expect(request.url.path, '/api/v1/resume/ats');
-              expect(request.body, contains('devops'));
-              return http.Response(
-                jsonEncode({
-                  'source': 'saved',
-                  'readable': true,
-                  'score': 48,
-                  'pages': 1,
-                  'words': 120,
-                  'chars': 700,
-                  'keyword_coverage_pct': 100,
-                  'matched_keywords': ['devops'],
-                  'missing_keywords': [],
-                  'breakdown': [],
-                  'fixes': ['Add clear section headings.'],
-                  'roles': [],
-                }),
-                200,
-              );
-            },
-          ),
+  testWidgets('ATS shows whole-resume score alongside optional keyword match', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var calls = 0;
+    await tester.pumpWidget(
+      testApp(
+        const ResumeAtsScreen(),
+        client: testClient(
+          handler: (request) async {
+            calls++;
+            expect(request.url.path, '/api/v1/resume/ats');
+            expect(request.body, contains('devops'));
+            return http.Response(
+              jsonEncode({
+                'source': 'saved',
+                'readable': true,
+                'score': 48,
+                'pages': 1,
+                'words': 120,
+                'chars': 700,
+                'keyword_coverage_pct': 100,
+                'matched_keywords': ['devops'],
+                'missing_keywords': [],
+                'breakdown': [],
+                'fixes': ['Add clear section headings.'],
+                'roles': [],
+              }),
+              200,
+            );
+          },
         ),
-      );
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'devops');
-      await tester.tap(find.text('Check resume'));
-      await tester.pumpAndSettle();
-      expect(calls, 1);
-      expect(find.text('48 / 100'), findsOneWidget);
-      expect(find.text('100% keyword match'), findsOneWidget);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'devops');
+    await tester.tap(find.text('Check resume'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('48 / 100'), findsOneWidget);
+    expect(find.text('100% keyword match'), findsOneWidget);
+  });
 
   testWidgets(
     'inline ATS checks a temporary PDF and clears the score when source changes',

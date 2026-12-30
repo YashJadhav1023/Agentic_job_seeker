@@ -15,10 +15,7 @@ void main() {
     expect(page.canFill, isFalse);
     expect(page.canRecord, isFalse);
     expect(page.guidance, contains('job description'));
-    expect(
-      copilotOrigins({'url': base}),
-      contains(copilotOrigin(page.next!)),
-    );
+    expect(copilotOrigins({'url': base}), contains(copilotOrigin(page.next!)));
     expect(const CopilotPage('listing').guidance, contains('Tap Apply'));
   });
 

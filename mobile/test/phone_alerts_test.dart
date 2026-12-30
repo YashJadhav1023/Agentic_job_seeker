@@ -122,14 +122,8 @@ void main() {
     testWidgets('status shows ntfy=$ntfy telegram=$telegram', (t) async {
       await t.pumpWidget(_app(_Fake(ntfy: ntfy, telegram: telegram)));
       await t.pumpAndSettle();
-      expect(
-        _channel('ntfy', ntfy ? 'On' : 'Off'),
-        findsOneWidget,
-      );
-      expect(
-        _channel('telegram', telegram ? 'On' : 'Off'),
-        findsOneWidget,
-      );
+      expect(_channel('ntfy', ntfy ? 'On' : 'Off'), findsOneWidget);
+      expect(_channel('telegram', telegram ? 'On' : 'Off'), findsOneWidget);
       expect(find.text('Set up alerts on this phone'), findsOneWidget);
       expect(find.text('Send test alert'), findsOneWidget);
     });

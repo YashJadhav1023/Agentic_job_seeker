@@ -91,10 +91,7 @@ void main() {
     expect(jsonDecode(writes.single.body), {'id': 7, 'answer': 'No'});
     expect(find.descendant(of: row, matching: find.text('No')), findsOneWidget);
 
-    final delete = find.descendant(
-      of: row,
-      matching: find.byTooltip('Delete'),
-    );
+    final delete = find.descendant(of: row, matching: find.byTooltip('Delete'));
     await tester.ensureVisible(delete);
     await tester.pumpAndSettle();
     await tester.tap(delete);

@@ -1232,11 +1232,21 @@ class _JobReviewBridge extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
           ],
-          OutlinedButton.icon(
-            onPressed: () => openJobPosting(context, url),
-            icon: const LucideIcon('external-link', size: 18),
-            label: const Text('Open company site'),
-          ),
+          // The owner finishes this one on the site, so ask for the result.
+          if (primary.action == 'open_site')
+            _CompanySiteActions(
+              job: job,
+              url: url,
+              messenger: messenger,
+              onRecorded: onActionDone,
+              kind: NrButtonKind.tonal,
+            )
+          else
+            OutlinedButton.icon(
+              onPressed: () => openJobPosting(context, url),
+              icon: const LucideIcon('external-link', size: 18),
+              label: const Text('Open company site'),
+            ),
         ],
       ],
     );
@@ -1308,11 +1318,15 @@ class _CompanySiteActions extends ConsumerStatefulWidget {
     required this.url,
     required this.messenger,
     required this.onRecorded,
+    this.kind = NrButtonKind.primary,
   });
   final Map<String, dynamic> job;
   final String url;
   final ScaffoldMessengerState? messenger;
   final VoidCallback onRecorded;
+
+  /// Look of the button that opens the site.
+  final NrButtonKind kind;
 
   @override
   ConsumerState<_CompanySiteActions> createState() =>
@@ -1372,6 +1386,7 @@ class _CompanySiteActionsState extends ConsumerState<_CompanySiteActions> {
       return NrButton(
         label: 'Open company site',
         icon: 'external-link',
+        kind: widget.kind,
         onPressed: _open,
       );
     }
@@ -1436,9 +1451,8 @@ Future<void> showJobDetails(
     final posting = jobText(job, 'url');
 
     // One main button, the next step for this job, pinned under the details.
-    final Widget? main = !settled
-        ? null
-        : activeRun.isNotEmpty
+    final Widget? main =
+        activeRun.isNotEmpty && (settled || primary.action == 'progress')
         ? NrButton(
             label: 'View progress',
             icon: 'activity',
@@ -1447,6 +1461,8 @@ Future<void> showJobDetails(
               router?.push('/runs/${Uri.encodeComponent(activeRun)}');
             },
           )
+        : !settled
+        ? null
         : opensSite
         ? _CompanySiteActions(
             job: job,
@@ -1498,7 +1514,8 @@ Future<void> showJobDetails(
             children: [
               StatusChip(effectiveJobState(job)),
               if (source.isNotEmpty) NrStatusPill(source),
-              if (found.isNotEmpty) NrStatusPill('Found ${found.toLowerCase()}'),
+              if (found.isNotEmpty)
+                NrStatusPill('Found ${found.toLowerCase()}'),
             ],
           ),
           if (isReviewJob) ...[

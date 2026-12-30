@@ -405,7 +405,8 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
         NrDisclosure(
           key: const ValueKey('menu-advanced-dev'),
           title: 'Advanced',
-          subtitle: 'Technical tools and what the agent has learned about forms',
+          subtitle:
+              'Technical tools and what the agent has learned about forms',
           icon: 'sliders-horizontal',
           children: [
             const Divider(indent: 16, endIndent: 16),
@@ -740,7 +741,8 @@ class _SafetyGroupState extends ConsumerState<_SafetyGroup> {
               '1 employer the agent never applies to.',
             List() =>
               '${blocklist.length} employers the agent never applies to.',
-            _ => 'The standard list. The agent never applies to these employers.',
+            _ =>
+              'The standard list. The agent never applies to these employers.',
           },
           onTap: openProfile,
         ),
@@ -801,8 +803,10 @@ String sendWindowLabel(String raw) {
   final cut = text.indexOf(',');
   final hours = (cut < 0 ? text : text.substring(0, cut)).trim();
   final days = cut < 0 ? '' : text.substring(cut + 1).trim();
-  final parts = RegExp(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$').firstMatch(hours);
-  String clock(int hour, int minute) => nrTime(DateTime(2000, 1, 1, hour, minute));
+  final parts = RegExp(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$')
+      .firstMatch(hours);
+  String clock(int hour, int minute) =>
+      nrTime(DateTime(2000, 1, 1, hour, minute));
   final when = hours == 'any time'
       ? 'Any time'
       : parts == null

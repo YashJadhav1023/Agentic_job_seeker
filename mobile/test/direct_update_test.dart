@@ -180,41 +180,42 @@ void main() {
   });
 
   for (final code in ['settings', 'installer']) {
-    testWidgets('$code error preserves ready release state and Install button', (
-      t,
-    ) async {
-      await show(t);
-      await tap(t, 'Download update');
-      final action = code == 'settings' ? 'permission' : 'install';
-      if (code == 'settings') {
-        needsPermission = true;
-        await tap(t, 'Install update');
-      }
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('nextrole/updates'),
-        (call) async {
-          calls.add(call.method);
-          if (call.method == action) {
-            throw PlatformException(code: code);
-          }
-          return null;
-        },
-      );
-      await tap(
-        t,
-        code == 'settings' ? 'Open Android settings' : 'Install update',
-      );
-      expect(find.text('Install update'), findsOneWidget);
-      expect(
-        find.textContaining(
-          code == 'settings'
-              ? 'Install unknown apps'
-              : 'could not open the installer',
-        ),
-        findsOneWidget,
-      );
-      expect(t.takeException(), isNull);
-    });
+    testWidgets(
+      '$code error preserves ready release state and Install button',
+      (t) async {
+        await show(t);
+        await tap(t, 'Download update');
+        final action = code == 'settings' ? 'permission' : 'install';
+        if (code == 'settings') {
+          needsPermission = true;
+          await tap(t, 'Install update');
+        }
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('nextrole/updates'),
+          (call) async {
+            calls.add(call.method);
+            if (call.method == action) {
+              throw PlatformException(code: code);
+            }
+            return null;
+          },
+        );
+        await tap(
+          t,
+          code == 'settings' ? 'Open Android settings' : 'Install update',
+        );
+        expect(find.text('Install update'), findsOneWidget);
+        expect(
+          find.textContaining(
+            code == 'settings'
+                ? 'Install unknown apps'
+                : 'could not open the installer',
+          ),
+          findsOneWidget,
+        );
+        expect(t.takeException(), isNull);
+      },
+    );
   }
 
   Widget host(Widget panel) => ProviderScope(
@@ -223,7 +224,9 @@ void main() {
 
   testWidgets('silent check waits for the first rasterized frame', (t) async {
     final gate = Completer<void>();
-    await t.pumpWidget(host(DirectUpdatePanel(afterFirstFrame: () => gate.future)));
+    await t.pumpWidget(
+      host(DirectUpdatePanel(afterFirstFrame: () => gate.future)),
+    );
     await t.pumpAndSettle();
     expect(calls, isEmpty);
     gate.complete();
@@ -235,7 +238,9 @@ void main() {
     t,
   ) async {
     final gate = Completer<void>();
-    await t.pumpWidget(host(DirectUpdatePanel(afterFirstFrame: () => gate.future)));
+    await t.pumpWidget(
+      host(DirectUpdatePanel(afterFirstFrame: () => gate.future)),
+    );
     await t.pumpWidget(host(const SizedBox()));
     gate.complete();
     await t.pumpAndSettle();

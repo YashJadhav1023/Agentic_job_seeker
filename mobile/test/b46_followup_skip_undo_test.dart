@@ -58,31 +58,35 @@ Map<String, dynamic> _captchaRow({int id = 42}) => {
 };
 
 void main() {
-  testWidgets('skip hides card, shows Skipped - Undo for 5s, and sends skip only after 5s', (
-    tester,
-  ) async {
-    final sent = await _pumpCard(tester, _captchaRow(id: 42));
-    expect(find.text('Type what the picture shows'), findsOneWidget);
+  testWidgets(
+    'skip hides card, shows Skipped - Undo for 5s, and sends skip only after 5s',
+    (tester) async {
+      final sent = await _pumpCard(tester, _captchaRow(id: 42));
+      expect(find.text('Type what the picture shows'), findsOneWidget);
 
-    await tester.tap(find.text('Skip'));
-    await tester.pump();
+      await tester.tap(find.text('Skip'));
+      await tester.pump();
 
-    expect(find.text('Type what the picture shows'), findsNothing);
-    expect(find.text('Type the characters shown in the captcha image'), findsNothing);
-    expect(find.textContaining('Skipped'), findsOneWidget);
-    expect(find.text('Undo'), findsOneWidget);
-    expect(sent, isEmpty, reason: 'skip must not be sent immediately');
+      expect(find.text('Type what the picture shows'), findsNothing);
+      expect(
+        find.text('Type the characters shown in the captcha image'),
+        findsNothing,
+      );
+      expect(find.textContaining('Skipped'), findsOneWidget);
+      expect(find.text('Undo'), findsOneWidget);
+      expect(sent, isEmpty, reason: 'skip must not be sent immediately');
 
-    await tester.pump(const Duration(seconds: 4));
-    expect(sent, isEmpty, reason: 'skip must wait the full 5 seconds');
+      await tester.pump(const Duration(seconds: 4));
+      expect(sent, isEmpty, reason: 'skip must wait the full 5 seconds');
 
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
-    expect(sent, [
-      {'id': 42, 'status': 'skipped'},
-    ]);
-    await tester.pumpWidget(const SizedBox());
-  });
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(sent, [
+        {'id': 42, 'status': 'skipped'},
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('Undo restores skipped card and sends nothing to server', (
     tester,
@@ -103,21 +107,22 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('pending skip is still sent if the screen closes before 5 seconds', (
-    tester,
-  ) async {
-    final sent = await _pumpCard(tester, _captchaRow(id: 88));
-    await tester.tap(find.text('Skip'));
-    await tester.pump();
-    expect(sent, isEmpty);
+  testWidgets(
+    'pending skip is still sent if the screen closes before 5 seconds',
+    (tester) async {
+      final sent = await _pumpCard(tester, _captchaRow(id: 88));
+      await tester.tap(find.text('Skip'));
+      await tester.pump();
+      expect(sent, isEmpty);
 
-    await tester.pump(const Duration(seconds: 2));
-    expect(sent, isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      expect(sent, isEmpty);
 
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump();
-    expect(sent, [
-      {'id': 88, 'status': 'skipped'},
-    ]);
-  });
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(sent, [
+        {'id': 88, 'status': 'skipped'},
+      ]);
+    },
+  );
 }

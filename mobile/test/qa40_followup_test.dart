@@ -86,41 +86,55 @@ void main() {
       'source_job_title': title,
     };
 
-    testWidgets('valid source shows title and Open posting; Remove confirms and deletes at 320px', (
-      tester,
-    ) async {
-      _phone(tester);
-      final calls = await pump(
+    testWidgets(
+      'valid source shows title and Open posting; Remove confirms and deletes at 320px',
+      (tester) async {
+        _phone(tester);
+        final calls = await pump(tester, [
+          q(
+            url: 'https://jobs.example.com/p/1',
+            title: 'Senior Platform Engineer, Infrastructure',
+          ),
+        ]);
+        expect(
+          find.text('Senior Platform Engineer, Infrastructure'),
+          findsOneWidget,
+        );
+        expect(find.text('Open posting'), findsOneWidget);
+        final remove = find.byTooltip('Remove question');
+        expect(remove, findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.ensureVisible(remove);
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove question?'), findsOneWidget);
+        // Cancel first: nothing is deleted.
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(calls.where((c) => c.method == 'DELETE'), isEmpty);
+
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+        await tester.pumpAndSettle();
+        final deletes = calls.where((c) => c.method == 'DELETE').toList();
+        expect(deletes.single.url.path, '/api/v1/form-questions/5');
+        expect(find.text('All caught up'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final bad in [
+      'javascript:alert(1)',
+      'https://',
+      'https://a b.com/x',
+      'ftp://x.com/y',
+      '',
+    ]) {
+      testWidgets('invalid source "$bad" hides Open posting and title', (
         tester,
-        [q(url: 'https://jobs.example.com/p/1', title: 'Senior Platform Engineer, Infrastructure')],
-      );
-      expect(find.text('Senior Platform Engineer, Infrastructure'), findsOneWidget);
-      expect(find.text('Open posting'), findsOneWidget);
-      final remove = find.byTooltip('Remove question');
-      expect(remove, findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.ensureVisible(remove);
-      await tester.tap(remove);
-      await tester.pumpAndSettle();
-      expect(find.text('Remove question?'), findsOneWidget);
-      // Cancel first: nothing is deleted.
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(calls.where((c) => c.method == 'DELETE'), isEmpty);
-
-      await tester.tap(remove);
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-      await tester.pumpAndSettle();
-      final deletes = calls.where((c) => c.method == 'DELETE').toList();
-      expect(deletes.single.url.path, '/api/v1/form-questions/5');
-      expect(find.text('All caught up'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
-    for (final bad in ['javascript:alert(1)', 'https://', 'https://a b.com/x', 'ftp://x.com/y', '']) {
-      testWidgets('invalid source "$bad" hides Open posting and title', (tester) async {
+      ) async {
         _phone(tester);
         await pump(tester, [q(url: bad, title: 'Hidden Title')]);
         expect(find.text('Open posting'), findsNothing);
@@ -135,7 +149,9 @@ void main() {
     });
   });
 
-  testWidgets('Memory Vault edit asks for country and sends it', (tester) async {
+  testWidgets('Memory Vault edit asks for country and sends it', (
+    tester,
+  ) async {
     _phone(tester, height: 1600);
     final answers = <Map<String, dynamic>>[];
     final client = testClient(
@@ -169,7 +185,12 @@ void main() {
           );
         }
         return http.Response(
-          jsonEncode({'yaml': 'applicant:\n  name: T\n', 'parsed': {'applicant': {'name': 'T'}}}),
+          jsonEncode({
+            'yaml': 'applicant:\n  name: T\n',
+            'parsed': {
+              'applicant': {'name': 'T'},
+            },
+          }),
           200,
         );
       },
@@ -191,7 +212,10 @@ void main() {
     }
 
     Future<void> edit(int id) async {
-      final btn = find.descendant(of: find.byKey(ValueKey('saved-question-$id')), matching: find.byTooltip('Edit'));
+      final btn = find.descendant(
+        of: find.byKey(ValueKey('saved-question-$id')),
+        matching: find.byTooltip('Edit'),
+      );
       await tester.ensureVisible(btn);
       await tester.pumpAndSettle();
       await tester.tap(btn);
@@ -209,65 +233,75 @@ void main() {
     await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a country'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Country of employment'), 'India');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Country of employment'),
+      'India',
+    );
     await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(answers.last['id'], 9);
     expect(answers.last['country'], 'India');
   });
 
-  testWidgets('malformed fresh URL in _watchQueue leaves the active run unchanged', (
+  testWidgets(
+    'malformed fresh URL in _watchQueue leaves the active run unchanged',
+    (tester) async {
+      final calls = <String>[];
+      var sessions = 0;
+      final client = MockClient((r) async {
+        calls.add('${r.method} ${r.url.path} ${r.body}');
+        if (r.url.path == '/api/v1/accounts') {
+          return http.Response('{"platforms":{"linkedin":false}}', 200);
+        }
+        if (r.url.path == '/api/v1/browser/session') {
+          sessions++;
+          return http.Response(
+            jsonEncode(
+              sessions == 1
+                  ? {
+                      'run_id': 'q1',
+                      'queued': true,
+                      'url': 'https://hub.example/start',
+                    }
+                  : {'run_id': 'fresh', 'queued': false, 'url': 'http://[bad'},
+            ),
+            200,
+          );
+        }
+        if (r.url.path == '/api/v1/runs/q1') {
+          return http.Response('{"running":true}', 200);
+        }
+        return http.Response('{}', 200);
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsStoreProvider.overrideWithValue(_Store()),
+            httpClientProvider.overrideWithValue(client),
+          ],
+          child: MaterialApp(
+            home: LinkAccountScreen(launchBrowser: (u) async => false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(sessions, 2);
+      await tester.tap(find.text('Cancel wait'));
+      await tester.pumpAndSettle();
+      final cancel = calls.firstWhere((c) => c.contains('cancel_run'));
+      expect(cancel, contains('q1'));
+      expect(cancel, isNot(contains('fresh')));
+    },
+  );
+
+  testWidgets('Settings shows Unknown when real_actions_allowed is missing', (
     tester,
   ) async {
-    final calls = <String>[];
-    var sessions = 0;
-    final client = MockClient((r) async {
-      calls.add('${r.method} ${r.url.path} ${r.body}');
-      if (r.url.path == '/api/v1/accounts') {
-        return http.Response('{"platforms":{"linkedin":false}}', 200);
-      }
-      if (r.url.path == '/api/v1/browser/session') {
-        sessions++;
-        return http.Response(
-          jsonEncode(
-            sessions == 1
-                ? {'run_id': 'q1', 'queued': true, 'url': 'https://hub.example/start'}
-                : {'run_id': 'fresh', 'queued': false, 'url': 'http://[bad'},
-          ),
-          200,
-        );
-      }
-      if (r.url.path == '/api/v1/runs/q1') {
-        return http.Response('{"running":true}', 200);
-      }
-      return http.Response('{}', 200);
-    });
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          settingsStoreProvider.overrideWithValue(_Store()),
-          httpClientProvider.overrideWithValue(client),
-        ],
-        child: MaterialApp(
-          home: LinkAccountScreen(launchBrowser: (u) async => false),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
-    expect(sessions, 2);
-    await tester.tap(find.text('Cancel wait'));
-    await tester.pumpAndSettle();
-    final cancel = calls.firstWhere((c) => c.contains('cancel_run'));
-    expect(cancel, contains('q1'));
-    expect(cancel, isNot(contains('fresh')));
-  });
-
-  testWidgets('Settings shows Unknown when real_actions_allowed is missing', (tester) async {
     _phone(tester, height: 3000);
     final client = testClient(
       handler: (request) async {
@@ -282,7 +316,11 @@ void main() {
                 'login_sessions_saved': {},
                 'resume': {'exists': false},
                 'runs': {'running': [], 'queued': []},
-                'today': {'applications': 0, 'emails_sent': 0, 'caps': {'applications': 10, 'emails': 20}},
+                'today': {
+                  'applications': 0,
+                  'emails_sent': 0,
+                  'caps': {'applications': 10, 'emails': 20},
+                },
               },
             }),
             200,
@@ -294,12 +332,19 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [clientProvider.overrideWithValue(client)],
-        child: MaterialApp(theme: AppTheme.darkTheme, home: const SettingsScreen()),
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const SettingsScreen(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
     final texts = find.textContaining('Scheduled runs:');
-    await tester.dragUntilVisible(texts, find.byType(ListView).first, const Offset(0, -300));
+    await tester.dragUntilVisible(
+      texts,
+      find.byType(ListView).first,
+      const Offset(0, -300),
+    );
     final shown = tester.widget<Text>(texts.first).data!;
     expect(shown, contains('Scheduled runs: mode not known'));
     expect(shown, isNot(contains('blocked')));
@@ -310,23 +355,40 @@ void main() {
       home: Scaffold(body: SingleChildScrollView(child: AutomationProgress(d))),
     );
 
-    testWidgets('omits the unrecorded sentence when every job has an AI answer', (tester) async {
-      await tester.pumpWidget(card({'jobs': 4, 'hands_free': 4, 'model_answered': 4}));
-      await tester.tap(find.text('What happened to the rest'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('AI answers recorded for 4 of 4'), findsOneWidget);
-      expect(find.textContaining('not recorded'), findsNothing);
-    });
+    testWidgets(
+      'omits the unrecorded sentence when every job has an AI answer',
+      (tester) async {
+        await tester.pumpWidget(
+          card({'jobs': 4, 'hands_free': 4, 'model_answered': 4}),
+        );
+        await tester.tap(find.text('What happened to the rest'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('AI answers recorded for 4 of 4'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('not recorded'), findsNothing);
+      },
+    );
 
-    testWidgets('keeps the sentence when some jobs have no recorded answer', (tester) async {
-      await tester.pumpWidget(card({'jobs': 4, 'hands_free': 4, 'model_answered': 1}));
+    testWidgets('keeps the sentence when some jobs have no recorded answer', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        card({'jobs': 4, 'hands_free': 4, 'model_answered': 1}),
+      );
       await tester.tap(find.text('What happened to the rest'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Other AI activity was not recorded.'), findsOneWidget);
+      expect(
+        find.textContaining('Other AI activity was not recorded.'),
+        findsOneWidget,
+      );
     });
   });
 
-  testWidgets('Needs Review pill count ignores the search filter', (tester) async {
+  testWidgets('Needs Review pill count ignores the search filter', (
+    tester,
+  ) async {
     _phone(tester);
     final items = [
       for (var i = 1; i <= 3; i++)
@@ -335,9 +397,18 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          clientProvider.overrideWithValue(testClient(handler: (_) async => http.Response('{}', 200))),
-          reviewProvider.overrideWith((ref) async => {'items': items, 'counts': {'answer': 3}}),
-          jobsProvider.overrideWith((ref, f) async => {'jobs': const [], 'total': 0}),
+          clientProvider.overrideWithValue(
+            testClient(handler: (_) async => http.Response('{}', 200)),
+          ),
+          reviewProvider.overrideWith(
+            (ref) async => {
+              'items': items,
+              'counts': {'answer': 3},
+            },
+          ),
+          jobsProvider.overrideWith(
+            (ref, f) async => {'jobs': const [], 'total': 0},
+          ),
           statusProvider.overrideWith((ref) async => const {}),
         ],
         child: MaterialApp(

@@ -12,7 +12,11 @@ import 'ui_regression_test.dart' show testApp, testClient;
 void main() {
   group('whatsappGatewayMessage', () {
     test('activation problems get the license copy', () {
-      for (final err in ['Gateway not activated', 'HTTP 503', 'License missing']) {
+      for (final err in [
+        'Gateway not activated',
+        'HTTP 503',
+        'License missing',
+      ]) {
         final msg = whatsappGatewayMessage(err);
         expect(msg, contains("isn't activated yet"));
         expect(msg, isNot(contains('Evolution Go')));
@@ -46,11 +50,14 @@ void main() {
       expect(jobUsefulReason(job), 'Login expired');
     });
 
-    test('detailFirst skips a generic reason and keeps the specific detail', () {
-      const job = {'reason': 'failed', 'detail': 'Form timed out'};
-      expect(jobUsefulReason(job, detailFirst: true), 'Form timed out');
-      expect(jobUsefulReason(job, detailFirst: false), 'Form timed out');
-    });
+    test(
+      'detailFirst skips a generic reason and keeps the specific detail',
+      () {
+        const job = {'reason': 'failed', 'detail': 'Form timed out'};
+        expect(jobUsefulReason(job, detailFirst: true), 'Form timed out');
+        expect(jobUsefulReason(job, detailFirst: false), 'Form timed out');
+      },
+    );
   });
 
   group('jobNeedMessage', () {
@@ -90,7 +97,10 @@ void main() {
     test('open replies can be dismissed', () {
       expect(canDismissReply({'status': 'pending_review'}), isTrue);
       expect(
-        canDismissReply({'status': 'pending_review', 'classification': 'interview'}),
+        canDismissReply({
+          'status': 'pending_review',
+          'classification': 'interview',
+        }),
         isTrue,
       );
     });
@@ -100,7 +110,10 @@ void main() {
         expect(canDismissReply({'status': status}), isFalse, reason: status);
       }
       expect(
-        canDismissReply({'status': 'pending_review', 'classification': 'ignored'}),
+        canDismissReply({
+          'status': 'pending_review',
+          'classification': 'ignored',
+        }),
         isFalse,
       );
     });
@@ -110,7 +123,12 @@ void main() {
     final replies = [
       {'id': 7, 'subject': 'Open reply', 'status': 'pending_review'},
       {'id': 8, 'subject': 'Sent reply', 'status': 'sent'},
-      {'id': 9, 'subject': 'Ignored reply', 'status': 'pending_review', 'classification': 'ignored'},
+      {
+        'id': 9,
+        'subject': 'Ignored reply',
+        'status': 'pending_review',
+        'classification': 'ignored',
+      },
     ];
 
     Future<List<String>> pump(
@@ -125,12 +143,15 @@ void main() {
             return http.Response(jsonEncode({'replies': replies}), 200);
           }
           if (request.url.path == '/api/v1/email_replies/7/ignore') {
-            return (onIgnore ?? () => http.Response(jsonEncode({'ok': true}), 200))();
+            return (onIgnore ??
+                () => http.Response(jsonEncode({'ok': true}), 200))();
           }
           return http.Response('{}', 404);
         },
       );
-      await tester.pumpWidget(testApp(const RecruiterInboxScreen(), client: client));
+      await tester.pumpWidget(
+        testApp(const RecruiterInboxScreen(), client: client),
+      );
       await tester.pumpAndSettle();
       return calls;
     }
@@ -141,7 +162,9 @@ void main() {
       expect(find.byTooltip('Dismiss'), findsOneWidget);
     });
 
-    testWidgets('confirm posts the ignore and refreshes the list', (tester) async {
+    testWidgets('confirm posts the ignore and refreshes the list', (
+      tester,
+    ) async {
       final calls = await pump(tester);
       int listCalls() =>
           calls.where((c) => c == 'GET /api/v1/emails/replies').length;

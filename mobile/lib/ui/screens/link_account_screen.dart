@@ -221,7 +221,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         _activeRunId = null;
         _queued = false;
         _pendingUrl = null;
-        _message = 'Could not start in-app sign-in for ${_label(platform)}. Tap Link to try again.';
+        _message =
+            'Could not start in-app sign-in for ${_label(platform)}. Tap Link to try again.';
       });
       return;
     }
@@ -263,7 +264,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     }
     if (!mounted || opToken != _opToken) return;
     ref.invalidate(statusProvider);
-    ref.invalidate(siteAccountsProvider); // the Site logins row shows it at once
+    ref.invalidate(
+      siteAccountsProvider,
+    ); // the Site logins row shows it at once
     setState(() {
       _busy = null;
       _activeRunId = null;
@@ -290,7 +293,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         _activeRunId = null;
         _queued = false;
         _pendingUrl = null;
-        _message = 'Sign-in stopped before the browser opened. Tap Link to try again.';
+        _message =
+            'Sign-in stopped before the browser opened. Tap Link to try again.';
       });
       return;
     }
@@ -333,18 +337,24 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             t.cancel();
             _queuePoll = null;
             ref.invalidate(accountsProvider);
-            finishStopped('Sign-in was cancelled or stopped. Tap Link to try again.');
+            finishStopped(
+              'Sign-in was cancelled or stopped. Tap Link to try again.',
+            );
             return;
           }
           if (e.status == 401 || e.status == 403) {
-            finishStopped(e.unauthorized
-                ? 'Server token rejected (HTTP 401). Check Settings and try again.'
-                : 'Sign-in check failed (HTTP ${e.status}). Tap Link to try again.');
+            finishStopped(
+              e.unauthorized
+                  ? 'Server token rejected (HTTP 401). Check Settings and try again.'
+                  : 'Sign-in check failed (HTTP ${e.status}). Tap Link to try again.',
+            );
             return;
           }
           transientErrors++;
           if (transientErrors >= 5 || queuePolls >= 150) {
-            finishStopped('Lost connection while waiting for sign-in (${e.message}). Tap Link to try again.');
+            finishStopped(
+              'Lost connection while waiting for sign-in (${e.message}). Tap Link to try again.',
+            );
           }
           return;
         } catch (_) {
@@ -354,7 +364,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           }
           transientErrors++;
           if (transientErrors >= 5 || queuePolls >= 150) {
-            finishStopped('Lost connection while waiting for sign-in. Tap Link to try again.');
+            finishStopped(
+              'Lost connection while waiting for sign-in. Tap Link to try again.',
+            );
           }
           return;
         }
@@ -364,7 +376,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         }
         if (run['queued'] == true) {
           if (queuePolls >= 150) {
-            finishStopped('Timed out waiting in the queue. Tap Link to try again.');
+            finishStopped(
+              'Timed out waiting in the queue. Tap Link to try again.',
+            );
             return;
           }
           final pos = (run['position'] as num?)?.toInt() ?? 0;
@@ -392,8 +406,13 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             final freshRunId = rawRun is String ? rawRun : null;
             final rawFresh = fresh['url'];
             final freshStr = rawFresh is String ? rawFresh : null;
-            if (freshRunId == null || freshRunId.trim().isEmpty || freshStr == null || freshStr.isEmpty) {
-              finishStopped('Sign-in could not be confirmed. Tap Link to try again.');
+            if (freshRunId == null ||
+                freshRunId.trim().isEmpty ||
+                freshStr == null ||
+                freshStr.isEmpty) {
+              finishStopped(
+                'Sign-in could not be confirmed. Tap Link to try again.',
+              );
               return;
             }
             final parsedUrl = Uri.parse(freshStr);
@@ -419,7 +438,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           t.cancel();
           _queuePoll = null;
           ref.invalidate(accountsProvider);
-          finishStopped('Sign-in stopped before the browser opened. Tap Link to try again.');
+          finishStopped(
+            'Sign-in stopped before the browser opened. Tap Link to try again.',
+          );
         }
       } finally {
         tickBusy = false;
@@ -442,7 +463,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       final freshRunId = rawRun is String ? rawRun : null;
       final rawFresh = fresh['url'];
       final freshStr = rawFresh is String ? rawFresh : null;
-      if (freshRunId == null || freshRunId.trim().isEmpty || freshStr == null || freshStr.isEmpty) {
+      if (freshRunId == null ||
+          freshRunId.trim().isEmpty ||
+          freshStr == null ||
+          freshStr.isEmpty) {
         throw const FormatException('Incomplete sign-in session.');
       }
       final freshUrl = Uri.parse(freshStr);
@@ -462,7 +486,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (!mounted || opToken != _opToken) return;
       setState(() {
         _launchFailed = true;
-        _message = 'Could not open sign-in. Check your connection and try again.';
+        _message =
+            'Could not open sign-in. Check your connection and try again.';
       });
     } finally {
       if (opToken == _opToken) _openingPending = false;
@@ -478,7 +503,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     _queuePoll = null;
     _openingPending = false;
     try {
-      if (id != null) await requireClientFrom(ref).call('cancel_run', {'run_id': id});
+      if (id != null) {
+        await requireClientFrom(ref).call('cancel_run', {'run_id': id});
+      }
     } catch (_) {
       // Best effort: the local wait is cleared below either way.
     }
@@ -530,7 +557,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (finished || _polls >= 200) {
         t.cancel();
         ref.invalidate(statusProvider);
-        ref.invalidate(siteAccountsProvider); // the Site logins row shows it at once
+        ref.invalidate(
+          siteAccountsProvider,
+        ); // the Site logins row shows it at once
         setState(() {
           _busy = null;
           _activeRunId = null;
@@ -539,8 +568,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           _message = linked
               ? '${_label(platform)} is linked.'
               : finished
-                  ? 'New sign-in could not be confirmed. Try again.'
-                  : 'Timed out waiting for sign-in. Tap Link to try again.';
+              ? 'New sign-in could not be confirmed. Try again.'
+              : 'Timed out waiting for sign-in. Tap Link to try again.';
         });
       }
     });

@@ -88,10 +88,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
       final (fill, ink) = nrToneColors(context, NrTone.info);
       final working = _session.work != CopilotWork.none;
       final head = Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: nrGutter,
-          vertical: 12,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: nrGutter, vertical: 12),
         child: Row(
           children: [
             if (working)
@@ -223,7 +220,8 @@ class _CopilotPanelState extends State<CopilotPanel> {
       if (page.manual.isNotEmpty)
         _Line(
           icon: 'shield',
-          title: 'Only you can do ${page.manual.length == 1 ? 'this' : 'these'}',
+          title:
+              'Only you can do ${page.manual.length == 1 ? 'this' : 'these'}',
           detail: 'Consent boxes and private details are never filled for you.',
         ),
       for (final m in page.manual)

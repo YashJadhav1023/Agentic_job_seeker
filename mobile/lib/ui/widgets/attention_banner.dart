@@ -75,8 +75,10 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
 
   Future<String?> _sendSkip(ApiClient client, int id) async {
     try {
-      final result = await client
-          .call('attention_resolve', {'id': id, 'status': 'skipped'});
+      final result = await client.call('attention_resolve', {
+        'id': id,
+        'status': 'skipped',
+      });
       if (result.isError) {
         return result.error ?? 'This request could not be skipped.';
       }
@@ -92,8 +94,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     _sendingSkips.remove(id);
     if (err != null) {
       setState(() {});
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(err)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
       return;
     }
     ref.invalidate(attentionProvider);
@@ -159,8 +160,8 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                   : result['invalid'] == true
                   ? 'That answer does not fit this question, so it was not saved. Try another one.'
                   : savedForNextTime
-                      ? 'Too late for this form, but your answer was saved for next time.'
-                      : 'This request has expired, so NextRole moved on.',
+                  ? 'Too late for this form, but your answer was saved for next time.'
+                  : 'This request has expired, so NextRole moved on.',
             ),
           ),
         );
@@ -339,7 +340,8 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     ];
   }
 
-  static bool _isMulti(Map<String, dynamic> r) => _expectMap(r)['multi'] == true;
+  static bool _isMulti(Map<String, dynamic> r) =>
+      _expectMap(r)['multi'] == true;
 
   static String _title(Map<String, dynamic> r) {
     final site = '${r['site'] ?? ''}'.trim();
@@ -352,9 +354,8 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     };
   }
 
-  static String _timeLeft(Object? minutes) => minutes == null
-      ? 'Waiting for you'
-      : '$minutes min left';
+  static String _timeLeft(Object? minutes) =>
+      minutes == null ? 'Waiting for you' : '$minutes min left';
 
   @override
   Widget build(BuildContext context) {
@@ -648,10 +649,7 @@ class _CaptchaImageState extends ConsumerState<_CaptchaImage> {
       future: _future,
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
-          return const NrSkeleton(
-            height: 88,
-            radius: AppTheme.radiusObject,
-          );
+          return const NrSkeleton(height: 88, radius: AppTheme.radiusObject);
         }
         final bytes = snap.data;
         if (snap.hasError || bytes == null || bytes.isEmpty) {
@@ -742,7 +740,10 @@ class _AnswerBoxState extends State<_AnswerBox> {
     if (_isChipList) {
       v = encodeMultiItems(_chipItems, pendingText: _c.text);
     } else if (widget.multi && widget.choices.isNotEmpty) {
-      final ordered = [for (final o in widget.choices) if (_selected.contains(o)) o];
+      final ordered = [
+        for (final o in widget.choices)
+          if (_selected.contains(o)) o,
+      ];
       if (ordered.isEmpty) return;
       v = jsonEncode(ordered);
     } else {
@@ -833,9 +834,12 @@ class _AnswerBoxState extends State<_AnswerBox> {
             scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 110),
             maxLength: 1000,
             maxLines: (widget.numeric || widget.isCaptcha) ? 1 : null,
-            buildCounter:
-                (_, {required currentLength, required isFocused, maxLength}) =>
-                    null,
+            buildCounter: (
+              _, {
+              required currentLength,
+              required isFocused,
+              maxLength,
+            }) => null,
             keyboardType: widget.numeric
                 ? TextInputType.number
                 : TextInputType.text,
@@ -847,8 +851,8 @@ class _AnswerBoxState extends State<_AnswerBox> {
               labelText: widget.isCaptcha
                   ? 'Type what the picture shows'
                   : widget.numeric
-                      ? 'Verification code'
-                      : 'Your answer',
+                  ? 'Verification code'
+                  : 'Your answer',
               filled: true,
               fillColor: AppTheme.surfaceOf(context),
               border: OutlineInputBorder(

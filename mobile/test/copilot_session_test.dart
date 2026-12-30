@@ -109,7 +109,10 @@ Map<String, dynamic> payload({bool resume = true, bool old = false}) => {
     'resume_js': resume ? 'RESUME' : '',
     'resume': resume
         ? {'available': true, 'name': 'Sample_Resume.pdf'}
-        : {'available': false, 'reason': 'Upload your resume in Settings first.'},
+        : {
+            'available': false,
+            'reason': 'Upload your resume in Settings first.',
+          },
   },
 };
 
@@ -176,26 +179,32 @@ void main() {
     expect(s.action, 'Autofill page');
   });
 
-  test('one tap fills, waits for late fields and attaches the resume', () async {
-    page.fills.add(report(filled: 4, pending: true));
-    page.statuses
-      ..clear()
-      ..addAll([
-        report(filled: 6, pending: true),
-        report(filled: 9, resume: {'status': 'needed'}),
-        {...report(filled: 9), 'resume': {'status': 'uploaded', 'pending': false}},
-      ]);
-    page.resume = {'status': 'attaching', 'pending': true};
-    final s = await ready();
-    await s.act();
-    expect(s.page!.filled, 9);
-    expect(s.page!.resume!.attached, isTrue);
-    expect(s.busy, isFalse);
-    final sent = page.scripts.singleWhere((x) => x.startsWith('(RESUME)'));
-    expect(sent, '(RESUME)("${base64Encode(pdf.codeUnits)}")');
-    expect(requests.where((r) => r.url.path.endsWith('file')).length, 1);
-    expect(cache.listSync(), isEmpty, reason: 'no file copy is needed here');
-  });
+  test(
+    'one tap fills, waits for late fields and attaches the resume',
+    () async {
+      page.fills.add(report(filled: 4, pending: true));
+      page.statuses
+        ..clear()
+        ..addAll([
+          report(filled: 6, pending: true),
+          report(filled: 9, resume: {'status': 'needed'}),
+          {
+            ...report(filled: 9),
+            'resume': {'status': 'uploaded', 'pending': false},
+          },
+        ]);
+      page.resume = {'status': 'attaching', 'pending': true};
+      final s = await ready();
+      await s.act();
+      expect(s.page!.filled, 9);
+      expect(s.page!.resume!.attached, isTrue);
+      expect(s.busy, isFalse);
+      final sent = page.scripts.singleWhere((x) => x.startsWith('(RESUME)'));
+      expect(sent, '(RESUME)("${base64Encode(pdf.codeUnits)}")');
+      expect(requests.where((r) => r.url.path.endsWith('file')).length, 1);
+      expect(cache.listSync(), isEmpty, reason: 'no file copy is needed here');
+    },
+  );
 
   test('no script reaches a page outside the list for this job', () async {
     page.fills.add(report(filled: 9));
@@ -225,19 +234,22 @@ void main() {
     expect(s.page, isNull);
   });
 
-  test('the resume is not sent when the page moves during the download', () async {
-    page.fills.add(report(filled: 2, resume: {'status': 'needed'}));
-    final old = reply;
-    reply = (r) {
-      if (r.url.path.endsWith('file')) page.url = 'https://evil.example/';
-      return old(r);
-    };
-    page.probe = {'state': 'form', 'upload': false};
-    final s = await ready();
-    await s.act();
-    expect(page.ran('(RESUME)'), isFalse);
-    expect(s.page!.state, 'foreign');
-  });
+  test(
+    'the resume is not sent when the page moves during the download',
+    () async {
+      page.fills.add(report(filled: 2, resume: {'status': 'needed'}));
+      final old = reply;
+      reply = (r) {
+        if (r.url.path.endsWith('file')) page.url = 'https://evil.example/';
+        return old(r);
+      };
+      page.probe = {'state': 'form', 'upload': false};
+      final s = await ready();
+      await s.act();
+      expect(page.ran('(RESUME)'), isFalse);
+      expect(s.page!.state, 'foreign');
+    },
+  );
 
   test('leaving the page drops a running fill', () async {
     page.fills.add(report(filled: 9, resume: {'status': 'needed'}));
@@ -254,46 +266,53 @@ void main() {
     expect(s.busy, isFalse);
   });
 
-  test('the same job in its applicant system opens on tap and is filled', () async {
-    page.probe = {'state': 'embedded', 'next': ats};
-    page.fills.add(report(filled: 5));
-    final s = await ready();
-    expect(s.action, 'Open the form');
-    await s.act();
-    expect(page.opened, [ats]);
-    page
-      ..url = ats
-      ..probe = {'state': 'form', 'upload': false};
-    s.pageStarted(ats);
-    await s.pageFinished(ats);
-    await s.act();
-    expect(s.page!.filled, 5);
+  test(
+    'the same job in its applicant system opens on tap and is filled',
+    () async {
+      page.probe = {'state': 'embedded', 'next': ats};
+      page.fills.add(report(filled: 5));
+      final s = await ready();
+      expect(s.action, 'Open the form');
+      await s.act();
+      expect(page.opened, [ats]);
+      page
+        ..url = ats
+        ..probe = {'state': 'form', 'upload': false};
+      s.pageStarted(ats);
+      await s.pageFinished(ats);
+      await s.act();
+      expect(s.page!.filled, 5);
 
-    page.probe = {'state': 'embedded', 'next': 'https://evil.example/form'};
-    s.pageStarted(ats);
-    await s.pageFinished(ats);
-    await s.act();
-    expect(page.opened, [ats], reason: 'an unlisted site is never opened');
-  });
+      page.probe = {'state': 'embedded', 'next': 'https://evil.example/form'};
+      s.pageStarted(ats);
+      await s.pageFinished(ats);
+      await s.act();
+      expect(page.opened, [ats], reason: 'an unlisted site is never opened');
+    },
+  );
 
-  test('open questions go to the server once and its script fills them', () async {
-    page.fills.addAll([
-      report(filled: 3, questions: [q1, q2]),
-      report(filled: 1, questions: [q1]),
-    ]);
-    reply = (_) => http.Response(jsonEncode({'answers': [], 'js': 'FILL2'}), 200);
-    page.probe = {'state': 'form', 'upload': false};
-    final s = await ready();
-    await s.act();
-    expect(s.page!.filled, 4, reason: 'counts add up on one page');
-    expect(s.page!.questions.single.id, 'q1abcd');
-    final body = jsonDecode(requests.single.body) as Map;
-    expect((body['questions'] as List).first, q1, reason: 'unchanged');
-    requests.clear();
-    expect(s.action, 'Fill what is left');
-    await s.act();
-    expect(requests, isEmpty, reason: 'the same question is not asked again');
-  });
+  test(
+    'open questions go to the server once and its script fills them',
+    () async {
+      page.fills.addAll([
+        report(filled: 3, questions: [q1, q2]),
+        report(filled: 1, questions: [q1]),
+      ]);
+      reply = (_) =>
+          http.Response(jsonEncode({'answers': [], 'js': 'FILL2'}), 200);
+      page.probe = {'state': 'form', 'upload': false};
+      final s = await ready();
+      await s.act();
+      expect(s.page!.filled, 4, reason: 'counts add up on one page');
+      expect(s.page!.questions.single.id, 'q1abcd');
+      final body = jsonDecode(requests.single.body) as Map;
+      expect((body['questions'] as List).first, q1, reason: 'unchanged');
+      requests.clear();
+      expect(s.action, 'Fill what is left');
+      await s.act();
+      expect(requests, isEmpty, reason: 'the same question is not asked again');
+    },
+  );
 
   test('the server being away leaves the filled page usable', () async {
     page.probe = {'state': 'form', 'upload': false};
@@ -308,10 +327,14 @@ void main() {
 
   test('an answer is filled at once and can be kept', () async {
     page.probe = {'state': 'form', 'upload': false};
-    page.fills.addAll([report(filled: 3, questions: [q2]), report(filled: 1)]);
+    page.fills.addAll([
+      report(filled: 3, questions: [q2]),
+      report(filled: 1),
+    ]);
     final s = await ready();
     await s.act();
-    reply = (_) => http.Response(jsonEncode({'saved': true, 'js': 'FILL3'}), 200);
+    reply = (_) =>
+        http.Response(jsonEncode({'saved': true, 'js': 'FILL3'}), 200);
     final question = s.page!.questions.single;
     expect(await s.answer(question, 'Remote', save: true), isNull);
     expect(jsonDecode(requests.last.body), {
@@ -331,7 +354,8 @@ void main() {
     final s = await ready();
     await s.act();
     final question = s.page!.questions.single;
-    reply = (_) => http.Response(jsonEncode({'detail': 'Enter an answer'}), 422);
+    reply = (_) =>
+        http.Response(jsonEncode({'detail': 'Enter an answer'}), 422);
     expect(await s.answer(question, 'x', save: true), 'Enter an answer');
     reply = (_) => http.Response(
       jsonEncode({'saved': false, 'note': 'Too long to keep.', 'js': 'FILL'}),
@@ -344,7 +368,10 @@ void main() {
       return http.Response(jsonEncode({'saved': true, 'js': 'FILL'}), 200);
     };
     page.scripts.clear();
-    expect(await s.answer(question, 'x', save: false), contains('page changed'));
+    expect(
+      await s.answer(question, 'x', save: false),
+      contains('page changed'),
+    );
     expect(page.scripts, isEmpty);
   });
 
@@ -376,7 +403,10 @@ void main() {
     page.fills.add(report(filled: 3, resume: {'status': 'needed'}));
     final s = await ready(payload(resume: false));
     await s.act();
-    expect(s.page!.resume!.explanation, 'Upload your resume in Settings first.');
+    expect(
+      s.page!.resume!.explanation,
+      'Upload your resume in Settings first.',
+    );
     expect(s.resumeMissing, isTrue);
     expect(page.ran('(RESUME)'), isFalse);
   });
@@ -385,7 +415,10 @@ void main() {
     page.probe = {'state': 'upload'};
     page.statuses
       ..clear()
-      ..add({'state': 'none', 'resume': {'status': 'uploaded'}});
+      ..add({
+        'state': 'none',
+        'resume': {'status': 'uploaded'},
+      });
     page.resume = {'status': 'attaching', 'pending': true};
     final s = await ready();
     expect(s.action, 'Attach resume');
@@ -435,7 +468,11 @@ void main() {
     page.statuses
       ..clear()
       ..add(page.fills.first);
-    page.peek = {'fresh': 0, 'left': ['q2abcd'], 'resume': true};
+    page.peek = {
+      'fresh': 0,
+      'left': ['q2abcd'],
+      'resume': true,
+    };
     await s.act();
     await until(() => s.page!.questions.length == 1);
     expect(s.page!.questions.single.id, 'q2abcd');
@@ -517,7 +554,9 @@ void main() {
       return s;
     }
 
-    testWidgets('lists results, what is needed and who submits', (tester) async {
+    testWidgets('lists results, what is needed and who submits', (
+      tester,
+    ) async {
       await show(tester, {
         ...report(
           filled: 9,
@@ -525,7 +564,11 @@ void main() {
           resume: {'status': 'already_attached'},
         ),
         'manual': [
-          {'id': 'q9abcd', 'label': 'I agree to the terms', 'reason': 'consent'},
+          {
+            'id': 'q9abcd',
+            'label': 'I agree to the terms',
+            'reason': 'consent',
+          },
         ],
       });
       expect(find.text('Filled 9 fields'), findsOneWidget);
@@ -546,7 +589,8 @@ void main() {
       page.fills
         ..clear()
         ..add(report(filled: 1));
-      reply = (_) => http.Response(jsonEncode({'saved': true, 'js': 'FILL'}), 200);
+      reply = (_) =>
+          http.Response(jsonEncode({'saved': true, 'js': 'FILL'}), 200);
       await tester.ensureVisible(find.text('Answer'));
       await tester.tap(find.text('Answer'));
       await tester.pumpAndSettle();
@@ -565,14 +609,19 @@ void main() {
       s.dispose(); // Stops its timer inside the test.
     });
 
-    testWidgets('an earlier similar answer is offered, not assumed', (tester) async {
+    testWidgets('an earlier similar answer is offered, not assumed', (
+      tester,
+    ) async {
       reply = (_) => http.Response(
         jsonEncode({
           'answers': [
             {
               'id': 'q1abcd',
               'status': 'needs_user',
-              'suggestion': {'question': 'Why us?', 'answer': 'I like the work.'},
+              'suggestion': {
+                'question': 'Why us?',
+                'answer': 'I like the work.',
+              },
             },
           ],
           'js': '',

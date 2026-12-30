@@ -14,9 +14,13 @@ import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
-final whatsappProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+final whatsappProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
+  ref,
+) async {
   final r = await requireClient(ref).call('whatsapp_status');
-  if (r.isError || r.result is! Map) throw ApiException(r.error ?? 'whatsapp_status failed');
+  if (r.isError || r.result is! Map) {
+    throw ApiException(r.error ?? 'whatsapp_status failed');
+  }
   return (r.result as Map).cast<String, dynamic>();
 });
 
@@ -62,6 +66,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
       selection: TextSelection.collapsed(offset: start + token.length),
     );
   }
+
   bool _templateLoaded = false;
 
   @override
@@ -73,12 +78,19 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   }
 
   void _snack(String m) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    }
   }
 
-  Future<Map<String, dynamic>> _tool(String name, [Map<String, dynamic> args = const {}]) async {
+  Future<Map<String, dynamic>> _tool(
+    String name, [
+    Map<String, dynamic> args = const {},
+  ]) async {
     final r = await requireClientFrom(ref).call(name, args);
-    final res = r.result is Map ? (r.result as Map).cast<String, dynamic>() : <String, dynamic>{};
+    final res = r.result is Map
+        ? (r.result as Map).cast<String, dynamic>()
+        : <String, dynamic>{};
     if (r.isError) throw ApiException(r.error ?? '$name failed');
     return res;
   }
@@ -104,7 +116,9 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
           return;
         }
         setState(() {
-          _qr = (r['qr'] as String?)?.isNotEmpty == true ? r['qr'] as String : _qr;
+          _qr = (r['qr'] as String?)?.isNotEmpty == true
+              ? r['qr'] as String
+              : _qr;
           _linkNote = '${r['note'] ?? ''}';
         });
       } catch (e) {
@@ -119,7 +133,9 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     }
 
     await step();
-    if (_linking) _poll = Timer.periodic(const Duration(seconds: 4), (_) => step());
+    if (_linking) {
+      _poll = Timer.periodic(const Duration(seconds: 4), (_) => step());
+    }
   }
 
   /// Same-phone linking: WhatsApp cannot scan a QR shown on its own screen, so ask for a pairing code instead.
@@ -189,14 +205,20 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   }
 
   Future<void> _upload() async {
-    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'xlsx', 'csv', 'txt']);
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'docx', 'xlsx', 'csv', 'txt'],
+    );
     final file = picked.singleOrNull;
     if (file == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final r = await requireClientFrom(ref).uploadWhatsappNumbers(await file.readAsBytes(), file.name);
+      final r = await requireClientFrom(ref)
+          .uploadWhatsappNumbers(await file.readAsBytes(), file.name);
       if (!mounted) return;
-      _snack('${r['found']} numbers found: ${r['new']} new, ${r['already_known']} already in the list');
+      _snack(
+        '${r['found']} numbers found: ${r['new']} new, ${r['already_known']} already in the list',
+      );
       ref.invalidate(whatsappProvider);
     } catch (e) {
       _snack('$e');
@@ -233,11 +255,19 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
         builder: (c) => AlertDialog(
           icon: const Icon(Icons.warning_amber_rounded),
           title: const Text('Send real WhatsApp messages?'),
-          content: const Text('Each new number gets your message with your resume attached, with pauses between messages and your daily cap. '
-              'Unwanted messages can get a WhatsApp number restricted, so only send to people who expect to hear from you.'),
+          content: const Text(
+            'Each new number gets your message with your resume attached, with pauses between messages and your daily cap. '
+            'Unwanted messages can get a WhatsApp number restricted, so only send to people who expect to hear from you.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Send')),
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Send'),
+            ),
           ],
         ),
       );
@@ -745,7 +775,8 @@ class _WhatsAppPhoneDialogState extends State<_WhatsAppPhoneDialog> {
             final val = _ctl.text.trim();
             if (val.isEmpty) {
               setState(
-                () => _phoneError = 'Enter your WhatsApp number with country code.',
+                () => _phoneError =
+                    'Enter your WhatsApp number with country code.',
               );
               return;
             }

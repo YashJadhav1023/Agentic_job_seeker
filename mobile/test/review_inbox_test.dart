@@ -10,7 +10,8 @@ import 'application_flow_test.dart' show confirmPreview;
 import 'ui_regression_test.dart' show testApp, testClient;
 
 Map<String, dynamic> _reviewResponse({List<Map<String, dynamic>>? items}) {
-  final list = items ??
+  final list =
+      items ??
       [
         {
           'job_id': 452,
@@ -133,88 +134,128 @@ Map<String, dynamic> _reviewResponse({List<Map<String, dynamic>>? items}) {
 }
 
 void main() {
-  test('ApiClient.review and reviewAction build the expected requests', () async {
-    final requests = <http.Request>[];
-    final client = testClient(
-      handler: (request) async {
-        requests.add(request);
-        if (request.url.path == '/api/v1/review') {
-          return http.Response(jsonEncode(_reviewResponse()), 200);
-        }
-        if (request.url.path == '/api/v1/review/actions') {
-          return http.Response(
-            jsonEncode({
-              'done': [452],
-              'skipped': [
-                {'job_id': 461, 'reason': 'already applied'},
-              ],
-              'run_id': 'applications-selected-1',
-            }),
-            200,
-          );
-        }
-        return http.Response('{}', 404);
-      },
-    );
+  test(
+    'ApiClient.review and reviewAction build the expected requests',
+    () async {
+      final requests = <http.Request>[];
+      final client = testClient(
+        handler: (request) async {
+          requests.add(request);
+          if (request.url.path == '/api/v1/review') {
+            return http.Response(jsonEncode(_reviewResponse()), 200);
+          }
+          if (request.url.path == '/api/v1/review/actions') {
+            return http.Response(
+              jsonEncode({
+                'done': [452],
+                'skipped': [
+                  {'job_id': 461, 'reason': 'already applied'},
+                ],
+                'run_id': 'applications-selected-1',
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        },
+      );
 
-    final review = await client.review();
-    expect(review['items'], hasLength(6));
-    expect(requests.last.method, 'GET');
-    expect(requests.last.url.path, '/api/v1/review');
-    expect(requests.last.headers['Authorization'], 'Bearer test-token');
+      final review = await client.review();
+      expect(review['items'], hasLength(6));
+      expect(requests.last.method, 'GET');
+      expect(requests.last.url.path, '/api/v1/review');
+      expect(requests.last.headers['Authorization'], 'Bearer test-token');
 
-    final retryRes = await client.reviewAction('retry', [452, 461], dryRun: true);
-    expect(retryRes['done'], [452]);
-    expect(requests.last.method, 'POST');
-    expect(requests.last.url.path, '/api/v1/review/actions');
-    expect(requests.last.headers['Authorization'], 'Bearer test-token');
-    expect(jsonDecode(requests.last.body), {
-      'action': 'retry',
-      'job_ids': [452, 461],
-      'dry_run': true,
-    });
+      final retryRes = await client.reviewAction('retry', [
+        452,
+        461,
+      ], dryRun: true);
+      expect(retryRes['done'], [452]);
+      expect(requests.last.method, 'POST');
+      expect(requests.last.url.path, '/api/v1/review/actions');
+      expect(requests.last.headers['Authorization'], 'Bearer test-token');
+      expect(jsonDecode(requests.last.body), {
+        'action': 'retry',
+        'job_ids': [452, 461],
+        'dry_run': true,
+      });
 
-    await client.reviewAction('mark_applied', [452]);
-    expect(jsonDecode(requests.last.body), {
-      'action': 'mark_applied',
-      'job_ids': [452],
-    });
-  });
+      await client.reviewAction('mark_applied', [452]);
+      expect(jsonDecode(requests.last.body), {
+        'action': 'mark_applied',
+        'job_ids': [452],
+      });
+    },
+  );
 
-  testWidgets('needs-review screen groups jobs under need headers with counts', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(900, 1800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'needs-review screen groups jobs under need headers with counts',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    final client = testClient(
-      handler: (request) async {
-        if (request.url.path == '/api/v1/review') {
-          return http.Response(jsonEncode(_reviewResponse()), 200);
-        }
-        return http.Response('{}', 200);
-      },
-    );
+      final client = testClient(
+        handler: (request) async {
+          if (request.url.path == '/api/v1/review') {
+            return http.Response(jsonEncode(_reviewResponse()), 200);
+          }
+          return http.Response('{}', 200);
+        },
+      );
 
-    await tester.pumpWidget(
-      testApp(const JobsScreen(reviewOnly: true), client: client),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        testApp(const JobsScreen(reviewOnly: true), client: client),
+      );
+      await tester.pumpAndSettle();
 
-    final headers = find.byType(SectionHeader);
-    expect(find.descendant(of: headers, matching: find.textContaining('Answer questions')), findsOneWidget);
-    expect(find.descendant(of: headers, matching: find.textContaining('Check if it was sent')), findsOneWidget);
-    expect(find.descendant(of: headers, matching: find.textContaining('Apply on company site')), findsOneWidget);
-    expect(find.descendant(of: headers, matching: find.textContaining('Human check')), findsOneWidget);
-    expect(find.descendant(of: headers, matching: find.textContaining('Sign in')), findsOneWidget);
-    expect(find.descendant(of: headers, matching: find.textContaining('Something went wrong')), findsOneWidget);
+      final headers = find.byType(SectionHeader);
+      expect(
+        find.descendant(
+          of: headers,
+          matching: find.textContaining('Answer questions'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: headers,
+          matching: find.textContaining('Check if it was sent'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: headers,
+          matching: find.textContaining('Apply on company site'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: headers,
+          matching: find.textContaining('Human check'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: headers, matching: find.textContaining('Sign in')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: headers,
+          matching: find.textContaining('Something went wrong'),
+        ),
+        findsOneWidget,
+      );
 
-    expect(find.text('Site Reliability Engineer'), findsOneWidget);
-    expect(find.text('Platform Engineer'), findsOneWidget);
-    expect(find.byType(Checkbox), findsNWidgets(6));
-  });
+      expect(find.text('Site Reliability Engineer'), findsOneWidget);
+      expect(find.text('Platform Engineer'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNWidgets(6));
+    },
+  );
 
   testWidgets(
     'selection bar shows only valid actions and calls reviewAction with right ids',
@@ -316,7 +357,10 @@ void main() {
         'job_ids': [461],
         'task_ids': {'461': 550},
       });
-      expect(find.textContaining('1 done, 1 skipped: already applied'), findsOneWidget);
+      expect(
+        find.textContaining('1 done, 1 skipped: already applied'),
+        findsOneWidget,
+      );
       expect(reviewFetches, 2);
 
       // Select answer job (452) and tap Retry -> asks Preview or Live, then calls retry.
@@ -395,7 +439,10 @@ void main() {
       await tester.tap(find.text('Site Reliability Engineer'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byType(BottomSheet),
@@ -537,7 +584,11 @@ void main() {
           if (request.url.path == '/api/v1/review/actions') {
             actionBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
             return http.Response(
-              jsonEncode({'done': [462], 'skipped': [], 'run_id': null}),
+              jsonEncode({
+                'done': [462],
+                'skipped': [],
+                'run_id': null,
+              }),
               200,
             );
           }
@@ -559,10 +610,7 @@ void main() {
 
       // Filter so 452 is hidden and 462 (Backend Engineer at Acme Corp) stays visible.
       final filterField = find.byWidgetPredicate(
-        (w) =>
-            w is TextField &&
-            w.decoration?.hintText ==
-                'Filter this page',
+        (w) => w is TextField && w.decoration?.hintText == 'Filter this page',
       );
       await tester.enterText(filterField, 'Acme');
       await tester.pumpAndSettle();
@@ -618,7 +666,8 @@ void main() {
                       'apply_url': 'https://example.com/701',
                       'need': 'answer',
                       'reason': 'The bot needs 1 answer to finish this form.',
-                      'detail': 'required Greenhouse fields not answerable: $longQ',
+                      'detail':
+                          'required Greenhouse fields not answerable: $longQ',
                       'questions': [
                         {
                           'id': 5,
@@ -639,7 +688,8 @@ void main() {
                       'url': 'https://example.com/702',
                       'apply_url': null,
                       'need': 'answer',
-                      'reason': 'The bot needs your answers to finish this form.',
+                      'reason':
+                          'The bot needs your answers to finish this form.',
                       'detail': timeoutDetail,
                       'can_reopen_form': true,
                       'questions': <Map<String, dynamic>>[],
@@ -668,7 +718,10 @@ void main() {
       await tester.pumpAndSettle();
       // The row behind shows the same question on one line; this is the sheet's.
       expect(
-        find.descendant(of: find.byType(BottomSheet), matching: find.text(longQ)),
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text(longQ),
+        ),
         findsOneWidget,
       );
       final tf = tester.widget<TextField>(
@@ -698,7 +751,8 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      const qText = 'When are you available to start working on a full-time basis?*';
+      const qText =
+          'When are you available to start working on a full-time basis?*';
       final client = testClient(
         handler: (request) async {
           if (request.url.path == '/api/v1/tools/list_jobs') {
@@ -740,7 +794,8 @@ void main() {
                       'url': 'https://example.com/543',
                       'apply_url': 'https://example.com/543',
                       'need': 'answer',
-                      'reason': 'Check your saved answer for this form, then retry.',
+                      'reason':
+                          'Check your saved answer for this form, then retry.',
                       'detail': 'required Greenhouse fields not answerable: When are you available to start working on a full-time basis',
                       'questions': [
                         {
@@ -790,10 +845,16 @@ void main() {
       await tester.tap(find.text('Devops Engineer (Azure)'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')),
+        findsOneWidget,
+      );
       // The row behind shows the same question on one line; this is the sheet's.
       expect(
-        find.descendant(of: find.byType(BottomSheet), matching: find.text(qText)),
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text(qText),
+        ),
         findsOneWidget,
       );
       expect(find.text('15 days notice period'), findsOneWidget);

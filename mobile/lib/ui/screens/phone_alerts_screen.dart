@@ -110,9 +110,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
           ? 'Server key missing · $devices'
           : 'Not configured on the server';
     }
-    return n > 0
-        ? 'Connected · $devices'
-        : 'Waiting for device registration';
+    return n > 0 ? 'Connected · $devices' : 'Waiting for device registration';
   }
 
   Future<void> _setUp() async {
@@ -220,7 +218,8 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
                 kind: NrButtonKind.tonal,
                 height: 48,
                 expand: false,
-                onPressed: () => widget.openUrl(Uri.parse('${r['fdroid_url']}')),
+                onPressed: () =>
+                    widget.openUrl(Uri.parse('${r['fdroid_url']}')),
               ),
             ],
           ),
@@ -239,7 +238,10 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
             child: Row(
               children: [
                 Expanded(
-                  child: SelectableText(topic, style: nrText(context, size: 14)),
+                  child: SelectableText(
+                    topic,
+                    style: nrText(context, size: 14),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 TextButton.icon(
@@ -269,10 +271,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
   Widget? _registration(FcmController? device) {
     if (device == null || device.value == PushRegistration.idle) return null;
     final (text, tone) = switch (device.value) {
-      PushRegistration.registering => (
-        'Registering this device…',
-        NrTone.info,
-      ),
+      PushRegistration.registering => ('Registering this device…', NrTone.info),
       PushRegistration.retrying => (
         'This device is waiting to retry registration.',
         NrTone.info,
@@ -311,7 +310,9 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
   @override
   Widget build(BuildContext context) {
     final setup = _setup;
-    final registration = _registration(DeviceRegistrationScope.maybeOf(context));
+    final registration = _registration(
+      DeviceRegistrationScope.maybeOf(context),
+    );
     final anyOn = _appOn || _on('ntfy') || _on('telegram');
     const gap = SizedBox(height: 12);
     return Scaffold(

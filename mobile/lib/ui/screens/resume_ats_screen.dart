@@ -499,8 +499,7 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
             labelText: 'Job keywords',
             hintText: 'Python, AWS, Docker, Terraform',
             helperMaxLines: 5,
-            helperText:
-                'Optional. Copy a few from a job posting to see how well you match it.',
+            helperText: 'Optional. Copy a few from a job posting to see how well you match it.',
             alignLabelWithHint: true,
           ),
           onChanged: (_) {

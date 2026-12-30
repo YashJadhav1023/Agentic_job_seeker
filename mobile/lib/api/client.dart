@@ -127,7 +127,10 @@ class ApiClient {
 
   static const _statusTimeout = Duration(seconds: 15);
 
-  Future<dynamic> _send(Future<http.Response> Function() req, {Duration timeout = _timeout}) async {
+  Future<dynamic> _send(
+    Future<http.Response> Function() req, {
+    Duration timeout = _timeout,
+  }) async {
     final http.Response r;
     try {
       r = await req().timeout(timeout);
@@ -150,7 +153,8 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> health() async =>
-      (await _send(() => _http.get(_u('/health')), timeout: _statusTimeout)) as Map<String, dynamic>;
+      (await _send(() => _http.get(_u('/health')), timeout: _statusTimeout))
+          as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> tools() async {
     final j = await _send(
@@ -233,7 +237,11 @@ class ApiClient {
     return (res['questions'] as List?) ?? const [];
   }
 
-  Future<bool> answerFormQuestion(int id, String answer, {String? country}) async {
+  Future<bool> answerFormQuestion(
+    int id,
+    String answer, {
+    String? country,
+  }) async {
     final res = (await _send(
       () => _http.post(
         _u('/api/v1/form-questions/answer'),
@@ -382,10 +390,7 @@ class ApiClient {
     () => _http.post(
       _u('/api/v1/browser/session'),
       headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'platform': platform,
-        'mode': ?mode,
-      }),
+      body: jsonEncode({'platform': platform, 'mode': ?mode}),
     ),
   )) as Map<String, dynamic>;
 
@@ -558,19 +563,25 @@ class ApiClient {
   );
 
   Future<Map<String, dynamic>> conversion() async {
-    final res = await _send(() => _http.get(_u('/api/v1/conversion'), headers: _headers));
-    if (res is! Map<String, dynamic> || res['platforms'] is! List || res['phone'] is! Map) {
+    final res = await _send(
+      () => _http.get(_u('/api/v1/conversion'), headers: _headers),
+    );
+    if (res is! Map<String, dynamic> ||
+        res['platforms'] is! List ||
+        res['phone'] is! Map) {
       throw ApiException('Unexpected conversion response format');
     }
     return res;
   }
 
   Future<void> phoneHandoffOpened(int taskId) async {
-    await _send(() => _http.post(
-      _u('/api/v1/conversion/opened'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'task_id': taskId}),
-    ));
+    await _send(
+      () => _http.post(
+        _u('/api/v1/conversion/opened'),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'task_id': taskId}),
+      ),
+    );
   }
 
   /// Needs-review inbox grouped by what the owner must do.
@@ -599,16 +610,13 @@ class ApiClient {
 
   /// Read-only Gmail check for employer/ATS confirmation emails on unconfirmed submissions.
   Future<Map<String, dynamic>> confirmReviewEmails() async => (await _send(
-    () => _http.post(
-      _u('/api/v1/review/confirm-email'),
-      headers: _headers,
-    ),
+    () => _http.post(_u('/api/v1/review/confirm-email'), headers: _headers),
   )) as Map<String, dynamic>;
 
   /// Read-only zero-PII conversion funnel analytics over existing hub.db tables.
-  Future<Map<String, dynamic>> funnel() async =>
-      (await _send(() => _http.get(_u('/api/v1/analytics/funnel'), headers: _headers)))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> funnel() async => (await _send(
+    () => _http.get(_u('/api/v1/analytics/funnel'), headers: _headers),
+  )) as Map<String, dynamic>;
 
   /// Safe autofill payload for the in-app WebView Copilot (no KYC or unapproved HR docs).
   Future<Map<String, dynamic>> copilotPayload(int jobId) async => (await _send(
@@ -644,8 +652,7 @@ class ApiClient {
       );
     }
     final bytes = r.bodyBytes;
-    if (bytes.length < 5 ||
-        String.fromCharCodes(bytes.take(5)) != '%PDF-') {
+    if (bytes.length < 5 || String.fromCharCodes(bytes.take(5)) != '%PDF-') {
       throw ApiException('The saved resume is not a readable PDF');
     }
     return (
@@ -670,7 +677,8 @@ class ApiClient {
       }
     }
     if (name.isEmpty) {
-      name = RegExp(
+      name =
+          RegExp(
             r'filename\s*=\s*"?([^";]+)"?',
             caseSensitive: false,
           ).firstMatch(text)?[1] ??
@@ -695,11 +703,7 @@ class ApiClient {
     () => _http.post(
       _u('/api/v1/copilot/mark-submitted'),
       headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'job_id': jobId,
-        'task_id': ?taskId,
-        'url': ?url,
-      }),
+      body: jsonEncode({'job_id': jobId, 'task_id': ?taskId, 'url': ?url}),
     ),
   )) as Map<String, dynamic>;
 
@@ -711,10 +715,7 @@ class ApiClient {
     () => _http.post(
       _u('/api/v1/master-prompt/generate'),
       headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'brief': brief,
-        'existing_prompt': existingPrompt,
-      }),
+      body: jsonEncode({'brief': brief, 'existing_prompt': existingPrompt}),
     ),
   )) as Map<String, dynamic>;
 
@@ -803,17 +804,17 @@ class ApiClient {
       r = await _http
           .get(
             _u('/api/v1/attention/$id/image'),
-            headers: {
-              'Authorization': 'Bearer $token',
-              'Accept': 'image/png',
-            },
+            headers: {'Authorization': 'Bearer $token', 'Accept': 'image/png'},
           )
           .timeout(_remoteViewTimeout);
     } on Exception catch (e) {
       throw ApiException('Cannot reach server: $e');
     }
     if (r.statusCode >= 400) {
-      throw ApiException(r.reasonPhrase ?? 'image unavailable', status: r.statusCode);
+      throw ApiException(
+        r.reasonPhrase ?? 'image unavailable',
+        status: r.statusCode,
+      );
     }
     return r.bodyBytes;
   }
@@ -885,8 +886,9 @@ class ApiClient {
     }
     final features = _remoteFeatures(r.headers);
     if (r.statusCode == 204) {
-      final metadata = r.headers.map((key, value) =>
-          MapEntry(key.toLowerCase(), value.trim().toLowerCase()));
+      final metadata = r.headers.map(
+        (key, value) => MapEntry(key.toLowerCase(), value.trim().toLowerCase()),
+      );
       return RemoteViewFrame(
         statusCode: 204,
         sessionState: metadata['x-session-state'] ?? '',

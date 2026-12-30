@@ -14,7 +14,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'ui_regression_test.dart' show sampleJob, sampleStatus, testApp, testClient;
+import 'ui_regression_test.dart'
+    show sampleJob, sampleStatus, testApp, testClient;
 
 final secondJob = <String, dynamic>{
   ...sampleJob,

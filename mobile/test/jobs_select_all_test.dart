@@ -163,8 +163,7 @@ void main() {
           if (request.url.path == '/api/v1/profile') {
             return http.Response('{"profile":{}}', 200);
           }
-          final ids = (jsonDecode(request.body)['job_ids'] as List)
-              .cast<int>();
+          final ids = (jsonDecode(request.body)['job_ids'] as List).cast<int>();
           calls.add(jsonDecode(request.body) as Map<String, dynamic>);
           return http.Response(
             jsonEncode({
@@ -181,8 +180,7 @@ void main() {
                   for (final id in ids.skip(5))
                     {
                       'job_id': id,
-                      'reason':
-                          'The application limit for this route has been reached for this run.',
+                      'reason': 'The application limit for this route has been reached for this run.',
                     },
                 ],
               },
@@ -247,76 +245,77 @@ void main() {
     },
   );
 
-  testWidgets('more than 100 selected jobs are blocked before review or apply', (
-    tester,
-  ) async {
-    final calls = <http.Request>[];
-    await _pumpJobs(
-      tester,
-      (_) => [for (var id = 1; id <= 105; id++) _job(id)],
-      handler: (request) async {
-        if (request.method == 'GET' && request.url.path == '/api/v1/review') {
-          return http.Response('{"items":[]}', 200);
-        }
-        calls.add(request);
-        return http.Response('{"profile":{}}', 200);
-      },
-    );
-    await tester.tap(find.text('Select all'));
-    await tester.pumpAndSettle();
-    expect(find.text('105 selected'), findsOneWidget);
-    await tester.tap(find.text('Review selected'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Review your next move'), findsNothing);
-    expect(find.textContaining('100'), findsWidgets);
-    expect(calls, isEmpty);
-    await tester.pumpWidget(const SizedBox());
+  testWidgets(
+    'more than 100 selected jobs are blocked before review or apply',
+    (tester) async {
+      final calls = <http.Request>[];
+      await _pumpJobs(
+        tester,
+        (_) => [for (var id = 1; id <= 105; id++) _job(id)],
+        handler: (request) async {
+          if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+            return http.Response('{"items":[]}', 200);
+          }
+          calls.add(request);
+          return http.Response('{"profile":{}}', 200);
+        },
+      );
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('105 selected'), findsOneWidget);
+      await tester.tap(find.text('Review selected'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Review your next move'), findsNothing);
+      expect(find.textContaining('100'), findsWidgets);
+      expect(calls, isEmpty);
+      await tester.pumpWidget(const SizedBox());
 
-    // Also verify GlobalSearchScreen blocks >100 before opening review/apply.
-    await tester.pumpWidget(
-      testApp(
-        const GlobalSearchScreen(),
-        client: testClient(
-          handler: (request) async {
-            if (request.url.path == '/api/v1/profile') {
-              return http.Response('{"profile":{}}', 200);
-            }
-            if (request.url.path == '/api/v1/runs/search-105') {
+      // Also verify GlobalSearchScreen blocks >100 before opening review/apply.
+      await tester.pumpWidget(
+        testApp(
+          const GlobalSearchScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.url.path == '/api/v1/profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
+              if (request.url.path == '/api/v1/runs/search-105') {
+                return http.Response(
+                  '{"state":"ok","running":false,"queued":false}',
+                  200,
+                );
+              }
+              final tool = request.url.path.split('/').last;
+              if (tool == 'apply_to_jobs') calls.add(request);
+              final data = switch (tool) {
+                'global_search' => {'run_id': 'search-105'},
+                'search_results' => {
+                  'jobs': [for (var id = 1; id <= 105; id++) _job(id)],
+                },
+                _ => <String, dynamic>{},
+              };
               return http.Response(
-                '{"state":"ok","running":false,"queued":false}',
+                jsonEncode({'tool': tool, 'is_error': false, 'result': data}),
                 200,
               );
-            }
-            final tool = request.url.path.split('/').last;
-            if (tool == 'apply_to_jobs') calls.add(request);
-            final data = switch (tool) {
-              'global_search' => {'run_id': 'search-105'},
-              'search_results' => {
-                'jobs': [for (var id = 1; id <= 105; id++) _job(id)],
-              },
-              _ => <String, dynamic>{},
-            };
-            return http.Response(
-              jsonEncode({'tool': tool, 'is_error': false, 'result': data}),
-              200,
-            );
-          },
+            },
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Find jobs'));
-    await tester.tap(find.text('Find jobs'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Select available'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Review selected (105)'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Review your next move'), findsNothing);
-    expect(find.textContaining('100'), findsWidgets);
-    expect(calls, isEmpty);
-    await tester.pumpWidget(const SizedBox());
-  });
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Find jobs'));
+      await tester.tap(find.text('Find jobs'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select available'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review selected (105)'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Review your next move'), findsNothing);
+      expect(find.textContaining('100'), findsWidgets);
+      expect(calls, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'N14: filtering out a selected job drops it so Review selected sends only visible ids',
@@ -355,10 +354,7 @@ void main() {
       expect(find.text('1 selected'), findsOneWidget);
 
       final filterField = find.byWidgetPredicate(
-        (w) =>
-            w is TextField &&
-            w.decoration?.hintText ==
-                'Filter this page',
+        (w) => w is TextField && w.decoration?.hintText == 'Filter this page',
       );
       await tester.enterText(filterField, 'Company 22');
       await tester.pumpAndSettle();

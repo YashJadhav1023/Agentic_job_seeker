@@ -149,6 +149,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           : (u.scheme.toLowerCase() == 'https' ? 443 : 80);
       return '${u.scheme.toLowerCase()}://${u.host.toLowerCase()}:$port';
     }
+
     final savedOrigin = originOf(savedUri);
     final newOrigin = originOf(newUri);
     if (savedOrigin.isNotEmpty &&
@@ -330,30 +331,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  static const _byokPresets = <String, ({String label, String url, String model})>{
-    'openai': (
-      label: 'OpenAI',
-      url: 'https://api.openai.com/v1',
-      model: 'gpt-4.1-mini',
-    ),
-    'gemini': (
-      label: 'Gemini',
-      url: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      model: 'gemini-2.5-flash',
-    ),
-    'grok': (
-      label: 'Grok (xAI)',
-      url: 'https://api.x.ai/v1',
-      model: 'grok-3-mini',
-    ),
-    'groq': (
-      label: 'Groq',
-      url: 'https://api.groq.com/openai/v1',
-      model: 'openai/gpt-oss-120b',
-    ),
-  };
+  static const _byokPresets =
+      <String, ({String label, String url, String model})>{
+        'openai': (
+          label: 'OpenAI',
+          url: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+        ),
+        'gemini': (
+          label: 'Gemini',
+          url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+          model: 'gemini-2.5-flash',
+        ),
+        'grok': (
+          label: 'Grok (xAI)',
+          url: 'https://api.x.ai/v1',
+          model: 'grok-3-mini',
+        ),
+        'groq': (
+          label: 'Groq',
+          url: 'https://api.groq.com/openai/v1',
+          model: 'openai/gpt-oss-120b',
+        ),
+      };
 
-  Future<void> _selectAiProvider(String currentDisplay, String currentModel) async {
+  Future<void> _selectAiProvider(
+    String currentDisplay,
+    String currentModel,
+  ) async {
     if (_mutating) return;
     setState(() => _mutating = true);
     var selected = _byokPresets.containsKey(currentDisplay.toLowerCase())
@@ -413,7 +418,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(c, (selected, modelCtrl.text.trim())),
+                onPressed: () =>
+                    Navigator.pop(c, (selected, modelCtrl.text.trim())),
                 child: const Text('Save'),
               ),
             ],
@@ -541,7 +547,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final r = await requireClientFrom(ref)
           .call('unlink_platform', {'platform': platform});
       if (!mounted) return;
-      _snack(r.isError ? (r.error ?? 'failed') : '${_siteLabels[platform] ?? platform} disconnected');
+      _snack(
+        r.isError
+            ? (r.error ?? 'failed')
+            : '${_siteLabels[platform] ?? platform} disconnected',
+      );
       ref.invalidate(statusProvider);
     } catch (e) {
       _snack('$e');
@@ -1273,14 +1283,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     searchKey(
                       'firecrawl',
                       'Firecrawl API key',
-                      saved: 'Saved on server · tap to swap when out of credits',
+                      saved:
+                          'Saved on server · tap to swap when out of credits',
                       empty: 'Optional · reads public company career pages',
                       help: 'Paste a Firecrawl key (fc-...). When credits run out, swap it here to lift cooldown automatically.',
                     ),
                     searchKey(
                       'jina',
                       'Jina Reader API key',
-                      saved: 'Saved on server · tap to swap when out of credits',
+                      saved:
+                          'Saved on server · tap to swap when out of credits',
                       empty: 'Optional \u00B7 page reader (used before Firecrawl if set)',
                       help: 'Paste a Jina Reader key (jina_...). When credits run out, swap it here to lift cooldown automatically.',
                     ),
@@ -1288,7 +1300,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'openwebninja',
                       'OpenWeb Ninja API key',
                       saved: 'Saved on server · primary for Google Jobs & Glassdoor',
-                      empty: 'Optional · primary API for Google Jobs & Glassdoor',
+                      empty:
+                          'Optional · primary API for Google Jobs & Glassdoor',
                       help: 'Paste your OpenWeb Ninja Real-Time Jobs Data X-API-Key. Used first for Google Jobs and Glassdoor.',
                     ),
                     searchKey(
@@ -1599,7 +1612,10 @@ class _GmailLinkDialogState extends State<_GmailLinkDialog> {
               setState(() => _emailError = 'Enter a valid email address.');
               return;
             }
-            Navigator.pop(context, (email: trimmedEmail, pass: _pw.text.trim()));
+            Navigator.pop(context, (
+              email: trimmedEmail,
+              pass: _pw.text.trim(),
+            ));
           },
           child: const Text('Test and save'),
         ),

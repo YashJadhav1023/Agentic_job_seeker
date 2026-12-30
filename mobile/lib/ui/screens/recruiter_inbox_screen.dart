@@ -209,7 +209,8 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
                           ),
                           child: InfoNotice(
                             attention: true,
-                            message: 'Connect Gmail in Settings to scan your inbox.',
+                            message:
+                                'Connect Gmail in Settings to scan your inbox.',
                           ),
                         ),
                       if (replies.isEmpty)

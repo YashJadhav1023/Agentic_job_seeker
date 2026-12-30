@@ -66,7 +66,8 @@ class _NaukriAlertsScreenState extends State<NaukriAlertsScreen> {
                 NrListRow(
                   icon: 'mail',
                   title: 'Automatic alerts',
-                  subtitle: 'Pick up jobs from the Naukri emails in your Gmail.',
+                  subtitle:
+                      'Pick up jobs from the Naukri emails in your Gmail.',
                   onTap: () => showNrSheet<void>(
                     context,
                     builder: (_) => const _AlertSettings(),
@@ -88,25 +89,24 @@ class _NaukriAlertsScreenState extends State<NaukriAlertsScreen> {
                     maxLines: 5,
                     maxLength: 32000,
                     style: nrText(context, size: 15),
-                    decoration:
-                        nrInputDecoration(
-                          context,
-                          hintText: 'Paste the text of a Naukri alert email',
-                          suffixIcon: _text.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Clear links',
-                                  icon: LucideIcon(
-                                    'x',
-                                    size: 19,
-                                    color: AppTheme.textMutedOf(context),
-                                  ),
-                                  onPressed: () => setState(() {
-                                    _text.clear();
-                                    _links = {};
-                                  }),
-                                ),
-                        ).copyWith(counterText: '', hintMaxLines: 3),
+                    decoration: nrInputDecoration(
+                      context,
+                      hintText: 'Paste the text of a Naukri alert email',
+                      suffixIcon: _text.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear links',
+                              icon: LucideIcon(
+                                'x',
+                                size: 19,
+                                color: AppTheme.textMutedOf(context),
+                              ),
+                              onPressed: () => setState(() {
+                                _text.clear();
+                                _links = {};
+                              }),
+                            ),
+                    ).copyWith(counterText: '', hintMaxLines: 3),
                     onChanged: (text) =>
                         setState(() => _links = naukriAlertLinks(text)),
                   ),

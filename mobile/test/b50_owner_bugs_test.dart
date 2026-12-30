@@ -109,7 +109,9 @@ void main() {
           return http.Response('{}', 200);
         },
       );
-      final router = buildRouter(initialLocation: '/jobs?stage=review&job_id=937');
+      final router = buildRouter(
+        initialLocation: '/jobs?stage=review&job_id=937',
+      );
       addTearDown(router.dispose);
       await tester.pumpWidget(
         ProviderScope(
@@ -153,7 +155,9 @@ void main() {
           return http.Response('{}', 200);
         },
       );
-      final router = buildRouter(initialLocation: '/jobs?stage=review&job_id=999');
+      final router = buildRouter(
+        initialLocation: '/jobs?stage=review&job_id=999',
+      );
       addTearDown(router.dispose);
       await tester.pumpWidget(
         ProviderScope(
@@ -320,7 +324,12 @@ void main() {
       expect(find.text('Needs your answers'), findsNothing);
       // Build 75: owner requested a secondary Retry option inside company_site review sheets.
       expect(find.widgetWithText(OutlinedButton, 'Retry'), findsOneWidget);
-      expect(find.text('No editable question was captured. Open the posting to review the form before retrying.'), findsNothing);
+      expect(
+        find.text(
+          'No editable question was captured. Open the posting to review the form before retrying.',
+        ),
+        findsNothing,
+      );
       expect(find.text('Open company site'), findsWidgets);
       expect(find.text('Skip job'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -495,7 +504,8 @@ void main() {
 
       // When the server includes a retry time, preserve it in plain words.
       final statusWithTime = _homeStatus({
-        'naukri_search': 'BLOCKED naukri navigation timeout. Resumes 01:30 tomorrow',
+        'naukri_search':
+            'BLOCKED naukri navigation timeout. Resumes 01:30 tomorrow',
       });
       await tester.pumpWidget(
         ProviderScope(

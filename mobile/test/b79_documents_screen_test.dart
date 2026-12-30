@@ -59,9 +59,7 @@ void main() {
       },
     );
 
-    await tester.pumpWidget(
-      testApp(const DocumentsScreen(), client: client),
-    );
+    await tester.pumpWidget(testApp(const DocumentsScreen(), client: client));
     await tester.pumpAndSettle();
 
     expect(find.text('Attached when a form asks'), findsOneWidget);
@@ -71,7 +69,10 @@ void main() {
       find.byKey(const ValueKey('doc-upload:cover_letter')),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('doc-delete:cover_letter')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('doc-delete:cover_letter')),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('doc-upload:payslips')), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('PAN Card'),

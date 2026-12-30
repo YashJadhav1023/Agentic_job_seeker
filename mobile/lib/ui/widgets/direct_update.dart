@@ -180,8 +180,7 @@ class _DirectUpdatePanelState extends ConsumerState<DirectUpdatePanel> {
       _Stage.checking => 'Checking for updates…',
       _Stage.downloading => 'Downloading and verifying the update…',
       _Stage.opening => 'Opening Android…',
-      _Stage.permission =>
-        'Select Job Seeker and turn on “Allow from this source”. Return here and tap Install update. You can turn the permission off again afterward.',
+      _Stage.permission => 'Select Job Seeker and turn on “Allow from this source”. Return here and tap Install update. You can turn the permission off again afterward.',
       _Stage.ready => 'Verified. Android will ask you to confirm installation.',
       _Stage.opened =>
         'If you closed the installer, tap Install update to try again.',

@@ -55,7 +55,9 @@ void main() {
           client: testClient(
             handler: (request) async {
               final tool = request.url.path.split('/').last;
-              if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
               if (tool == 'global_search') searchCalls++;
               return _toolResponse(tool, {});
             },
@@ -69,10 +71,7 @@ void main() {
       final autoTitle = find.text('Apply automatically');
       await reveal(tester, autoTitle);
       expect(autoTitle, findsOneWidget);
-      expect(
-        find.text('Off. You pick the jobs.'),
-        findsOneWidget,
-      );
+      expect(find.text('Off. You pick the jobs.'), findsOneWidget);
       expect(find.text('Practice mode'), findsNothing);
       expect(find.text('Find jobs'), findsOneWidget);
 
@@ -96,10 +95,7 @@ void main() {
       expect(liveCta, findsOneWidget);
       await tester.tap(liveCta);
       await tester.pumpAndSettle();
-      expect(
-        find.text('Apply to new matches automatically?'),
-        findsOneWidget,
-      );
+      expect(find.text('Apply to new matches automatically?'), findsOneWidget);
       await tester.tap(find.text('Keep reviewing'));
       await tester.pumpAndSettle();
       expect(searchCalls, 0);
@@ -118,7 +114,9 @@ void main() {
           client: testClient(
             handler: (request) async {
               final tool = request.url.path.split('/').last;
-              if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
               if (tool == 'global_search') {
                 final body = jsonDecode(request.body) as Map<String, dynamic>;
                 postedSites = (body['sites'] as List).cast<String>();
@@ -152,7 +150,9 @@ void main() {
         expect(tester.widget<FilterChip>(chip).selected, isFalse);
       }
       expect(
-        find.text('Google Jobs and Glassdoor need an OpenWeb Ninja or SerpApi key, which you add in Settings. Free Feeds need no key.'),
+        find.text(
+          'Google Jobs and Glassdoor need an OpenWeb Ninja or SerpApi key, which you add in Settings. Free Feeds need no key.',
+        ),
         findsOneWidget,
       );
 
@@ -187,7 +187,9 @@ void main() {
           client: testClient(
             handler: (request) async {
               final tool = request.url.path.split('/').last;
-              if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
               if (tool == 'global_search') {
                 return _toolResponse(tool, {'run_id': 'search-s3'});
               }
@@ -211,7 +213,8 @@ void main() {
       await tester.tap(start);
       await tester.pumpAndSettle();
 
-      const hint = 'Tick jobs, then tap Review selected to apply. Tap a job to check the posting and your match first.';
+      const hint =
+          'Tick jobs, then tap Review selected to apply. Tap a job to check the posting and your match first.';
       expect(find.text(hint), findsOneWidget);
       final hintTop = tester.getTopLeft(find.text(hint)).dy;
       final firstCardTop = tester.getTopLeft(find.byType(JobCard).first).dy;

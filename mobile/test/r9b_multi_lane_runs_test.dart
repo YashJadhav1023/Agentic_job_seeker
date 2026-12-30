@@ -45,7 +45,10 @@ Widget _routedApp({
     routes: [
       GoRoute(path: '/', builder: (_, _) => home),
       GoRoute(path: '/jobs', builder: (_, _) => const JobsScreen()),
-      GoRoute(path: '/runs', builder: (_, _) => const Scaffold(body: Text('all-runs'))),
+      GoRoute(
+        path: '/runs',
+        builder: (_, _) => const Scaffold(body: Text('all-runs')),
+      ),
       GoRoute(
         path: '/runs/:id',
         builder: (_, state) =>
@@ -65,10 +68,7 @@ Widget _routedApp({
       if (runDetail != null)
         runDetailProvider.overrideWith((ref, id) => runDetail(id)),
     ],
-    child: MaterialApp.router(
-      theme: AppTheme.darkTheme,
-      routerConfig: router,
-    ),
+    child: MaterialApp.router(theme: AppTheme.darkTheme, routerConfig: router),
   );
 }
 
@@ -205,11 +205,7 @@ void main() {
           jobs: (_) async => {
             'jobs': [
               lane1Complete
-                  ? _job(
-                      17,
-                      status: 'applied',
-                      applicationState: 'applied',
-                    )
+                  ? _job(17, status: 'applied', applicationState: 'applied')
                   : _job(17),
               lane1Complete
                   ? _job(
@@ -337,35 +333,32 @@ void main() {
           final data = switch (tool) {
             'global_search' => {'run_id': 'search-3'},
             'search_results' => {
-              'jobs': [
-                _job(17),
-                _job(18),
-                _job(19, method: 'linkedin'),
-              ],
+              'jobs': [_job(17), _job(18), _job(19, method: 'linkedin')],
             },
-            'apply_to_jobs' => includeJobRunIds
-                ? {
-                    'run_id': 'run-lane-1',
-                    'run_ids': ['run-lane-1', 'run-lane-2', 'run-lane-3'],
-                    'job_run_ids': {
-                      '17': 'run-lane-1',
-                      '18': 'run-lane-2',
-                      '19': 'run-lane-3',
+            'apply_to_jobs' =>
+              includeJobRunIds
+                  ? {
+                      'run_id': 'run-lane-1',
+                      'run_ids': ['run-lane-1', 'run-lane-2', 'run-lane-3'],
+                      'job_run_ids': {
+                        '17': 'run-lane-1',
+                        '18': 'run-lane-2',
+                        '19': 'run-lane-3',
+                      },
+                      'routes': [
+                        {'job_id': 17},
+                        {'job_id': 18},
+                        {'job_id': 19},
+                      ],
+                      'skipped': [],
+                    }
+                  : {
+                      'run_id': 'run-fallback',
+                      'routes': [
+                        {'job_id': 17},
+                      ],
+                      'skipped': [],
                     },
-                    'routes': [
-                      {'job_id': 17},
-                      {'job_id': 18},
-                      {'job_id': 19},
-                    ],
-                    'skipped': [],
-                  }
-                : {
-                    'run_id': 'run-fallback',
-                    'routes': [
-                      {'job_id': 17},
-                    ],
-                    'skipped': [],
-                  },
             'cancel_run' => () {
               final body = jsonDecode(request.body) as Map<String, dynamic>;
               cancelledRuns.add('${body['run_id']}');
@@ -666,32 +659,40 @@ void main() {
   );
 }
 
-
 // Review pass 3 (C7): with several lane runs, a job the server did not map must not be linked to the first lane.
 void c7Tests() {
   test('a job without a mapping gets no run when several lanes started', () {
-    final launch = ApplicationLaunch.fromResult({
-      'run_id': 'run-a',
-      'run_ids': ['run-a', 'run-b'],
-      'job_run_ids': {'1': 'run-a'},
-    }, [1, 2]);
+    final launch = ApplicationLaunch.fromResult(
+      {
+        'run_id': 'run-a',
+        'run_ids': ['run-a', 'run-b'],
+        'job_run_ids': {'1': 'run-a'},
+      },
+      [1, 2],
+    );
     expect(launch.runIdFor(1), 'run-a');
     expect(launch.runIdFor(2), isNull);
   });
 
   test('lanes or job_run_ids that name a second run also stop the guess', () {
-    final viaLanes = ApplicationLaunch.fromResult({
-      'run_id': 'run-a',
-      'lanes': [
-        {'run_id': 'run-a'},
-        {'run_id': 'run-b'},
-      ],
-    }, [1, 2]);
+    final viaLanes = ApplicationLaunch.fromResult(
+      {
+        'run_id': 'run-a',
+        'lanes': [
+          {'run_id': 'run-a'},
+          {'run_id': 'run-b'},
+        ],
+      },
+      [1, 2],
+    );
     expect(viaLanes.runIdFor(2), isNull);
-    final viaMap = ApplicationLaunch.fromResult({
-      'run_id': 'run-a',
-      'job_run_ids': {'1': 'run-b'},
-    }, [1, 2]);
+    final viaMap = ApplicationLaunch.fromResult(
+      {
+        'run_id': 'run-a',
+        'job_run_ids': {'1': 'run-b'},
+      },
+      [1, 2],
+    );
     expect(viaMap.runIdFor(1), 'run-b');
     expect(viaMap.runIdFor(2), isNull);
   });

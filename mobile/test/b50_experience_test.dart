@@ -36,10 +36,7 @@ void main() {
 
     await tester.tap(find.text('DevOps Engineer'));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Asks 3+ years - you have 1'),
-      findsNWidgets(2),
-    );
+    expect(find.textContaining('Asks 3+ years - you have 1'), findsNWidgets(2));
   });
 
   testWidgets('job card hides experience line when JD states no years', (

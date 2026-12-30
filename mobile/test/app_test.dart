@@ -18,11 +18,24 @@ void main() {
         token: 'x' * 40,
         httpClient: MockClient((req) async {
           seen = req;
-          return http.Response(jsonEncode({'tool': 'apply_jobs', 'is_error': false, 'result': {'run_id': 'apply-1'}}), 200);
+          return http.Response(
+            jsonEncode({
+              'tool': 'apply_jobs',
+              'is_error': false,
+              'result': {'run_id': 'apply-1'},
+            }),
+            200,
+          );
         }),
       );
-      final r = await c.call('apply_jobs', {'platform': 'naukri', 'dry_run': true});
-      expect(seen.url.toString(), 'https://jobs.example.com/api/v1/tools/apply_jobs');
+      final r = await c.call('apply_jobs', {
+        'platform': 'naukri',
+        'dry_run': true,
+      });
+      expect(
+        seen.url.toString(),
+        'https://jobs.example.com/api/v1/tools/apply_jobs',
+      );
       expect(seen.headers['Authorization'], 'Bearer ${'x' * 40}');
       expect(jsonDecode(seen.body), {'platform': 'naukri', 'dry_run': true});
       expect(r.runId, 'apply-1');
@@ -33,11 +46,22 @@ void main() {
       final c = ApiClient(
         baseUrl: 'https://h',
         token: 't',
-        httpClient: MockClient((_) async => http.Response(jsonEncode({'detail': 'invalid or missing bearer token'}), 401)),
+        httpClient: MockClient(
+          (_) async => http.Response(
+            jsonEncode({'detail': 'invalid or missing bearer token'}),
+            401,
+          ),
+        ),
       );
       expect(
         () => c.tools(),
-        throwsA(isA<ApiException>().having((e) => e.unauthorized, 'unauthorized', isTrue)),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.unauthorized,
+            'unauthorized',
+            isTrue,
+          ),
+        ),
       );
     });
   });
@@ -48,7 +72,10 @@ void main() {
       'description': 'Send one email',
       'inputSchema': {
         'type': 'object',
-        'properties': {'to': {'type': 'string'}, 'dry_run': {'type': 'boolean', 'default': true}},
+        'properties': {
+          'to': {'type': 'string'},
+          'dry_run': {'type': 'boolean', 'default': true},
+        },
         'required': ['to'],
       },
       'annotations': {'readOnlyHint': false, 'destructiveHint': true},
@@ -60,44 +87,69 @@ void main() {
   });
 
   test('classifyLogLine colours by severity', () {
-    expect(classifyLogLine('Traceback (most recent call last):'), LogLevel.error);
+    expect(
+      classifyLogLine('Traceback (most recent call last):'),
+      LogLevel.error,
+    );
     expect(classifyLogLine('apply failed: timeout'), LogLevel.error);
-    expect(classifyLogLine('captcha detected, platform on cooldown'), LogLevel.warning);
+    expect(
+      classifyLogLine('captcha detected, platform on cooldown'),
+      LogLevel.warning,
+    );
     expect(classifyLogLine('applied to 3 jobs'), LogLevel.success);
     expect(classifyLogLine('searching naukri'), LogLevel.info);
   });
 
-  testWidgets('SchemaForm builds typed args and validates required fields', (tester) async {
+  testWidgets('SchemaForm builds typed args and validates required fields', (
+    tester,
+  ) async {
     Map<String, dynamic> args = {};
     final key = GlobalKey<SchemaFormState>();
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: SchemaForm(
-            key: key,
-            properties: {
-              'email': {'type': 'string'},
-              'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30},
-              'dry_run': {'type': 'boolean', 'default': true},
-              'sites': {'type': 'array', 'items': {'type': 'string', 'enum': ['linkedin', 'indeed']}},
-              'names': {'type': 'array', 'items': {'type': 'string'}},
-            },
-            required: const ['email'],
-            onChanged: (v) => args = v,
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SchemaForm(
+              key: key,
+              properties: {
+                'email': {'type': 'string'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 30},
+                'dry_run': {'type': 'boolean', 'default': true},
+                'sites': {
+                  'type': 'array',
+                  'items': {
+                    'type': 'string',
+                    'enum': ['linkedin', 'indeed'],
+                  },
+                },
+                'names': {
+                  'type': 'array',
+                  'items': {'type': 'string'},
+                },
+              },
+              required: const ['email'],
+              onChanged: (v) => args = v,
+            ),
           ),
         ),
       ),
-    ));
+    );
     await tester.pump();
     expect(key.currentState!.validate(), isFalse); // email missing
 
-    await tester.enterText(find.widgetWithText(TextFormField, 'Email *'), 'hr@acme.in');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Email *'),
+      'hr@acme.in',
+    );
     await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '99');
     await tester.pump();
     expect(key.currentState!.validate(), isFalse); // limit above maximum
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '5');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Names'), 'A B, C D');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Names'),
+      'A B, C D',
+    );
     await tester.tap(find.text('Indeed'));
     await tester.pump();
     expect(key.currentState!.validate(), isTrue);

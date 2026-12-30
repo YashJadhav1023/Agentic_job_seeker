@@ -167,7 +167,11 @@ final _shots = <_Shot>[
     steps: _checkForUpdate,
   ),
   _Shot('home-alerts', '/', steps: (t) => _tap(t, _key('home-bell'))),
-  _Shot('today-applications', '/', steps: (t) => _tap(t, _key('cap:applications'))),
+  _Shot(
+    'today-applications',
+    '/',
+    steps: (t) => _tap(t, _key('cap:applications')),
+  ),
   _Shot('today-emails', '/', steps: (t) => _tap(t, _key('cap:emails'))),
 
   // Search
@@ -222,11 +226,7 @@ final _shots = <_Shot>[
   const _Shot('documents', '/documents'),
   const _Shot('settings', '/settings'),
   const _Shot('settings-server', '/settings?focus=server'),
-  _Shot(
-    'phone-alerts',
-    '/menu',
-    page: () => const PhoneAlertsScreen(),
-  ),
+  _Shot('phone-alerts', '/menu', page: () => const PhoneAlertsScreen()),
   const _Shot('profile', '/settings/profile'),
   const _Shot('profile-answers', '/settings/profile?section=answers'),
   _Shot(
@@ -281,12 +281,20 @@ final _shots = <_Shot>[
     page: () => const SiteLoginsScreen(),
     steps: (t) => _tapText(t, 'Quillstack'),
   ),
-  _Shot('menu-search', '/menu', steps: (t) async {
-    await t.enterText(find.byType(TextField).first, 'email');
-    await _settle(t);
-  }),
+  _Shot(
+    'menu-search',
+    '/menu',
+    steps: (t) async {
+      await t.enterText(find.byType(TextField).first, 'email');
+      await _settle(t);
+    },
+  ),
   _Shot('menu-advanced', '/menu', steps: (t) => _tapText(t, 'Advanced')),
-  _Shot('resume-report', '/tools/verify_resume_pdf', steps: (t) => _tap(t, _buttons(RegExp('^Check resume')))),
+  _Shot(
+    'resume-report',
+    '/tools/verify_resume_pdf',
+    steps: (t) => _tap(t, _buttons(RegExp('^Check resume'))),
+  ),
   const _Shot('naukri-alerts', '/naukri-alerts'),
 
   // Pushed screens
@@ -310,10 +318,14 @@ final _shots = <_Shot>[
   const _Shot('tools', '/tools'),
   const _Shot('autopilot', '/tools/autopilot_run'),
   const _Shot('tool-apply', '/tools/apply_jobs'),
-  _Shot('tool-apply-confirm', '/tools/apply_jobs', steps: (t) async {
-    await _tap(t, find.byKey(const ValueKey('field:dry_run')));
-    await _tap(t, _buttons(RegExp('^Start')));
-  }),
+  _Shot(
+    'tool-apply-confirm',
+    '/tools/apply_jobs',
+    steps: (t) async {
+      await _tap(t, find.byKey(const ValueKey('field:dry_run')));
+      await _tap(t, _buttons(RegExp('^Start')));
+    },
+  ),
   const _Shot('tool-find-emails', '/tools/find_hr_emails'),
   const _Shot('tool-send-emails', '/tools/send_hr_emails'),
   const _Shot('tool-verify-email', '/tools/verify_email'),
@@ -381,7 +393,9 @@ Future<void> _reveal(WidgetTester tester, Finder finder) async {
     }
     final lists = find
         .byWidgetPredicate(
-          (w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+          (w) =>
+              w is Scrollable &&
+              axisDirectionToAxis(w.axisDirection) == Axis.vertical,
         )
         .hitTestable();
     if (lists.evaluate().isEmpty) break;
@@ -406,28 +420,27 @@ Future<void> _tapText(WidgetTester tester, String text) =>
 /// Buttons whose text matches [wording], optionally only inside a [T].
 /// Walks up from each text once: nested descendant/ancestor finders take
 /// minutes on a full page.
-Finder _buttons<T extends Widget>(RegExp wording) => find.byElementPredicate((
-  element,
-) {
-  final widget = element.widget;
-  if (widget is! ButtonStyleButton && widget is! InkWell) return false;
-  if (T != Widget && element.findAncestorWidgetOfExactType<T>() == null) {
-    return false;
-  }
-  var found = false;
-  void visit(Element child) {
-    if (found) return;
-    final text = child.widget;
-    if (text is RichText && wording.hasMatch(text.text.toPlainText())) {
-      found = true;
-      return;
-    }
-    child.visitChildren(visit);
-  }
+Finder _buttons<T extends Widget>(RegExp wording) =>
+    find.byElementPredicate((element) {
+      final widget = element.widget;
+      if (widget is! ButtonStyleButton && widget is! InkWell) return false;
+      if (T != Widget && element.findAncestorWidgetOfExactType<T>() == null) {
+        return false;
+      }
+      var found = false;
+      void visit(Element child) {
+        if (found) return;
+        final text = child.widget;
+        if (text is RichText && wording.hasMatch(text.text.toPlainText())) {
+          found = true;
+          return;
+        }
+        child.visitChildren(visit);
+      }
 
-  element.visitChildren(visit);
-  return found;
-});
+      element.visitChildren(visit);
+      return found;
+    });
 
 /// Presses the main button of the search form: the last button on the page
 /// that says it finds or searches for jobs.
@@ -507,7 +520,8 @@ final _report = <String>[];
 
 List<_Shot> _selectedShots() {
   final wanted = [
-    for (final n in _only.split(',')) if (n.trim().isNotEmpty) n.trim(),
+    for (final n in _only.split(','))
+      if (n.trim().isNotEmpty) n.trim(),
   ];
   if (wanted.isEmpty) return _shots;
   bool matches(String pattern, String name) => pattern.endsWith('*')
@@ -615,9 +629,7 @@ Future<void> _render(WidgetTester tester, _Shot shot, String theme) async {
   GoRouter? router;
   try {
     await container.read(settingsProvider.future);
-    router = buildRouter(
-      initialLocation: shot.openedFrom ?? shot.route,
-    );
+    router = buildRouter(initialLocation: shot.openedFrom ?? shot.route);
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
@@ -789,7 +801,13 @@ void _paintSignInPage(Canvas canvas, Size size) {
     Rect.fromLTWH(0, 0, size.width, 72),
     paint..color = const Color(0xFF22303F),
   );
-  _paintWords(canvas, 'Fernhill Careers', const Offset(40, 20), 28, Colors.white);
+  _paintWords(
+    canvas,
+    'Fernhill Careers',
+    const Offset(40, 20),
+    28,
+    Colors.white,
+  );
   final card = Rect.fromCenter(
     center: Offset(size.width / 2, 420),
     width: 520,
@@ -829,7 +847,13 @@ void _paintCaptcha(Canvas canvas, Size size) {
       Paint()..color = const Color(0xFF9CA3AF),
     );
   }
-  _paintWords(canvas, 'k7 mP4', const Offset(52, 16), 42, const Color(0xFF374151));
+  _paintWords(
+    canvas,
+    'k7 mP4',
+    const Offset(52, 16),
+    42,
+    const Color(0xFF374151),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -905,7 +929,11 @@ class _FakeWebController extends PlatformWebViewController {
           },
         ],
         'manual': [
-          {'id': 'qconsent', 'label': 'I agree to the privacy notice', 'reason': 'consent'},
+          {
+            'id': 'qconsent',
+            'label': 'I agree to the privacy notice',
+            'reason': 'consent',
+          },
         ],
       });
 }
@@ -914,10 +942,8 @@ class _FakeWebWidget extends PlatformWebViewWidget {
   _FakeWebWidget(super.params) : super.implementation();
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    size: Size.infinite,
-    painter: _WebFormPainter(),
-  );
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.infinite, painter: _WebFormPainter());
 }
 
 class _WebFormPainter extends CustomPainter {
@@ -925,11 +951,14 @@ class _WebFormPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     const ink = Color(0xFF22303F);
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, size.width, 52),
-      Paint()..color = ink,
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, 52), Paint()..color = ink);
+    _paintWords(
+      canvas,
+      'Fernhill Careers',
+      const Offset(16, 15),
+      18,
+      Colors.white,
     );
-    _paintWords(canvas, 'Fernhill Careers', const Offset(16, 15), 18, Colors.white);
     _paintWords(canvas, 'DevOps Engineer', const Offset(16, 72), 22, ink);
     for (final (i, (label, value)) in const [
       ('Full name', 'Asha Rao'),
@@ -972,9 +1001,8 @@ String _today(double part) => _local(
 );
 
 /// [days] ago at the given clock time.
-String _past(int days, int hour, int minute) => _local(
-  DateTime(_now.year, _now.month, _now.day - days, hour, minute),
-);
+String _past(int days, int hour, int minute) =>
+    _local(DateTime(_now.year, _now.month, _now.day - days, hour, minute));
 
 String _next(int days, String clock) =>
     '${_local(DateTime(_now.year, _now.month, _now.day + days)).split('T').first}T$clock';
@@ -1033,54 +1061,263 @@ Map<String, dynamic> _job(
 }
 
 final _toApply = [
-  _job(101, 'Platform Engineer', 'Kestrel Systems', 'Bengaluru', 94, 'linkedin', 'scored', .1,
-      matched: ['Kubernetes', 'Terraform', 'AWS', 'Argo CD', 'Prometheus']),
-  _job(102, 'Site Reliability Engineer', 'Orbit Payments', 'Pune', 91, 'naukri', 'scored', .2,
-      matched: ['Kubernetes', 'Grafana', 'Python']),
-  _job(103, 'DevOps Engineer', 'Bluepeak Health', 'Remote, India', 88, 'linkedin', 'running', .3,
-      display: 'running', more: {'active_run_id': 'fx-live', 'application_state': 'running'}),
-  _job(104, 'Cloud Infrastructure Engineer', 'Tidewater Logistics', 'Hyderabad', 86, 'indeed', 'scored', .6),
-  _job(105, 'Senior Kubernetes Engineer', 'Quillstack', 'Remote, India', 84, 'career', 'previewed', 1.1,
-      years: '5 to 9 years'),
-  _job(106, 'DevSecOps Engineer', 'Meridian Bank', 'Mumbai', 81, 'naukri', 'scored', 1.4,
-      matched: ['Docker', 'Jenkins', 'Vault']),
-  _job(107, 'Build and Release Engineer', 'Halcyon Games', 'Bengaluru', 78, 'linkedin', 'new', 2),
-  _job(108, 'Infrastructure Automation Engineer, Developer Experience', 'Saffron Mobility Technologies', 'Gurugram, Haryana', 76, 'glassdoor', 'scored', 2.2),
-  _job(109, 'Systems Engineer', 'Brightwater Energy', 'Chennai', 71, 'indeed', 'retryable', 3,
-      more: {'application_outcome': {'status': 'retryable', 'reason': 'The job site was slow to answer. It will be tried again later.'}}),
-  _job(110, 'AWS Cloud Engineer', 'Lumen Retail', 'Pune', 68, 'naukri', 'scored', 3.5),
-  _job(111, 'Linux Administrator', 'Copperline', 'Noida', 57, 'naukri', 'scored', 4,
-      matched: ['Linux'], years: '2 to 4 years'),
-  _job(112, 'Technical Support Engineer', 'Pinegrove Software', 'Pune', 44, 'indeed', 'new', 5,
-      matched: ['Linux'], years: '1 to 3 years'),
+  _job(
+    101,
+    'Platform Engineer',
+    'Kestrel Systems',
+    'Bengaluru',
+    94,
+    'linkedin',
+    'scored',
+    .1,
+    matched: ['Kubernetes', 'Terraform', 'AWS', 'Argo CD', 'Prometheus'],
+  ),
+  _job(
+    102,
+    'Site Reliability Engineer',
+    'Orbit Payments',
+    'Pune',
+    91,
+    'naukri',
+    'scored',
+    .2,
+    matched: ['Kubernetes', 'Grafana', 'Python'],
+  ),
+  _job(
+    103,
+    'DevOps Engineer',
+    'Bluepeak Health',
+    'Remote, India',
+    88,
+    'linkedin',
+    'running',
+    .3,
+    display: 'running',
+    more: {'active_run_id': 'fx-live', 'application_state': 'running'},
+  ),
+  _job(
+    104,
+    'Cloud Infrastructure Engineer',
+    'Tidewater Logistics',
+    'Hyderabad',
+    86,
+    'indeed',
+    'scored',
+    .6,
+  ),
+  _job(
+    105,
+    'Senior Kubernetes Engineer',
+    'Quillstack',
+    'Remote, India',
+    84,
+    'career',
+    'previewed',
+    1.1,
+    years: '5 to 9 years',
+  ),
+  _job(
+    106,
+    'DevSecOps Engineer',
+    'Meridian Bank',
+    'Mumbai',
+    81,
+    'naukri',
+    'scored',
+    1.4,
+    matched: ['Docker', 'Jenkins', 'Vault'],
+  ),
+  _job(
+    107,
+    'Build and Release Engineer',
+    'Halcyon Games',
+    'Bengaluru',
+    78,
+    'linkedin',
+    'new',
+    2,
+  ),
+  _job(
+    108,
+    'Infrastructure Automation Engineer, Developer Experience',
+    'Saffron Mobility Technologies',
+    'Gurugram, Haryana',
+    76,
+    'glassdoor',
+    'scored',
+    2.2,
+  ),
+  _job(
+    109,
+    'Systems Engineer',
+    'Brightwater Energy',
+    'Chennai',
+    71,
+    'indeed',
+    'retryable',
+    3,
+    more: {
+      'application_outcome': {
+        'status': 'retryable',
+        'reason':
+            'The job site was slow to answer. It will be tried again later.',
+      },
+    },
+  ),
+  _job(
+    110,
+    'AWS Cloud Engineer',
+    'Lumen Retail',
+    'Pune',
+    68,
+    'naukri',
+    'scored',
+    3.5,
+  ),
+  _job(
+    111,
+    'Linux Administrator',
+    'Copperline',
+    'Noida',
+    57,
+    'naukri',
+    'scored',
+    4,
+    matched: ['Linux'],
+    years: '2 to 4 years',
+  ),
+  _job(
+    112,
+    'Technical Support Engineer',
+    'Pinegrove Software',
+    'Pune',
+    44,
+    'indeed',
+    'new',
+    5,
+    matched: ['Linux'],
+    years: '1 to 3 years',
+  ),
 ];
 
 final _applied = [
-  _job(151, 'Senior DevOps Engineer', 'Northwind Labs', 'Bengaluru', 92, 'linkedin', 'applied', .4,
-      more: {
-        'application_dry_run': false,
-        'application_state': 'applied',
-        'application_outcome': {
-          'status': 'applied',
-          'state': 'applied',
-          'submission_attempted': true,
-          'submission_confirmed': true,
-          'evidence': 'LinkedIn showed "Application sent".',
-        },
-      }),
-  _job(152, 'Platform Reliability Engineer', 'Juniper Works', 'Pune', 89, 'naukri', 'applied', .5),
-  _job(153, 'Cloud Engineer', 'Cobalt Robotics', 'Remote, India', 85, 'career', 'applied', 1),
-  _job(154, 'DevOps Lead', 'Tern Analytics', 'Hyderabad', 83, 'linkedin', 'emailed', 1.2),
-  _job(155, 'Kubernetes Engineer', 'Marlowe Insurance', 'Mumbai', 80, 'indeed', 'applied', 2),
-  _job(156, 'SRE II', 'Papaya Commerce', 'Bengaluru', 79, 'linkedin', 'already_applied', 3),
-  _job(157, 'Infrastructure Engineer', 'Slate Telecom', 'Pune', 77, 'naukri', 'applied', 4),
+  _job(
+    151,
+    'Senior DevOps Engineer',
+    'Northwind Labs',
+    'Bengaluru',
+    92,
+    'linkedin',
+    'applied',
+    .4,
+    more: {
+      'application_dry_run': false,
+      'application_state': 'applied',
+      'application_outcome': {
+        'status': 'applied',
+        'state': 'applied',
+        'submission_attempted': true,
+        'submission_confirmed': true,
+        'evidence': 'LinkedIn showed "Application sent".',
+      },
+    },
+  ),
+  _job(
+    152,
+    'Platform Reliability Engineer',
+    'Juniper Works',
+    'Pune',
+    89,
+    'naukri',
+    'applied',
+    .5,
+  ),
+  _job(
+    153,
+    'Cloud Engineer',
+    'Cobalt Robotics',
+    'Remote, India',
+    85,
+    'career',
+    'applied',
+    1,
+  ),
+  _job(
+    154,
+    'DevOps Lead',
+    'Tern Analytics',
+    'Hyderabad',
+    83,
+    'linkedin',
+    'emailed',
+    1.2,
+  ),
+  _job(
+    155,
+    'Kubernetes Engineer',
+    'Marlowe Insurance',
+    'Mumbai',
+    80,
+    'indeed',
+    'applied',
+    2,
+  ),
+  _job(
+    156,
+    'SRE II',
+    'Papaya Commerce',
+    'Bengaluru',
+    79,
+    'linkedin',
+    'already_applied',
+    3,
+  ),
+  _job(
+    157,
+    'Infrastructure Engineer',
+    'Slate Telecom',
+    'Pune',
+    77,
+    'naukri',
+    'applied',
+    4,
+  ),
 ];
 
 final _skipped = [
-  _job(171, 'Java Developer', 'Ravenport', 'Chennai', 31, 'naukri', 'skip', 1,
-      display: 'skipped', matched: const []),
-  _job(172, 'DevOps Engineer', 'Example Staffing', 'Pune', 64, 'indeed', 'skip', 2, display: 'skipped'),
-  _job(173, 'Cloud Architect', 'Ostrich Media', 'Remote, India', 72, 'linkedin', 'closed', 6),
+  _job(
+    171,
+    'Java Developer',
+    'Ravenport',
+    'Chennai',
+    31,
+    'naukri',
+    'skip',
+    1,
+    display: 'skipped',
+    matched: const [],
+  ),
+  _job(
+    172,
+    'DevOps Engineer',
+    'Example Staffing',
+    'Pune',
+    64,
+    'indeed',
+    'skip',
+    2,
+    display: 'skipped',
+  ),
+  _job(
+    173,
+    'Cloud Architect',
+    'Ostrich Media',
+    'Remote, India',
+    72,
+    'linkedin',
+    'closed',
+    6,
+  ),
 ];
 
 Map<String, dynamic> _review(
@@ -1119,31 +1356,98 @@ Map<String, dynamic> _review(
 const _answers = ('requires_input', 'Needs your answers', 'answer');
 
 final _reviewItems = [
-  _review(201, 'Cloud DevOps Engineer', 'Northwind Labs', 'Pune', 93, 'answer',
-      'The form asks something that is not in your saved answers.', _answers,
-      questions: [
-        {'id': 1, 'question': 'What is your notice period?', 'scope': '', 'options': ['Immediate', '15 days', '30 days', '60 days']},
-        {'id': 2, 'question': 'Are you comfortable with weekend on-call shifts?', 'scope': '', 'options': ['Yes', 'No']},
-      ]),
-  _review(202, 'Platform Engineer II', 'Orbit Payments', 'Bengaluru', 87, 'answer',
-      'The form asks something that is not in your saved answers.', _answers,
-      questions: [
-        {'id': 3, 'question': 'How many years have you worked with Terraform?', 'scope': 'orbit payments', 'company': 'Orbit Payments'},
-      ]),
-  _review(203, 'Site Reliability Engineer', 'Meridian Bank', 'Mumbai', 84, 'check_sent',
-      'The form was sent, but no confirmation page appeared.',
-      ('check_sent', 'Check if sent', 'confirm_sent')),
-  _review(204, 'DevOps Engineer', 'Fernhill Software', 'Remote, India', 82, 'company_site',
-      'This employer needs you to create an account on their site.',
-      ('company_site', 'Apply on company site', 'open_site')),
-  _review(205, 'Cloud Engineer', 'Lumen Retail', 'Pune', 76, 'human_check',
-      'The site asks for a human check before it accepts the form.',
-      ('human_check', 'Human check on site', 'solve_on_site')),
-  _review(206, 'Release Engineer', 'Halcyon Games', 'Bengaluru', 73, 'sign_in',
-      'Your Indeed sign-in has expired.',
-      ('sign_in', 'Sign in needed', 'sign_in')),
-  _review(207, 'Systems Engineer', 'Copperline', 'Noida', 48, 'error',
-      'The application page did not load.', ('failed', 'Failed', 'view_reason')),
+  _review(
+    201,
+    'Cloud DevOps Engineer',
+    'Northwind Labs',
+    'Pune',
+    93,
+    'answer',
+    'The form asks something that is not in your saved answers.',
+    _answers,
+    questions: [
+      {
+        'id': 1,
+        'question': 'What is your notice period?',
+        'scope': '',
+        'options': ['Immediate', '15 days', '30 days', '60 days'],
+      },
+      {
+        'id': 2,
+        'question': 'Are you comfortable with weekend on-call shifts?',
+        'scope': '',
+        'options': ['Yes', 'No'],
+      },
+    ],
+  ),
+  _review(
+    202,
+    'Platform Engineer II',
+    'Orbit Payments',
+    'Bengaluru',
+    87,
+    'answer',
+    'The form asks something that is not in your saved answers.',
+    _answers,
+    questions: [
+      {
+        'id': 3,
+        'question': 'How many years have you worked with Terraform?',
+        'scope': 'orbit payments',
+        'company': 'Orbit Payments',
+      },
+    ],
+  ),
+  _review(
+    203,
+    'Site Reliability Engineer',
+    'Meridian Bank',
+    'Mumbai',
+    84,
+    'check_sent',
+    'The form was sent, but no confirmation page appeared.',
+    ('check_sent', 'Check if sent', 'confirm_sent'),
+  ),
+  _review(
+    204,
+    'DevOps Engineer',
+    'Fernhill Software',
+    'Remote, India',
+    82,
+    'company_site',
+    'This employer needs you to create an account on their site.',
+    ('company_site', 'Apply on company site', 'open_site'),
+  ),
+  _review(
+    205,
+    'Cloud Engineer',
+    'Lumen Retail',
+    'Pune',
+    76,
+    'human_check',
+    'The site asks for a human check before it accepts the form.',
+    ('human_check', 'Human check on site', 'solve_on_site'),
+  ),
+  _review(
+    206,
+    'Release Engineer',
+    'Halcyon Games',
+    'Bengaluru',
+    73,
+    'sign_in',
+    'Your Indeed sign-in has expired.',
+    ('sign_in', 'Sign in needed', 'sign_in'),
+  ),
+  _review(
+    207,
+    'Systems Engineer',
+    'Copperline',
+    'Noida',
+    48,
+    'error',
+    'The application page did not load.',
+    ('failed', 'Failed', 'view_reason'),
+  ),
 ];
 
 const _pendingQuestions = [
@@ -1189,11 +1493,42 @@ const _pendingQuestions = [
 ];
 
 const _savedAnswers = [
-  {'id': 11, 'question': 'Expected annual salary?', 'answer': '24,00,000', 'seen': 31, 'scope': ''},
-  {'id': 12, 'question': 'Preferred work location?', 'answer': 'Pune, Bengaluru, Remote', 'seen': 24, 'scope': ''},
-  {'id': 13, 'question': 'Total years of experience?', 'answer': '6', 'seen': 42, 'scope': ''},
-  {'id': 14, 'question': 'Are you authorised to work in India?', 'answer': 'Yes', 'seen': 18, 'scope': ''},
-  {'id': 15, 'question': 'Why do you want to join us?', 'answer': 'I like building reliable platforms that other teams depend on.', 'seen': 4, 'scope': 'kestrel systems', 'company': 'Kestrel Systems'},
+  {
+    'id': 11,
+    'question': 'Expected annual salary?',
+    'answer': '24,00,000',
+    'seen': 31,
+    'scope': '',
+  },
+  {
+    'id': 12,
+    'question': 'Preferred work location?',
+    'answer': 'Pune, Bengaluru, Remote',
+    'seen': 24,
+    'scope': '',
+  },
+  {
+    'id': 13,
+    'question': 'Total years of experience?',
+    'answer': '6',
+    'seen': 42,
+    'scope': '',
+  },
+  {
+    'id': 14,
+    'question': 'Are you authorised to work in India?',
+    'answer': 'Yes',
+    'seen': 18,
+    'scope': '',
+  },
+  {
+    'id': 15,
+    'question': 'Why do you want to join us?',
+    'answer': 'I like building reliable platforms that other teams depend on.',
+    'seen': 4,
+    'scope': 'kestrel systems',
+    'company': 'Kestrel Systems',
+  },
 ];
 
 Map<String, dynamic> _outcome(
@@ -1217,7 +1552,11 @@ Map<String, dynamic> _outcome(
   if (evidence.isNotEmpty) 'evidence': evidence,
   'display': switch (display ?? state) {
     'queued' => _display('running', 'Applying…', 'view_progress'),
-    'requires_input' => _display('requires_input', 'Needs your answers', 'answer'),
+    'requires_input' => _display(
+      'requires_input',
+      'Needs your answers',
+      'answer',
+    ),
     final s => _display(s, _displays[s]!.$1, _displays[s]!.$2),
   },
 };
@@ -1254,106 +1593,278 @@ Map<String, dynamic> _run(
 final _liveOutcomes = [
   for (final j in _applied.take(3))
     _outcome(j, 'applied', evidence: 'The site confirmed the application.'),
-  _outcome(_reviewItems[0], 'requires_input',
-      reason: 'The form asks something that is not in your saved answers.'),
+  _outcome(
+    _reviewItems[0],
+    'requires_input',
+    reason: 'The form asks something that is not in your saved answers.',
+  ),
   _outcome(_toApply[2], 'running'),
-  for (final j in [_toApply[0], _toApply[1], _toApply[3], _toApply[5], _toApply[6]])
+  for (final j in [
+    _toApply[0],
+    _toApply[1],
+    _toApply[3],
+    _toApply[5],
+    _toApply[6],
+  ])
     _outcome(j, 'queued'),
 ];
 
 List<Map<String, dynamic>> _runs(bool quiet) => [
   if (!quiet) ...[
-    _run('fx-live', 'apply-linkedin', _today(.97), state: 'running', origin: 'manual',
-        summary: {'applications_submitted': 3},
-        more: {
-          'application_outcomes': _liveOutcomes,
-          'log_tail': [
-            'Opened LinkedIn with your saved sign-in',
-            'Applied: Senior DevOps Engineer at Northwind Labs',
-            'Applying to DevOps Engineer at Bluepeak Health (5 of 10)',
-          ],
-        }),
-    _run('fx-queued', 'autopilot-email', _today(.98), state: 'queued', origin: 'manual'),
-  ],
-  _run('fx-email-today', 'send-hr-emails', _today(.7), finished: _today(.72),
-      summary: {
-        'emails_sent': 14,
-        'details': {
-          'sent_emails': [
-            for (final c in _contacts.take(6))
-              {
-                'to_email': c['email'],
-                'company': c['company'],
-                'title': 'Platform Engineer',
-                'subject': 'Platform engineer with 6 years on Kubernetes and AWS',
-              },
-          ],
-        },
-      }),
-  _run('fx-naukri-today', 'apply-naukri', _today(.4), finished: _today(.46),
-      summary: {
-        'found': 38,
-        'applications_submitted': 6,
-        'applications_needing_review': 2,
-      },
-      more: {
-        'application_outcomes': [
-          _outcome(_applied[1], 'applied', evidence: 'Naukri showed "Successfully applied".'),
-          _outcome(_applied[4], 'applied', evidence: 'Naukri showed "Successfully applied".'),
-          _outcome(_reviewItems[1], 'requires_input',
-              reason: 'The form asks how many years you have worked with Terraform.'),
-          _outcome(_toApply[8], 'retryable', reason: 'The job site was slow to answer.'),
-          _outcome(_skipped[2], 'closed', reason: 'This job is no longer accepting applications.'),
-        ],
-      }),
-  _run('fx-search-yesterday', 'search-global', _past(1, 18, 5), finished: _past(1, 18, 11),
+    _run(
+      'fx-live',
+      'apply-linkedin',
+      _today(.97),
+      state: 'running',
       origin: 'manual',
-      summary: {
-        'found': 46,
-        'discovered_jobs': [
-          for (final j in _toApply.take(7)) j,
-          {..._skipped[0], 'reason': 'Below your minimum match.'},
-        ],
-      }),
-  _run('fx-linkedin-yesterday', 'apply-linkedin', _past(1, 9, 30), finished: _past(1, 10, 4),
-      summary: {'applications_submitted': 11, 'applications_needing_review': 1}),
-  _run('fx-indeed-failed', 'login-indeed', _past(1, 8, 12), finished: _past(1, 8, 14),
-      state: 'failed', origin: 'manual',
+      summary: {'applications_submitted': 3},
       more: {
+        'application_outcomes': _liveOutcomes,
         'log_tail': [
-          'Opened the Indeed sign-in page',
-          'The sign-in window was closed before it finished',
+          'Opened LinkedIn with your saved sign-in',
+          'Applied: Senior DevOps Engineer at Northwind Labs',
+          'Applying to DevOps Engineer at Bluepeak Health (5 of 10)',
         ],
-      }),
-  _run('fx-email-2', 'send-hr-emails', _past(2, 11, 30), finished: _past(2, 11, 52),
-      summary: {'emails_sent': 18, 'email_failures': 1}),
-  _run('fx-naukri-2', 'apply-naukri', _past(2, 9, 30), finished: _past(2, 9, 58),
-      summary: {'applications_submitted': 7}),
-  _run('fx-practice-3', 'autopilot', _past(3, 15, 20), finished: _past(3, 15, 41),
-      dryRun: true, origin: 'manual', summary: {'previewed': 9, 'drafts': 5}),
-  _run('fx-linkedin-3', 'apply-linkedin', _past(3, 9, 30), finished: _past(3, 9, 55),
-      summary: {'applications_submitted': 4}),
-  _run('fx-stopped-4', 'apply-indeed', _past(4, 16, 2), finished: _past(4, 16, 9),
-      state: 'cancelled', origin: 'manual', summary: {'applications_submitted': 1}),
-  _run('fx-email-4', 'send-hr-emails', _past(4, 11, 30), finished: _past(4, 11, 47),
-      summary: {'emails_sent': 9}),
-  _run('fx-posts-5', 'post-scan', _past(5, 17, 40), finished: _past(5, 17, 48),
-      summary: {'found': 12}),
-  _run('fx-naukri-5', 'apply-naukri', _past(5, 9, 30), finished: _past(5, 10, 1),
-      summary: {'applications_submitted': 8}),
-  _run('fx-auto-6', 'autopilot', _past(6, 9, 30), finished: _past(6, 10, 22),
-      summary: {'applications_submitted': 5, 'emails_sent': 6}),
+      },
+    ),
+    _run(
+      'fx-queued',
+      'autopilot-email',
+      _today(.98),
+      state: 'queued',
+      origin: 'manual',
+    ),
+  ],
+  _run(
+    'fx-email-today',
+    'send-hr-emails',
+    _today(.7),
+    finished: _today(.72),
+    summary: {
+      'emails_sent': 14,
+      'details': {
+        'sent_emails': [
+          for (final c in _contacts.take(6))
+            {
+              'to_email': c['email'],
+              'company': c['company'],
+              'title': 'Platform Engineer',
+              'subject': 'Platform engineer with 6 years on Kubernetes and AWS',
+            },
+        ],
+      },
+    },
+  ),
+  _run(
+    'fx-naukri-today',
+    'apply-naukri',
+    _today(.4),
+    finished: _today(.46),
+    summary: {
+      'found': 38,
+      'applications_submitted': 6,
+      'applications_needing_review': 2,
+    },
+    more: {
+      'application_outcomes': [
+        _outcome(
+          _applied[1],
+          'applied',
+          evidence: 'Naukri showed "Successfully applied".',
+        ),
+        _outcome(
+          _applied[4],
+          'applied',
+          evidence: 'Naukri showed "Successfully applied".',
+        ),
+        _outcome(
+          _reviewItems[1],
+          'requires_input',
+          reason:
+              'The form asks how many years you have worked with Terraform.',
+        ),
+        _outcome(
+          _toApply[8],
+          'retryable',
+          reason: 'The job site was slow to answer.',
+        ),
+        _outcome(
+          _skipped[2],
+          'closed',
+          reason: 'This job is no longer accepting applications.',
+        ),
+      ],
+    },
+  ),
+  _run(
+    'fx-search-yesterday',
+    'search-global',
+    _past(1, 18, 5),
+    finished: _past(1, 18, 11),
+    origin: 'manual',
+    summary: {
+      'found': 46,
+      'discovered_jobs': [
+        for (final j in _toApply.take(7)) j,
+        {..._skipped[0], 'reason': 'Below your minimum match.'},
+      ],
+    },
+  ),
+  _run(
+    'fx-linkedin-yesterday',
+    'apply-linkedin',
+    _past(1, 9, 30),
+    finished: _past(1, 10, 4),
+    summary: {'applications_submitted': 11, 'applications_needing_review': 1},
+  ),
+  _run(
+    'fx-indeed-failed',
+    'login-indeed',
+    _past(1, 8, 12),
+    finished: _past(1, 8, 14),
+    state: 'failed',
+    origin: 'manual',
+    more: {
+      'log_tail': [
+        'Opened the Indeed sign-in page',
+        'The sign-in window was closed before it finished',
+      ],
+    },
+  ),
+  _run(
+    'fx-email-2',
+    'send-hr-emails',
+    _past(2, 11, 30),
+    finished: _past(2, 11, 52),
+    summary: {'emails_sent': 18, 'email_failures': 1},
+  ),
+  _run(
+    'fx-naukri-2',
+    'apply-naukri',
+    _past(2, 9, 30),
+    finished: _past(2, 9, 58),
+    summary: {'applications_submitted': 7},
+  ),
+  _run(
+    'fx-practice-3',
+    'autopilot',
+    _past(3, 15, 20),
+    finished: _past(3, 15, 41),
+    dryRun: true,
+    origin: 'manual',
+    summary: {'previewed': 9, 'drafts': 5},
+  ),
+  _run(
+    'fx-linkedin-3',
+    'apply-linkedin',
+    _past(3, 9, 30),
+    finished: _past(3, 9, 55),
+    summary: {'applications_submitted': 4},
+  ),
+  _run(
+    'fx-stopped-4',
+    'apply-indeed',
+    _past(4, 16, 2),
+    finished: _past(4, 16, 9),
+    state: 'cancelled',
+    origin: 'manual',
+    summary: {'applications_submitted': 1},
+  ),
+  _run(
+    'fx-email-4',
+    'send-hr-emails',
+    _past(4, 11, 30),
+    finished: _past(4, 11, 47),
+    summary: {'emails_sent': 9},
+  ),
+  _run(
+    'fx-posts-5',
+    'post-scan',
+    _past(5, 17, 40),
+    finished: _past(5, 17, 48),
+    summary: {'found': 12},
+  ),
+  _run(
+    'fx-naukri-5',
+    'apply-naukri',
+    _past(5, 9, 30),
+    finished: _past(5, 10, 1),
+    summary: {'applications_submitted': 8},
+  ),
+  _run(
+    'fx-auto-6',
+    'autopilot',
+    _past(6, 9, 30),
+    finished: _past(6, 10, 22),
+    summary: {'applications_submitted': 5, 'emails_sent': 6},
+  ),
 ];
 
 const _contacts = [
-  {'email': 'talent@kestrel.example', 'company': 'Kestrel Systems', 'role': 'Talent Partner', 'city': 'Bengaluru', 'confidence': 'high', 'status': 'new'},
-  {'email': 'meera.iyer@orbitpay.example', 'company': 'Orbit Payments', 'role': 'Senior Recruiter', 'city': 'Pune', 'confidence': 'high', 'status': 'emailed'},
-  {'email': 'careers@bluepeak.example', 'company': 'Bluepeak Health', 'role': 'HR Manager', 'city': 'Remote', 'confidence': 'high', 'status': 'emailed'},
-  {'email': 'hiring@tidewater.example', 'company': 'Tidewater Logistics', 'role': 'Hiring Manager', 'city': 'Hyderabad', 'confidence': 'medium', 'status': 'new'},
-  {'email': 'jobs@quillstack.example', 'company': 'Quillstack', 'role': 'People Operations', 'city': 'Remote', 'confidence': 'high', 'status': 'new'},
-  {'email': 'arun.nair@meridianbank.example', 'company': 'Meridian Bank', 'role': 'Technical Recruiter', 'city': 'Mumbai', 'confidence': 'medium', 'status': 'emailed'},
-  {'email': 'people@halcyon.example', 'company': 'Halcyon Games', 'role': 'Talent Lead', 'city': 'Bengaluru', 'confidence': 'low', 'status': 'new'},
-  {'email': 'recruitment@saffronmobility.example', 'company': 'Saffron Mobility Technologies', 'role': 'Recruiter', 'city': 'Gurugram', 'confidence': 'high', 'status': 'new'},
+  {
+    'email': 'talent@kestrel.example',
+    'company': 'Kestrel Systems',
+    'role': 'Talent Partner',
+    'city': 'Bengaluru',
+    'confidence': 'high',
+    'status': 'new',
+  },
+  {
+    'email': 'meera.iyer@orbitpay.example',
+    'company': 'Orbit Payments',
+    'role': 'Senior Recruiter',
+    'city': 'Pune',
+    'confidence': 'high',
+    'status': 'emailed',
+  },
+  {
+    'email': 'careers@bluepeak.example',
+    'company': 'Bluepeak Health',
+    'role': 'HR Manager',
+    'city': 'Remote',
+    'confidence': 'high',
+    'status': 'emailed',
+  },
+  {
+    'email': 'hiring@tidewater.example',
+    'company': 'Tidewater Logistics',
+    'role': 'Hiring Manager',
+    'city': 'Hyderabad',
+    'confidence': 'medium',
+    'status': 'new',
+  },
+  {
+    'email': 'jobs@quillstack.example',
+    'company': 'Quillstack',
+    'role': 'People Operations',
+    'city': 'Remote',
+    'confidence': 'high',
+    'status': 'new',
+  },
+  {
+    'email': 'arun.nair@meridianbank.example',
+    'company': 'Meridian Bank',
+    'role': 'Technical Recruiter',
+    'city': 'Mumbai',
+    'confidence': 'medium',
+    'status': 'emailed',
+  },
+  {
+    'email': 'people@halcyon.example',
+    'company': 'Halcyon Games',
+    'role': 'Talent Lead',
+    'city': 'Bengaluru',
+    'confidence': 'low',
+    'status': 'new',
+  },
+  {
+    'email': 'recruitment@saffronmobility.example',
+    'company': 'Saffron Mobility Technologies',
+    'role': 'Recruiter',
+    'city': 'Gurugram',
+    'confidence': 'high',
+    'status': 'new',
+  },
 ];
 
 const _weekdays = ['mon', 'tue', 'wed', 'thu', 'fri'];
@@ -1369,7 +1880,12 @@ Map<String, dynamic> _alarmList() => {
       'enabled': true,
       'dry_run': false,
       'next': _next(1, '09:30'),
-      'last': {'at': _today(.4), 'runs': [{'run_id': 'fx-naukri-today'}]},
+      'last': {
+        'at': _today(.4),
+        'runs': [
+          {'run_id': 'fx-naukri-today'},
+        ],
+      },
     },
     {
       'id': 'al-2',
@@ -1413,28 +1929,59 @@ Map<String, dynamic> _profile() => {
     'headline': 'DevOps engineer building reliable cloud platforms',
     'experience_years': 6,
     'resume_path': '/data/resume.pdf',
-    'location': {'city': 'Pune', 'state': 'Maharashtra', 'country': 'India', 'postal_code': '411001'},
+    'location': {
+      'city': 'Pune',
+      'state': 'Maharashtra',
+      'country': 'India',
+      'postal_code': '411001',
+    },
     'willing_to_relocate': 'Yes',
     'work_authorization': 'Yes',
     'requires_sponsorship': 'No',
-    'education': {'degree': 'B.E.', 'branch': 'Computer Engineering', 'university': 'Example Institute of Technology', 'graduation_year': 2020, 'gpa': '8.4'},
+    'education': {
+      'degree': 'B.E.',
+      'branch': 'Computer Engineering',
+      'university': 'Example Institute of Technology',
+      'graduation_year': 2020,
+      'gpa': '8.4',
+    },
     'linkedin': 'https://www.linkedin.com/in/example',
     'github': 'https://github.com/example',
-    'cover_note': 'I build and run cloud platforms that product teams can trust.',
+    'cover_note':
+        'I build and run cloud platforms that product teams can trust.',
     'master_prompt': 'Six years in DevOps. Strong in Kubernetes, Terraform and AWS. Prefers product companies.',
   },
-  'compensation': {'current_ctc_inr': 1600000, 'expected_ctc_inr': 2400000, 'min_ctc_inr': 2000000, 'notice_period_days': 30, 'serving_notice': 'No'},
-  'experience': {'current_title': 'DevOps Engineer', 'current_company': 'Example Cloud Services'},
+  'compensation': {
+    'current_ctc_inr': 1600000,
+    'expected_ctc_inr': 2400000,
+    'min_ctc_inr': 2000000,
+    'notice_period_days': 30,
+    'serving_notice': 'No',
+  },
+  'experience': {
+    'current_title': 'DevOps Engineer',
+    'current_company': 'Example Cloud Services',
+  },
   'search': {
-    'keywords': ['DevOps Engineer', 'Site Reliability Engineer', 'Platform Engineer'],
+    'keywords': [
+      'DevOps Engineer',
+      'Site Reliability Engineer',
+      'Platform Engineer',
+    ],
     'skills': ['Kubernetes', 'Terraform', 'AWS', 'Docker', 'Python'],
     'locations': ['Pune', 'Bengaluru', 'Remote'],
     'min_job_years': 4,
     'max_job_years': 9,
   },
-  'screening': {'work_mode': 'Hybrid', 'is_18_or_older': true, 'skill_years': {'Kubernetes': 5, 'Terraform': 4, 'AWS': 6}},
+  'screening': {
+    'work_mode': 'Hybrid',
+    'is_18_or_older': true,
+    'skill_years': {'Kubernetes': 5, 'Terraform': 4, 'AWS': 6},
+  },
   'safety': {'confirmed_by_user': true, 'dry_run_default': false},
-  'autopilot': {'company_blocklist': ['example-employer', 'example-staffing']},
+  'autopilot': {
+    'company_blocklist': ['example-employer', 'example-staffing'],
+  },
 };
 
 Map<String, dynamic> _tool(
@@ -1446,28 +1993,56 @@ Map<String, dynamic> _tool(
 }) => {
   'name': name,
   'description': description,
-  'inputSchema': {'type': 'object', 'properties': properties, 'required': required},
+  'inputSchema': {
+    'type': 'object',
+    'properties': properties,
+    'required': required,
+  },
   'annotations': {'readOnlyHint': !acts, 'destructiveHint': acts},
 };
 
-Map<String, dynamic> _text(String description) => {'type': 'string', 'description': description};
-const _practice = {'type': 'boolean', 'default': true, 'description': 'Practise without sending anything.'};
-Map<String, dynamic> _count(int value, int max) =>
-    {'type': 'integer', 'default': value, 'minimum': 1, 'maximum': max, 'description': 'The most to handle in one run.'};
+Map<String, dynamic> _text(String description) => {
+  'type': 'string',
+  'description': description,
+};
+const _practice = {
+  'type': 'boolean',
+  'default': true,
+  'description': 'Practise without sending anything.',
+};
+Map<String, dynamic> _count(int value, int max) => {
+  'type': 'integer',
+  'default': value,
+  'minimum': 1,
+  'maximum': max,
+  'description': 'The most to handle in one run.',
+};
 const _boards = ['linkedin', 'naukri', 'indeed'];
 
 final _tools = [
   _tool('hub_status', 'Server readiness and today\'s totals.', {}),
   _tool('tracker_report', 'Application and email totals.', {}),
-  _tool('global_search', 'Search every job board.', {'query': _text('Role or skill')}),
+  _tool('global_search', 'Search every job board.', {
+    'query': _text('Role or skill'),
+  }),
   _tool('list_jobs', 'Saved jobs.', {'limit': _count(30, 200)}),
   _tool('apply_jobs', 'Search and apply on job boards.', {
-    'platform': {'type': 'string', 'enum': _boards, 'default': 'linkedin', 'description': 'Job board'},
+    'platform': {
+      'type': 'string',
+      'enum': _boards,
+      'default': 'linkedin',
+      'description': 'Job board',
+    },
     'limit': _count(25, 100),
     'dry_run': _practice,
   }, acts: true),
   _tool('autopilot_run', 'Search, match, apply and email.', {
-    'platforms': {'type': 'array', 'items': {'type': 'string', 'enum': _boards}, 'default': _boards, 'description': 'Job boards'},
+    'platforms': {
+      'type': 'array',
+      'items': {'type': 'string', 'enum': _boards},
+      'default': _boards,
+      'description': 'Job boards',
+    },
     'max_applications': _count(25, 100),
     'max_emails': _count(20, 100),
     'dry_run': _practice,
@@ -1483,15 +2058,54 @@ final _tools = [
     'limit': _count(10, 50),
     'dry_run': _practice,
   }, acts: true),
-  _tool('find_company_emails', 'Find contacts at one company.', {'company': _text('Company name'), 'domain': _text('Company website')}, required: ['company']),
-  _tool('verify_email', 'Check an address.', {'email': _text('Email address')}, required: ['email']),
-  _tool('compose_email', 'Draft an application email.', {'job_id': {'type': 'integer', 'description': 'Saved job number'}}, required: ['job_id']),
-  _tool('send_email', 'Send one email.', {'to': _text('Recipient'), 'subject': _text('Subject'), 'body': _text('Message'), 'dry_run': _practice}, required: ['to', 'subject', 'body'], acts: true),
-  _tool('scan_hiring_posts', 'Find hiring posts.', {'keywords': _text('Roles')}),
-  _tool('career_scan', 'Search company career pages.', {'company': _text('Company name')}),
-  _tool('career_apply', 'Apply on company career pages.', {'limit': _count(10, 50), 'dry_run': _practice}, acts: true),
-  _tool('sync_resume', 'Update the Naukri resume.', {'dry_run': _practice}, acts: true),
-  _tool('login_platform', 'Link a job board.', {'platform': {'type': 'string', 'enum': _boards}}),
+  _tool(
+    'find_company_emails',
+    'Find contacts at one company.',
+    {'company': _text('Company name'), 'domain': _text('Company website')},
+    required: ['company'],
+  ),
+  _tool(
+    'verify_email',
+    'Check an address.',
+    {'email': _text('Email address')},
+    required: ['email'],
+  ),
+  _tool(
+    'compose_email',
+    'Draft an application email.',
+    {
+      'job_id': {'type': 'integer', 'description': 'Saved job number'},
+    },
+    required: ['job_id'],
+  ),
+  _tool(
+    'send_email',
+    'Send one email.',
+    {
+      'to': _text('Recipient'),
+      'subject': _text('Subject'),
+      'body': _text('Message'),
+      'dry_run': _practice,
+    },
+    required: ['to', 'subject', 'body'],
+    acts: true,
+  ),
+  _tool('scan_hiring_posts', 'Find hiring posts.', {
+    'keywords': _text('Roles'),
+  }),
+  _tool('career_scan', 'Search company career pages.', {
+    'company': _text('Company name'),
+  }),
+  _tool('career_apply', 'Apply on company career pages.', {
+    'limit': _count(10, 50),
+    'dry_run': _practice,
+  }, acts: true),
+  _tool('sync_resume', 'Update the Naukri resume.', {
+    'dry_run': _practice,
+  }, acts: true),
+  _tool('login_platform', 'Link a job board.', {
+    'platform': {'type': 'string', 'enum': _boards},
+  }),
 ];
 
 /// Answers the app's requests from the fixtures above.
@@ -1550,13 +2164,17 @@ class _FakeServer {
         return http.Response.bytes(_captcha, 200);
       }
       if (path.endsWith('/frame')) {
-        return http.Response.bytes(_signInPage, 200, headers: {
-          'x-page-width': '1280',
-          'x-page-height': '780',
-          'x-page-url': 'https%3A%2F%2Fcareers.fernhill.example%2Fsign-in',
-          'x-page-title': 'Sign%20in',
-          'etag': 'fixture',
-        });
+        return http.Response.bytes(
+          _signInPage,
+          200,
+          headers: {
+            'x-page-width': '1280',
+            'x-page-height': '780',
+            'x-page-url': 'https%3A%2F%2Fcareers.fernhill.example%2Fsign-in',
+            'x-page-title': 'Sign%20in',
+            'etag': 'fixture',
+          },
+        );
       }
       return _json({'ok': true});
     }
@@ -1576,17 +2194,31 @@ class _FakeServer {
                 },
                 'safety': {'confirmed_by_user': false},
               }
-            : _profile(), 'yaml': 'applicant:\n  name: Asha Rao\n', 'autopilot': _profile()['autopilot']},
+            : _profile(),
+        'yaml': 'applicant:\n  name: Asha Rao\n',
+        'autopilot': _profile()['autopilot'],
+      },
       '/form-questions' => {'questions': _questions(request.url)},
       '/today' => _todayActivity(),
       '/accounts' => {'platforms': _sessions},
-      '/resume' => {'exists': !world.newUser, 'experience': {'estimated_years': 6}},
+      '/resume' => {
+        'exists': !world.newUser,
+        'experience': {'estimated_years': 6},
+      },
       '/documents' => {'documents': _documents(_empty)},
       '/form-layouts' => {
         'layouts': [
           if (!_empty)
             for (final (i, ats) in ['greenhouse', 'lever', 'workday'].indexed)
-              {'id': i + 1, 'ats': ats, 'host': '$ats.example', 'step_kind': 'form', 'success_count': 9 - i * 3, 'fail_count': i, 'last_status': 'verified'},
+              {
+                'id': i + 1,
+                'ats': ats,
+                'host': '$ats.example',
+                'step_kind': 'form',
+                'success_count': 9 - i * 3,
+                'fail_count': i,
+                'last_status': 'verified',
+              },
         ],
       },
       '/site-accounts' => {
@@ -1599,11 +2231,21 @@ class _FakeServer {
       },
       '/conversion' => {
         'platforms': [
-          {'source': 'linkedin', 'jobs': 212, 'applied': 68, 'applied_pct': 32.1},
+          {
+            'source': 'linkedin',
+            'jobs': 212,
+            'applied': 68,
+            'applied_pct': 32.1,
+          },
           {'source': 'naukri', 'jobs': 164, 'applied': 57, 'applied_pct': 34.8},
           {'source': 'indeed', 'jobs': 71, 'applied': 12, 'applied_pct': 16.9},
         ],
-        'phone': {'offered': 9, 'opened': 6, 'confirmed': 4, 'completion_pct': 44.4},
+        'phone': {
+          'offered': 9,
+          'opened': 6,
+          'confirmed': 4,
+          'completion_pct': 44.4,
+        },
       },
       '/analytics/funnel' => _funnel,
       '/emails/replies' => {'replies': _empty ? const [] : _replies},
@@ -1639,15 +2281,28 @@ class _FakeServer {
         'matched_keywords': ['Kubernetes', 'Terraform', 'AWS'],
         'missing_keywords': ['Ansible', 'GitOps'],
         'breakdown': [
-          {'part': 'Contact details', 'points': 7, 'max': 10, 'reason': 'Missing a portfolio link.'},
-          {'part': 'Numbers and results', 'points': 4, 'max': 10, 'reason': 'Found numbers in only 1 line.'},
+          {
+            'part': 'Contact details',
+            'points': 7,
+            'max': 10,
+            'reason': 'Missing a portfolio link.',
+          },
+          {
+            'part': 'Numbers and results',
+            'points': 4,
+            'max': 10,
+            'reason': 'Found numbers in only 1 line.',
+          },
         ],
         'fixes': [
           'Add numbers or results to at least 3 bullet points.',
           'Add a portfolio link near the top.',
         ],
         'roles': [
-          {'title': 'DevOps Engineer', 'why': 'Matches Docker, Kubernetes and Terraform.'},
+          {
+            'title': 'DevOps Engineer',
+            'why': 'Matches Docker, Kubernetes and Terraform.',
+          },
           {'title': 'Cloud Engineer', 'why': 'Matches AWS and Terraform.'},
         ],
         'roles_source': 'ollama',
@@ -1661,7 +2316,8 @@ class _FakeServer {
     'hub_status' => _status(),
     'list_jobs' => _listJobs(args),
     'list_hr_contacts' => {'contacts': _empty ? const [] : _contacts},
-    'alarm_list' => _empty ? {..._alarmList(), 'alarms': const []} : _alarmList(),
+    'alarm_list' =>
+      _empty ? {..._alarmList(), 'alarms': const []} : _alarmList(),
     'attention_list' => {'requests': world.attention ? _attention : const []},
     'tracker_report' => _tracker,
     'whatsapp_status' => {
@@ -1703,10 +2359,21 @@ class _FakeServer {
         'bytes': 184320,
         'uploaded_at': _past(12, 10, 15),
         'sha256': 'fixture',
-        'skills': ['Kubernetes', 'Docker', 'Terraform', 'AWS', 'Python', 'Prometheus'],
+        'skills': [
+          'Kubernetes',
+          'Docker',
+          'Terraform',
+          'AWS',
+          'Python',
+          'Prometheus',
+        ],
       },
     },
-    'keywords': ['DevOps Engineer', 'Site Reliability Engineer', 'Platform Engineer'],
+    'keywords': [
+      'DevOps Engineer',
+      'Site Reliability Engineer',
+      'Platform Engineer',
+    ],
     'locations': ['Pune', 'Bengaluru', 'Remote'],
     'missing_profile_fields': world.newUser
         ? ['applicant.phone', 'compensation.expected_ctc_inr']
@@ -1751,7 +2418,14 @@ class _FakeServer {
     },
     'key_cooldowns': const <String, dynamic>{},
     'key_env_overrides': const <String, dynamic>{},
-    'llm': {'ready': true, 'provider': 'openai', 'display_provider': 'groq', 'model': 'example-model', 'byok_provider': '', 'byok_saved': false},
+    'llm': {
+      'ready': true,
+      'provider': 'openai',
+      'display_provider': 'groq',
+      'model': 'example-model',
+      'byok_provider': '',
+      'byok_saved': false,
+    },
     'chromium_installed': true,
     'commit': 'f1x7ure00000',
   };
@@ -1759,10 +2433,19 @@ class _FakeServer {
   Map<String, dynamic> _queue() => {
     'running': _calm
         ? const []
-        : [{'run_id': 'fx-live', 'kind': 'apply-linkedin'}],
+        : [
+            {'run_id': 'fx-live', 'kind': 'apply-linkedin'},
+          ],
     'queued': _calm
         ? const []
-        : [{'run_id': 'fx-queued', 'kind': 'autopilot-email', 'position': 1, 'dry_run': false}],
+        : [
+            {
+              'run_id': 'fx-queued',
+              'kind': 'autopilot-email',
+              'position': 1,
+              'dry_run': false,
+            },
+          ],
     'max_parallel': 4,
   };
 
@@ -1805,12 +2488,20 @@ class _FakeServer {
 
   Map<String, dynamic> _runDetail(String id) {
     if (id == 'fx-search-now') {
-      return _run(id, 'search-global', _today(.99),
-          state: world.searchDone ? 'ok' : 'running',
-          origin: 'manual',
-          more: {
-            'log_tail': ['LinkedIn: 14 jobs found', 'Naukri: 11 jobs found', 'Indeed: searching'],
-          });
+      return _run(
+        id,
+        'search-global',
+        _today(.99),
+        state: world.searchDone ? 'ok' : 'running',
+        origin: 'manual',
+        more: {
+          'log_tail': [
+            'LinkedIn: 14 jobs found',
+            'Naukri: 11 jobs found',
+            'Indeed: searching',
+          ],
+        },
+      );
     }
     return _runs(false).firstWhere((r) => r['run_id'] == id);
   }
@@ -1822,13 +2513,37 @@ class _FakeServer {
     // The same nine applications and fourteen emails the counters report.
     final jobs = [
       ..._applied,
-      _job(158, 'Observability Engineer', 'Wrenfield Labs', 'Pune', 82, 'linkedin', 'applied', .5),
-      _job(159, 'DevOps Consultant', 'Alder and Finch', 'Mumbai', 74, 'naukri', 'applied', .5),
+      _job(
+        158,
+        'Observability Engineer',
+        'Wrenfield Labs',
+        'Pune',
+        82,
+        'linkedin',
+        'applied',
+        .5,
+      ),
+      _job(
+        159,
+        'DevOps Consultant',
+        'Alder and Finch',
+        'Mumbai',
+        74,
+        'naukri',
+        'applied',
+        .5,
+      ),
     ];
     return {
       'applications': [
         for (final (i, j) in jobs.take(world.quiet ? 6 : 9).indexed)
-          {'title': j['title'], 'company': j['company'], 'platform': j['source'], 'at': _today(.96 - i * .06), 'url': j['url']},
+          {
+            'title': j['title'],
+            'company': j['company'],
+            'platform': j['source'],
+            'at': _today(.96 - i * .06),
+            'url': j['url'],
+          },
       ],
       'emails_sent': [
         for (var i = 0; i < 14; i++)
@@ -1862,7 +2577,9 @@ final _attention = [
     'site': 'Northwind Labs',
     'job': 'Cloud DevOps Engineer at Northwind Labs',
     'reason': 'What is your notice period?',
-    'expect': jsonEncode({'choices': ['Immediate', '15 days', '30 days', '60 days']}),
+    'expect': jsonEncode({
+      'choices': ['Immediate', '15 days', '30 days', '60 days'],
+    }),
     'minutes_left': 18,
     'needs_value': true,
   },
@@ -1881,14 +2598,62 @@ final _attention = [
 
 List<Map<String, dynamic>> _documents(bool empty) => [
   for (final (type, tier, label, about, file) in const [
-    ('cover_letter', 'auto', 'Cover letter', 'Attached when a form asks for one.', 'Cover_letter.pdf'),
-    ('certifications', 'auto', 'Certifications', 'Cloud, Kubernetes and Terraform certificates.', 'Certificates.pdf'),
-    ('degree', 'auto', 'Degree and marksheets', 'Degree certificate or transcripts.', ''),
-    ('photo', 'auto', 'Passport-size photo', 'Used by some Indian job portals.', ''),
-    ('payslips', 'ask', "Last 3 months' payslips", 'Asked for at offer stage. You approve each use.', 'Payslips.pdf'),
-    ('offer_letter', 'ask', 'Offer or appraisal letter', 'You approve each use.', ''),
-    ('aadhaar', 'blocked', 'Aadhaar', 'Never stored. Share it yourself with the employer.', ''),
-    ('pan', 'blocked', 'PAN card', 'Never stored. Share it yourself with the employer.', ''),
+    (
+      'cover_letter',
+      'auto',
+      'Cover letter',
+      'Attached when a form asks for one.',
+      'Cover_letter.pdf',
+    ),
+    (
+      'certifications',
+      'auto',
+      'Certifications',
+      'Cloud, Kubernetes and Terraform certificates.',
+      'Certificates.pdf',
+    ),
+    (
+      'degree',
+      'auto',
+      'Degree and marksheets',
+      'Degree certificate or transcripts.',
+      '',
+    ),
+    (
+      'photo',
+      'auto',
+      'Passport-size photo',
+      'Used by some Indian job portals.',
+      '',
+    ),
+    (
+      'payslips',
+      'ask',
+      "Last 3 months' payslips",
+      'Asked for at offer stage. You approve each use.',
+      'Payslips.pdf',
+    ),
+    (
+      'offer_letter',
+      'ask',
+      'Offer or appraisal letter',
+      'You approve each use.',
+      '',
+    ),
+    (
+      'aadhaar',
+      'blocked',
+      'Aadhaar',
+      'Never stored. Share it yourself with the employer.',
+      '',
+    ),
+    (
+      'pan',
+      'blocked',
+      'PAN card',
+      'Never stored. Share it yourself with the employer.',
+      '',
+    ),
   ])
     {
       'doc_type': type,
@@ -1897,7 +2662,10 @@ List<Map<String, dynamic>> _documents(bool empty) => [
       'description': about,
       'allowed_exts': ['.pdf'],
       'exists': !empty && file.isNotEmpty,
-      if (!empty && file.isNotEmpty) ...{'filename': file, 'size_bytes': 248832},
+      if (!empty && file.isNotEmpty) ...{
+        'filename': file,
+        'size_bytes': 248832,
+      },
     },
 ];
 
@@ -1935,25 +2703,63 @@ final _replies = [
 ];
 
 final _tracker = {
-  'totals': {'emails_sent': 214, 'applications': 137, 'jobs_found': 447, 'hr_contacts': 163, 'emails_failed': 6},
+  'totals': {
+    'emails_sent': 214,
+    'applications': 137,
+    'jobs_found': 447,
+    'hr_contacts': 163,
+    'emails_failed': 6,
+  },
   'emails_sent_today': 14,
   'applications_today': 9,
   'last_7_days': [
-    for (final (i, (emails, applications)) in const [(6, 5), (0, 8), (9, 1), (0, 4), (18, 7), (0, 11), (14, 9)].indexed)
-      {'day': _past(6 - i, 0, 0).split('T').first, 'emails': emails, 'applications': applications},
+    for (final (i, (emails, applications)) in const [
+      (6, 5),
+      (0, 8),
+      (9, 1),
+      (0, 4),
+      (18, 7),
+      (0, 11),
+      (14, 9),
+    ].indexed)
+      {
+        'day': _past(6 - i, 0, 0).split('T').first,
+        'emails': emails,
+        'applications': applications,
+      },
   ],
-  'jobs_by_status': {'scored': 182, 'applied': 137, 'emailed': 31, 'skip': 84, 'error': 13},
+  'jobs_by_status': {
+    'scored': 182,
+    'applied': 137,
+    'emailed': 31,
+    'skip': 84,
+    'error': 13,
+  },
   'applications_by_platform': {'linkedin': 68, 'naukri': 57, 'indeed': 12},
   'top_waiting_jobs': [
-    for (final j in _toApply.take(5)) {'title': j['title'], 'company': j['company'], 'score': j['score']},
+    for (final j in _toApply.take(5))
+      {'title': j['title'], 'company': j['company'], 'score': j['score']},
   ],
   'recent_emails': [
     for (final (i, c) in _contacts.take(4).indexed)
-      {'to_email': c['email'], 'subject': 'Platform engineer with 6 years on Kubernetes and AWS', 'result': i == 3 ? 'failed: mailbox full' : 'sent'},
+      {
+        'to_email': c['email'],
+        'subject': 'Platform engineer with 6 years on Kubernetes and AWS',
+        'result': i == 3 ? 'failed: mailbox full' : 'sent',
+      },
   ],
   'automation_7d': {
-    'jobs': 48, 'hands_free': 37, 'blocked': 3, 'review': 4, 'unconfirmed': 2, 'assisted': 1, 'unknown': 0,
-    'other': 1, 'other_by_state': {'closed': 1}, 'model_answered': 29, 'model_unused': 19,
+    'jobs': 48,
+    'hands_free': 37,
+    'blocked': 3,
+    'review': 4,
+    'unconfirmed': 2,
+    'assisted': 1,
+    'unknown': 0,
+    'other': 1,
+    'other_by_state': {'closed': 1},
+    'model_answered': 29,
+    'model_unused': 19,
   },
 };
 
@@ -1967,13 +2773,56 @@ const _funnel = {
     {'label': 'Replies', 'count': 11},
   ],
   'by_portal': [
-    {'portal': 'linkedin', 'label': 'LinkedIn', 'attempted': 79, 'applied': 68, 'unconfirmed': 5, 'blocked': 2, 'apply_pct': 86},
-    {'portal': 'naukri', 'label': 'Naukri', 'attempted': 66, 'applied': 57, 'unconfirmed': 4, 'blocked': 1, 'apply_pct': 86},
-    {'portal': 'workday', 'label': 'Workday', 'attempted': 14, 'applied': 2, 'unconfirmed': 1, 'blocked': 9, 'apply_pct': 14, 'copilot_recommended': true},
+    {
+      'portal': 'linkedin',
+      'label': 'LinkedIn',
+      'attempted': 79,
+      'applied': 68,
+      'unconfirmed': 5,
+      'blocked': 2,
+      'apply_pct': 86,
+    },
+    {
+      'portal': 'naukri',
+      'label': 'Naukri',
+      'attempted': 66,
+      'applied': 57,
+      'unconfirmed': 4,
+      'blocked': 1,
+      'apply_pct': 86,
+    },
+    {
+      'portal': 'workday',
+      'label': 'Workday',
+      'attempted': 14,
+      'applied': 2,
+      'unconfirmed': 1,
+      'blocked': 9,
+      'apply_pct': 14,
+      'copilot_recommended': true,
+    },
   ],
   'by_fit': [
-    {'band': 'strong', 'label': 'Strong (70+)', 'jobs': 268, 'attempted': 139, 'applied': 118},
-    {'band': 'maybe', 'label': 'Maybe (50-69)', 'jobs': 121, 'attempted': 30, 'applied': 18},
-    {'band': 'low', 'label': 'Low (<50)', 'jobs': 58, 'attempted': 2, 'applied': 1},
+    {
+      'band': 'strong',
+      'label': 'Strong (70+)',
+      'jobs': 268,
+      'attempted': 139,
+      'applied': 118,
+    },
+    {
+      'band': 'maybe',
+      'label': 'Maybe (50-69)',
+      'jobs': 121,
+      'attempted': 30,
+      'applied': 18,
+    },
+    {
+      'band': 'low',
+      'label': 'Low (<50)',
+      'jobs': 58,
+      'attempted': 2,
+      'applied': 1,
+    },
   ],
 };

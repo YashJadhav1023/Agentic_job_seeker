@@ -54,7 +54,10 @@ void main() {
 
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
-      expect(find.text('Practice run started. 1 selected job queued.'), findsOneWidget);
+      expect(
+        find.text('Practice run started. 1 selected job queued.'),
+        findsOneWidget,
+      );
       final snack = tester.widget<SnackBar>(find.byType(SnackBar));
       expect(snack.persist, isFalse);
 
@@ -186,12 +189,19 @@ void main() {
           final last = req.url.path.split('/').last;
           if (last == 'global_search') {
             return http.Response(
-              jsonEncode({'tool': last, 'is_error': false, 'result': {'run_id': 'gs-15'}}),
+              jsonEncode({
+                'tool': last,
+                'is_error': false,
+                'result': {'run_id': 'gs-15'},
+              }),
               200,
             );
           }
           if (last == 'gs-15') {
-            return http.Response('{"state":"ok","running":false,"queued":false}', 200);
+            return http.Response(
+              '{"state":"ok","running":false,"queued":false}',
+              200,
+            );
           }
           if (last == 'search_results') {
             return http.Response(
@@ -207,7 +217,9 @@ void main() {
         },
       );
 
-      await tester.pumpWidget(testApp(const GlobalSearchScreen(), client: client));
+      await tester.pumpWidget(
+        testApp(const GlobalSearchScreen(), client: client),
+      );
       await tester.pumpAndSettle();
       await reveal(tester, find.text('Find jobs'));
       await tester.tap(find.text('Find jobs'));
@@ -243,8 +255,7 @@ void main() {
         'source': 'career-freehire',
         'application_method': 'career',
         'status': 'scored',
-        'reason':
-            'No verified contact yet (match confidence is too low; mailbox could not be verified). The application route is unchanged.',
+        'reason': 'No verified contact yet (match confidence is too low; mailbox could not be verified). The application route is unchanged.',
         'application_state': 'requires_input',
         'display': {
           'state': 'requires_input',
@@ -262,31 +273,32 @@ void main() {
         ..['status'] = 'no_contact';
       expect(jobUsefulReason(outreachJob), contains('No verified contact yet'));
 
-      await tester.pumpWidget(
-        testApp(Scaffold(body: JobCard(job: careerJob))),
-      );
+      await tester.pumpWidget(testApp(Scaffold(body: JobCard(job: careerJob))));
       await tester.pumpAndSettle();
       expect(find.textContaining('No verified contact yet'), findsNothing);
-      expect(find.textContaining('mailbox could not be verified'), findsNothing);
+      expect(
+        find.textContaining('mailbox could not be verified'),
+        findsNothing,
+      );
     },
   );
 
   // -------------------------------------------------------------- Item 6
-  test(
-    'readableReason uses plain words for declined salary-range checkboxes',
-    () {
-      const raw =
-          'required fields not answerable: '
-          r'$36,000 to $45,000 per year (saved answer declined this required consent); '
-          r'$46,000 or more per year (saved answer declined this required consent) '
-          '(answer in the app under form_questions; employer-specific answers stay with this company)';
-      final plain = readableReason(raw);
-      expect(plain, contains('You answered No to every salary range this form offers'));
-      expect(plain, isNot(contains('declined this required consent')));
+  test('readableReason uses plain words for declined salary-range checkboxes', () {
+    const raw =
+        'required fields not answerable: '
+        r'$36,000 to $45,000 per year (saved answer declined this required consent); '
+        r'$46,000 or more per year (saved answer declined this required consent) '
+        '(answer in the app under form_questions; employer-specific answers stay with this company)';
+    final plain = readableReason(raw);
+    expect(
+      plain,
+      contains('You answered No to every salary range this form offers'),
+    );
+    expect(plain, isNot(contains('declined this required consent')));
 
-      const privacy =
-          'required fields not answerable: I agree to the privacy policy (saved answer declined this required consent)';
-      expect(readableReason(privacy), contains('declined this required consent'));
-    },
-  );
+    const privacy =
+        'required fields not answerable: I agree to the privacy policy (saved answer declined this required consent)';
+    expect(readableReason(privacy), contains('declined this required consent'));
+  });
 }

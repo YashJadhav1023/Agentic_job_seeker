@@ -21,7 +21,7 @@ String? stopRefusalMessage(Object? reason) {
       !message.contains('stop is on')) {
     return null;
   }
-  return 'STOP is on. Applications are paused. Resume automated runs in Autopilot controls before retrying.';
+  return 'STOP is on. Applications are paused. Turn Autopilot on from Home, then try again.';
 }
 
 void showLaunchError(
@@ -591,7 +591,9 @@ class NrContextPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final roomForIcon = constraints.maxWidth >= 22 * MediaQuery.textScalerOf(context).scale(15);
+      final roomForIcon =
+          constraints.maxWidth >=
+          22 * MediaQuery.textScalerOf(context).scale(15);
       return Container(
         decoration: BoxDecoration(
           color: AppTheme.primarySoftOf(context),

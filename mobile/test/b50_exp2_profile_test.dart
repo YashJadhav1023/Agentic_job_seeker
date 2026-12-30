@@ -100,8 +100,7 @@ void main() {
                       'internships': [
                         {'name': 'DevOps Intern', 'months': 6, 'years': 0.5},
                       ],
-                      'summary':
-                          'About 2 years of work experience (+ 0.5 years internship: DevOps Intern)',
+                      'summary': 'About 2 years of work experience (+ 0.5 years internship: DevOps Intern)',
                     },
                   }),
                   200,
@@ -126,9 +125,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _expandRoleSection(tester);
-      final expField = find.widgetWithText(TextField, 'Total experience (years)');
+      final expField = find.widgetWithText(
+        TextField,
+        'Total experience (years)',
+      );
       expect(tester.widget<TextField>(expField).controller!.text, '2');
-      expect(find.textContaining('Pre-filled from your resume'), findsOneWidget);
+      expect(
+        find.textContaining('Pre-filled from your resume'),
+        findsOneWidget,
+      );
       expect(find.textContaining('DevOps Intern'), findsOneWidget);
       expect(writes, isEmpty);
 
@@ -188,9 +193,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _expandRoleSection(tester);
-      final expField = find.widgetWithText(TextField, 'Total experience (years)');
+      final expField = find.widgetWithText(
+        TextField,
+        'Total experience (years)',
+      );
       expect(tester.widget<TextField>(expField).controller!.text, '1');
-      expect(find.textContaining('Your resume shows about 3.5 years'), findsOneWidget);
+      expect(
+        find.textContaining('Your resume shows about 3.5 years'),
+        findsOneWidget,
+      );
       expect(find.text('Use this'), findsOneWidget);
       expect(writes, isEmpty);
 
@@ -275,63 +286,64 @@ void main() {
     },
   );
 
-  testWidgets('custom job years range rejects out-of-range or inverted values', (
-    tester,
-  ) async {
-    _setPhoneSize(tester);
-    final writes = <Map<String, dynamic>>[];
-    await tester.pumpWidget(
-      testApp(
-        const ProfileEditorScreen(),
-        client: testClient(
-          handler: (request) async {
-            if (request.method == 'PATCH') {
-              writes.add(jsonDecode(request.body) as Map<String, dynamic>);
-              return http.Response('{"missing_profile_fields":[]}', 200);
-            }
-            if (request.url.path.contains('form-questions')) {
-              return http.Response('{"questions":[]}', 200);
-            }
-            if (request.url.path == '/api/v1/resume') {
-              return http.Response('{"exists":false}', 200);
-            }
-            return http.Response(
-              jsonEncode({
-                'profile': {
-                  'applicant': {'experience_years': '2'},
-                  'search': {'min_job_years': 1, 'max_job_years': 4},
-                },
-                'yaml': '',
-              }),
-              200,
-            );
-          },
+  testWidgets(
+    'custom job years range rejects out-of-range or inverted values',
+    (tester) async {
+      _setPhoneSize(tester);
+      final writes = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        testApp(
+          const ProfileEditorScreen(),
+          client: testClient(
+            handler: (request) async {
+              if (request.method == 'PATCH') {
+                writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+                return http.Response('{"missing_profile_fields":[]}', 200);
+              }
+              if (request.url.path.contains('form-questions')) {
+                return http.Response('{"questions":[]}', 200);
+              }
+              if (request.url.path == '/api/v1/resume') {
+                return http.Response('{"exists":false}', 200);
+              }
+              return http.Response(
+                jsonEncode({
+                  'profile': {
+                    'applicant': {'experience_years': '2'},
+                    'search': {'min_job_years': 1, 'max_job_years': 4},
+                  },
+                  'yaml': '',
+                }),
+                200,
+              );
+            },
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await _expandRoleSection(tester);
-    await tester.enterText(find.widgetWithText(TextField, 'Min years'), '6');
-    await tester.enterText(find.widgetWithText(TextField, 'Max years'), '3');
-    await saveProfile(tester);
-    expect(writes, isEmpty);
-    expect(
-      find.textContaining('Min years cannot be greater than max years'),
-      findsWidgets,
-    );
+      );
+      await tester.pumpAndSettle();
+      await _expandRoleSection(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Min years'), '6');
+      await tester.enterText(find.widgetWithText(TextField, 'Max years'), '3');
+      await saveProfile(tester);
+      expect(writes, isEmpty);
+      expect(
+        find.textContaining('Min years cannot be greater than max years'),
+        findsWidgets,
+      );
 
-    await tester.enterText(find.widgetWithText(TextField, 'Min years'), '0');
-    await tester.enterText(find.widgetWithText(TextField, 'Max years'), '31');
-    await saveProfile(tester);
-    expect(writes, isEmpty);
-    expect(find.textContaining('between 0 and 30'), findsWidgets);
-    await tester.enterText(find.widgetWithText(TextField, 'Min years'), '');
-    await tester.enterText(find.widgetWithText(TextField, 'Max years'), '');
-    await saveProfile(tester);
-    expect(writes, isEmpty);
-    expect(find.textContaining('Enter a limit or choose Auto'), findsWidgets);
-    await tester.pumpWidget(const SizedBox());
-  });
+      await tester.enterText(find.widgetWithText(TextField, 'Min years'), '0');
+      await tester.enterText(find.widgetWithText(TextField, 'Max years'), '31');
+      await saveProfile(tester);
+      expect(writes, isEmpty);
+      expect(find.textContaining('between 0 and 30'), findsWidgets);
+      await tester.enterText(find.widgetWithText(TextField, 'Min years'), '');
+      await tester.enterText(find.widgetWithText(TextField, 'Max years'), '');
+      await saveProfile(tester);
+      expect(writes, isEmpty);
+      expect(find.textContaining('Enter a limit or choose Auto'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'legacy profile without min or max keys does not add them when saving unrelated field',

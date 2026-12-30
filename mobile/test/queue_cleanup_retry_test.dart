@@ -130,8 +130,14 @@ void main() {
     expect(find.textContaining('coditude.keka.com'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(find.textContaining('cooldown'), findsNothing);
-    expect(find.widgetWithText(FilledButton, 'Open and autofill'), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, 'Open company site'), findsOneWidget);
+    expect(
+      find.widgetWithText(FilledButton, 'Open and autofill'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(OutlinedButton, 'Open company site'),
+      findsOneWidget,
+    );
     expect(canRetryReviewSelection([job]), isFalse);
   });
 
@@ -214,11 +220,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(calls.any((b) => b['statuses'] is List && (b['statuses'] as List).contains('previewed')), isTrue);
+    expect(
+      calls.any(
+        (b) =>
+            b['statuses'] is List &&
+            (b['statuses'] as List).contains('previewed'),
+      ),
+      isTrue,
+    );
     expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
     expect(find.bySemanticsLabel('Skipped, 519'), findsOneWidget);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:skipped')));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('jobs-stage:skipped')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jobs-stage:skipped')));
     await tester.pumpAndSettle();
@@ -255,64 +270,73 @@ void main() {
     expect(statusLabel('archived_group'), 'Skipped');
   });
 
-  testWidgets('Review sheet offers Save answers without retry during cooldown', (
-    tester,
-  ) async {
-    final paths = <String>[];
-    final client = testClient(
-      handler: (request) async {
-        paths.add(request.url.path);
-        if (request.url.path == '/api/v1/review') {
-          return http.Response(
-            jsonEncode({
-              'counts': {'answer': 1},
-              'items': [
-                {
-                  'job_id': 900,
-                  'task_id': 2001,
-                  'title': 'Cloud SRE',
-                  'company': 'Acme',
-                  'platform': 'linkedin',
-                  'url': 'https://www.linkedin.com/jobs/view/4509999999',
-                  'apply_url': 'https://www.linkedin.com/jobs/view/4509999999',
-                  'need': 'answer',
-                  'reason': 'The bot needs 1 answer to finish this form.',
-                  'retry_blocked_reason': 'Paused on cooldown.',
-                  'questions': [
-                    {'id': 77, 'question': 'Notice period?', 'options': <String>[]},
-                  ],
-                  'updated_at': '2026-12-23T10:00:00+05:30',
-                },
-              ],
-            }),
-            200,
-          );
-        }
-        return http.Response(jsonEncode({'ok': true, 'result': {}}), 200);
-      },
-    );
+  testWidgets(
+    'Review sheet offers Save answers without retry during cooldown',
+    (tester) async {
+      final paths = <String>[];
+      final client = testClient(
+        handler: (request) async {
+          paths.add(request.url.path);
+          if (request.url.path == '/api/v1/review') {
+            return http.Response(
+              jsonEncode({
+                'counts': {'answer': 1},
+                'items': [
+                  {
+                    'job_id': 900,
+                    'task_id': 2001,
+                    'title': 'Cloud SRE',
+                    'company': 'Acme',
+                    'platform': 'linkedin',
+                    'url': 'https://www.linkedin.com/jobs/view/4509999999',
+                    'apply_url':
+                        'https://www.linkedin.com/jobs/view/4509999999',
+                    'need': 'answer',
+                    'reason': 'The bot needs 1 answer to finish this form.',
+                    'retry_blocked_reason': 'Paused on cooldown.',
+                    'questions': [
+                      {
+                        'id': 77,
+                        'question': 'Notice period?',
+                        'options': <String>[],
+                      },
+                    ],
+                    'updated_at': '2026-12-23T10:00:00+05:30',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'ok': true, 'result': {}}), 200);
+        },
+      );
 
-    await tester.pumpWidget(
-      testApp(const JobsScreen(reviewOnly: true), client: client),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        testApp(const JobsScreen(reviewOnly: true), client: client),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Cloud SRE'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Cloud SRE'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Save and retry'), findsNothing);
-    expect(find.text('Save answers'), findsOneWidget);
+      expect(find.text('Save and retry'), findsNothing);
+      expect(find.text('Save answers'), findsOneWidget);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('review-question-answer-77')),
-      '15 days',
-    );
-    await tester.ensureVisible(find.text('Save answers'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save answers'));
-    await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('review-question-answer-77')),
+        '15 days',
+      );
+      await tester.ensureVisible(find.text('Save answers'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save answers'));
+      await tester.pumpAndSettle();
 
-    expect(paths.any((p) => p.contains('form_questions') || p.contains('answer')), isTrue);
-    expect(paths.any((p) => p.contains('review/action')), isFalse);
-  });
+      expect(
+        paths.any((p) => p.contains('form_questions') || p.contains('answer')),
+        isTrue,
+      );
+      expect(paths.any((p) => p.contains('review/action')), isFalse);
+    },
+  );
 }

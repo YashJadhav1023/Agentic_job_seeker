@@ -11,10 +11,8 @@ import 'package:http/testing.dart';
 
 class _FakeSettingsStore implements SettingsStore {
   @override
-  Future<ServerSettings> load() async => ServerSettings(
-    baseUrl: 'https://example.invalid',
-    token: 't' * 40,
-  );
+  Future<ServerSettings> load() async =>
+      ServerSettings(baseUrl: 'https://example.invalid', token: 't' * 40);
 
   @override
   Future<void> save(ServerSettings s) async {}

@@ -52,74 +52,78 @@ class _FakeRunClient extends ApiClient {
 }
 
 void main() {
-  testWidgets('Bug 1 & 5: RunDetailScreen refreshes on mount, replaces raw unresolved, and offers Answer now', (tester) async {
-    final client = _FakeRunClient();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          clientProvider.overrideWithValue(client),
-          profileProvider.overrideWith((ref) async => {'profile': {}}),
-        ],
-        child: const MaterialApp(home: RunDetailScreen(runId: 'run-test-1')),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Bug 1 & 5: RunDetailScreen refreshes on mount, replaces raw unresolved, and offers Answer now',
+    (tester) async {
+      final client = _FakeRunClient();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            clientProvider.overrideWithValue(client),
+            profileProvider.overrideWith((ref) async => {'profile': {}}),
+          ],
+          child: const MaterialApp(home: RunDetailScreen(runId: 'run-test-1')),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(client.runCalls, greaterThanOrEqualTo(1));
-    expect(find.byType(RefreshIndicator), findsOneWidget);
-    // Each application row opens its job.
-    expect(
-      tester
-          .widget<InkWell>(
-            find
-                .ancestor(
-                  of: find.text('Canonical', findRichText: true),
-                  matching: find.byType(InkWell),
-                )
-                .first,
-          )
-          .onTap,
-      isNotNull,
-    );
-    expect(find.text('unresolved'), findsNothing);
-    expect(find.text('Canonical'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Acme'), 200);
-    expect(find.text('Acme'), findsOneWidget);
-  });
+      expect(client.runCalls, greaterThanOrEqualTo(1));
+      expect(find.byType(RefreshIndicator), findsOneWidget);
+      // Each application row opens its job.
+      expect(
+        tester
+            .widget<InkWell>(
+              find
+                  .ancestor(
+                    of: find.text('Canonical', findRichText: true),
+                    matching: find.byType(InkWell),
+                  )
+                  .first,
+            )
+            .onTap,
+        isNotNull,
+      );
+      expect(find.text('unresolved'), findsNothing);
+      expect(find.text('Canonical'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Acme'), 200);
+      expect(find.text('Acme'), findsOneWidget);
+    },
+  );
 
-  testWidgets('Bug 3: JobCard on requires_input opens details/review sheet rather than bare apply dialog', (tester) async {
-    var applyTapped = false;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          clientProvider.overrideWithValue(_FakeRunClient()),
-        ],
-        child: MaterialApp(
-          home: Scaffold(
-            body: JobCard(
-              job: const {
-                'id': 492,
-                'title': 'DevOps Engineer',
-                'company': 'Canonical',
-                'effective_state': 'requires_input',
-                'status': 'requires_input',
-                'reason': 'Missing answers',
-              },
-              onReview: () => applyTapped = true,
+  testWidgets(
+    'Bug 3: JobCard on requires_input opens details/review sheet rather than bare apply dialog',
+    (tester) async {
+      var applyTapped = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [clientProvider.overrideWithValue(_FakeRunClient())],
+          child: MaterialApp(
+            home: Scaffold(
+              body: JobCard(
+                job: const {
+                  'id': 492,
+                  'title': 'DevOps Engineer',
+                  'company': 'Canonical',
+                  'effective_state': 'requires_input',
+                  'status': 'requires_input',
+                  'reason': 'Missing answers',
+                },
+                onReview: () => applyTapped = true,
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
 
-    // There is no editable question in this payload.
-    expect(find.text('Needs your answer'), findsNothing);
-    await tester.tap(find.text('DevOps Engineer'));
-    await tester.pumpAndSettle();
-    expect(applyTapped, isFalse);
-    expect(find.text('DevOps Engineer'), findsAtLeastNWidgets(2));
-    expect(find.byType(NrSheet), findsOneWidget);
-    expect(find.byKey(const ValueKey('apply-now-button')), findsNothing);
-    expect(find.text('Save and apply'), findsNothing);
-  });
+      // There is no editable question in this payload.
+      expect(find.text('Needs your answer'), findsNothing);
+      await tester.tap(find.text('DevOps Engineer'));
+      await tester.pumpAndSettle();
+      expect(applyTapped, isFalse);
+      expect(find.text('DevOps Engineer'), findsAtLeastNWidgets(2));
+      expect(find.byType(NrSheet), findsOneWidget);
+      expect(find.byKey(const ValueKey('apply-now-button')), findsNothing);
+      expect(find.text('Save and apply'), findsNothing);
+    },
+  );
 }

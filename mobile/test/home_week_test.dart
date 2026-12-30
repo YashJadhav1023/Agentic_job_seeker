@@ -9,10 +9,7 @@ Map<String, dynamic> _run(
 }) => {
   'started': at.toIso8601String(),
   'dry_run': dry,
-  'outcome_summary': {
-    'applications_submitted': applied,
-    'emails_sent': emails,
-  },
+  'outcome_summary': {'applications_submitted': applied, 'emails_sent': emails},
 };
 
 void main() {
@@ -37,9 +34,10 @@ void main() {
 
   test("today uses the server's own count, so it matches the figure above", () {
     expect(
-      values([_run(DateTime(2026, 12, 30, 9), applied: 2)], {
-        'applications': 5,
-      }).last,
+      values(
+        [_run(DateTime(2026, 12, 30, 9), applied: 2)],
+        {'applications': 5},
+      ).last,
       5,
     );
   });
@@ -57,8 +55,10 @@ void main() {
   test('days a full page of history does not reach are left out, not zero', () {
     final runs = [
       for (var i = 0; i < 30; i++)
-        _run(DateTime(2026, 12, 30, 12).subtract(Duration(hours: 2 * i)),
-            applied: 1),
+        _run(
+          DateTime(2026, 12, 30, 12).subtract(Duration(hours: 2 * i)),
+          applied: 1,
+        ),
     ];
     // The oldest run is on the 28th, a day that may be cut short.
     expect(homeWeek(runs, const {}, now: now).bars, hasLength(2));

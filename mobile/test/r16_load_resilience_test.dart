@@ -18,7 +18,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-import 'ui_regression_test.dart' show testApp, testClient, sampleJob, sampleStatus;
+import 'ui_regression_test.dart'
+    show testApp, testClient, sampleJob, sampleStatus;
 
 void _phone(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 2400);
@@ -56,7 +57,9 @@ void main() {
             final rows = f.status == null || f.status == jobsToApplyGroup
                 ? all
                 : f.status == jobsAppliedGroup
-                ? all.where((j) => jobsAppliedStatuses.contains(j['status'])).toList()
+                ? all
+                      .where((j) => jobsAppliedStatuses.contains(j['status']))
+                      .toList()
                 : all.where((j) => j['status'] == f.status).toList();
             return {
               'jobs': rows.skip(f.offset).take(30).toList(),
@@ -81,13 +84,19 @@ void main() {
     expect(find.text('1–30 of 500 jobs'), findsOneWidget);
     final scroll = await _timed(() async {
       for (var i = 0; i < 10; i++) {
-        await tester.fling(find.byType(Scrollable).last, const Offset(0, -1500), 3000);
+        await tester.fling(
+          find.byType(Scrollable).last,
+          const Offset(0, -1500),
+          3000,
+        );
         await tester.pumpAndSettle();
       }
     });
     expect(tester.takeException(), isNull);
     // ignore: avoid_print
-    print('LOAD: jobs 1000 first-render ${ms}ms, 10 flings ${scroll}ms, filter ${filter}ms');
+    print(
+      'LOAD: jobs 1000 first-render ${ms}ms, 10 flings ${scroll}ms, filter ${filter}ms',
+    );
     expect(ms, lessThan(15000));
     expect(filter, lessThan(5000));
   });
@@ -117,7 +126,11 @@ void main() {
     });
     final scroll = await _timed(() async {
       for (var i = 0; i < 15; i++) {
-        await tester.fling(find.byType(Scrollable).last, const Offset(0, -1500), 3000);
+        await tester.fling(
+          find.byType(Scrollable).last,
+          const Offset(0, -1500),
+          3000,
+        );
         await tester.pumpAndSettle();
       }
     });
@@ -141,7 +154,8 @@ void main() {
           'running': i < 2,
           'exit_code': i >= 2 && i % 3 == 1 ? 1 : 0,
           'dry_run': true,
-          'started': '2026-12-21T10:${(i % 60).toString().padLeft(2, '0')}:00+05:30',
+          'started':
+              '2026-12-21T10:${(i % 60).toString().padLeft(2, '0')}:00+05:30',
         },
     ];
     await tester.pumpWidget(
@@ -150,7 +164,11 @@ void main() {
           clientProvider.overrideWithValue(testClient()),
           runsProvider.overrideWith((ref) async => runs),
           queueProvider.overrideWith(
-            (ref) async => {'running': const [], 'queued': const [], 'max_parallel': 6},
+            (ref) async => {
+              'running': const [],
+              'queued': const [],
+              'max_parallel': 6,
+            },
           ),
         ],
         child: const MaterialApp(home: RunsScreen()),
@@ -158,7 +176,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     final ms = await _timed(() async {
-      for (final key in ['runs-filter:failed', 'runs-filter:active', 'runs-filter:all']) {
+      for (final key in [
+        'runs-filter:failed',
+        'runs-filter:active',
+        'runs-filter:all',
+      ]) {
         final f = find.byKey(ValueKey(key));
         expect(f, findsOneWidget, reason: key);
         await tester.ensureVisible(f);
@@ -167,7 +189,11 @@ void main() {
       }
     });
     for (var i = 0; i < 8; i++) {
-      await tester.fling(find.byType(Scrollable).last, const Offset(0, -1500), 3000);
+      await tester.fling(
+        find.byType(Scrollable).last,
+        const Offset(0, -1500),
+        3000,
+      );
       await tester.pump(const Duration(milliseconds: 300));
     }
     expect(tester.takeException(), isNull);
@@ -190,7 +216,11 @@ void main() {
           statusProvider.overrideWith((ref) async => sampleStatus),
           runsProvider.overrideWith((ref) async => const []),
           queueProvider.overrideWith(
-            (ref) async => {'running': const [], 'queued': const [], 'max_parallel': 6},
+            (ref) async => {
+              'running': const [],
+              'queued': const [],
+              'max_parallel': 6,
+            },
           ),
           attentionProvider.overrideWith((ref) async => const []),
           jobsProvider.overrideWith(
@@ -311,17 +341,14 @@ void main() {
     testWidgets('HTTP 401 bad token', (tester) async {
       await runWith(
         tester,
-        (_) async => http.Response(jsonEncode({'detail': 'invalid token'}), 401),
+        (_) async =>
+            http.Response(jsonEncode({'detail': 'invalid token'}), 401),
         'invalid token',
       );
     });
 
     testWidgets('HTTP 500 server error', (tester) async {
-      await runWith(
-        tester,
-        (_) async => http.Response('boom', 500),
-        null,
-      );
+      await runWith(tester, (_) async => http.Response('boom', 500), null);
     });
 
     testWidgets('offline / DNS failure', (tester) async {

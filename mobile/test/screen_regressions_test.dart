@@ -141,7 +141,9 @@ void main() {
     expect(find.text('Filters'), findsNothing);
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:applied')));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('jobs-stage:applied')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jobs-stage:applied')));
     await tester.pumpAndSettle();

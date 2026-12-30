@@ -208,11 +208,7 @@ void main() {
               clientProvider.overrideWithValue(_mockClient()),
               runsProvider.overrideWith((ref) async => runs),
               queueProvider.overrideWith(
-                (ref) async => {
-                  'running': [],
-                  'queued': [],
-                  'max_parallel': 4,
-                },
+                (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
               ),
             ],
             child: MaterialApp(
@@ -254,7 +250,8 @@ void main() {
           ProviderScope(
             overrides: [
               clientProvider.overrideWithValue(_mockClient()),
-              runDetailProvider('login-detail-1').overrideWith((ref) async => run),
+              runDetailProvider('login-detail-1')
+                  .overrideWith((ref) async => run),
               runsProvider.overrideWith((ref) async => [run]),
               statusProvider.overrideWith(
                 (ref) async => _statusWithSessions({
@@ -265,11 +262,7 @@ void main() {
               ),
               attentionProvider.overrideWith((ref) async => []),
               queueProvider.overrideWith(
-                (ref) async => {
-                  'running': [],
-                  'queued': [],
-                  'max_parallel': 4,
-                },
+                (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
               ),
               profileProvider.overrideWith((ref) async => {'profile': {}}),
             ],

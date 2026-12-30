@@ -187,7 +187,8 @@ void main() {
           const JobsScreen(),
           client: testClient(
             handler: (request) async {
-              if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+              if (request.method == 'GET' &&
+                  request.url.path == '/api/v1/review') {
                 return http.Response('{"items":[]}', 200);
               }
               requests.add(request);
@@ -237,7 +238,8 @@ void main() {
           const JobsScreen(),
           client: testClient(
             handler: (request) {
-              if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+              if (request.method == 'GET' &&
+                  request.url.path == '/api/v1/review') {
                 return Future.value(http.Response('{"items":[]}', 200));
               }
               requests.add(request);

@@ -57,9 +57,10 @@ ToolSpec _autopilotTool() => ToolSpec.fromJson({
   },
 });
 
-FilterChip _chip(WidgetTester tester, String label) => tester.widget<FilterChip>(
-  find.ancestor(of: find.text(label), matching: find.byType(FilterChip)),
-);
+FilterChip _chip(WidgetTester tester, String label) =>
+    tester.widget<FilterChip>(
+      find.ancestor(of: find.text(label), matching: find.byType(FilterChip)),
+    );
 
 void main() {
   testWidgets(

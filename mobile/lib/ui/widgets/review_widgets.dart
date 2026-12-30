@@ -533,9 +533,9 @@ class _ReviewWhatsNeededSectionState
       });
       final result = res?.result;
       if (res != null && !res.isError && result is Map) {
-        final jobs = (result['jobs'] as List? ?? const [])
-            .whereType<Map>()
-            .map((j) => j.cast<String, dynamic>());
+        final jobs = (result['jobs'] as List? ?? const []).whereType<Map>().map(
+          (j) => j.cast<String, dynamic>(),
+        );
         job = jobs.where((j) => jobId(j) == id).firstOrNull ?? job;
       }
     } catch (_) {
@@ -903,10 +903,8 @@ class _ReviewWhatsNeededSectionState
           TextButton(
             onPressed: _busy
                 ? null
-                : () => openJobPosting(
-                    context,
-                    jobText(widget.job, 'board_url'),
-                  ),
+                : () =>
+                      openJobPosting(context, jobText(widget.job, 'board_url')),
             child: Text(
               'See the posting on ${pageHost(jobText(widget.job, 'board_url'))}',
             ),
@@ -985,9 +983,7 @@ class _ReviewWhatsNeededSectionState
         (!canRetry &&
             need != 'check_sent' &&
             !(need == 'answer' && _questions.isNotEmpty));
-    final questions = duplicate
-        ? const <Map<String, dynamic>>[]
-        : _questions;
+    final questions = duplicate ? const <Map<String, dynamic>>[] : _questions;
     final location = jobText(widget.job, 'location');
     final parsedApplyUri = Uri.tryParse(applyUrl);
     final hasApplyUrl =

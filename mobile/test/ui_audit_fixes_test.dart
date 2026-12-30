@@ -86,10 +86,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      final btn = find.widgetWithText(
-        OutlinedButton,
-        'Open in browser',
-      );
+      final btn = find.widgetWithText(OutlinedButton, 'Open in browser');
       expect(btn, findsOneWidget);
       final style = tester.widget<OutlinedButton>(btn).style;
       final bg = style?.backgroundColor?.resolve({});
@@ -138,7 +135,9 @@ void main() {
               'emails_sent': 2,
               'caps': {'applications': 15, 'emails': 10},
             },
-            'runs': {'running': ['r1']},
+            'runs': {
+              'running': ['r1'],
+            },
             'autopilot': {'stopped': false, 'cooldowns': {}},
           });
         }
@@ -392,7 +391,10 @@ void main() {
     expect(focused('Server URL'), isFalse);
     // The server answered, so Settings must not call it unreachable.
     expect(find.textContaining('Could not connect'), findsNothing);
-    expect(find.textContaining('did not accept this API token'), findsOneWidget);
+    expect(
+      find.textContaining('did not accept this API token'),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 }

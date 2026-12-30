@@ -69,34 +69,35 @@ final _mapPin = find.byWidgetPredicate(
 );
 
 void main() {
-  testWidgets('attention row shows location, posting link and choices at 320px', (
-    tester,
-  ) async {
-    final sent = await _pump(
-      tester,
-      _row(
-        extra: {
-          'location': 'San Jose, Costa Rica',
-          'url': 'https://example.com/job/5',
-          'expect': jsonEncode({
-            'choices': ['Yes', 'No'],
-          }),
-        },
-      ),
-    );
-    expect(find.text('San Jose, Costa Rica'), findsOneWidget);
-    expect(_mapPin, findsOneWidget);
-    expect(find.text('Open posting'), findsOneWidget);
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
-    await tester.pump();
-    expect(find.widgetWithText(TextField, 'No'), findsOneWidget);
-    await tester.tap(find.text('Send'));
-    await tester.pump();
-    expect(sent.single['value'], 'No');
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'attention row shows location, posting link and choices at 320px',
+    (tester) async {
+      final sent = await _pump(
+        tester,
+        _row(
+          extra: {
+            'location': 'San Jose, Costa Rica',
+            'url': 'https://example.com/job/5',
+            'expect': jsonEncode({
+              'choices': ['Yes', 'No'],
+            }),
+          },
+        ),
+      );
+      expect(find.text('San Jose, Costa Rica'), findsOneWidget);
+      expect(_mapPin, findsOneWidget);
+      expect(find.text('Open posting'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNWidgets(2));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
+      await tester.pump();
+      expect(find.widgetWithText(TextField, 'No'), findsOneWidget);
+      await tester.tap(find.text('Send'));
+      await tester.pump();
+      expect(sent.single['value'], 'No');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('invalid url hides Open posting; plain row has no chips', (
     tester,
@@ -108,23 +109,19 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('non-question attention rows label link Open page; OTP is single-line', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      _row(
-        extra: {
-          'kind': 'otp',
-          'url': 'https://example.com/verify',
-        },
-      ),
-    );
-    expect(find.text('Open page'), findsOneWidget);
-    expect(find.text('Open posting'), findsNothing);
-    expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 1);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'non-question attention rows label link Open page; OTP is single-line',
+    (tester) async {
+      await _pump(
+        tester,
+        _row(extra: {'kind': 'otp', 'url': 'https://example.com/verify'}),
+      );
+      expect(find.text('Open page'), findsOneWidget);
+      expect(find.text('Open posting'), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('answers longer than 200 chars are accepted up to 1000', (
     tester,

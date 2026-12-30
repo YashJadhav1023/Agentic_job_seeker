@@ -23,7 +23,11 @@ void main() {
               handler: (r) async {
                 if (r.url.path.contains('unlink_platform')) calls.add(r.body);
                 return http.Response(
-                  jsonEncode({'tool': 'unlink_platform', 'is_error': false, 'result': {}}),
+                  jsonEncode({
+                    'tool': 'unlink_platform',
+                    'is_error': false,
+                    'result': {},
+                  }),
                   200,
                 );
               },

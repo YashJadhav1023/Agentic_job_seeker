@@ -79,7 +79,10 @@ class ProfileEditorScreen extends ConsumerWidget {
         ),
       );
     }
-    return _ConnectedProfile(key: ObjectKey(client), initialSection: initialSection);
+    return _ConnectedProfile(
+      key: ObjectKey(client),
+      initialSection: initialSection,
+    );
   }
 }
 
@@ -89,8 +92,7 @@ class _ConnectedProfile extends ConsumerStatefulWidget {
   final String? initialSection;
 
   @override
-  ConsumerState<_ConnectedProfile> createState() =>
-      _ProfileEditorScreenState();
+  ConsumerState<_ConnectedProfile> createState() => _ProfileEditorScreenState();
 }
 
 class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
@@ -451,10 +453,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _rawYaml = '${p['yaml'] ?? ''}';
     _yamlCtrl.text = _rawYaml;
     _profile = _safeMap(p['profile']);
-    _liveConfirmed =
-        _safeMap(_profile['safety'])['confirmed_by_user'] == true;
-    _autopilotSends =
-        _safeMap(_profile['safety'])['dry_run_default'] == false;
+    _liveConfirmed = _safeMap(_profile['safety'])['confirmed_by_user'] == true;
+    _autopilotSends = _safeMap(_profile['safety'])['dry_run_default'] == false;
 
     // Populate form controllers from profile dictionary safely
     final applicant = _safeMap(_profile['applicant']);
@@ -517,9 +517,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _keywordsCtrl.text = _safeList(search['keywords'])
         .map((e) => '$e')
         .join(', ');
-    _skillsCtrl.text = _safeList(search['skills'])
-        .map((e) => '$e')
-        .join(', ');
+    _skillsCtrl.text = _safeList(search['skills']).map((e) => '$e').join(', ');
 
     // Contact & Location
     _nameCtrl.text = '${applicant['name'] ?? ''}';
@@ -793,7 +791,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           minVal >= 0 &&
           maxVal <= 30 &&
           minVal > maxVal) {
-        errors[_minJobYearsCtrl] = 'Min years cannot be greater than max years.';
+        errors[_minJobYearsCtrl] =
+            'Min years cannot be greater than max years.';
       }
     }
     bounded(_noticeDaysCtrl, 'Notice period', 180);
@@ -1010,7 +1009,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           content: const Text(
             'Enable this only after reviewing your resume, contact details, salary and notice period. '
             'Live emails, applications and existing live scheduled tasks can run using this profile when permitted by your settings. '
-            'Dry runs will still send nothing.',
+            'Practice runs still send nothing.',
           ),
           actions: [
             TextButton(
@@ -1054,7 +1053,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             'Full Autopilot will send real applications $every, $limit. '
             'This changes your shared default, so scheduled emails and '
             'scheduled application alarms that use the default also become real. '
-            'You can stop it any time with the Stop button on Home.',
+            'You can stop it any time with the Autopilot switch on Home.',
           ),
           actions: [
             TextButton(
@@ -1090,11 +1089,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         final fresh = await requireClientFrom(ref).profile();
         if (!mounted) return;
         _applyLoadedProfile(fresh);
-        _reapplyDraftChanges(
-          baseline,
-          draft,
-          ambiguousSafetyKeys: ambiguous,
-        );
+        _reapplyDraftChanges(baseline, draft, ambiguousSafetyKeys: ambiguous);
         _reloadBeforeSave = false;
         _unresolvedSafetyWrite = false;
         _ambiguousSafetyKeys.clear();
@@ -1211,9 +1206,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           ref.invalidate(memoryVaultProvider);
           await _loadQa();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Answer saved')),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('Answer saved')));
           }
         },
         onError: (error) {
@@ -1468,10 +1462,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   /// Pinned result and Save. Absent while there is nothing to say or save.
   Widget _saveBar() {
     // Answers and the raw file are saved from their own pages.
-    final unsaved =
-        _canSave &&
-        _page != _Page.answers &&
-        _page != _Page.yaml;
+    final unsaved = _canSave && _page != _Page.answers && _page != _Page.yaml;
     final msg = _msg;
     final show = unsaved || _saving || msg != null;
     final ink = _isError ? AppTheme.errorOf(context) : AppTheme.textOf(context);
@@ -1984,7 +1975,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       controller: _skillsCtrl,
       label: 'Core skills',
       hint: 'AWS, Docker, Kubernetes, Terraform',
-      helperText: 'Used to work out how well a job matches you. Separate with commas.',
+      helperText:
+          'Used to work out how well a job matches you. Separate with commas.',
       maxLines: 6,
       minLines: 1,
     ),
@@ -2173,7 +2165,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _buildTextField(
       controller: _coverNoteCtrl,
       label: 'Default cover note',
-      hint: 'Hello! I am excited to apply for this role. My resume is attached.',
+      hint:
+          'Hello! I am excited to apply for this role. My resume is attached.',
       helperText: 'Used when a form asks for a note to the recruiter.',
       maxLines: 8,
       minLines: 3,
@@ -2200,16 +2193,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         height: 1.4,
         color: AppTheme.textOf(context),
       ),
-      decoration: const InputDecoration(
-        hintText: '# Profile file contents',
-      ),
+      decoration: const InputDecoration(hintText: '# Profile file contents'),
     ),
     _gap,
-    NrButton(
-      label: 'Save raw file',
-      busy: _saving,
-      onPressed: _saveRawYaml,
-    ),
+    NrButton(label: 'Save raw file', busy: _saving, onPressed: _saveRawYaml),
     const SizedBox(height: 8),
     NrButton(
       label: 'Save form changes and reload this file',
@@ -2239,9 +2226,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       text.trim().replaceAll(',', '').replaceAll('₹', '').trim(),
     );
     if (n == null || n <= 0) return null;
-    String short(double v) => v
-        .toStringAsFixed(2)
-        .replaceFirst(RegExp(r'\.?0+$'), '');
+    String short(double v) =>
+        v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
     if (n >= 10000000) return 'INR ${short(n / 10000000)} crore';
     if (n >= 100000) return 'INR ${short(n / 100000)} lakh';
     return 'INR $n';
@@ -2327,10 +2313,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       setState(() => _previewResult = _safeMap(res['result']));
     } catch (e) {
       if (!mounted || draft != _masterPromptCtrl.text.trim()) return;
-      setState(() => _previewResult = {
-        'status': 'needs_user',
-        'missing_reason': '$e',
-      });
+      setState(
+        () => _previewResult = {'status': 'needs_user', 'missing_reason': '$e'},
+      );
     } finally {
       if (mounted) setState(() => _previewingQa = false);
     }
@@ -2379,17 +2364,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         empty
             ? 'The agent reads your resume and saved answers and writes a first draft. Nothing is kept until you save.'
             : 'The agent merges your resume and saved answers into the text above. Nothing is kept until you save.',
-        style: nrText(
-          context,
-          size: 14,
-          color: AppTheme.textMutedOf(context),
-        ),
+        style: nrText(context, size: 14, color: AppTheme.textMutedOf(context)),
       ),
       _gap,
       _buildTextField(
         controller: _briefNoteCtrl,
         label: 'Anything to include? (optional)',
-        hint: 'e.g. 3 years AWS and Terraform, notice 30 days, fine with hybrid',
+        hint:
+            'e.g. 3 years AWS and Terraform, notice 30 days, fine with hybrid',
         minLines: 1,
         maxLines: 3,
       ),
@@ -2409,11 +2391,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       _heading('Try a question'),
       Text(
         'See what the agent would answer from the text above, before you save it.',
-        style: nrText(
-          context,
-          size: 14,
-          color: AppTheme.textMutedOf(context),
-        ),
+        style: nrText(context, size: 14, color: AppTheme.textMutedOf(context)),
       ),
       _gap,
       TextField(
@@ -2491,10 +2469,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     ];
   }
 
-  static String _grouped(int n) => '$n'.replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+$)'),
-    (_) => ',',
-  );
+  static String _grouped(int n) =>
+      '$n'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
 
   Widget _panel(
     NrTone tone, {
@@ -2600,9 +2576,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                           lastDate: DateTime(today.year + 10),
                         );
                         if (picked == null || !mounted) return;
-                        controller.text = picked
-                            .toIso8601String()
-                            .substring(0, 10);
+                        controller.text = picked.toIso8601String().substring(
+                          0,
+                          10,
+                        );
                         changed(controller.text);
                       }
                     : null,
@@ -2931,7 +2908,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
               ])
                 NrChip(
                   label: shown(item),
-                  selected: item == value || (saved.isNotEmpty && item == saved.first),
+                  selected:
+                      item == value ||
+                      (saved.isNotEmpty && item == saved.first),
                   onTap: enabled ? () => onChanged(item) : null,
                 ),
               if (value.isNotEmpty)
@@ -2946,10 +2925,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     );
   }
 
-  Future<void> _changeQa(
-    Future<bool> Function() change,
-    String failure,
-  ) async {
+  Future<void> _changeQa(Future<bool> Function() change, String failure) async {
     if (!mounted || _qaBusy) return;
     setState(() => _qaBusy = true);
     try {
@@ -2982,11 +2958,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     );
     if (edited == null || !mounted) return;
     await _changeQa(
-      () => requireClientFrom(ref).answerFormQuestion(
-        id,
-        edited.answer,
-        country: edited.country,
-      ),
+      () =>
+          requireClientFrom(ref)
+              .answerFormQuestion(id, edited.answer, country: edited.country),
       'The answer was not saved.',
     );
   }
@@ -3346,15 +3320,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(question, style: nrText(context, size: 14, color: muted)),
+                  Text(
+                    question,
+                    style: nrText(context, size: 14, color: muted),
+                  ),
                   const SizedBox(height: 1),
                   Text(
                     _readableAnswer('${q['answer'] ?? ''}'),
-                    style: nrText(
-                      context,
-                      size: 15,
-                      weight: FontWeight.w600,
-                    ),
+                    style: nrText(context, size: 15, weight: FontWeight.w600),
                   ),
                   if (asked.isNotEmpty) _quiet(asked),
                 ],
@@ -3438,7 +3411,11 @@ class _ProfileSkeleton extends StatelessWidget {
 
 /// Answer one saved or waiting question.
 class _AnswerSheet extends StatefulWidget {
-  const _AnswerSheet({required this.question, required this.scope, this.choice});
+  const _AnswerSheet({
+    required this.question,
+    required this.scope,
+    this.choice,
+  });
 
   final Map<String, dynamic> question;
   final String scope;
@@ -3535,21 +3512,14 @@ class _AnswerSheetState extends State<_AnswerSheet> {
             minLines: 1,
             maxLines: 6,
             style: nrText(context, size: 15),
-            decoration: InputDecoration(
-              labelText: 'Answer',
-              errorText: _error,
-            ),
+            decoration: InputDecoration(labelText: 'Answer', errorText: _error),
           ),
         ],
         if (_isList && _error != null) ...[
           const SizedBox(height: 8),
           Text(
             _error!,
-            style: nrText(
-              context,
-              size: 13,
-              color: AppTheme.errorOf(context),
-            ),
+            style: nrText(context, size: 13, color: AppTheme.errorOf(context)),
           ),
         ],
         if (_needsCountry) ...[
@@ -3612,8 +3582,7 @@ class _AddCustomQaSheetState extends State<_AddCustomQaSheet> {
   @override
   Widget build(BuildContext context) => NrSheet(
     title: 'Add an answer',
-    subtitle:
-        'For facts any company may ask, such as your notice period. Answer one company’s own question from its waiting row.',
+    subtitle: 'For facts any company may ask, such as your notice period. Answer one company’s own question from its waiting row.',
     footer: NrButton(label: 'Save answer', onPressed: _submit),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

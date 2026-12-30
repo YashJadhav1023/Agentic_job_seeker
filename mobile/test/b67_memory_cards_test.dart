@@ -49,7 +49,11 @@ ApiClient _mockClient({
           headers: {'content-type': 'application/json'},
         );
       }
-      return http.Response('{}', 200, headers: {'content-type': 'application/json'});
+      return http.Response(
+        '{}',
+        200,
+        headers: {'content-type': 'application/json'},
+      );
     }),
   );
 }
@@ -61,11 +65,20 @@ Widget _wrap(ApiClient client) {
       statusProvider.overrideWith(
         (ref) async => const <String, dynamic>{
           'resume': <String, dynamic>{},
-          'today': <String, dynamic>{'applications': 0, 'emails_sent': 0, 'caps': <String, dynamic>{}},
-          'autopilot': <String, dynamic>{'stopped': false, 'cooldowns': <String, dynamic>{}},
+          'today': <String, dynamic>{
+            'applications': 0,
+            'emails_sent': 0,
+            'caps': <String, dynamic>{},
+          },
+          'autopilot': <String, dynamic>{
+            'stopped': false,
+            'cooldowns': <String, dynamic>{},
+          },
         },
       ),
-      memoryVaultProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      memoryVaultProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
     ],
     child: MaterialApp(
       theme: AppTheme.lightTheme,
@@ -75,7 +88,9 @@ Widget _wrap(ApiClient client) {
 }
 
 void main() {
-  testWidgets('Menu shows learned layouts and status-only site logins', (tester) async {
+  testWidgets('Menu shows learned layouts and status-only site logins', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.6;
     addTearDown(tester.view.resetPhysicalSize);
@@ -103,16 +118,28 @@ void main() {
         },
       ],
       accounts: [
-        {'host': 'a.myworkdayjobs.com', 'status': 'confirmed', 'created': '2026-12-28T10:00:00Z', 'password': 'secret-pw-123'},
-        {'host': 'dice.com', 'status': 'pending', 'created': '2026-12-28T11:00:00Z', 'email': 'hidden@example.invalid'},
+        {
+          'host': 'a.myworkdayjobs.com',
+          'status': 'confirmed',
+          'created': '2026-12-28T10:00:00Z',
+          'password': 'secret-pw-123',
+        },
+        {
+          'host': 'dice.com',
+          'status': 'pending',
+          'created': '2026-12-28T11:00:00Z',
+          'email': 'hidden@example.invalid',
+        },
       ],
     );
     await tester.pumpWidget(_wrap(client));
     await tester.pumpAndSettle();
 
-    final listScroll = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    ).first;
+    final listScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
     final advanced = find.text('Advanced');
     await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
     expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
@@ -157,11 +184,15 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(_wrap(_mockClient(layouts: const [], accounts: const [])));
+    await tester.pumpWidget(
+      _wrap(_mockClient(layouts: const [], accounts: const [])),
+    );
     await tester.pumpAndSettle();
-    final listScroll = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    ).first;
+    final listScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
     final advanced = find.text('Advanced');
     await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
     expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
@@ -174,10 +205,13 @@ void main() {
       250,
       scrollable: listScroll,
     );
-    expect(find.descendant(
+    expect(
+      find.descendant(
         of: find.byKey(const ValueKey('menu-layouts')),
         matching: find.text('0'),
-      ), findsOneWidget);
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('No layouts learned yet'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
@@ -195,12 +229,21 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      _wrap(_mockClient(layouts: const [], accounts: const [], layoutsStatus: 500, accountsStatus: 500)),
+      _wrap(
+        _mockClient(
+          layouts: const [],
+          accounts: const [],
+          layoutsStatus: 500,
+          accountsStatus: 500,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
-    final listScroll = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    ).first;
+    final listScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
     final advanced = find.text('Advanced');
     await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
     expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
@@ -213,7 +256,10 @@ void main() {
       250,
       scrollable: listScroll,
     );
-    expect(find.textContaining('Saved layouts could not be loaded.'), findsOneWidget);
+    expect(
+      find.textContaining('Saved layouts could not be loaded.'),
+      findsOneWidget,
+    );
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
       -250,

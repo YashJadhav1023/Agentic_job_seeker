@@ -486,7 +486,9 @@ class _WeekChart extends StatelessWidget {
         const SizedBox(height: 4),
         NrBarChart(
           bars: week.bars,
-          semanticLabel: week.emails ? 'Emails per day' : 'Applications per day',
+          semanticLabel: week.emails
+              ? 'Emails per day'
+              : 'Applications per day',
           height: 76,
           onColor: true,
         ),
@@ -548,19 +550,46 @@ class _NeedsYouBlock extends ConsumerWidget {
     if (review.isLoading && !review.hasValue) {
       return const SizedBox.shrink();
     }
+    final questions = _openQuestions(ref);
+    void openReview() => context.go('/jobs?stage=review');
+    void openQuestions() => context.push('/questions');
+    final asks = '$questions question${questions == 1 ? '' : 's'}';
+    Widget questionsBlock() => NrNeedsYou(
+      key: const ValueKey('home-questions'),
+      title: '$asks to answer',
+      message: 'Answer once and it is reused on future forms.',
+      actionLabel: 'Answer',
+      actionKey: const ValueKey('home-answer'),
+      onAction: openQuestions,
+    );
     if (review.hasError) {
-      return InfoNotice(
+      final notice = InfoNotice(
         message: 'Pending review items could not be loaded.',
         action: TextButton(
           onPressed: () => ref.invalidate(reviewProvider),
           child: const Text('Try again'),
         ),
       );
+      if (questions == 0) return notice;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [questionsBlock(), const SizedBox(height: 12), notice],
+      );
     }
     final jobs = reviewNeedsCount(review.value) ?? 0;
-    final questions = _openQuestions(ref);
     if (jobs == 0 && questions == 0) {
-      if (quietWhenClear) return const SizedBox.shrink();
+      final open = ref.watch(pendingQuestionsProvider);
+      // Saying all is clear would be a guess while the questions are unknown.
+      if (open.hasError && !open.hasValue) {
+        return InfoNotice(
+          message: 'No job needs review, but your open questions could not be loaded.',
+          action: TextButton(
+            onPressed: () => ref.invalidate(pendingQuestionsProvider),
+            child: const Text('Try again'),
+          ),
+        );
+      }
+      if (quietWhenClear || !open.hasValue) return const SizedBox.shrink();
       return Row(
         key: const ValueKey('home-caught-up'),
         children: [
@@ -592,26 +621,15 @@ class _NeedsYouBlock extends ConsumerWidget {
         ],
       );
     }
-    void openReview() => context.go('/jobs?stage=review');
-    void openQuestions() => context.push('/questions');
-    final asks = '$questions question${questions == 1 ? '' : 's'}';
-    if (jobs == 0) {
-      return NrNeedsYou(
-        key: const ValueKey('home-questions'),
-        title: '$asks to answer',
-        message: 'Answer once and it is reused on future forms.',
-        actionLabel: 'Answer',
-        actionKey: const ValueKey('home-answer'),
-        onAction: openQuestions,
-      );
-    }
+    if (jobs == 0) return questionsBlock();
     return GestureDetector(
       key: const ValueKey('home-pending'),
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
       onTap: openReview,
       child: NrNeedsYou(
-        title: '$jobs job${jobs == 1 ? '' : 's'} need${jobs == 1 ? 's' : ''} review',
+        title:
+            '$jobs job${jobs == 1 ? '' : 's'} need${jobs == 1 ? 's' : ''} review',
         message: _breakdown(review.value),
         actionLabel: jobs == 1 ? 'Review it' : 'Review them',
         actionKey: const ValueKey('home-review'),
@@ -698,7 +716,8 @@ String _modeWords(_SendMode mode) => switch (mode) {
   Map<String, dynamic> data,
 ) {
   final scheduler = data['scheduler'] as Map? ?? const {};
-  final found = <({String name, DateTime? at, bool serverTime, Object? dryRun})>[];
+  final found =
+      <({String name, DateTime? at, bool serverTime, Object? dryRun})>[];
   void add(Map item, String name) {
     final parsed = DateTime.tryParse(
       '${item['next_at'] ?? item['next'] ?? ''}',
@@ -843,10 +862,8 @@ class _WhatsNextState extends ConsumerState<_WhatsNext> {
                   _SendMode.unknown => 'Sending mode unknown',
                 },
                 subtitle: switch (mode) {
-                  _SendMode.practice =>
-                    'Nothing is sent unless you choose to.',
-                  _SendMode.live =>
-                    'Applications and emails go out for real.',
+                  _SendMode.practice => 'Nothing is sent unless you choose to.',
+                  _SendMode.live => 'Applications and emails go out for real.',
                   _SendMode.blocked =>
                     'Turned off in your profile. Practice runs still work.',
                   _SendMode.unknown => _modeWords(mode),
@@ -925,7 +942,8 @@ class _SetupState {
 
   bool get hasResume => resume['exists'] == true;
   String get fileName =>
-      '${resume['original_filename'] ?? resume['attachment_name'] ?? ''}'.trim();
+      '${resume['original_filename'] ?? resume['attachment_name'] ?? ''}'
+          .trim();
   List<String> get missing => [
     for (final p in homePlatforms)
       if (!linked.contains(p.$2)) p.$2,
@@ -1067,8 +1085,12 @@ class _HomeAlertsSheet extends ConsumerWidget {
         (status?['autopilot'] as Map?)?['cooldowns'] as Map? ?? const {};
     final attention = ref.watch(attentionProvider).value ?? const [];
     final qCount = _openQuestions(ref);
-    final reviewCounts =
-        ref.watch(reviewProvider).value?['counts'] as Map? ?? const {};
+    final review = ref.watch(reviewProvider);
+    final pending = ref.watch(pendingQuestionsProvider);
+    final unchecked =
+        (review.hasError && !review.hasValue) ||
+        (pending.hasError && !pending.hasValue);
+    final reviewCounts = review.value?['counts'] as Map? ?? const {};
     final reviewCount = reviewCounts.values.whereType<num>().fold<int>(
       0,
       (a, b) => a + b.toInt(),
@@ -1136,7 +1158,23 @@ class _HomeAlertsSheet extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (needs.isEmpty && paused.isEmpty)
+          if (unchecked) ...[
+            InfoNotice(
+              key: const ValueKey('alerts-unchecked'),
+              message: 'Some of this could not be loaded, so something may be missing here.',
+              attention: true,
+              action: TextButton(
+                onPressed: () {
+                  ref.invalidate(reviewProvider);
+                  ref.invalidate(pendingQuestionsProvider);
+                },
+                child: const Text('Try again'),
+              ),
+            ),
+            if (needs.isNotEmpty || paused.isNotEmpty)
+              const SizedBox(height: 12),
+          ],
+          if (needs.isEmpty && paused.isEmpty && !unchecked)
             const NrEmpty(
               key: ValueKey('alerts-caught-up'),
               kind: NrIllustrationKind.done,
@@ -1302,7 +1340,11 @@ class _JourneyPainter extends CustomPainter {
 
     // Search.
     canvas
-      ..drawLine(const Offset(74, 146), const Offset(98, 170), _stroke(_ink, 15))
+      ..drawLine(
+        const Offset(74, 146),
+        const Offset(98, 170),
+        _stroke(_ink, 15),
+      )
       ..drawCircle(const Offset(50, 122), 40, _fill(Colors.white))
       ..drawCircle(const Offset(50, 122), 26, _fill(AppTheme.primary))
       ..drawArc(
@@ -1340,10 +1382,22 @@ class _JourneyPainter extends CustomPainter {
           ),
           _fill(AppTheme.primary),
         )
-        ..drawLine(const Offset(10, -34), const Offset(30, -34), _stroke(_mist, 6))
-        ..drawLine(const Offset(10, -22), const Offset(22, -22), _stroke(_mist, 6))
+        ..drawLine(
+          const Offset(10, -34),
+          const Offset(30, -34),
+          _stroke(_mist, 6),
+        )
+        ..drawLine(
+          const Offset(10, -22),
+          const Offset(22, -22),
+          _stroke(_mist, 6),
+        )
         ..drawLine(const Offset(-29, 4), const Offset(29, 4), _stroke(_mist, 6))
-        ..drawLine(const Offset(-29, 18), const Offset(12, 18), _stroke(_mist, 6))
+        ..drawLine(
+          const Offset(-29, 18),
+          const Offset(12, 18),
+          _stroke(_mist, 6),
+        )
         ..drawRRect(
           RRect.fromRectAndRadius(
             const Rect.fromLTWH(-32, 31, 64, 15),
@@ -1372,8 +1426,16 @@ class _JourneyPainter extends CustomPainter {
         _stroke(AppTheme.primary, 6),
       )
       ..restore()
-      ..drawLine(const Offset(250, 112), const Offset(286, 116), _stroke(_mist, 6))
-      ..drawLine(const Offset(236, 130), const Offset(262, 133), _stroke(_mist, 6));
+      ..drawLine(
+        const Offset(250, 112),
+        const Offset(286, 116),
+        _stroke(_mist, 6),
+      )
+      ..drawLine(
+        const Offset(236, 130),
+        const Offset(262, 133),
+        _stroke(_mist, 6),
+      );
   }
 
   @override

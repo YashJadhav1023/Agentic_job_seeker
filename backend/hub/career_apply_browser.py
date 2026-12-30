@@ -4031,6 +4031,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if resume_step is False:
                 return res
             descs = _collect(scope)
+            if kind == "workday":
+                from ats import workday
+                if not workday.national_phone_fields(scope, descs, F):
+                    res.update(status="unresolved", reason_code="input_required",
+                               reason="The Workday phone code does not match your saved number. Check the country phone code.")
+                    return res
             import form_layouts
             step_host = form_layouts.normalize_host(page.url)
             step_hash = form_layouts.form_fingerprint(kind or "", step_host, descs) if platform == "career" else ""

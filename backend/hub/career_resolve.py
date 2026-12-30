@@ -155,8 +155,67 @@ def _normalize_company_name(name: str) -> str:
 _PLACE_SPLIT_RX = re.compile(r"\s*[/;|]\s*|\s+or\s+")
 
 
+# Office codes employers put in Workday-style site names ("IND-BLR-Divyasree Technopolis"); read only next to India.
+_INDIA_SITE_CODES = {"blr": "bengaluru", "pnq": "pune", "hyd": "hyderabad", "maa": "chennai", "bom": "mumbai",
+                     "del": "delhi", "ccu": "kolkata", "amd": "ahmedabad", "cok": "kochi", "ggn": "gurugram"}
+_INDIA_CITY_ALIASES = {"bangalore": "bengaluru", "gurgaon": "gurugram", "bombay": "mumbai", "madras": "chennai",
+                       "calcutta": "kolkata", "new delhi": "delhi", "trivandrum": "thiruvananthapuram", "poona": "pune",
+                       "mysore": "mysuru", "mangalore": "mangaluru"}
+# Also a large city outside India: on its own it does not prove the country.
+_AMBIGUOUS_INDIA_CITIES = {"hyderabad"}
+_SITE_PREFIX_RX = re.compile(r"^\s*[A-Z]{2,3}-(?=\S)")
+
+
+def _india_city_states() -> dict:
+    """{city: state} from the same table the owner's location preferences use, so the two can never disagree."""
+    from autopilot import _STATE_CITIES
+
+    return {_INDIA_CITY_ALIASES.get(city, city): max((n for n in names if not n.startswith("nct")), key=len)
+            for names, cities in _STATE_CITIES.items() for city in cities}
+
+
+def _india_city(part: str, cities: dict, site_codes: bool) -> str:
+    """The city a part names: 'pune city' -> 'pune', 'bangalore urban' -> 'bengaluru', 'blr' (with India) -> 'bengaluru'."""
+    base = re.sub(r"\s+(?:city|district|urban|rural)$", "", part)
+    base = _INDIA_CITY_ALIASES.get(base, base)
+    if site_codes:
+        base = _INDIA_SITE_CODES.get(base, base)
+    return base if base in cities else ""
+
+
+def _india_places(parts: list) -> list:
+    """Every Indian city in the parts as [city, state, 'IN'], in whatever order they were written; [] if this is not
+    clearly an Indian place. Other countries and unknown places keep the general rules."""
+    from posting_identity import _STATE_ABBR
+
+    has_country = "IN" in parts
+    if not has_country and any(p.isupper() for p in parts):
+        return []
+    rest = [_STATE_ABBR.get(p, p) if has_country else p for p in parts if p != "IN"]
+    cities = _india_city_states()
+    named = [c for c in (_india_city(p, cities, has_country) for p in rest) if c]
+    states = [p for p in rest if p in set(cities.values())]
+    if not has_country:
+        # Without a country every part must be a known Indian name: "Hyderabad" alone or "Salem, OR" proves nothing.
+        rest = [_STATE_ABBR.get(p, p) for p in rest]
+        states = [p for p in rest if p in set(cities.values())]
+        if (not named or len(named) + len([s for s in states if s not in named]) < len(set(rest))
+                or (not states and set(named) <= _AMBIGUOUS_INDIA_CITIES)):
+            return []
+    if not named:
+        return []
+    out = []
+    for city in dict.fromkeys(named):
+        own = cities[city]
+        # One city keeps the state written next to it; several cities each have their own.
+        state = next((s for s in states if s != city), own) if len(set(named)) == 1 else own
+        out.append([city, state, "IN"])
+    return out
+
+
 def _places(location: str) -> list:
-    """City first, with a canonical country code last when known: 'Pune, MH, India' -> [['pune', 'maharashtra', 'IN']]."""
+    """City first, with a canonical country code last when known: 'Pune, MH, India' -> [['pune', 'maharashtra', 'IN']].
+    Employers also write it country first ('India - Pune', 'IND-BLR-Divyasree Technopolis')."""
     import unicodedata
     from locale_options import _country
     from posting_identity import _STATE_ABBR
@@ -164,7 +223,10 @@ def _places(location: str) -> list:
     out = []
     for place in _PLACE_SPLIT_RX.split(re.sub(r"\([^)]*\)", " ", str(location or ""))):
         parts = []
-        for p in re.split(r",|\s-\s", place):
+        prefix = _SITE_PREFIX_RX.match(place)
+        if prefix and _country(prefix.group(0).strip(" -")):
+            place = place.replace("-", ",", 2)
+        for p in re.split(r",|\s[-\u2013\u2014]\s", place):
             p = _CITY_NOISE_RX.sub(" ", _GREATER_AREA_RX.sub("", p))
             # Preserve vowel marks as well as letters in non-Latin names.
             words = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in p)
@@ -173,6 +235,9 @@ def _places(location: str) -> list:
         if not parts:
             continue
         country = _country(parts[-1])
+        first = _country(parts[0]) if len(parts) > 1 and not country else None
+        if first and (first == "IN" or (parts[0].casefold() not in _US_STATES and parts[0].casefold() != "georgia")):
+            parts, country = parts[::-1], first
         parts = [p.casefold() for p in parts]
         # A trailing MH or MA after a city is usually a state. Reserve IN for India unless followed by US.
         if len(parts) == 2 and country != "IN" and (
@@ -187,8 +252,23 @@ def _places(location: str) -> list:
                 parts[-2] = _US_STATES.get(parts[-2], parts[-2])
             elif not country:
                 parts[-1] = _US_STATES.get(parts[-1], _STATE_ABBR.get(parts[-1], parts[-1]))
-        out.append(parts)
+        out.extend(_india_places(parts) or [parts])
     return out
+
+
+def _published_locations(body: dict) -> str:
+    """Every place the employer lists for one posting. A job open in two cities names the second one separately
+    (Workday additionalLocations, Ashby secondaryLocations, Lever allLocations)."""
+    categories = body.get("categories") if isinstance(body.get("categories"), dict) else {}
+    found = []
+    for value in (body.get("location") or categories.get("location"), body.get("additionalLocations"),
+                  body.get("secondaryLocations"), categories.get("allLocations")):
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, dict):
+                item = item.get("name") or item.get("location") or item.get("descriptor")
+            if isinstance(item, str) and item.strip() and item.strip() not in found:
+                found.append(item.strip())
+    return "; ".join(found)
 
 
 def _locations_match(job_loc: str, published_loc: str) -> bool:
@@ -344,25 +424,56 @@ def names_one_posting(url: str) -> bool:
     return bool(segs) or any(re.search(r"\d", v) for _, v in parse_qsl(u.query))
 
 
+_TEMPORARY_HTTP = {429, 500, 502, 503, 504}
+
+
+def _get_with_retry(get, url: str, wait=None, **kwargs):
+    """One more try after a busy or slow answer: a single hiccup must not turn a good posting into manual work."""
+    import time
+
+    for attempt in (1, 2):
+        try:
+            response = get(url, **kwargs)
+        except requests.RequestException:
+            if attempt == 2:
+                raise
+            delay = 1.0
+        else:
+            if attempt == 2 or response.status_code not in _TEMPORARY_HTTP:
+                return response
+            asked = str((getattr(response, "headers", None) or {}).get("Retry-After") or "")
+            delay = min(5.0, float(asked)) if asked.isdigit() else 2.0
+        (wait or time.sleep)(delay)
+
+
 def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None = None) -> str:
     """Verify only the exact employer link advertised by a platform posting.
 
     Public ATS links must identify the employer tenant and match the exact
     posting returned by that tenant. Other employer links need manual review.
     Never guess a new role or follow a redirect to discover a fallback.
+
+    `detail` receives "why", the checked "target", for a mismatch the "listing" and "employer" values, and
+    "temporary": True when the employer portal was only busy or unreachable.
     """
     from urllib.parse import unquote, urlsplit
     from selected_apply import _web_url
     import career_apply
 
-    def fail(reason: str) -> str:
+    def fail(reason: str, listing="", employer="", temporary: bool = False) -> str:
         if detail is not None:
             detail["why"] = reason
+            if listing or employer:
+                detail.update(listing=str(listing or "")[:200], employer=str(employer or "")[:200])
+            if temporary:
+                detail["temporary"] = True
         return ""
 
     target = _web_url(value)
     if not target or not career_apply.is_company_page(target):
         return fail("not_company_page")
+    if detail is not None:
+        detail["target"] = target
     parsed = urlsplit(target)
     if parsed.scheme != "https" or parsed.port not in (None, 443) or not job.get("company") or not job.get("title"):
         return fail("not_https_or_identity")
@@ -370,9 +481,11 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
     if host.lower().rstrip(".") == "grnh.se":
         # Greenhouse's own short link: read its one redirect (never follow it) and verify the board posting it names.
         try:
-            hop = (http or requests.get)(target, timeout=(2, 3), allow_redirects=False)
+            hop = _get_with_retry(http or requests.get, target, timeout=(2, 5), allow_redirects=False)
         except requests.RequestException:
-            return fail("request_error")
+            return fail("request_error", temporary=True)
+        if hop.status_code in _TEMPORARY_HTTP:
+            return fail(f"http_{hop.status_code}", temporary=True)
         location = str((getattr(hop, "headers", None) or {}).get("Location") or "")
         next_host = (urlsplit(location).hostname or "").lower().rstrip(".")
         if (hop.status_code not in (301, 302, 303, 307, 308) or urlsplit(location).scheme != "https"
@@ -413,13 +526,13 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
                     and joined_slug not in known):
                 return fail("tenant_mismatch")
         try:
-            response = (http or requests.get)(endpoint, timeout=(2, 3), allow_redirects=False,
-                                              headers={"Accept": "application/json"})
+            response = _get_with_retry(http or requests.get, endpoint, timeout=(2, 5), allow_redirects=False,
+                                       headers={"Accept": "application/json"})
             if response.status_code != 200:
-                return fail(f"http_{response.status_code}")
+                return fail(f"http_{response.status_code}", temporary=response.status_code in _TEMPORARY_HTTP)
             raw_body = response.json()
         except (requests.RequestException, ValueError):
-            return fail("request_error")
+            return fail("request_error", temporary=True)
         expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
         if workday:
             body = ats_preflight.workday_posting(target, raw_body)
@@ -441,16 +554,14 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
             if board_slug != company_slug:
                 ats_name = _ats_company_name(body, raw_body if isinstance(raw_body, dict) else None)
                 if not ats_name or not owned_by(ats_name, job["company"]):
-                    return fail("board_name_mismatch")
+                    return fail("board_name_mismatch", job["company"], ats_name or parts[0])
         title = body.get("title") or body.get("text") or ""
         if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):
-            return fail("title_mismatch")
+            return fail("title_mismatch", job["title"], title)
         # If both locations are known, a conflicting named city is not safe.
-        published_location = body.get("location") or (body.get("categories") or {}).get("location")
-        if isinstance(published_location, dict):
-            published_location = published_location.get("name")
-        if not _locations_match(str(job.get("location") or ""), str(published_location or "")):
-            return fail("location_mismatch")
+        published_location = _published_locations(body)
+        if not _locations_match(str(job.get("location") or ""), published_location):
+            return fail("location_mismatch", job.get("location"), published_location)
         if detail is not None:
             detail["why"] = "ok"
         return target

@@ -314,6 +314,18 @@ PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|
                            r"c[oó]digo (?:de|do) pa[ií]s|c[oó]digo telef[oó]nico|prefisso(?: internazionale| telefonico)?|"
                            r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
 _MIN_SALARY = r"(?:min(?:imum)?\.?|lowest)"
+ADULT_RX = re.compile(r"(at least|over|above) (the age of )?18|18 years|legal age|\b18 ?(\+|(or|and) (older|over|above)\b)")
+_ADULT_PHRASE_RX = re.compile(r"\b18\b(?: years?)?(?: old| of age)?(?: ?\+| (?:or|and) (?:older|over|above|up)\b)?(?: years?)?(?: old| of age)?")
+_MORE_THAN_ADULT_RX = re.compile(r"\b(?:and|but|with|under|below|younger|less than|not|no|until|when|gender|race|disabilit\w*|veteran|nationality|"
+                                 r"consent|agree|accept|authori[sz]\w*|eligible|sponsor\w*|visa|citizen\w*|licen[cs]\w*|relocat\w*|convict\w*)\b|&")
+
+
+def adult_only(label: str) -> bool:
+    """The question asks for adulthood and nothing else: "over 18 and authorized to work in the US" is two questions, and
+    "under 18" is the opposite one. The profile's 18+ fact answers neither."""
+    return not _MORE_THAN_ADULT_RX.search(_ADULT_PHRASE_RX.sub(" ", norm(label)))
+
+
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),
     ("resume", re.compile(r"resume|\bcv\b|curriculum")),
@@ -341,7 +353,7 @@ RULES = [
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),
     ("relocate", RELOCATE_RX),
-    ("adult", re.compile(r"(at least|over|above) (the age of )?18|18 years|legal age|\b18 ?(\+|(or|and) (older|over|above)\b)")),
+    ("adult", ADULT_RX),
     ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee|"
                                 r"\bhave you (been )?(worked|employed) (for|at|by) .{1,80}\b(in the past|before|previously)\b|\bex[- ][\w&. -]{2,40} employee\b")),
     ("hear", re.compile(r"how did you (first )?(hear|find|learn|discover|come (across|to know)|get to know)|(application|referral|job) source\b|where did you (hear|find)|source of|referr?ed by|referral")),
@@ -470,9 +482,7 @@ def intent(d: dict) -> str | None:
         return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
-    adult = next(rx for name, rx in RULES if name == "adult")
-    if adult.search(label) and re.search(r"^(?:are you|i am|i confirm|you are|do you confirm)\b", label) and not re.search(
-            r"\b(?:gender|race|disabilit\w*|veteran|nationality|consent|agree)\b", label):
+    if ADULT_RX.search(label) and re.search(r"^(?:are you|i am|i confirm|you are|do you confirm)\b", label) and adult_only(label):
         return "adult"  # "18 years of age" is not a question about the exact age
     if re.search(r"\b(?:require|need)\b.{0,40}\bsponsor\w* to work in\b", label):
         return "sponsorship"

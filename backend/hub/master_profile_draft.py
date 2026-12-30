@@ -195,7 +195,7 @@ def _unsupported(line, words, numbers):
     own = {_NUMBER_WORDS.get(w, w) for w in words} | numbers
     if not _numbers(line) <= own:
         return True
-    allowed = {"iac", "sre", "ci", "cd", "it", "ci/cd", "i", "a"}
+    allowed = {"iac", "sre", "ci", "cd", "it", "ci/cd", "i", "a", "api", "apis", "devops", "ok", "us", "my", "the"}
     names = re.findall(r"\b(?:[A-Z][A-Z0-9+#/-]+|[A-Z][a-z]+[A-Z]\w*)\b", line)
     names += re.findall(r"\b(?:at|for|with|using|joined|from|by)\s+([A-Z][\w+#-]+)", line)
     for name in names:

@@ -782,7 +782,11 @@ def handle_easy_apply_modal(driver, job_title, location=""):
                     return False
                 log.info("📄 Resume uploaded")
             else:
-                log.warning(f"Resume file nahi mila: {resume_path}")
+                why = "the saved resume file is missing on the server"  # the form asks for it: never go on without it
+                log.warning(f"⚠️  Stopped before submitting ({why}): {job_title}")
+                report_for_review(job_title, [why])
+                _dismiss(driver)
+                return False
         except NoSuchElementException:
             pass
 

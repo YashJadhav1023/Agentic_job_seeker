@@ -1,5 +1,6 @@
 """Accounts the bot creates on company career sites (Workday, Greenhouse, SuccessFactors, ...): one generated password per
-host, stored in the secrets volume (0600) so the next application on the same site signs in instead of signing up.
+host (per employer on a shared portal host), stored in the secrets volume (0600) so the next application on the same site
+signs in instead of signing up.
 
 Passwords never leave this module except to fill the site's own password field: no logs, no tool results, no DB rows."""
 from __future__ import annotations
@@ -223,7 +224,7 @@ def status_list() -> list[dict]:
     for host in sorted(data):
         acct = data.get(host) or {}
         out.append({
-            "host": host,
+            "host": host.partition("/")[0],
             "status": "pending" if acct.get("pending") else "confirmed",
             "created": str(acct.get("created") or ""),
         })
@@ -231,14 +232,29 @@ def status_list() -> list[dict]:
 
 
 # ---------------------------------------------------------------- which sites are signed in
-# Tenants of these portals share one host, so the host alone does not name the employer.
-_SHARED_PATH_HOSTS = {
-    "jobs.smartrecruiters.com", "jobs.jobvite.com", "ats.rippling.com", "jobs.gem.com", "boards.greenhouse.io",
-    "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io", "jobs.lever.co",
-    "jobs.eu.lever.co", "jobs.ashbyhq.com", "apply.workable.com",
-}
-_SHARED_QUERY_RX = re.compile(r"(?:^|\.)(?:successfactors|sapsf)\.(?:com|eu)$")
+# Tenants of these portals share one host, so the host alone does not name the employer: it is in the path or the query.
+_SHARED_PATH_RX = re.compile(
+    r"^(?:(?:(?:jobs|careers)\.)?smartrecruiters\.com|jobs\.jobvite\.com|ats\.rippling\.com|jobs\.gem\.com|"
+    r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io|jobs(?:\.eu)?\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|"
+    r"recruiting\d*\.ultipro\.(?:com|ca)|myjobs\.adp\.com|recruiting\.paylocity\.com|(?:[a-z0-9-]+\.)?dayforcehcm\.com|"
+    r"join\.com)$")
+# Path parts of those portals that come before the employer's name.
+_PATH_NOISE_RX = re.compile(
+    r"[a-z]{2}[-_][a-z]{2}|\d+|[0-9a-f-]{32,36}|careers?|compan(?:y|ies)|recruiting|candidateportal|oneclick-ui|embed|"
+    r"job_app|jobs?|j|details|all|search|login|sign-?in|account")
+_SHARED_QUERY = (
+    (re.compile(r"(?:^|\.)(?:successfactors|sapsf)\.(?:com|eu)$"), "company"),
+    (re.compile(r"(?:^|\.)brassring\.com$"), "partnerid"),
+    (re.compile(r"^workforcenow(?:\.cloud)?\.adp\.com$"), "cid"),
+    (re.compile(r"^app\.eightfold\.ai$"), "domain"),
+    (re.compile(r"\.tbe\.taleo\.net$"), "org"),
+)
 _SHARED_WORKDAY_RX = re.compile(r"(?:^|\.)myworkdaysite\.com$")
+# Subdomains that name a service, not an employer: login.acme.com and careers.acme.com are one employer, but
+# acme.portal.com and beta.portal.com are two, also on a portal this app does not know.
+_SERVICE_SUBDOMAIN_RX = re.compile(
+    r"(?:www|my|id|hr|sso|auth|log-?in|sign-?in|accounts?|secure|portal|apply|application|careers?|jobs?|recruit(?:ing|ment)?|"
+    r"talent|candidates?|hiring|work|profile)(?:-[a-z0-9]{1,4}|\d{1,3})*")
 # A sign-in page of these belongs to an identity provider, not to an employer.
 _IDENTITY_SUFFIXES = ("microsoftonline.com", "live.com", "okta.com", "oktapreview.com", "auth0.com", "onelogin.com",
                       "apple.com", "facebook.com", "github.com")
@@ -268,22 +284,39 @@ def site_key(url: str) -> str:
     if any(host == s or host.endswith("." + s) for s in _IDENTITY_SUFFIXES):
         return ""
     parts = [p.lower() for p in u.path.split("/") if p]
-    if _SHARED_QUERY_RX.search(host):
-        tenants = {v.strip().lower() for k, vals in parse_qs(u.query).items() if k.lower() == "company" for v in vals}
+    param = next((name for rx, name in _SHARED_QUERY if rx.search(host)), "")
+    if param:
+        tenants = {v.strip().lower() for k, vals in parse_qs(u.query).items() if k.lower() == param for v in vals}
         tenant = tenants.pop() if len(tenants) == 1 else ""
     elif _SHARED_WORKDAY_RX.search(host):
         tenant = parts[parts.index("recruiting") + 1] if "recruiting" in parts[:-1] else ""
-    elif host in _SHARED_PATH_HOSTS:
-        tenant = parts[0] if parts else ""
+    elif _SHARED_PATH_RX.match(host):
+        tenant = next((p for p in parts if not _PATH_NOISE_RX.fullmatch(p)), "")
     else:
         return host
     return f"{host}/{tenant}" if re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,80}", tenant) else ""
 
 
+def account_key(url: str, host: str) -> str:
+    """Where the account for this page is stored: per employer on a shared portal host. With the host alone, one
+    employer's password was typed at another, and only the first employer on such a portal could ever get an account."""
+    key = site_key(url)
+    return key if key.partition("/")[0] == _key(host) else _key(host)
+
+
+def _same_employer(a: str, b: str, both: bool) -> bool:
+    """Two different sites of one employer's own domain. both=False: one of them may have any other name, for a sign-in
+    that went from one to the other in the same tab."""
+    import career_apply_browser
+    reg = career_apply_browser._registrable_domain(a)
+    if not reg or "/" in a or "/" in b or reg != career_apply_browser._registrable_domain(b):
+        return False
+    return (all if both else any)(h == reg or _SERVICE_SUBDOMAIN_RX.fullmatch(h[:-len(reg) - 1]) for h in (a, b))
+
+
 def _signed_in_site(wall_url: str, page_url: str) -> str:
     """The site a finished sign-in belongs to: where the browser is now, when that is the site that asked. A sign-in
     that ended on an unrelated site proves nothing about it."""
-    import career_apply_browser
     now_at, wall = site_key(page_url), site_key(wall_url or page_url)
     if not now_at or now_at == wall:
         return now_at
@@ -293,8 +326,7 @@ def _signed_in_site(wall_url: str, page_url: str) -> str:
         except ValueError:
             return ""
         return now_at if any(host == s or host.endswith("." + s) for s in _IDENTITY_SUFFIXES) else ""
-    reg = career_apply_browser._registrable_domain(now_at)
-    return now_at if reg and reg == career_apply_browser._registrable_domain(wall) else ""
+    return now_at if _same_employer(now_at, wall, both=False) else ""
 
 
 def _sessions_path() -> Path:
@@ -325,9 +357,7 @@ def _known(key: str, *stores: dict) -> str:
     """`key`, or the one known site of the same employer domain (login.acme.com for careers.acme.com)."""
     if not key or any(key in s for s in stores):
         return key
-    import career_apply_browser
-    reg = career_apply_browser._registrable_domain(key)
-    same = {k for s in stores for k in s if reg and career_apply_browser._registrable_domain(k) == reg}
+    same = {k for s in stores for k in s if _same_employer(k, key, both=True)}
     return same.pop() if len(same) == 1 else key
 
 
@@ -384,7 +414,9 @@ def mark_needs_sign_in(url: str) -> bool:
 
 
 def note_application(url: str) -> bool:
-    """An application was confirmed on a portal that needs a candidate account: its session worked just now."""
+    """An application was confirmed on a portal that needs a candidate account: its session worked just now. A site this
+    app does not know yet is added only when the owner finished a sign-in request for it: the page can be too slow for
+    that sign-in to be seen at once."""
     import ats
     key = site_key(url)
     if not key or ats.detect(url) not in _ACCOUNT_PORTALS:
@@ -395,7 +427,11 @@ def note_application(url: str) -> bool:
         sess = _load_sessions()
         rec = sess["sites"].get(key)
         if rec is None and not acct:
-            return False
+            at, company = _past_evidence()[0].get(key, (None, ""))
+            if not at or not _recent(at.isoformat(), 1):
+                return False
+            rec = {"source": "signed_in_by_you", "created": at.isoformat(timespec="seconds"),
+                   "last_signed_in": at.isoformat(timespec="seconds"), **({"company": company[:60]} if company else {})}
         if acct and _confirm_by_owner(acct):
             _save(data)
         rec = rec or {"source": _source(acct, True), "created": str((acct or {}).get("created") or "")}
@@ -534,9 +570,9 @@ def _label(key: str, company: str = "") -> str:
     if company:
         name = company
     else:
-        labels = [p for p in host.split(".") if p not in ("careers", "career", "jobs", "job", "apply", "recruiting")]
+        labels = [p for p in host.split(".") if not _SERVICE_SUBDOMAIN_RX.fullmatch(p)]
         raw = re.sub(r"^(?:careers?|jobs?|recruiting)-", "", tenant or (labels[0] if labels else host))
-        if re.fullmatch(r"[\d.]+", host):
+        if re.fullmatch(r"[\d.]+", host) or tenant.isdigit():  # an address or a portal's customer number is no name
             raw = host
         name = raw.upper() if len(raw) <= 3 else raw.replace("-", " ").replace("_", " ").title()
     return f"{name} ({portal})" if portal and portal.lower() not in name.lower() else name

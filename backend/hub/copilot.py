@@ -45,6 +45,7 @@ import documents
 import form_qa
 import resume
 import review_inbox
+from posting_identity import SHARED_ATS
 
 RESUME_MAX_BYTES = 5 * 1024 * 1024  # the same limit as the resume upload
 MAX_OPTIONS = 400
@@ -133,19 +134,8 @@ def _safe_fields(profile: dict) -> dict:
     return {k: v for k, v in out.items() if v and v != "None"}
 
 
-# Applicant systems that many employers share: the employer and the vacancy are in the path, never in the host.
-# Each pattern gives (employer, vacancy); it is used here on the stored links and in the page on the current address.
-_SHARED = {
-    "greenhouse": [r"^/embed/job_app/?\?(?!.*[?&]for=.*&for=)(?!.*[?&]token=.*&token=)(?=(?:.*&)?for=([\w-]+))(?=(?:.*&)?token=(\d+))",
-                   r"^/(?!embed/)([\w-]+)/jobs/(\d+)"],
-    "lever": [r"^/([\w.-]+)/([0-9a-f]{8}-[0-9a-f-]{27})"],
-    "ashby": [r"^/([\w.%-]+)/([0-9a-f]{8}-[0-9a-f-]{27})"],
-    "workable": [r"^/([\w-]+)/j/([\w-]+)"],
-    "smartrecruiters": [r"^/oneclick-ui/company/([\w-]+)/publication/([\w-]+)", r"^/(?!oneclick-ui/)([\w-]+)/(\d+)"],
-    "jobvite": [r"^/([\w-]+)/job/([\w-]+)"],
-    "rippling": [r"^/(?:[a-z]{2}-[a-z]{2}/)?([\w-]+)/jobs/([\w-]+)"],
-    "gem": [r"^/([\w-]+)/([\w-]{4,})"],
-}
+# Used here on the stored links and in the page on the current address.
+_SHARED = SHARED_ATS
 # Job boards: only used to keep the owner's saved details off a different vacancy on the same board.
 _BOARDS = [
     (re.compile(r"(?:^|\.)naukri\.com$"), r"^/job-listings-()(?:.*-)?(\d{8,})"),
@@ -296,24 +286,46 @@ def _resume_meta(profile: dict) -> dict:
 
 def _context(job: dict, task) -> dict:
     """What every page script for this job is built from."""
-    posting = _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
+    posting = _advertised_page(job, task) or _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
     return {"posting": posting, "title": str(job["title"] or "")[:200],
             "sites": _job_sites(dict(job), posting, task["target_url"] if task else "") if posting else []}
+
+
+def _advertised_page(job: dict, task) -> str:
+    """The employer page the bot found for this job but could not confirm. The owner confirms it by opening it here,
+    so it counts as this job's page for this payload only; the address comes from the server, never from the app."""
+    import selected_apply
+    if not task:
+        return ""
+    try:
+        if selected_apply.route(dict(job))["application_method"] == "career":
+            return ""  # this job already has its confirmed employer address
+    except ValueError:
+        pass
+    page = selected_apply.advertised_employer_page(task["method"], review_inbox._parse_result(task["result"]), job["url"] or "")
+    return _posting_url(selected_apply.expand_short_link(page)) if page else ""
 
 
 def _job_and_task(job_id: int):
     with core.db() as db:
         job = db.execute(
-            "SELECT id, title, company, location, url, apply_url, description FROM jobs WHERE id=?",
+            "SELECT id, title, company, location, url, apply_url, resolve_note, description FROM jobs WHERE id=?",
             (job_id,),
         ).fetchone()
         task = db.execute(
-            "SELECT id, target_url FROM application_tasks WHERE job_id=? AND dry_run=0 ORDER BY id DESC LIMIT 1",
+            "SELECT id, target_url, method, result FROM application_tasks WHERE job_id=? AND dry_run=0 ORDER BY id DESC LIMIT 1",
             (job_id,),
         ).fetchone()
     if not job:
         raise LookupError("Job not found")
     return job, task
+
+
+def _other_listing(job) -> dict | None:
+    """The other listing of this vacancy that already has an application, so the owner is told before filling a second."""
+    import selected_apply
+    with core.db() as db:
+        return selected_apply.elsewhere(db, [dict(job)]).get(job["id"])
 
 
 def _origins(page: dict) -> list[str]:
@@ -355,6 +367,7 @@ def payload(job_id: int, profile: dict | None = None) -> dict:
         "status_js": copilot_js.STATUS,
         "resume": (meta := _resume_meta(prof)),
         "resume_js": _build_resume_js(meta["name"], **page) if meta["available"] else "",
+        **({"duplicate_of": copy} if (copy := _other_listing(job)) else {}),
         "features": ["late_fields", "questions", "resume_attach", "ats_origins", "embedded_next"],
     }
 
@@ -454,6 +467,8 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
                 form_qa.remember(label, value, job["company"] or "", location=job["location"] or "", job_url=job["url"] or "",
                                  job_id=job["id"], job_title=job["title"] or "", multi=multi, options=options)
                 saved = True
+                import question_guard
+                question_guard.release_answered(label, job["company"] or "", job["location"] or "", job["url"] or "")
             except ValueError as exc:
                 note = str(exc)
     page = _context(job, task)

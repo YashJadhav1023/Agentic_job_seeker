@@ -11,9 +11,9 @@ import datetime
 import re
 import time
 
+from career_apply_blanks import HELD_JS, SKIP_ATTR  # career_apply_js.COLLECT_JS ignores controls carrying it
 from career_apply_decide import decide
 
-SKIP_ATTR = "data-ajs-skip"  # career_apply_js.COLLECT_JS ignores controls inside an element carrying it
 PLACEHOLDER_RX = re.compile(r"^(select( one)?|choose|please select|--|—|search)\b", re.I)
 
 _VIS = r"""
@@ -33,7 +33,7 @@ IS_REQ_JS = r"""
   };
 """
 
-WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + IS_REQ_JS + r"""
+_LAB_JS = r"""
   const lab = e => {
     if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l && txt(l)) return [txt(l), l]; }
     const fs = e.closest('fieldset'); if (fs && fs.querySelector('legend') && txt(fs.querySelector('legend'))) return [txt(fs.querySelector('legend')), fs.querySelector('legend')];
@@ -47,6 +47,12 @@ WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + IS_REQ_JS + r"""
     }
     return [e.getAttribute('aria-label') || e.getAttribute('placeholder') || '', null];
   };
+  const needed = (e, labText, labEl) => /[*\u2731]/.test(labText) || isReq(labEl) || e.required || e.getAttribute('aria-required') === 'true'
+    || /\brequired\b/i.test(e.getAttribute('aria-label') || '') || e.hasAttribute('data-ajs-required');
+"""
+
+WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + IS_REQ_JS + r"""
+""" + _LAB_JS + r"""
   const out = [];
   for (const e of document.querySelectorAll(sel)) {
     if (e.closest('[data-ajs-skip]') || e.closest('.iti') || (!hiddenOk && !vis(e))) continue;
@@ -55,8 +61,7 @@ WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + IS_REQ_JS + r"""
     const [labText, labEl] = lab(e), label = labText.slice(0, 300);
     out.push({k, id: e.id || '', name: e.name || '', tag: e.tagName.toLowerCase(), label,
       value: e.tagName === 'BUTTON' ? txt(e) : (e.value || ''),
-      required: /[*\u2731]/.test(label) || isReq(labEl) || e.required || e.getAttribute('aria-required') === 'true'
-        || /\brequired\b/i.test(e.getAttribute('aria-label') || '')});
+      required: needed(e, label, labEl)});
   }
   return out;
 }"""
@@ -115,6 +120,25 @@ def mark(loc) -> None:
         loc.evaluate("(e, a) => e.setAttribute(a, '1')", SKIP_ATTR)
     except Exception:  # noqa: BLE001
         pass
+
+
+RELEASE_JS = "(attr) => {" + _VIS + IS_REQ_JS + _LAB_JS + HELD_JS + r"""
+  let n = 0;
+  for (const e of document.querySelectorAll('[' + attr + ']')) {
+    if (!e.matches('input,select,textarea,button,[role=combobox]') || held(e) !== false || !needed(e, ...lab(e))) continue;
+    e.removeAttribute(attr);
+    n++;
+  }
+  return n;
+}"""
+
+
+def release(scope) -> int:
+    """Take the mark off required controls that hold no value, so an answer given since the last pass is applied."""
+    try:
+        return int(scope.evaluate(RELEASE_JS, SKIP_ATTR) or 0)
+    except Exception:  # noqa: BLE001 - frame navigated away
+        return 0
 
 
 def options(scope) -> list:

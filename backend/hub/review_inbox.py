@@ -5,7 +5,6 @@ import json
 import re
 
 import career_apply
-from career_apply_browser import _public_external_url
 import conversion
 import core
 import form_qa
@@ -109,21 +108,45 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
         # Legacy attempts could only see the utility header, which does not prove a login wall.
         return _PLAIN_REASONS["workday_apply_missing"]
     status = str(result.get("status") or "").strip()
-    if code in _ANSWER_CODES or (not code and status in _ANSWER_CODES):
+    if (code in _ANSWER_CODES or (not code and status in _ANSWER_CODES)
+            or (_need_for(state, result) == "answer" and missing_labels(result))):
         if questions and all(str(q.get("answer") or "").strip() for q in questions):
             if any(isinstance(f, dict) and f.get("required") for f in (result.get("field_failure_detail") or [])):
                 return "Your saved answer could not be filled on this form (the page did not accept it). Open the posting or retry."
             return f"Check your saved answer{'s' if len(questions) != 1 else ''} for this form, then retry."
-        n = _answer_count(questions, detail)
+        missing = missing_labels(result)
+        n = len(missing) or _answer_count(questions, detail)
+        if result.get("submission_attempted") is False and n:
+            return f"Not sent: {n} answer{'s' if n != 1 else ''} missing."
         if not n:
             return "The bot needs your answers to finish this form."
         return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
     if _need_for(state, result) == "check_sent" and code == "unsupported_control":
         return "The bot hit an unsupported control and may have submitted — check on the employer site."
+    if code == "route_unverified" and (why := _route_reason(result)):
+        return why
     for key in (code, status, state):
         if key in _PLAIN_REASONS:
             return _PLAIN_REASONS[key]
     return "Something went wrong while the bot tried to apply."
+
+
+def missing_labels(result: dict) -> list[str]:
+    """The questions the form still needed when the attempt stopped, as the form words them."""
+    out = []
+    for field in result.get("missing_fields") or []:
+        label = " ".join(str(field.get("label") or field.get("group") or "").split()) if isinstance(field, dict) else ""
+        if label and label not in out:
+            out.append(label[:300])
+    return out
+
+
+def _route_reason(result: dict) -> str:
+    """Why the bot did not trust the employer page it found: the detail that differs, or what the check ran into."""
+    why = (selected_apply.mismatch_text(result.get("route_check"))
+           or selected_apply._VERIFY_DETAIL_MESSAGES.get(str(result.get("verify_detail") or ""))
+           or str(result.get("fallback_reason") or "").strip())
+    return f"{why} The bot did not apply. If it is the right job, apply there yourself." if why else ""
 
 
 def _detail_parts(detail: str) -> list[str]:
@@ -342,6 +365,7 @@ def items() -> list[dict]:
     out = []
     descs: dict[int, str] = {}
     with core.db() as db:
+        copies = selected_apply.elsewhere(db, [{**dict(r), "id": r["job_id"], "description": r["job_description"]} for r in rows])
         for row in rows:
             result = _parse_result(row["result"])
             detail = str(result.get("reason") or row["job_reason"] or "")
@@ -360,14 +384,9 @@ def items() -> list[dict]:
                     route = {"application_method": row["method"], "target_url": row["target_url"]}
                 cool = selected_apply.active_retry_cooldown(
                     db, route["application_method"], route["target_url"], job=job)
-                if (row["method"] == "linkedin" and route["application_method"] == "linkedin"
-                        and result.get("reason_code") in selected_apply.EXTERNAL_ROUTES
-                        and result.get("submission_attempted") is False and result.get("submission_confirmed") is not True
-                        and result.get("external_evidence") == "explicit_apply_link"):
+                if route["application_method"] != "career":
                     # Owner-only destination. Do not promote an unverified redirect to jobs.apply_url.
-                    link = _public_external_url(result.get("external_url"), row["url"])
-                    if link.startswith("https://"):
-                        manual_link = link
+                    manual_link = selected_apply.advertised_employer_page(row["method"], result, row["url"])
             questions = _questions_for(
                 pending_rows,
                 row["company"] or "",
@@ -380,6 +399,7 @@ def items() -> list[dict]:
             # Older clients could time out before the missing question was saved.
             # An explicit retry can recapture it, but only before any submission.
             reopen = (need == "answer" and not questions and not phone and not cool and not manual_link
+                      and row["job_id"] not in copies
                       and row["state"] == "requires_input" and result.get("status") == "unresolved"
                       and result.get("reason_code") == "answer_pending"
                       and result.get("submission_attempted") is False
@@ -389,8 +409,9 @@ def items() -> list[dict]:
             raw_score = row["score"]
             import funnel as _funnel
             fit = _funnel.fit_band(raw_score)
+            copy = copies.get(row["job_id"]) if need != "check_sent" else None
             copilot_ok = bool(
-                (apply_dest or row["url"] or "").startswith(("http://", "https://"))
+                not copy and (apply_dest or row["url"] or "").startswith(("http://", "https://"))
                 and result.get("reason_code") != "posting_redirected"
                 and need in ("company_site", "human_check", "sign_in", "error")
             )
@@ -406,14 +427,20 @@ def items() -> list[dict]:
                 "score": raw_score if isinstance(raw_score, (int, float)) else None,
                 "fit_band": fit,
                 "copilot_eligible": copilot_ok,
-                **({"manual_employer_link": True} if manual_link else {}),
+                # The employer page to open, and the board posting it came from, each under its own name.
+                **({"manual_employer_link": True, "employer_url": manual_link, "board_url": row["url"] or ""}
+                   if manual_link else {}),
+                **({"route_check": result["route_check"]} if manual_link and result.get("route_check") else {}),
+                **({"duplicate_of": copy} if copy else {}),
+                **({"not_sent": True, "missing": missing} if (missing := missing_labels(result)) and need == "answer"
+                   and result.get("submission_attempted") is False else {}),
                 **({"handoff_url": phone} if phone else {}),
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
                 **({"can_reopen_form": True} if reopen else {}),
                 # B46: the same state, label and next action as Jobs and Runs show for this task.
-                "display": core.application_display(row["state"], result, url=row["target_url"] or ""),
-                "reason": (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))
+                "display": core.application_display(row["state"], result, url=manual_link or row["target_url"] or ""),
+                "reason": copy["message"] if copy else (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))
                 if phone
                 else _plain_reason(row["state"], result, questions, detail),
                 "detail": detail,

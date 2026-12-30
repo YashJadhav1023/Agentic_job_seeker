@@ -25,7 +25,7 @@ import uuid
 
 import core
 import naukri_routes
-from posting_identity import canonical_posting_url, same_vacancy
+from posting_identity import canonical_posting_url, requisition, same_vacancy, vacancy_parts
 
 ACTIVE = ("queued", "running")
 REVIEW_STATES = ("requires_input", "human_check", "login_required", "needs_review", "form_unconfirmed", "failed")
@@ -155,6 +155,60 @@ _VERIFY_DETAIL_MESSAGES = {
     "not_public_ats": "The employer link is not this company's own site or a known job portal.",
     "short_link_unverified": "The short link did not lead to this company's job posting.",
 }
+_CHECKED = {"location_mismatch": ("location", "location"), "title_mismatch": ("title", "job title"),
+            "board_name_mismatch": ("company", "company name")}
+
+
+def mismatch_text(check) -> str:
+    """The detail that differs between the board and the employer page, with both values ("" when it is not known)."""
+    if not isinstance(check, dict) or not check.get("listing") or not check.get("employer"):
+        return ""
+    name = next((words for field, words in _CHECKED.values() if field == check.get("field")), "")
+    return (f"The {name} differs: this listing says \"{str(check['listing'])[:120]}\", the employer page says "
+            f"\"{str(check['employer'])[:120]}\".") if name else ""
+
+
+def expand_short_link(url: str) -> str:
+    """The Greenhouse page a grnh.se link leads to. One redirect is read and never followed; any other link stays as it is."""
+    if (urlsplit(url or "").hostname or "").lower().rstrip(".") != "grnh.se":
+        return url
+    import requests
+    try:
+        hop = requests.get(url, timeout=(2, 3), allow_redirects=False)
+        to = str((getattr(hop, "headers", None) or {}).get("Location") or "")
+        host = (urlsplit(to).hostname or "").lower().rstrip(".")
+    except (requests.RequestException, ValueError):
+        return url
+    greenhouse = host == "greenhouse.io" or host.endswith(".greenhouse.io")
+    return to if hop.status_code in (301, 302, 303, 307, 308) and to.startswith("https://") and greenhouse else url
+
+
+def advertised_employer_page(method: str, result: dict, board_url: str) -> str:
+    """The employer page a board posting itself advertises, for the owner to open when the bot could not confirm it.
+    Never promoted to jobs.apply_url: only the owner decides that the page is right."""
+    from career_apply_browser import _public_external_url
+    if (method == "career" or result.get("reason_code") not in EXTERNAL_ROUTES
+            or result.get("external_evidence") != "explicit_apply_link"
+            or result.get("submission_attempted") is not False or result.get("submission_confirmed") is True):
+        return ""
+    for link in (result.get("employer_url"), result.get("external_url")):
+        page = _public_external_url(link, board_url)
+        if page.startswith("https://"):
+            return page
+    return ""
+
+
+def employer_page_found(link: str, board_url: str, detail: dict) -> dict:
+    """What a failed check of the advertised employer link still learned: the page itself and the detail that differs."""
+    from career_apply_browser import _public_external_url
+    out = {}
+    page = _public_external_url(str(detail.get("target") or "") or expand_short_link(link), board_url)
+    if page.startswith("https://"):
+        out["employer_url"] = page
+    if detail.get("why") in _CHECKED:
+        out["route_check"] = {"field": _CHECKED[detail["why"]][0], "listing": str(detail.get("listing") or "")[:200],
+                              "employer": str(detail.get("employer") or "")[:200]}
+    return out
 
 
 class JobTimedOut(BaseException):
@@ -208,7 +262,7 @@ def _emit_progress(emit, task_id: int, job_id: int, method: str, **fields) -> No
 
 
 def clear_job_marks(job: dict | None) -> None:
-    for key in ("_awaiting_answer", "_apply_progress", "_task_id", "_last_stage", "_emit_stage", "_emitted_stage"):
+    for key in ("_awaiting_answer", "_awaiting_field", "_awaiting_more", "_apply_progress", "_task_id", "_last_stage", "_emit_stage", "_emitted_stage"):
         (job or {}).pop(key, None)
 
 
@@ -216,6 +270,10 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     """Result for a job its time limit interrupted. If the form was waiting for the user's answer in the app and
     nothing had been submitted, the job was never sent: it asks for that answer and stays retryable."""
     waiting = str((job or {}).get("_awaiting_answer") or "")
+    field = (job or {}).get("_awaiting_field") or {}
+    options, group, multi = [str(o) for o in field.get("options") or []], str(field.get("group") or ""), bool(field.get("multi"))
+    choices = [] if multi else options[:60]  # several choices are saved as one text, which no single choice equals
+    more = [f for f in (job or {}).get("_awaiting_more") or [] if isinstance(f, dict) and f.get("label")]
     progress = (job or {}).get("_apply_progress") or {}
     last_stage = (job or {}).get("_last_stage")
     clear_job_marks(job)
@@ -224,7 +282,9 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
             import form_qa
             form_qa.record_unanswered(
                 waiting,
-                [],
+                options,
+                group=group,
+                multi=multi,
                 company=str((job or {}).get("company") or ""),
                 location=str((job or {}).get("location") or ""),
                 job_url=str((job or {}).get("apply_url") or (job or {}).get("url") or ""),
@@ -235,9 +295,11 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
             import logging
             logging.getLogger(__name__).warning("Could not record timed-out form question: %s", type(exc).__name__)
         out = {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
-               "submission_confirmed": False, "missing_fields": [{"label": waiting[:300], "kind": "text", "options": []}],
+               "submission_confirmed": False, "missing_fields": [{"label": waiting[:300], "kind": "select" if choices else "text",
+                                                              "options": choices, **({"group": group[:300]} if group else {})}],
                "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '
                          "Answer it in the app, then retry this posting."}
+        out["missing_fields"] += more  # the form's other open questions, asked together with this one
         if last_stage:
             out["last_stage"] = last_stage
         return out
@@ -282,6 +344,7 @@ def job_deadline(seconds: float):
         previous = signal.signal(signal.SIGALRM, expire)
         signal.setitimer(signal.ITIMER_REAL, seconds)
         clock = {"stop": lambda: signal.setitimer(signal.ITIMER_REAL, 0)[0],
+                 "left": lambda: signal.getitimer(signal.ITIMER_REAL)[0],
                  "arm": lambda left: signal.setitimer(signal.ITIMER_REAL, max(left, 0.001))}
         _DEADLINES.append(clock)
         try:
@@ -306,6 +369,7 @@ def job_deadline(seconds: float):
         return clock["ends"] - time.monotonic()
 
     clock["stop"], clock["arm"] = stop, arm
+    clock["left"] = lambda: clock["ends"] - time.monotonic()
     arm(seconds)
     _DEADLINES.append(clock)
     try:
@@ -317,6 +381,17 @@ def job_deadline(seconds: float):
     finally:
         _DEADLINES.remove(clock)
         clock["timer"].cancel()
+
+
+def owner_time_left() -> float | None:
+    """Seconds this job can still wait for the owner (the pause budget plus the rest of its own clock); None = no limit.
+    A question is never shown with more time than this: on 30 Dec 2026 one that promised 15 minutes was closed after 24 s."""
+    clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
+    if clock is None:
+        return None
+    if clock.get("paused"):
+        return max(0.0, clock["left"]())
+    return max(0.0, float(OWNER_WAIT_BUDGET_SEC) - _OWNER_WAIT_USED) + max(0.0, clock["left"]())
 
 
 @contextmanager
@@ -692,6 +767,44 @@ _ANSWER_STOP_CODES = ("ats_unanswered", "input_required", "answer_pending", "sub
 ANSWERS_READY = "answers_ready"  # reason_code of a stopped task that was reopened because its answers now exist
 _SWEEP_KEY = "answers_ready_sweep"
 _SWEEP_LIMIT = 200
+_SWEEP_MODEL_CALLS = 12  # Master Profile questions put to the model per run; the rest follow in the next run
+
+
+class _ModelLater(Exception):
+    """The model could not be asked now (limit reached or no reply): the question is still open, not refused."""
+
+
+def _master_fp(profile: dict | None) -> str:
+    text = str(((profile or {}).get("applicant") or {}).get("master_prompt") or "").strip()
+    return hashlib.sha256(text.encode()).hexdigest() if text else ""
+
+
+def _master_ask(job: dict, profile: dict, budget: dict):
+    """decide()'s ask(): what the Master Profile Prompt answers now, by the same rules and gates as the form filler."""
+    import llm
+    import master_profile_qa
+    cfg = dict(llm.cfg(profile))
+    if not llm.available(cfg)[0]:
+        return None
+    cfg["timeout_sec"] = min(22, int(cfg.get("timeout_sec") or 22))
+
+    def ask(question, options, kind):
+        if kind not in ("text", "textarea", "radio", "select"):
+            return None
+        if budget["left"] <= 0:
+            raise _ModelLater
+        budget["left"] -= 1
+        reply = master_profile_qa.answer_questions(
+            [{"id": "q", "question": question, "kind": kind, "options": options,
+              "max_chars": None if options else 900 if kind == "textarea" else 200}],
+            profile=profile, job=job, cfg=cfg)[0]
+        if reply.get("status") == "answered":
+            return reply.get("answer") or None
+        if reply.get("missing_reason") == "AI request failed.":
+            budget["left"] = 0
+            raise _ModelLater
+        return None
+    return ask
 
 
 def _stopped_fields(result: dict, saved: dict | None = None) -> list[dict]:
@@ -709,9 +822,9 @@ def _stopped_fields(result: dict, saved: dict | None = None) -> list[dict]:
             for label in labels]
 
 
-def _answers_signature(job: dict, result: dict, profile: dict, saved_options: dict | None = None) -> str:
+def _answers_signature(job: dict, result: dict, profile: dict, saved_options: dict | None = None, ask=None) -> str:
     """Fingerprint of the answers that now cover every question this task stopped on, or "" while one is missing.
-    The form filler's own rules decide (no model): sensitive questions still need the owner's explicit answer."""
+    The form filler's own rules decide: sensitive questions still need the owner's explicit answer. No model without ask."""
     import career_apply
     import form_qa
     fields = _stopped_fields(result, saved_options)
@@ -727,11 +840,13 @@ def _answers_signature(job: dict, result: dict, profile: dict, saved_options: di
         options = [{"text": str(o), "value": str(o)} for o in f.get("options") or []]
         desc = {"kind": f.get("kind") or ("select" if options else "text"), "label": f["label"], "group": f.get("group") or "",
                 "name": "", "required": True, "options": options}
-        action, value, note = career_apply.decide(desc, facts, job)
+        action, value, note = career_apply.decide(desc, facts, job, ask)
         if action in ("unresolved", "skip"):
             return ""
         if note == "notice period":  # today plus the notice period: another date every day, still the same answer
             value = f"notice {facts.get('notice_days')}"
+        elif note == "llm":  # the wording differs each time; what counts is the Master Profile it comes from
+            value = f"master {_master_fp(profile)}"
         out.append([f["label"], action, str(value)])
     return hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()
 
@@ -773,25 +888,37 @@ def requeue_answered_jobs(profile: dict | None = None) -> list[int]:
                                       default=str).encode()).hexdigest()
     if not rows or core.kv_get(_SWEEP_KEY) == sweep:
         return []
-    reopened = []
+    reopened, later = [], False
+    master, budget = _master_fp(profile), {"left": _SWEEP_MODEL_CALLS}
     for row in rows:
         result = _parse_task_result(row["result"])
-        if (result.get("reason_code") not in _ANSWER_STOP_CODES or result.get("submission_attempted") is not False
+        # The career lane (career_apply.run_batch) keeps an answer stop without a code; its missing_fields identify it.
+        code = result.get("reason_code") or ("input_required" if result.get("missing_fields") else "")
+        if (code not in _ANSWER_STOP_CODES or result.get("submission_attempted") is not False
                 or result.get("submission_confirmed") is True or result.get("status") not in ("unresolved", "requires_input")):
             continue
         job = {k: v for k, v in row.items() if k not in ("task_id", "method", "target_url", "result")}
         try:
             signature = _answers_signature(job, result, profile, saved_options)
+            asked = False
+            if not signature and master and result.get("master_fp") != master:
+                ask = _master_ask(job, profile, budget)
+                asked = ask is not None
+                signature = _answers_signature(job, result, profile, saved_options, ask) if asked else ""
+        except _ModelLater:
+            later = True
+            continue
         except Exception as exc:  # noqa: BLE001 - one unreadable question must not hold back the other jobs
             print(f"answered-job check skipped job {row['id']}: {type(exc).__name__}", flush=True)
-            continue
-        if not signature:
             continue
         with core.db() as db:
             used = {past.get(k) for r in db.execute("SELECT result FROM application_tasks WHERE job_id=? AND dry_run=0", (row["id"],))
                     if (past := _parse_task_result(r["result"])) for k in ("answers_sig", "reopened_sig")}
-        if signature in used:  # an attempt already had these answers, however it ended
-            continue
+            if not signature or signature in used:  # an attempt already had these answers, however it ended
+                if asked:  # this Master Profile brings nothing new here: the model is asked again only after it changes
+                    db.execute("UPDATE application_tasks SET result=? WHERE id=? AND state='requires_input' AND result=?",
+                               (json.dumps({**result, "master_fp": master}), row["task_id"], row["result"]))
+                continue
         new = {k: v for k, v in result.items() if k not in ("missing_questions",)}
         new.update(reason_code=ANSWERS_READY, stopped_code=result.get("reason_code"), state="retryable",
                    reopened_sig=signature,
@@ -809,7 +936,8 @@ def requeue_answered_jobs(profile: dict | None = None) -> list[int]:
             targets = {row["target_url"], row["url"] or "", row["apply_url"] or ""} - {""}
             db.executemany("DELETE FROM kv WHERE key=?", [(_hold_key(row["method"], t, False),) for t in targets])
         reopened.append(row["id"])
-    core.kv_set(_SWEEP_KEY, sweep)
+    if not later:
+        core.kv_set(_SWEEP_KEY, sweep)
     return reopened
 
 
@@ -1078,21 +1206,39 @@ def _posting_urls(job: dict, target: str) -> set:
         if not url:
             continue
         urls.add(canonical_posting_url(url))
-        if ".avature.net" in url.lower():
-            from ats import portals
-            try:
-                posting = portals.identity("avature", url)
-            except ValueError:
-                posting = None
-            if posting:
-                urls.add(("avature", *posting))
-    urls.discard("")
+        urls.add(requisition(url))
+    urls -= {"", None}
     return urls
+
+
+# Employer addresses an attempt learned about its job: the link the board advertised, the page it led to, and the page
+# that took the application. Only the requisition number in them counts, because a plain careers page names no vacancy.
+_LEARNED_SQL = ("CASE WHEN json_valid(t.result) THEN json_extract(t.result,'$.employer_url','$.external_url',"
+                "'$.verified_url') END")
+
+
+def _learned(links: str | None) -> set:
+    found = json.loads(links) if links else []
+    return {key for link in found if isinstance(link, str) and (key := requisition(link))}
+
+
+def _job_keys(db, job: dict, target: str) -> set:
+    """Everything that identifies this job's vacancy: its own links and what its earlier attempts learned."""
+    keys = _posting_urls(job, target)
+    if job.get("id"):
+        for row in db.execute(f"SELECT {_LEARNED_SQL} FROM application_tasks t WHERE t.job_id=?", (job["id"],)):
+            keys |= _learned(row[0])
+    return keys
+
+
+def _task_keys(row: dict) -> set:
+    """The same for another job's attempt (needs url, apply_url, target_url and learned columns)."""
+    return _posting_urls(row, row["target_url"]) | _learned(row["learned"])
 
 
 def _matching_history(db, job: dict, target: str) -> list[dict]:
     """Include legacy ledger URLs and both sides of an employer fallback."""
-    urls = _posting_urls(job, target)
+    urls = _job_keys(db, job, target)
     return [dict(row) for row in db.execute(
         "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")
         if urls.intersection(_posting_urls({}, row["url"]))]
@@ -1154,18 +1300,16 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
 
 
 def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0) -> dict | None:
-    """L2: a live task in progress for another job row of the same vacancy (as _same_vacancy_guard matches it): any
-    running one, and a queued one created before task `earlier_than` (0: every queued one). The earlier task wins."""
-    if not job.get("company") or not job.get("title"):
-        return None
-    if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
-        return None
+    """L2: a live task in progress for another job row of the same vacancy (as _same_vacancy_guard matches it, or the
+    same employer requisition): any running one, and a queued one created before task `earlier_than` (0: every queued one). The earlier task wins."""
+    keys = {k for k in _job_keys(db, job, "") if isinstance(k, tuple)}
     rows = db.execute(
-        "SELECT t.id AS task_id, t.run_id, t.state, j.id, j.company, j.title, j.location, j.description "
+        f"SELECT t.id AS task_id, t.run_id, t.state, t.target_url, {_LEARNED_SQL} AS learned, "
+        "j.id, j.url, j.apply_url, j.company, j.title, j.location, j.description "
         "FROM application_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.dry_run=0 AND t.id<>? AND t.job_id<>? "
         "AND (t.state='running' OR (t.state='queued' AND (?=0 OR t.id<?))) ORDER BY t.id",
         (task_id, job.get("id") or 0, earlier_than, earlier_than))
-    return next((dict(row) for row in rows if same_vacancy(job, dict(row))), None)
+    return next((dict(row) for row in rows if same_vacancy(job, dict(row)) or keys & _task_keys(dict(row))), None)
 
 
 def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
@@ -1174,16 +1318,17 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict |
         return {"status": "closed", "reason": "This posting has closed.", "submission_attempted": False,
                 "submission_confirmed": False, "filled": 0}
     history = _matching_history(db, job, target)
-    urls = _posting_urls(job, target)
+    urls = _job_keys(db, job, target)
     observed = [dict(row) for row in db.execute(
-        "SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,j.url,j.apply_url FROM application_tasks t "
-        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? "
+        f"SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,{_LEARNED_SQL} AS learned,j.url,j.apply_url "
+        "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? "
         "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC",
-        (task_id,)) if row["job_id"] == job.get("id") or urls.intersection(_posting_urls(dict(row), row["target_url"]))]
+        (task_id,)) if row["job_id"] == job.get("id") or urls & _task_keys(dict(row))]
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     if (job.get("status") == "applied" or any(row["status"] in ("applied", "already_applied") for row in history)
             or any(row["state"] in ("applied", "already_applied") for row in observed)):
-        return {**base, "status": "already_applied", "reason": "An existing application is already recorded for this posting. No new form was opened."}
+        return {**base, **_applied_elsewhere(job, observed), "status": "already_applied",
+                "reason": "An existing application is already recorded for this posting. No new form was opened."}
     for row in observed:
         if row["dry_run"] and row["state"] != "form_unconfirmed":
             continue
@@ -1197,12 +1342,90 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict |
     return _same_vacancy_guard(db, job, task_id=task_id)
 
 
+def _applied_elsewhere(job: dict, observed: list[dict]) -> dict:
+    """Which other job row holds the application, so the owner can open it ({} when it is this job itself)."""
+    if job.get("status") == "applied":
+        return {}
+    done = [row for row in observed if row["state"] in ("applied", "already_applied")]
+    if not done or any(row["job_id"] == job.get("id") for row in done):
+        return {}
+    return {"blocking_job_id": done[0]["job_id"], "blocking_task_id": done[0]["id"]}
+
+
 def active_task(db, job, target, *, task_id=0):
-    urls = _posting_urls(job, target)
+    urls = _job_keys(db, job, target)
     return next((dict(row) for row in db.execute(
-        "SELECT t.id,t.job_id,t.run_id,t.target_url,j.url,j.apply_url FROM application_tasks t "
+        f"SELECT t.id,t.job_id,t.run_id,t.target_url,{_LEARNED_SQL} AS learned,j.url,j.apply_url FROM application_tasks t "
         "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? AND t.state IN ('queued','running')", (task_id,))
-        if row["job_id"] == job.get("id") or urls.intersection(_posting_urls(dict(row), row["target_url"]))), None)
+        if row["job_id"] == job.get("id") or urls & _task_keys(dict(row))), None)
+
+
+_ELSEWHERE_TEXT = {
+    "applied": "You already applied to this vacancy through another listing ({where}). There is nothing more to send.",
+    "check_sent": "This is the same vacancy as another listing ({where}), and that application may have been sent. "
+                  "Check that one first, so the employer does not get two.",
+    "in_progress": "This is the same vacancy as another listing ({where}), and that application is in progress now.",
+}
+
+
+def elsewhere(db, jobs: list[dict]) -> dict[int, dict]:
+    """{job id: the other listing of the same vacancy that was applied to, may have been sent, or is in progress}.
+
+    For what the owner sees. It follows the rules of _submission_guard and _active_vacancy_copy, which decide."""
+    by_key: dict = {}
+    by_name: dict = {}
+    wanted = {j["id"] for j in jobs}
+    rows = [dict(r) for r in db.execute(
+        "SELECT j.id,j.url,j.apply_url,j.company,j.title,j.location,j.status,t.id AS task_id,t.run_id,t.method,t.state,"
+        f"t.target_url,t.result,{_LEARNED_SQL} AS learned FROM jobs j LEFT JOIN application_tasks t ON t.job_id=j.id "
+        "AND (t.dry_run=0 OR t.state='form_unconfirmed') AND t.state<>'reviewed_not_submitted' "
+        "WHERE t.id IS NOT NULL OR j.status IN ('applied','form_unconfirmed','form_submitted') ORDER BY t.id DESC")]
+    own_keys: dict[int, set] = {j["id"]: _posting_urls(j, "") for j in jobs}
+    for row in rows:
+        keys = _task_keys({**row, "target_url": row["target_url"] or ""})
+        if row["id"] in wanted:
+            own_keys[row["id"]] |= keys
+        result = _parse_task_result(row["result"])
+        if row["status"] == "applied" or row["state"] in ("applied", "already_applied"):
+            state = "applied"
+        elif (row["status"] in ("form_unconfirmed", "form_submitted") or row["state"] == "form_unconfirmed"
+              or result.get("submission_attempted") is True
+              or (row["state"] == "needs_review" and result.get("submission_attempted") is not False)):
+            state = "check_sent"
+        elif row["state"] in ACTIVE:
+            state = "in_progress"
+        else:
+            continue
+        row["found"] = state
+        for key in keys:
+            by_key.setdefault(key, []).append(row)
+        company, title, _, _ = vacancy_parts({**row, "description": ""})
+        if company and title:
+            by_name.setdefault((company, title), []).append(row)
+    out = {}
+    order = list(_ELSEWHERE_TEXT)
+
+    def described(job):
+        if job.get("description") is None:
+            found = db.execute("SELECT description FROM jobs WHERE id=?", (job["id"],)).fetchone()
+            job = {**job, "description": found[0] if found else ""}
+        return job
+    for job in jobs:
+        same = [r for key in own_keys[job["id"]] for r in by_key.get(key, ()) if r["id"] != job["id"]]
+        company, title, _, _ = vacancy_parts({**job, "description": ""})
+        named = [r for r in by_name.get((company, title), ()) if r["id"] != job["id"]]
+        if named:
+            full = described(job)
+            same += [r for r in named if same_vacancy(full, described(r))]
+        if not same:
+            continue
+        first = min(same, key=lambda r: (order.index(r["found"]), -(r["task_id"] or 0)))
+        site = (urlsplit(first["target_url"] or first["apply_url"] or first["url"] or "").hostname or "").removeprefix("www.")
+        where = f"job #{first['id']}" + (f" on {site}" if site else "")
+        out[job["id"]] = {"job_id": first["id"], "task_id": first["task_id"], "run_id": first["run_id"] or "",
+                          "title": first["title"] or "", "company": first["company"] or "", "site": site,
+                          "state": first["found"], "message": _ELSEWHERE_TEXT[first["found"]].format(where=where)}
+    return out
 
 
 def reserve_redirect(job: dict, dest: str, *, dry: bool = True) -> dict | None:
@@ -1666,10 +1889,13 @@ def decorate(jobs: list[dict]) -> list[dict]:
     placeholders = ",".join("?" for _ in ids)
     with core.db() as db:
         rows = [dict(r) for r in db.execute(f"SELECT * FROM application_tasks WHERE job_id IN ({placeholders}) ORDER BY id", ids)]
+        copies = elsewhere(db, jobs)
         descs = {r["id"]: r["description"] or "" for r in db.execute(f"SELECT id, description FROM jobs WHERE id IN ({placeholders})", ids)}
     latest = {r["job_id"]: r for r in rows}
     for job in jobs:
         task = latest.get(job["id"])
+        if job["id"] in copies and job.get("status") != "applied":
+            job["duplicate_of"] = copies[job["id"]]
         if job.get("status") == "closed":
             job["application_state"] = "closed"
         elif job.get("status") == "skip" and (not task or task["state"] == "cancelled"):
@@ -1693,6 +1919,9 @@ def decorate(jobs: list[dict]) -> list[dict]:
                        application_outcome=json.loads(task["result"] or "{}"), application_dry_run=bool(task["dry_run"]))
             # B46: the same state, label and next action Review and Runs show for this task.
             job["display"] = core.application_display(task["state"], job["application_outcome"], url=task["target_url"] or "")
+            if (job["display"]["action"] == "open_site"
+                    and (page := advertised_employer_page(task["method"], job["application_outcome"], job.get("url") or ""))):
+                job["display"]["url"] = page
             continue
         else:
             try:
@@ -2268,6 +2497,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                                 result["fallback_reason"] = "The company link is a careers index, not this job's posting."
                                 if not target:
                                     result["verify_detail"] = verify_detail.get("why") or "error"
+                                    result.update(employer_page_found(link, job["board_url"], verify_detail))
                             elif employer_link:
                                 employer_deferred = "Employer application paused or run limit reached."
                             if target and not autopilot.stopped():
@@ -2286,10 +2516,18 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                         db.execute("UPDATE jobs SET apply_url=?,resolve_note=? WHERE id=?",
                                                    (target, resolve_note, task["job_id"]))
                                     else:
-                                        target = ""
+                                        target_found, target = target, ""
                                         if guard and isinstance(guard, dict):
                                             # A durable duplicate/uncertainty decision supersedes the external route.
                                             result = guard
+                                        elif active and active["job_id"] != task["job_id"]:
+                                            # The employer page is this vacancy's other listing, which is being applied to now.
+                                            result = {"status": "cancelled", "reason_code": "active_task", "filled": 0,
+                                                      "submission_attempted": False, "submission_confirmed": False,
+                                                      "blocking_job_id": active["job_id"], "blocking_task_id": active["id"],
+                                                      "external_url": result.get("external_url"), "employer_url": target_found,
+                                                      "reason": f"Another listing of this vacancy (job #{active['job_id']}) is being "
+                                                                "applied to now, so this one was left alone. Nothing was sent from here."}
                                         elif employer_link:
                                             employer_deferred = ("An application is already in progress for this posting."
                                                                  if active else retry or "Employer application paused or cap reached.")
@@ -2338,7 +2576,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                 _vd = str(result.get("verify_detail") or "")
                                 result.setdefault(
                                     "fallback_reason",
-                                    _VERIFY_DETAIL_MESSAGES.get(_vd, "Employer link was not verified or route is not eligible."),
+                                    mismatch_text(result.get("route_check"))
+                                    or _VERIFY_DETAIL_MESSAGES.get(_vd, "Employer link was not verified or route is not eligible."),
                                 )
                                 if employer_link and result.get("reason_code") == "external_route":
                                     result = naukri_routes.handoff(job["board_url"], "The employer link could not be verified "
@@ -2350,7 +2589,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                               and career_resolve.owned_registrable_domain(link, job.get("company", "")))
                                     result["reason_code"] = "company_site_manual" if manual else "route_unverified"
                                     result["reason"] = ("Apply on the company website yourself: " if manual
-                                                        else result["fallback_reason"] + " Review it: ") + link
+                                                        else result["fallback_reason"] + " Review it: ") + (
+                                        result.get("employer_url") or link)
                 except JobTimedOut:
                     result = timeout_outcome(job, limit, dry, task["method"])
                     if executor is not None:

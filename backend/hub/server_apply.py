@@ -217,8 +217,6 @@ def _can_email_from_jd(row: dict, days: int, suppressed: set[str], domain_cache:
 
 def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
     """Load submission-guard evidence once for a batch of _ready_rows checks."""
-    from posting_identity import canonical_posting_url
-
     posting_urls = selected_apply._posting_urls
     parse_result = selected_apply._parse_task_result
 
@@ -226,21 +224,20 @@ def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
     for url, status in db.execute(
         "SELECT url, status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')"
     ):
-        canon = canonical_posting_url(url)
-        if canon:
-            history_statuses.setdefault(canon, set()).add(status)
+        for key in posting_urls({}, url):
+            history_statuses.setdefault(key, set()).add(status)
 
     observed_by_job: dict[object, list[dict]] = {}
     observed_by_url: dict[str, list[dict]] = {}
     for row in db.execute(
-        "SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,j.url,j.apply_url FROM application_tasks t "
-        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>0 "
+        f"SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,{selected_apply._LEARNED_SQL} AS learned,j.url,j.apply_url "
+        "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>0 "
         "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC"
     ):
         item = dict(row)
         item["_parsed_result"] = parse_result(item["result"])
         observed_by_job.setdefault(item["job_id"], []).append(item)
-        for u in posting_urls(item, item["target_url"]):
+        for u in selected_apply._task_keys(item):
             observed_by_url.setdefault(u, []).append(item)
 
     vacancy_by_key: dict[tuple[str, str], list[dict]] = {}
@@ -267,7 +264,8 @@ def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
         "observed_by_job": observed_by_job,
         "observed_by_url": observed_by_url,
         "vacancy_by_key": vacancy_by_key,
-        "posting_urls": posting_urls,
+        "job_keys": lambda job, target: selected_apply._job_keys(db, job, target),
+        "applied_elsewhere": selected_apply._applied_elsewhere,
     }
 
 
@@ -276,7 +274,7 @@ def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy
     if job.get("status") == "closed":
         return {"status": "closed", "reason": "This posting has closed.", "submission_attempted": False,
                 "submission_confirmed": False, "filled": 0}
-    urls = snapshot["posting_urls"](job, target)
+    urls = snapshot["job_keys"](job, target)
     h_statuses: set[str] = set()
     for u in urls:
         h_statuses.update(snapshot["history_statuses"].get(u, ()))
@@ -298,7 +296,7 @@ def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy
     if (job.get("status") == "applied"
             or "applied" in h_statuses or "already_applied" in h_statuses
             or any(row["state"] in ("applied", "already_applied") for row in observed)):
-        return {**base, "status": "already_applied",
+        return {**base, **snapshot["applied_elsewhere"](job, observed), "status": "already_applied",
                 "reason": "An existing application is already recorded for this posting. No new form was opened."}
     for row in observed:
         if row["dry_run"] and row["state"] != "form_unconfirmed":

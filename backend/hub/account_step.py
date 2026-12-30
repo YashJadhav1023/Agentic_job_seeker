@@ -16,6 +16,7 @@ import form_layouts
 _actions = ContextVar("account_layout_actions", default=None)
 # What this run really did to get in (password accepted, account made, code or link used); empty = nothing proven.
 _proof = ContextVar("account_sign_in_proof", default=None)
+_account_key = ContextVar("account_store_key", default="")  # set once per run: later pages may not name the employer
 WRONG_PASSWORD_RX = re.compile(
     r"\b(?:wrong|incorrect|invalid)\b[^.\n]{0,40}\b(?:password|credentials)\b|"
     r"\b(?:password|credentials)\b[^.\n]{0,40}\b(?:(?:is|are|was|were) (?:wrong|incorrect|invalid|not (?:correct|valid|recogni[sz]ed)))",
@@ -400,7 +401,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     if sc is None or not _account_origin(sc, host) or _stopped() or not F.get("email"):
         return "failed"
     try:
-        pw = site_accounts.create(host, F.get("email", ""), pending=True)
+        pw = site_accounts.create(_account(host), F.get("email", ""), pending=True)
     except site_accounts.SignUpInProgress:  # another lane signs up / signed up on this site: never replace its password
         log(f"  account step: another application signed up or is signing up on {host}; not creating a second account")
         return "failed"
@@ -425,7 +426,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
             sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
     if not _submit(sc, SIGNUP_BTN_RX):
         if _account_origin(sc, host) and kind(page) == "signup":
-            site_accounts.release_unsent(host, pw)
+            site_accounts.release_unsent(_account(host), pw)
         log(f"  account step: sign-up stopped on {host} (no_submit_button)")
         return "failed"
     _settle(page)
@@ -436,7 +437,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
             log(f"  account step: sign-up stopped on {host} (retry_scope_lost)")
             return "failed"
         try:
-            pw = site_accounts.create(host, F.get("email", ""), simple=True, pending=True)
+            pw = site_accounts.create(_account(host), F.get("email", ""), simple=True, pending=True)
         except site_accounts.SignUpInProgress:
             log(f"  account step: sign-up stopped on {host} (signup_in_progress)")
             return "failed"
@@ -447,7 +448,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         _settle(page)
         b = _blockers(page)
     if b["password"] and EXISTS_RX.search(b["body"]):
-        site_accounts.reject_password(host, pw)  # this password was never set there
+        site_accounts.reject_password(_account(host), pw)  # this password was never set there
         log(f"  account step: sign-up stopped on {host} (account_exists)")
         return "failed"  # an account we do not know the password of: the user signs in
     if b["password"] and PW_RULE_RX.search(b["body"]):
@@ -459,7 +460,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
     if b["password"] and kind(page) == "signup" and not VERIFY_TEXT_RX.search(b["body"]):
         log(f"  account step: sign-up stopped on {host} (still_signup_form)")
         return "failed"  # still the sign-up form (a field the site rejected): no account was made
-    if site_accounts.confirm(host):
+    if site_accounts.confirm(_account(host)):
         log(f"  🔑 created an account on {host}")
         _proven()
     else:  # N12: another lane's claim replaced this one meanwhile; its saved password is left as it is
@@ -503,11 +504,15 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     after = _blockers(page) if host else {}
     if host and not after.get("password") and not after.get("challenge"):
         _proven()
-        site_accounts.prove_password(host, acct["password"])
+        site_accounts.prove_password(_account(host), acct["password"])
     elif host and after.get("password") and not after.get("challenge") and (
             acct.get("password_unproven") or WRONG_PASSWORD_RX.search(after.get("body", ""))):
-        site_accounts.reject_password(host, acct["password"])  # one try only: never lock the owner's account
+        site_accounts.reject_password(_account(host), acct["password"])  # one try only: never lock the owner's account
     return "ok"
+
+
+def _account(host: str) -> str:
+    return _account_key.get() or host
 
 
 def _proven() -> None:
@@ -723,8 +728,9 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
 def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
     """Remember only account controls that completed a verified same-site transition."""
     actions, proof = [], []
-    wall_url = getattr(page, "url", "") or ""
+    wall_url = "" if dry or _stopped() else getattr(page, "url", "") or ""  # under STOP the page is not touched
     token, proof_token = _actions.set(actions), _proof.set(proof)
+    key_token = _account_key.set(site_accounts.account_key(wall_url, host) if wall_url and host else "")
     try:
         result = _run(page, F, host, dry, ask_value, wait_mail, log)
         if actions and not dry:
@@ -741,6 +747,7 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     finally:
         _actions.reset(token)
         _proof.reset(proof_token)
+        _account_key.reset(key_token)
 
 
 def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
@@ -766,11 +773,11 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
         return "captcha"
     since = time.time()
     k = kind(page)
-    acct = site_accounts.get(host)
+    acct = site_accounts.get(_account(host))
     # A previous manual handoff may already have created the employer account.
     # Do not rotate a pending password, treat it as verified, or start a duplicate signup.
     # The same holds where the owner has an own account: only the owner can sign in, a second account is never made.
-    unconfirmed = not acct and site_accounts.pending(host)
+    unconfirmed = not acct and site_accounts.pending(_account(host))
     if (not acct and _account_origin(page, host) and (unconfirmed or site_accounts.owner_managed(page.url))
             and (k is not None or _email_only_scope(page)[0] is None)):
         if k != "login":
@@ -801,7 +808,7 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
         return st
     if _blockers(page)["password"]:
         # Many portals land back on a Sign In form after creating/verifying an account: sign in once with the saved credentials.
-        saved = site_accounts.get(host)
+        saved = site_accounts.get(_account(host))
         if not (acct and acct.get("password")) and saved and saved.get("password") and kind(page) == "login" and not _stopped():
             st2 = _sign_in(page, saved, host=host, log=log)
             if st2 != "ok":

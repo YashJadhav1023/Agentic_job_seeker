@@ -1,9 +1,13 @@
 """The owner is asked one thing once: across wordings, employers and parallel jobs. Synthetic people and companies.
 
 Threads stand in for worker processes: all shared state is in SQLite and every call opens its own connection."""
+import dataclasses
 import json
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +21,7 @@ import notify
 import phone_alerts
 import question_guard as guard
 import review_inbox
+import selected_apply
 
 NOTICE = "Notice period"
 REWORDED = "Notice period in your current contract"  # likely the same; only the owner can say so
@@ -37,6 +42,7 @@ def env(monkeypatch):
     monkeypatch.setattr(form_qa, "_promote_answer", lambda *a, **k: None)
     monkeypatch.setattr(form_qa, "_demote_answer", lambda *a, **k: None)
     guard._READINGS.clear()
+    guard._UNSURE.clear()
     attention.pending()
     with form_qa._db():
         pass
@@ -123,6 +129,9 @@ def asked_total():
     ("Home address city", "Office address city"),
     ("I agree to the processing of my data", "I agree to the processing of my personal data"),
     ("Phone country code", "Mobile phone with country code"),
+    ("Full name", "Full name of the contact person"),
+    ("Data", "Data (dd.mm.rrrr)"),
+    ("Phone number", "Phone number of your guardian"),
     ("Years of experience with Java", "Years of experience with JavaScript"),
     ("Are you at least 18 years old?", "Are you under 18 years old?"),
 ])
@@ -196,6 +205,107 @@ def test_a_lane_in_another_language_is_released_too(monkeypatch):
     until(lambda: len(tickets()) == 2)
     attention.answer(row["id"], "Python")
     assert a.decision() == b.decision() == "Python" and asked_total() == 1
+
+
+def readings(monkeypatch, **by_text):
+    """question_canonical as it answers with (True) and without the model: {text: (english, confidence)}."""
+    import question_canonical
+    calls, real = [], question_canonical.canonical
+
+    def canonical(question, options=(), context=None):
+        known = by_text.get(question.replace(" ", "_"))
+        if known is None:
+            return real(question, options, context)
+        if not (context or {}).get("allow_model"):
+            return real(question, options, {**(context or {}), "allow_model": False})
+        calls.append(question)
+        return dataclasses.replace(real(question, options, {}), text=known[0], confidence=known[1])
+    monkeypatch.setattr(question_canonical, "canonical", canonical)
+    return calls
+
+
+@pytest.mark.parametrize("asked, english, saved, answer", [
+    ("Name der Hochschule", "Name of the university", "Which university did you attend?", "Example Institute"),
+    ("Abschlussjahr laut Zeugnis", "Year of graduation", "Graduation year", "2021"),
+])
+def test_an_uncertain_translation_of_a_known_question_needs_one_tap_once(monkeypatch, asked, english, saved, answer):
+    readings(monkeypatch, **{asked.replace(" ", "_"): (english, .7)})
+    form_qa.remember(saved, answer)
+    first = replies("Yes")
+    cad._ask_missing([field(asked)], F(), job("Acme", 1), first, {"left": 3})
+    assert len(first.asked) == 1 and first.asked[0][0].endswith(f'You answered "{answer}" for "{saved}". Use it here?')
+    second, facts = replies(), F(qa=form_qa.answers("Beta"))
+    cad._ask_missing([field(asked)], facts, job("Beta", 2), second, {"left": 3})
+    assert second.asked == [] and cad.decide(field(asked), facts, job("Beta", 2))[:2] == ("fill", answer)
+
+
+def test_a_translation_that_failed_is_tried_again_later(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(guard.time, "monotonic", lambda: now[0])
+    calls = readings(monkeypatch, Name_der_Hochschule=("Name der Hochschule", .4))
+    assert guard.read("Name der Hochschule", allow_model=True).confidence == .4
+    guard.read("Name der Hochschule", allow_model=True)
+    assert len(calls) == 1
+    now[0] += guard._UNTRANSLATED_SEC + 1
+    readings(monkeypatch, Name_der_Hochschule=("Name of the university", .9))
+    assert guard.read("Name der Hochschule", allow_model=True).english == "Name of the university"
+    assert guard.read("Name der Hochschule").english == "Name of the university"
+
+
+def test_saved_foreign_questions_are_translated_a_few_at_a_time(monkeypatch):
+    saved = ["Naam van de hogeschool", "Nome da faculdade", "Nome della facolta"]
+    calls = readings(monkeypatch, **{s.replace(" ", "_"): ("Name of the university", .9) for s in saved})
+    for i, text in enumerate(saved):
+        form_qa.remember(text, "Example Institute", f"Company{i}")
+    guard.suggest("Which school is on your diploma?", [], "Beta")
+    assert len(calls) == guard._SAVED_TRANSLATIONS
+    guard.suggest("Which school is on your diploma?", [], "Beta")
+    guard.suggest("Which school is on your diploma?", [], "Beta")
+    assert sorted(calls) == sorted(saved)  # each one once
+
+
+ACHIEVED = "What is your greatest professional achievement?"
+ACHIEVED_FR = "Quelle est votre plus grande réussite professionnelle ?"
+
+
+def test_prose_is_never_put_into_a_form_in_another_language(monkeypatch):
+    readings(monkeypatch, **{ACHIEVED_FR.replace(" ", "_"): (ACHIEVED, .9)})
+    form_qa.record_unanswered(ACHIEVED_FR, [], "Beta")  # already waiting
+    form_qa.remember(ACHIEVED, "I cut deployment time by half.", "Acme")
+    assert [r["question"] for r in pending()] == [ACHIEVED_FR]  # the French job still waits for its own answer
+    assert not guard.link_answered(ACHIEVED_FR, [], "Gamma") and guard.suggest(ACHIEVED_FR, [], "Gamma") is None
+    assert not guard.just_answered(ACHIEVED_FR, [], "Gamma", "") and guard.aliased(ACHIEVED_FR, "Gamma") is None
+    asker = replies("J'ai réduit de moitié le temps de déploiement.")
+    cad._ask_missing([field(ACHIEVED_FR)], F(), job("Gamma", 3), asker, {"left": 3})
+    assert asker.asked == [(ACHIEVED_FR, [])]
+    assert form_qa.equivalent_answer(ACHIEVED, "Delta") == ("I cut deployment time by half.", ACHIEVED)
+
+
+def test_foreign_prose_is_never_put_into_an_english_form(monkeypatch):
+    readings(monkeypatch, **{ACHIEVED_FR.replace(" ", "_"): (ACHIEVED, .9)})
+    form_qa.remember(ACHIEVED_FR, "J'ai réduit de moitié le temps de déploiement.", "Beta")
+    guard.read(ACHIEVED_FR, "Beta", allow_model=True)
+    form_qa._UNREAD.clear()
+    assert form_qa.equivalent_answer(ACHIEVED, "Delta") is None
+    asker = replies("I cut deployment time by half.")
+    cad._ask_missing([field(ACHIEVED)], F(), job("Delta", 4), asker, {"left": 3})
+    assert asker.asked == [(ACHIEVED, [])]
+
+
+def test_a_linked_wording_is_dropped_when_the_new_answer_is_prose(monkeypatch):
+    readings(monkeypatch, **{ACHIEVED_FR.replace(" ", "_"): (ACHIEVED, .9)})
+    form_qa.record_unanswered(ACHIEVED_FR, [], "Beta")
+    form_qa.remember(ACHIEVED, "AWS certification", "Acme")
+    assert pending() == [] and form_qa.answers("Beta")[form_qa.answer_key(ACHIEVED_FR)] == "AWS certification"
+    form_qa.remember(ACHIEVED, "I cut deployment time by half.", "Acme")
+    assert form_qa.answer_key(ACHIEVED_FR) not in form_qa.answers("Beta")
+
+
+@pytest.mark.parametrize("answer, asked, written", [
+    ("Yes", "Czy mieszkasz w Pune?", "Tak"), ("No", "Wohnen Sie derzeit in Pune?", "Nein"), ("15 days", "Czy mieszkasz w Pune?", "15 days"),
+    ("I live near the city centre.", "Czy mieszkasz w Pune?", None), ("Yes", "Do you live in Pune now?", "Yes")])
+def test_an_answer_is_written_in_the_language_of_the_form(answer, asked, written):
+    assert guard._written(answer, "Do you live in Pune?", "Acme", asked, "Beta") == written
 
 
 def test_a_translated_consent_is_never_offered(monkeypatch):
@@ -561,3 +671,91 @@ def test_old_database_gets_the_new_column_and_keeps_its_rows():
         c.execute("INSERT INTO form_qa(qkey,question,options,answer) VALUES('notice period','Notice period','[]','15 days')")
     assert form_qa.all_questions()[0]["answer"] == "15 days"
     assert json.dumps(form_qa.all_questions_for_display())
+
+
+# ---------------------------------------------------------------- jobs that ran out of time while they waited
+def timed_out(monkeypatch, d, j):
+    """The job limit fires while the live prompt for `d` is open, as in selected_apply.run."""
+    def limit(*a, **k):
+        raise selected_apply.JobTimedOut()
+    monkeypatch.setattr(attention, "ask_value", limit)
+    with pytest.raises(selected_apply.JobTimedOut):
+        cad._ask_missing([d], F(), j, career_apply_browser.make_user_asker({}, j), {"left": 3})
+    return selected_apply.timeout_outcome(j, 360, dry=False)
+
+
+def test_a_grouped_question_that_timed_out_is_stored_as_the_form_asks_it(monkeypatch):
+    d, j = field("Which one do you use daily?", ["Vim", "Emacs"], group="Editors"), job("Acme", 1)
+    outcome = timed_out(monkeypatch, d, j)
+    [row] = pending()
+    assert (row["question"], row["options"], row["context"]) == ("Which one do you use daily?", ["Vim", "Emacs"], "Editors")
+    assert not selected_apply._answers_signature(j, outcome, {})
+    form_qa.save_answer(row["id"], "Emacs")
+    assert selected_apply._answers_signature(j, outcome, {})  # the job is reopened by this answer
+    assert cad.decide(d, F(qa=form_qa.answers("Acme"), qa_context=form_qa.answer_contexts("Acme")), j)[:2] == ("select", 1)
+
+
+def test_a_confirmation_that_timed_out_keeps_no_yes_no_choices(monkeypatch):
+    form_qa.remember(NOTICE, "15 days")
+    outcome = timed_out(monkeypatch, field(REWORDED), job("Beta", 2))
+    assert outcome["missing_fields"] == [{"label": REWORDED, "kind": "text", "options": []}] and pending(REWORDED)[0]["options"] == []
+
+
+def test_a_checkbox_group_that_timed_out_can_be_answered_with_several_choices(monkeypatch):
+    boxes = [field(o, kind="checkbox", group="Tools you know") for o in ("Ceph", "Juju", "Debian")]
+    j = job("Acme", 1)
+    monkeypatch.setattr(attention, "ask_value", lambda *a, **k: (_ for _ in ()).throw(selected_apply.JobTimedOut()))
+    with pytest.raises(selected_apply.JobTimedOut):
+        cad._ask_missing(boxes, F(), j, career_apply_browser.make_user_asker({}, j), {"left": 3}, all_descs=boxes)
+    outcome = selected_apply.timeout_outcome(j, 360, dry=False)
+    [row] = pending()
+    assert row["question"] == "Tools you know" and row["multi"] and row["options"] == ["Ceph", "Juju", "Debian"]
+    form_qa.save_answer(row["id"], json.dumps(["Ceph", "Debian"]))
+    assert selected_apply._answers_signature(j, outcome, {})
+
+
+def test_an_answer_added_by_hand_ends_the_holds_of_waiting_employers():
+    form_qa.record_unanswered(LIVED, [], "Acme")
+    form_qa.record_unanswered(LIVED_2, [], "Beta")
+    core.kv_set("apply_hold:beta", {"company": "Beta", "reason_code": "input_required", "job_id": 2})
+    form_qa.remember(LIVED, "Python", "Acme")
+    guard.release_answered(LIVED, "Acme")
+    assert core.kv_get("apply_hold:beta") is None and pending() == []
+    guard.release_answered("", None)  # never raises
+
+
+# ---------------------------------------------------------------- separate worker processes
+WORKER = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import core
+core.DB_PATH = Path(sys.argv[2])
+core.load_profile = lambda *a, **k: {}
+import form_qa, notify
+notify.push = lambda *a, **k: True
+Path(sys.argv[2] + ".ready" + sys.argv[3]).touch()
+while not Path(sys.argv[2] + ".go").exists():
+    time.sleep(.005)
+for wording in sys.argv[4:]:
+    form_qa.record_unanswered(wording, [], "Company" + sys.argv[3])
+"""
+
+
+def test_separate_processes_record_one_question(tmp_path):
+    db = str(core.DB_PATH)
+    hub = str(Path(core.__file__).parent)
+    workers = [subprocess.Popen([sys.executable, "-c", WORKER, hub, db, str(n), *((LIVED, LIVED_2) if n % 2 else (LIVED_2, LIVED))],
+                                stderr=subprocess.PIPE, text=True) for n in range(4)]
+    try:
+        until(lambda: all(Path(f"{db}.ready{n}").exists() or w.poll() is not None for n, w in enumerate(workers)), 60)
+        Path(db + ".go").touch()
+        for w in workers:
+            _, err = w.communicate(timeout=60)
+            assert w.returncode == 0, err
+    finally:
+        for w in workers:
+            if w.poll() is None:
+                w.kill()
+    [row] = pending()
+    assert row["seen"] == 8 and len(row["also_for"]) == 3

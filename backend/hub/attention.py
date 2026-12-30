@@ -6,7 +6,8 @@ The bot never tries to get past such a check itself. Instead it:
      window is waiting on the page that needs the user;
   3. the bot polls the page; once the login / check is gone it continues, else it gives up after the timeout.
 
-Form questions asked through ask_value are shown one at a time across all processes (FIFO queue in the same DB).
+Form questions wait in one FIFO queue across all processes (same DB): one form at a time. A form that already shows several
+open questions asks them together (ask_values), with one shared deadline.
 
 Settings (profile.yaml):
   human_help: {enabled: true, wait_minutes: 15, question_grace_seconds: 3, question_queue_seconds: 600,
@@ -106,6 +107,7 @@ def _db():
         ("run_id", "TEXT DEFAULT ''"),  # worker run waiting on this request (used to expire abandoned waits)
         ("has_image", "INTEGER DEFAULT 0"),  # 1 while a captcha block PNG is stored on disk for this open request
         ("qtype", "TEXT DEFAULT ''"),  # '' | 'captcha' | 'checkbox_group' | 'radio'
+        ("ticket", "INTEGER DEFAULT 0"),  # question: the queue turn it was shown under (one form may show several)
     ):
         if col not in cols:
             try:
@@ -451,12 +453,8 @@ def _remember_answer(r: dict, question: str, value: str, expect: dict) -> bool:
         if said == "refused":
             return True  # remembered as a different question; there is no answer to save
     form_qa.remember(question, value, company, location=location, group=str(expect.get("group") or ""), job_url=r.get("url") or "")
-    try:
-        import question_guard
-        scoped = form_qa.canonical_company(company, r.get("url") or "")
-        question_guard.release_waiting(qkey=form_qa._storage_key(question, scoped, location)[0])
-    except Exception:  # noqa: BLE001 - the answer is saved; the holds end by themselves in the next run
-        pass
+    import question_guard
+    question_guard.release_answered(question, company, location, r.get("url") or "")
     return True
 
 
@@ -480,7 +478,7 @@ def answer_or_remember(rid: int, value: str) -> dict:
             if not r or r["status"] != "expired":
                 return result
     elif r["status"] != "expired":
-        return result
+        return dict(result, already_answered=True) if r["status"] == "done" else result
     if (r.get("qtype") or "") == "captcha":
         delete_image(rid)
         return result  # captcha answers are NEVER saved or reused, even when late
@@ -496,14 +494,42 @@ def answer_or_remember(rid: int, value: str) -> dict:
         claimed = c.execute("UPDATE attention SET late_answered=1 WHERE id=? AND status='expired' AND COALESCE(late_answered,0)=0",
                             (rid,)).rowcount
     if not claimed:
-        return result
+        return dict(result, already_answered=True)
     try:
         _remember_answer(r, *checked)
     except ValueError:  # e.g. a skill question that needs a number: give the claim back so the owner can retry
         with _db() as c:
             c.execute("UPDATE attention SET late_answered=0 WHERE id=?", (rid,))
         return dict(result, invalid=True)
-    return dict(result, saved_for_next_time=True)
+    return dict(result, saved_for_next_time=True, **({"continues": True} if _still_unsent(r) else {}))
+
+
+def _still_unsent(r: dict) -> bool:
+    """True when the application that asked this question has sent nothing yet, so the late answer still reaches it:
+    a form being filled reads saved answers again, and a stopped one is opened again now that its answer exists."""
+    run_id, label = str(r.get("run_id") or ""), str(r.get("job") or "").strip()
+    if not run_id or not label:
+        return False
+    try:
+        with core.db() as db:
+            rows = db.execute(
+                "SELECT t.state, t.result, j.title, j.company FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
+                "WHERE t.run_id=? AND t.dry_run=0 AND t.state IN ('running','requires_input','retryable')", (run_id,)).fetchall()
+    except Exception:  # noqa: BLE001 - this only words the message; the answer is saved
+        return False
+    for row in rows:
+        title, company = str(row["title"] or "").strip(), str(row["company"] or "").strip()
+        if label not in (f"{title} @ {company}"[:200].strip(), title):
+            continue
+        if row["state"] == "running":
+            return True
+        try:
+            result = json.loads(row["result"] or "{}")
+        except ValueError:
+            continue
+        if isinstance(result, dict) and result.get("submission_attempted") is False:
+            return True
+    return False
 
 
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
@@ -516,6 +542,8 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     p = profile if profile is not None else core.load_profile()
     wm = cfg(p).get("wait_minutes")
     minutes = float(15 if wm is None else wm)
+    if kind == "question" and (left := _form_wait((_QUESTION_META.get() or {}).get("longest"))) is not None:
+        minutes = min(minutes, max(1.0, left) / 60)
     meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
     effective_qtype = str(qtype or meta.get("qtype") or "")[:40]
     effective_image = image if image is not None else (meta.get("image") if kind == "question" else None)
@@ -543,11 +571,11 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
             c.execute("BEGIN IMMEDIATE")
             if not c.execute("SELECT 1 FROM attention_queue WHERE id=?", (ticket,)).fetchone():
                 raise _TurnLost
-        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype,ticket) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
                          str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
-                         str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype)).lastrowid
+                         str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype, ticket or 0)).lastrowid
         if not notify:
             # Suppress queued delivery in the same transaction as the request, too.
             c.execute("UPDATE attention SET notified=1,notify_state='suppressed' WHERE id=?", (rid,))
@@ -567,17 +595,41 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
 @contextlib.contextmanager
 def question_meta(key: str, max_value: float | None = None, choices: list | None = None,
                   qtype: str = "", multi: bool = False, image: bytes | None = None, group: str = "",
-                  suggest: dict | None = None, covered=None, where: dict | None = None):
+                  suggest: dict | None = None, covered=None, where: dict | None = None, longest=None):
     """Inside this block a "question" request also stores its canonical question key and expected answer (a number
     0..max_value, or one/more of choices), plus optional qtype/multi/image for captchas and checkbox groups.
     group: the prompt a field belongs to. suggest: a saved answer offered for confirmation (question_guard.suggest).
     covered(force) -> True: a saved answer fills the field now, so ask_value returns RELEASED instead of asking on.
-    where: company, location and url of the job, to recognise the same question from another job."""
+    where: company, location and url of the job, to recognise the same question from another job.
+    longest() -> seconds the form can still wait, or None: a question never promises more time than that."""
     token = _QUESTION_META.set({
         "key": key, "max": max_value, "choices": list(choices or []),
         "qtype": str(qtype or ""), "multi": bool(multi), "image": image,
-        "group": group, "suggest": suggest, "covered": covered, "where": where or {},
+        "group": group, "suggest": suggest, "covered": covered, "where": where or {}, "longest": longest,
     })
+    try:
+        yield
+    finally:
+        _QUESTION_META.reset(token)
+
+
+MIN_ANSWER_SEC = 45.0  # with less time than this left a question is not shown; the job is retried once it is answered
+
+
+def _form_wait(longest) -> float | None:
+    return longest() if callable(longest) else None
+
+
+def too_late(longest) -> bool:
+    """The form cannot wait long enough for an answer any more, so its question must not be shown."""
+    left = _form_wait(longest)
+    return left is not None and left < MIN_ANSWER_SEC
+
+
+@contextlib.contextmanager
+def question_limit(longest):
+    """Inside this block a question promises no more than longest() seconds: the form cannot wait longer."""
+    token = _QUESTION_META.set({**(_QUESTION_META.get() or {}), "longest": longest})
     try:
         yield
     finally:
@@ -762,33 +814,42 @@ def _is_covered(covered, force: bool = False) -> bool:
         return False
 
 
+_PENDING = object()  # _look_value: the owner has not answered yet
+
+
+def _look_value(rid: int, now, stop, covered):
+    """One look at an open request: the value, None (skipped / expired / STOP), RELEASED, or _PENDING."""
+    if _stopped(rid, stop):
+        _abandon(rid)
+        return None
+    r = get(rid)
+    if not r or r["status"] in ("skipped", "expired"):
+        delete_image(rid)
+        return None
+    if r["status"] == "done":
+        v = r.get("value") or None
+        delete_image(rid)
+        if v:  # the bot has it now: do not keep OTPs / answers in the database
+            with _db() as c:
+                c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
+        return v
+    if _is_covered(covered) and resolve(rid, "done"):
+        return RELEASED  # resolve() is False when the owner's own answer arrived just now: read it next
+    if now() >= r["expires"]:
+        _abandon(rid)  # an answer that landed at the deadline is not kept either
+        return None
+    return _PENDING
+
+
 def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None, covered=None) -> str | None:
     """Block until the user answers in the app (-> the value) or skips / the request expires (-> None).
     covered() -> True (the same question was answered elsewhere, e.g. in the pending list) closes it (-> RELEASED).
     stop() -> True (the STOP switch) ends the wait within one poll (-> None)."""
     try:
         _bind_run(rid)
-        while True:
-            if _stopped(rid, stop):
-                _abandon(rid)
-                return None
-            r = get(rid)
-            if not r or r["status"] in ("skipped", "expired"):
-                delete_image(rid)
-                return None
-            if r["status"] == "done":
-                v = r.get("value") or None
-                delete_image(rid)
-                if v:  # the bot has it now: do not keep OTPs / answers in the database
-                    with _db() as c:
-                        c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
-                return v
-            if _is_covered(covered) and resolve(rid, "done"):
-                return RELEASED  # resolve() is False when the owner's own answer arrived just now: read it next
-            if now() >= r["expires"]:
-                _abandon(rid)  # an answer that landed at the deadline is not kept either
-                return None
+        while (got := _look_value(rid, now, stop, covered)) is _PENDING:
             sleep(poll)
+        return got
     except BaseException:  # job time limit, cancel, error: nobody waits any more
         _abandon(rid)
         raise
@@ -812,7 +873,7 @@ def _drop_ticket(c, tid: int) -> int:
     rid = row[0] or 0
     if rid:
         c.execute("UPDATE attention SET status='expired', resolved_at=?, value=NULL "
-                  "WHERE id=? AND (status='open' OR value IS NOT NULL)", (core.now_iso(), rid))
+                  "WHERE (id=? OR ticket=?) AND (status='open' OR value IS NOT NULL)", (core.now_iso(), rid, tid))
         c.execute("INSERT OR REPLACE INTO attention_gate(id, closed) VALUES(1, ?)", (time.time(),))
     return rid
 
@@ -954,9 +1015,61 @@ def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profil
         with _question_turn(profile, rid_run, sleep, stop, covered, asked) as turn_sleep:
             if turn_sleep is RELEASED:
                 return RELEASED
-            return show(turn_sleep) if turn_sleep else None
+            return show(turn_sleep) if turn_sleep and not too_late(meta.get("longest")) else None
     except _TurnLost:
         return None
+
+
+def ask_values(site: str, url: str, questions: list, job: str = "", profile: dict | None = None, sleep=time.sleep,
+               stop=None, run_id: str | None = None, location: str = "") -> list:
+    """Ask every open question of one form at the same time, under one turn: they are all in the app at once and share
+    one deadline, instead of one full wait after another. questions: [{"reason", "meta": question_meta arguments}].
+    -> one result per question, as ask_value gives it: the value, None, or RELEASED."""
+    out: list = [None] * len(questions)
+    if not questions or not cfg(profile).get("enabled"):
+        return out
+    rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
+    metas = [q.get("meta") or {} for q in questions]
+
+    def all_covered(force=False):
+        for i, m in enumerate(metas):
+            if out[i] is None and _is_covered(m.get("covered"), force):
+                out[i] = RELEASED
+        return all(v is RELEASED for v in out)
+
+    def asked(m):
+        import question_guard
+        minutes = _seconds(cfg(profile), "repeat_question_minutes", question_guard.REPEAT_MINUTES, 24 * 60)
+        return question_guard.asked_unanswered(m.get("key") or "", {"url": url, "location": location, "company": site,
+                                                                    **(m.get("where") or {})}, minutes)
+    try:
+        with _question_turn(profile, rid_run, sleep, stop, all_covered) as nap:
+            if nap is RELEASED or not nap or too_late(metas[0].get("longest")):
+                return out
+            waiting: dict[int, int] = {}  # request id -> index
+            try:
+                for i, (q, m) in enumerate(zip(questions, metas)):
+                    if _stop_on(stop):
+                        break
+                    if out[i] is RELEASED or _asked_before(lambda m=m: asked(m)):
+                        continue
+                    with question_meta(**m):
+                        waiting[request("question", site, url, q["reason"], job, profile, run_id=rid_run, location=location)] = i
+                while waiting:
+                    for rid, i in list(waiting.items()):
+                        got = _look_value(rid, time.time, stop, metas[i].get("covered"))
+                        if got is not _PENDING:
+                            out[i] = got
+                            del waiting[rid]
+                    if waiting:
+                        nap(1.0)
+            except BaseException:
+                for rid in waiting:
+                    _abandon(rid)
+                raise
+    except _TurnLost:
+        pass
+    return out
 
 
 def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str = "", log=print,

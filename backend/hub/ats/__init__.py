@@ -60,6 +60,10 @@ def prepare(kind: str | None, scope, F: dict, job: dict, ask=None) -> list:
     mod = _module(kind) if kind else None
     if mod is None:
         return []
+    # "Handled" is only true while the control holds a value: an answer the owner gave since the last pass, or a value the
+    # page cleared, must reach it (live, 30 Dec 2026: two answered dropdowns stayed "Select..." and were submitted).
+    from ats import kit
+    kit.release(scope)
     return mod.prepare(kind, scope, F, job, ask) or []
 
 

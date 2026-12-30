@@ -213,6 +213,71 @@ def test_an_owner_sign_in_beside_a_dropped_sign_up_is_never_signed_up_again():
     assert next(r for r in site_accounts.employer_overview() if r["host"] == NEW)["source"] == "signed_in_by_you"
 
 
+PORTALS = [
+    ("https://acme.csod.com/login", "https://beta.csod.com/login"),  # one subdomain per employer, a portal nobody listed
+    ("https://recruiting.ultipro.com/ACME/JobBoard/1", "https://recruiting.ultipro.com/BETA/JobBoard/1"),
+    ("https://jobs.smartrecruiters.com/oneclick-ui/company/Acme/x", "https://jobs.smartrecruiters.com/oneclick-ui/company/Beta/x"),
+    ("https://sjobs.brassring.com/x?partnerid=1", "https://sjobs.brassring.com/x?partnerid=2"),
+    ("https://ats.rippling.com/en-GB/acme/jobs/1", "https://ats.rippling.com/en-GB/beta/jobs/1"),
+    ("https://us2.dayforcehcm.com/CandidatePortal/en-US/acme", "https://us2.dayforcehcm.com/CandidatePortal/en-US/beta"),
+]
+
+
+@pytest.mark.parametrize("acme,beta", PORTALS)
+def test_a_sign_in_at_one_employer_says_nothing_about_another_on_the_same_portal(acme, beta):
+    key = site_accounts.record_sign_in(acme)
+    assert key and site_accounts.owner_managed(acme)
+    assert not site_accounts.owner_managed(beta) and not site_accounts.signed_in(beta)
+    assert site_accounts.mark_needs_sign_in(beta) is False and site_accounts.signed_in(acme)
+    assert site_accounts.record_sign_in(beta, acme) == ""  # a sign-in that ended at another employer
+
+
+def test_sites_of_one_employer_still_belong_together():
+    assert site_accounts.record_sign_in("https://careers.acme.com/apply", "https://login.acme.com/x") == "careers.acme.com"
+    assert site_accounts.owner_managed("https://login.acme.com/x")
+    assert site_accounts.mark_needs_sign_in("https://login.acme.com/x") and not site_accounts.signed_in("https://careers.acme.com/")
+
+
+def test_a_password_is_never_typed_at_another_employer_of_a_shared_portal(volumes, page):
+    host = "career5.successfactors.eu"
+    url = "https://" + host + "/career?company={}&career_ns=job_application"
+    who = {"email": EMAIL, "first": "Test"}
+    done = "event.preventDefault();window.typed=[...document.querySelectorAll('input[type=password]')].map(e=>e.value);" \
+           "document.body.innerHTML='<h1>My application</h1><button>Sign out</button>'"
+    signup = (f"<h1>Create an account</h1><form onsubmit=\"{done}\"><label>Email<input type=email></label><label>Password"
+              "<input type=password></label><label>Confirm password<input type=password></label><button>Create account</button></form>")
+    passwords = {}
+    for tenant in ("AcmeT", "BetaT"):
+        page.goto(url.format(tenant))
+        page.set_content(signup)
+        assert account_step.run(page, who, host, False) == "ok", tenant
+        passwords[tenant] = page.evaluate("window.typed[0]")
+    assert passwords["AcmeT"] != passwords["BetaT"]
+    for tenant, pw in passwords.items():
+        page.goto(url.format(tenant))
+        page.set_content(WALL.replace("<form>", f'<form onsubmit="{done}">'))
+        assert account_step.run(page, who, host, False) == "ok"
+        assert page.evaluate("window.typed[0]") == pw
+    rows = [r for r in site_accounts.employer_overview() if r["host"] == host]
+    assert sorted((r["label"], r["state"], r["source"]) for r in rows) == [
+        ("Acmet (SuccessFactors)", "signed_in", "created_by_app"), ("Betat (SuccessFactors)", "signed_in", "created_by_app")]
+
+
+def test_a_slow_page_after_done_is_recorded_when_the_application_goes_through():
+    """The owner tapped Done, but the page was still loading when the program looked: the confirmed application proves it."""
+    site_accounts.backfill_once()  # nothing to add yet; it never runs again
+    url = f"https://{KOCH}/careers/ApplicationForm?jobId=9"
+    assert site_accounts.note_application(url) is False
+    finished_request(f"https://{KOCH}/careers/Login?jobId=9", ago(days=3), "Engineer @ Koch")
+    assert site_accounts.note_application(url) is False  # another day, another job: not this sign-in
+    finished_request(f"https://{KOCH}/careers/Login?jobId=9", ago(minutes=20), "Engineer @ Koch")
+    assert site_accounts.note_application("https://shop.avature.net/careers/ApplicationForm") is False
+    assert site_accounts.note_application(url) is True
+    (row,) = site_accounts.employer_overview()
+    assert (row["host"], row["state"], row["source"], row["label"]) == (KOCH, "signed_in", "signed_in_by_you", "Koch (Avature)")
+    assert row["last_signed_in"] and row["last_checked"]
+
+
 # ------------------------------------------------------------ boards
 def test_an_old_proof_is_not_reused_after_the_site_ended_the_session(volumes):
     """Signed in yesterday, ended by the site today, then an unchecked newer cookie: nobody has seen that one work."""

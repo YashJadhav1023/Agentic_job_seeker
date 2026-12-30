@@ -140,15 +140,16 @@ def test_partial_authorization_map_keeps_legacy_country_rule(memory):
 
 
 def test_semantic_config_switch_and_failure_fall_back(memory, monkeypatch):
-    form_qa.remember("Highest education qualification", "Bachelor's")
+    # Only the index can link these two; "highest degree" wordings are one known form and need no index.
+    form_qa.remember("Preferred code editor", "Vim")
     monkeypatch.setattr(core, "load_profile", lambda: {"smart_answers": {"enabled": False}})
-    assert decide(field("What is your highest degree?"), {}, {})[0] == "unresolved"
+    assert decide(field("Which code editor do you use at work?"), {}, {})[0] == "unresolved"
     assert memory[1] == []
     monkeypatch.setattr(core, "load_profile", lambda: {"smart_answers": {"enabled": True}})
     def unavailable(*args, **kwargs):
         raise RuntimeError("index unavailable")
     monkeypatch.setattr(smart_memory, "search_similar", unavailable)
-    assert decide(field("What is your highest degree?"), {}, {})[0] == "unresolved"
+    assert decide(field("Which code editor do you use at work?"), {}, {})[0] == "unresolved"
 
 
 def test_sensitive_exact_answer_is_still_reused(memory):

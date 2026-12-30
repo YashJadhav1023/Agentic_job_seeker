@@ -43,6 +43,7 @@ def test_phenom_numeric_job_id_matches_embedded_job_seq_no():
 
 def test_ashby_yesno_not_skipped_before_answered_and_verifies_on_retry():
     from conftest import launch_chromium
+    import form_qa
 
     gen = launch_chromium()
     br = next(gen)
@@ -75,9 +76,9 @@ def test_ashby_yesno_not_skipped_before_answered_and_verifies_on_retry():
         # Pass 2: owner answered "Yes" -> must find it again, click, verify, AND mark data-ajs-skip.
         missing2 = onepage._ashby_yes_no(
             page,
-            {"custom_answers": {"based out of bangalore": "Yes"}},
+            {"qa": {form_qa.answer_key("Based out of Bangalore *"): "Yes"}},  # the owner's saved answer, never the model's
             job,
-            ask=lambda *a, **kw: "Yes",
+            ask=lambda *a, **kw: "No",
         )
         assert missing2 == []
         assert page.locator("#yes-btn").get_attribute("aria-pressed") == "true"

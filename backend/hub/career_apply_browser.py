@@ -86,6 +86,7 @@ ROOT = Path(__file__).resolve().parent.parent  # same as career_apply.ROOT; SHOT
 
 SHOTS = ROOT / "data" / "career_apply"
 MAX_STEPS = 10
+OWNER_FILL_SEC = 20   # kept back from the owner's time so that his answers can still be put into the form
 # ---------------------------------------------------------------- browser part
 def settle(page, ms: int = 5000, extra: int = 400) -> None:
     """Wait until the page stops loading (bounded), then a short extra pause for client-side rendering."""
@@ -117,7 +118,7 @@ def _collect(scope) -> list:
 
 
 def _looks_like_application(descs: list) -> bool:
-    fillable = [d for d in descs if d["kind"] != "checkbox"]
+    fillable = [d for d in descs if d["kind"] != "checkbox" and d.get("widget") != "popup_list"]
     has_file = any(d["kind"] == "file" and not d.get("chooser") and intent(d) == "resume" for d in descs)
     ident = any(intent(d) in ("email", "first", "last", "name", "phone") for d in fillable)
     return ident and (has_file or len(fillable) >= 3)
@@ -194,8 +195,9 @@ def _site_nav_kind(b):
     labels = _labels(b)
     if b.get("cookie") or b.get("aux") or not labels:
         return None
-    # "Next: Upload documents" names the following step, not what this control does.
-    if any(NOT_FINAL_RX.search(re.sub(r"^(?:next|continue)\s*[:>–-].*$", "", t, flags=re.I)) for t in labels):
+    # "Next: Upload documents" names the following step, not what this control does; "Continue - with Google" does not.
+    if any(NOT_FINAL_RX.search(re.sub(r"^(?:next|continue)\s*[:>–-](?!.*\b(?:with|via|using|sign|log|register|account)\b).*$",
+                                      "", t, flags=re.I)) for t in labels):
         return None
     if any(rx.match(t) for t in labels for rx in (NEXT_RX, LI_NEXT_RX, SITE_NEXT_RX)):
         return "next"
@@ -229,8 +231,17 @@ def _nav_controls(btns, platform="career", kind=None) -> tuple[list, list]:
     if not found:
         return [], []
     best = min(_nav_tier(b) for b, _ in found)
-    return ([b for b, k in found if k == "next" and _nav_tier(b) == best],
-            [b for b, k in found if k == "submit" and _nav_tier(b) == best])
+    return (_one_of_copies([b for b, k in found if k == "next" and _nav_tier(b) == best]),
+            _one_of_copies([b for b, k in found if k == "submit" and _nav_tier(b) == best]))
+
+
+def _one_of_copies(controls: list) -> list:
+    """The same submit button above and below one form is one action: each copy sends that form. Anything else stays several."""
+    active = [b for b in controls if not b["disabled"]]
+    if len(active) > 1 and all(b.get("type") == "submit" and b.get("owns_fields") and b.get("form_key", -1) >= 0 for b in active) \
+            and len({(b["form_key"], b.get("text"), b.get("aria"), b.get("form_action")) for b in active}) == 1:
+        return active[:1]
+    return controls
 
 
 def _submit_elsewhere(page, scope):
@@ -2756,6 +2767,9 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             if not actual.strip() or not matches_value:
                 return False
         elif act == "select":
+            if d.get("widget") == "popup_list":
+                import career_apply_popup
+                return career_apply_popup.choose(scope, loc, d["options"][val]["text"])
             if d.get("role") == "listbox" and loc.evaluate("e => e.tagName") != "SELECT":
                 return _pick_listbox(loc, d["options"][val]["text"])
             loc.select_option(index=val, timeout=6000)
@@ -2943,6 +2957,61 @@ def _salary_context_text(page) -> str:
         return "\n".join(sc.evaluate(SALARY_CONTEXT_JS) for sc in _scopes(page))
     except Exception:  # noqa: BLE001
         return _body_text(page)
+
+
+def _stop_for_answers(res: dict, fields: list[dict], job: dict, reason: str, code: str) -> dict:
+    """Nothing was sent; these named fields need the owner's answer. The job is retried when they are answered."""
+    names = list(dict.fromkeys(_field_name(d) or d.get("kind") or "field" for d in fields))
+    _record_unfilled_questions(fields, job)
+    res["missing_fields"] = _missing_fields(fields)
+    res["field_failures"] += [n[:120] for n in names if n[:120] not in res["field_failures"]]
+    res.update(status="unresolved", reason_code=code, submission_attempted=False, missing_questions=names[:12],
+               reason=reason + "; ".join(n[:80] for n in names[:6]) + ". Nothing was sent.")
+    return res
+
+
+def _blank_fields(scope, platform: str, form_state=None) -> list[dict]:
+    """Every visible required control that holds no value on the live page right now (career_apply_blanks.gaps), plus the
+    required choices only UNANSWERED_REQUIRED_JS sees. LinkedIn and Naukri choose the resume in a step of their own."""
+    import career_apply_blanks as blanks
+    out = blanks.gaps(scope, files=platform == "career", uploads=getattr(form_state, "uploads", None))
+    known = {norm(re.sub(r"[*:\u2731]", "", blanks.name(d))) for d in out} | {norm(re.sub(r"[*:\u2731]", "", str(d.get("group") or ""))) for d in out}
+    try:
+        choices = scope.evaluate(UNANSWERED_REQUIRED_JS) or []
+    except Exception:  # noqa: BLE001
+        choices = []
+    return out + [{"kind": "radio", "label": label, "required": True, "options": []} for label in choices
+                  if norm(re.sub(r"[*:\u2731]", "", label)) not in known]
+
+
+def _refresh_answers(F: dict, job: dict) -> None:
+    """Answers saved since the form was opened (a late reply on the phone, another job) join the ones it started with."""
+    try:
+        import form_qa
+        where = {"aliases": form_qa.greenhouse_company_aliases(job), "location": job.get("location", "")}
+        F.setdefault("qa", {}).update(form_qa.answers(job.get("company", ""), **where))
+        F.setdefault("qa_context", {}).update(form_qa.answer_contexts(job.get("company", ""), **where))
+    except Exception as e:  # noqa: BLE001 - the form goes on with the answers it has
+        print(f"saved answers not reread: {type(e).__name__}", flush=True)
+
+
+def _answered_now(d: dict, F: dict, job: dict) -> bool:
+    return decide(dict(d, required=True), F, job)[0] not in ("unresolved", "skip")
+
+
+def _open_questions(scope, F: dict, job: dict, ask, taken: list[str]) -> list[dict]:
+    """The other required questions on this page that nothing answers yet, to be asked together with the ATS widgets'."""
+    names = {norm(re.sub(r"[*:\u2731]", "", t)) for t in taken}
+    out = []
+    for d in _collect(scope):
+        label = norm(re.sub(r"[*:\u2731]", "", str(d.get("label") or "").split("|")[0]))
+        if (not d.get("required") or not _field_empty(d) or d.get("kind") == "file" or not label or label in names
+                or intent(d) in ("captcha", "marketing") or d.get("widget") == "popup_list" and not d.get("options")):
+            continue
+        if decide(d, F, job, ask)[0] == "unresolved":
+            out.append(d)
+    _probe_combobox_options(scope, out)
+    return out
 
 
 def _probe_combobox_options(scope, descs: list) -> None:
@@ -3682,11 +3751,14 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
             return fail() if state else None
         parts = [re.sub(r"[^\w-]+", "_", str(F.get(k, ""))).strip("_") for k in ("first", "last")]
         if not all(parts):
-            return fail()
+            return fail("Your first and last name are needed to name the resume for LinkedIn. Complete your profile.")
         name = "_".join(parts) + "_Resume.pdf"
-        data = Path(F.get("resume_path") or "").read_bytes()
+        source = Path(F.get("resume_path") or "")
+        if not source.is_file():
+            return fail("The saved resume file is missing on the server. Upload your resume in the app again.")
+        data = source.read_bytes()
         if not data.startswith(b"%PDF-"):
-            return fail()
+            return fail("The saved resume is not a PDF file. Upload your resume as a PDF in the app.")
         digest = hashlib.sha256(data).hexdigest()
         res["resume_filename"] = name
         def norm(x):
@@ -3904,7 +3976,8 @@ def _linkedin_resume_step(scope, F, dry, res, state=None, ask_user=None):
                             })
                             return fail("LinkedIn did not accept the resume upload: " + refused[0][:150])
                         if time.monotonic() >= deadline:
-                            return fail()
+                            return fail(f"LinkedIn did not list the uploaded resume within {RESUME_UPLOAD_WAIT_MS // 1000} seconds. "
+                                        "It is not uploaded again until LinkedIn shows it.")
                         scope.wait_for_timeout(250)
         current = read()
         verified = match(current, expected_name, target_key) if current else []
@@ -4083,6 +4156,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             res["owner_help"] = True
             return fn(*args, **kwargs)
         tracked.accepts_image = bool(getattr(fn, "accepts_image", False))
+        if callable(getattr(fn, "many", None)):
+            def many(questions):
+                res["owner_help"] = True
+                return fn.many(questions)
+            tracked.many = many
         return tracked
 
     human, ask_user = track_help(human), track_help(ask_user)
@@ -4093,6 +4171,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     page = None
     asked = set()
     opened_pages = set()
+    import career_apply_blanks as blanks
+    traffic = blanks.Traffic(ctx)  # from before the first page: proof of what a press of Submit sent
     budget = {"left": MAX_USER_QUESTIONS}
     advanced = set()
 
@@ -4181,7 +4261,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             opened_pages.add(page)
         if scope is None and platform == "career" and res.get("ats") == "avature":
             import site_accounts
-            saved = (site_accounts.get(urlparse(page.url).hostname or "") or site_accounts.owner_managed(page.url)) if not dry and account else None
+            saved = (site_accounts.get(site_accounts.account_key(page.url, urlparse(page.url).hostname or "")) or site_accounts.owner_managed(page.url)) if not dry and account else None
             # Existing applicants use their saved login instead of starting a second registration.
             if not saved:
                 if account is not None and not dry:
@@ -4215,7 +4295,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 import site_accounts
                 from urllib.parse import urljoin
                 host = urlparse(page.url).hostname or ""
-                saved = site_accounts.get(host) or site_accounts.pending(host) or site_accounts.owner_managed(page.url)
+                key = site_accounts.account_key(page.url, host)
+                saved = site_accounts.get(key) or site_accounts.pending(key) or site_accounts.owner_managed(page.url)
                 cands = [b for b in cands if account_step._account_action(b)
                          and (not b.get("href") or _same_application_origin(page.url, urljoin(page.url, b["href"])))]
                 preferred = [b for b in cands if bool(re.search(
@@ -4296,7 +4377,29 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         import career_apply_upload
         form_states: dict[int, career_apply_upload.FormState] = {}
         resume_sent, resume_refused = False, ""
-        asked_ats: set[str] = set()
+        ats_answered: dict[str, int] = {}
+        refusals, blank_rounds = blanks.Refusals(), {}
+
+        def needs_answers(fields: list[dict], reason: str, code: str = "input_required") -> dict:
+            """Stop before anything is sent: exactly these fields still need the owner. Retried once they are answered."""
+            return _stop_for_answers(res, fields, job, reason, code)
+
+        def refused_again(press, before_text: str) -> str:
+            """After a press with no result: "" = not proven, "again" = correct the named fields, "stop" = res says which."""
+            fields = press.refused(_new_text(before_text, _body_text(page))) if press else []
+            if not fields:
+                return ""
+            res["submission_attempted"] = False  # proven: the page rejected the form and no request carried it away
+            res["refused_submits"] = refusals.count + 1
+            seen_before = refusals.count >= blanks.MAX_REFUSALS
+            refusals.add(fields)
+            print(f"FORM_REFUSED fields={len(fields)} round={refusals.count}", flush=True)
+            if seen_before:
+                needs_answers(fields, "The form did not accept these fields: ")
+                return "stop"
+            blanks.require(scope, refusals.values)
+            res.update(status="error", reason="", reason_code="")
+            return "again"
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
@@ -4349,7 +4452,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
                     opts_map = job_ctx.get("_missing_options") or job.get("_missing_options") or {}
-                    pending_ats = [lbl for lbl in unanswered if lbl not in asked_ats]
+                    # An answer the page did not take twice is a control problem, not a missing answer.
+                    pending_ats = [lbl for lbl in unanswered if ats_answered.get(lbl, 0) < 2]
                     if ask_user is not None and pending_ats and budget["left"] > 0:
                         synthetic = [
                             {
@@ -4361,9 +4465,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             }
                             for lbl in pending_ats
                         ]
-                        asked_ats.update(pending_ats)
-                        if _ask_missing(synthetic, F, job_ctx, ask_user, budget, all_descs=synthetic):
-                            continue  # owner answered via phone alert: re-run ATS adapter with saved answer
+                        others = _open_questions(scope, F, job_ctx, ask, pending_ats)  # the whole page in one go
+                        if _ask_missing(synthetic + others, F, job_ctx, ask_user, budget, all_descs=synthetic + others):
+                            for d in synthetic:
+                                if _answered_now(d, F, job_ctx):
+                                    ats_answered[d["label"]] = ats_answered.get(d["label"], 0) + 1
+                            if any(_answered_now(d, F, job_ctx) for d in synthetic):
+                                continue  # re-run the ATS adapter with the owner's answers
                     try:
                         import form_qa
                         for label in unanswered:
@@ -4372,17 +4480,23 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                                       job_id=job.get("id"), job_title=job.get("title", ""))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
+                    not_taken = [u for u in unanswered if ats_answered.get(u)]
+                    res["field_failures"] += [u[:120] for u in unanswered if u[:120] not in res["field_failures"]]
                     res.update(status="unresolved", reason_code="ats_unanswered",
                                missing_questions=list(unanswered),
                                missing_fields=[{"label": str(u)[:300], "kind": "select" if opts_map.get(u) else "text",
                                                 "options": [str(o)[:120] for o in opts_map.get(u) or []][:60]} for u in unanswered],
-                               reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5]))
+                               reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5])
+                               + (" (the form did not take your answer to: " + "; ".join(u[:60] for u in not_taken[:5]) + ")" if not_taken else ""))
                     return res
             resume_state = resume_states.setdefault(step, {})
             resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state, ask_user=ask_user) if platform == "linkedin" else None
             if resume_step is False:
                 return res
             descs = _collect(scope)
+            if platform == "career":
+                import career_apply_popup
+                career_apply_popup.read_options(scope, descs, lambda d: d.get("required") or intent(d))
             if platform != "career":
                 descs = [d for d in descs if not d.get("chooser")]
             form_state = form_states.setdefault(step, career_apply_upload.FormState())
@@ -4413,7 +4527,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     pass
             F_plan = _with_group_saved_yes(F, descs)
             for d in descs:
-                if resume_step and d.get("linkedin_resume"):
+                if resume_step and d.get("linkedin_resume") or platform != "career" and d.get("widget") == "popup_list":
                     continue
                 act, val, note = decide(d, F_plan, job_ctx, ask)
                 fname = Path(str(val)).name.strip().lower() if val else ""
@@ -4674,6 +4788,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if platform == "career" and _answers_lost(scope, form_state, F, res):
                 return res
+            again = refusals.unchanged(scope)
+            if again:  # what the site refused is still there: pressing again would only be refused again
+                return needs_answers(again, "The form did not accept these fields: ")
             # Conditional questions and replacement upload controls may appear
             # after filling. Re-plan a bounded number of times before advancing.
             refreshed = _collect(scope)
@@ -4683,7 +4800,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="unresolved", reason_code="unstable_form", reason="Form fields kept changing after filling; manual review required")
                     return res
                 continue
-            errors = _field_errors(scope)
+            errors = refusals.live(_field_errors(scope))
             if errors:
                 res.update(status="unresolved", reason="field validation failed: " + "; ".join(errors)[:400])
                 return res
@@ -4722,7 +4839,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="unresolved", reason_code="unstable_form", reason="Form fields kept changing after validation; manual review required")
                     return res
                 continue
-            errors = _field_errors(scope)
+            errors = refusals.live(_field_errors(scope))
             if errors:
                 res.update(status="unresolved", reason="field validation failed: " + "; ".join(errors)[:400])
                 return res
@@ -4772,20 +4889,23 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
-            if final:
-                try:
-                    missed_req = scope.evaluate(UNANSWERED_REQUIRED_JS) or []
-                except Exception:  # noqa: BLE001
-                    missed_req = []
-                if missed_req:
-                    res.update(
-                        status="unresolved",
-                        reason_code="input_required",
-                        submission_attempted=False,
-                        missing_questions=missed_req[:6],
-                        reason="Required choices are still unanswered before Submit: " + "; ".join(missed_req[:5]),
-                    )
+            if final and platform == "career" and not resume_sent and F.get("resume_path") and form_state.rerenders < 3:
+                state_, off = career_apply_upload.wait_for_switched_off_resume(page, scope)
+                if state_ == "ready":  # the upload box came to life after the step was filled
+                    form_state.rerenders += 1
+                    continue
+                if state_ == "off" and off.get("required"):
+                    res.update(status="unresolved", reason_code="resume_upload_failed",
+                               reason=_resume_not_sent(off, "the site keeps the upload box switched off"))
                     return res
+            blank = _blank_fields(scope, platform, form_state)
+            if blank and blank_rounds.get(step, 0) < blanks.MAX_REPLANS:
+                blank_rounds[step] = blank_rounds.get(step, 0) + 1  # fill what is known now, ask for the rest
+                _refresh_answers(F, job)
+                blanks.require(scope, {blanks.key(d) for d in blank})
+                continue
+            if blank and final:
+                return needs_answers(blank, "Required choices are still unanswered before Submit: ")
             if final and not dry:
                 _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
                 if platform == "career" and resume_refused and not resume_sent:
@@ -4838,6 +4958,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         res.update(status="no_form", reason_code="unsupported_control",
                                    reason="The Submit button changed or was disabled just before it could be pressed. Nothing was sent.")
                         return res
+                blank = _blank_fields(scope, platform, form_state)  # the page may have changed while the button was awaited
+                if blank:
+                    return needs_answers(blank, "Required choices are still unanswered before Submit: ")
+                press = blanks.Submission(page, scope, traffic)
                 before = _body_text(page)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
@@ -4874,8 +4998,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if not ats.after_submit(kind, page, scope, code_source, ask_code, submitted_at):
                         break
                     res["security_code"] = "entered"
+                    press = None  # a first Submit was accepted
                 errs = _new_text(before, after)
-                # B45 review 3: an error after Submit never proves "not sent"; it stays unconfirmed (owner's Not sent).
+                # B45 review 3: an error text alone never proves "not sent". blanks.Submission wants the untouched form,
+                # the page's message on a named field and no request that can have carried the application.
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 after_shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}-after-submit.png"
                 try:  # evidence for the owner: what the page showed when no confirmation came
@@ -4883,6 +5009,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["after_submit_screenshot"] = str(after_shot)
                 except Exception:  # noqa: BLE001
                     pass
+                if not (ROOT / "data" / "STOP").exists() and not _submit_in_progress(nav_scope, submit, platform, kind):
+                    verdict = refused_again(press, before)
+                    if verdict == "again":
+                        continue
+                    if verdict:
+                        return res
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 try:
                     after_btns = _buttons(nav_scope)
@@ -4919,12 +5051,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 wd_step = workday.pending_step(scope)
                 if wd_step:
                     before_wd_body = _body_text(page)
+            press, before = (blanks.Submission(page, scope, traffic), _body_text(page)) if platform == "career" and not dry else (None, "")
             if not dry:
                 res["submission_attempted"] = True  # uncertain until a distinct next form is observed
             _click_button(scope, (_find_again(scope, nxt, platform, kind) if platform == "career" else None) or nxt)
             settle(page, 4000, 800)
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
-            rechecked = False
+            rechecked, correct = False, False
             while True:
                 if _route_changed(job, res, page, after_click=True):  # a live run counts this Next as a possible submit
                     return res
@@ -4996,6 +5129,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                reason="Next/Review did not advance the application"
                                + (": " + "; ".join(dict.fromkeys(errors))[:250] if errors else ""))
                     return res
+                if time.monotonic() >= deadline and press and not prior_attempt and not _stop_requested():
+                    verdict = refused_again(press, before)  # a refused Next sends nothing either
+                    if verdict == "stop":
+                        return res
+                    if verdict:
+                        advanced.discard(signature)
+                        correct = True
+                        break
                 if time.monotonic() >= deadline:
                     errors = _field_errors(sc2) if sc2 is not None else []
                     if sc2 is not None:
@@ -5015,6 +5156,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                + (": " + "; ".join(errors)[:250] if errors else ""))
                     return res
                 page.wait_for_timeout(250)
+            if correct:
+                continue
         res.update(status="unresolved", reason=f"form has more than {MAX_STEPS} steps")
         return res
     except Exception as e:  # noqa: BLE001 - one broken site must not stop the batch
@@ -5034,6 +5177,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         res["model_attempted"] = getattr(ask, "attempted", False) is True or res["model_answered"]
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
             res["status"] = "unconfirmed"
+        if not res["field_failures"] and not res["submission_confirmed"]:  # never empty while fields stayed blank
+            res["field_failures"] = [str(f.get("label") or "")[:120] for f in res.get("missing_fields") or []] or \
+                                    [str(q)[:120] for q in res.get("missing_questions") or []]
+        traffic.close()
         held.close()
         for p in list(opened_pages):
             _close_page(p)
@@ -5109,7 +5256,49 @@ def make_user_asker(profile: dict, job: dict):
     import attention
     label = " @ ".join(x for x in (job.get("title", ""), job.get("company", "")) if x)
     site = job.get("company") or "A company"
-    skipped = set()
+    # Kept with the job, not with this browser: a second pass in the same run (Chromium after Obscura, the visible window)
+    # must not put a question to the owner again that he already skipped or let expire.
+    skipped = job.setdefault("_skipped_questions", set())
+
+    def awaited(meta, question):
+        """The question as a form asks it, and its field, for a job that its time limit interrupts."""
+        # A confirmation also shows a saved answer, and a grouped field its group: keep only the field's own question,
+        # or the answer given later is stored under a text that no form asks.
+        group, choices = str(meta.get("group") or ""), list(meta.get("choices") or [])
+        text = str(meta.get("key") or question) if meta.get("suggest") or group else question
+        return text, {"options": [] if meta.get("suggest") and choices == ["Yes", "No"] else choices,
+                      "group": group, "multi": bool(meta.get("multi"))}
+
+    def time_left() -> float | None:
+        """How long this form can still wait. A question the owner cannot answer in that time is not shown at all."""
+        from selected_apply import owner_time_left
+        left = owner_time_left()
+        return None if left is None else left - OWNER_FILL_SEC
+
+    def ask_together(questions):
+        """Every open question of this page at once: one wait, one deadline (attention.ask_values)."""
+        out = [None] * len(questions)
+        todo = [i for i, q in enumerate(questions) if q["shown"] not in skipped]
+        if not todo or attention.too_late(time_left):
+            return out
+        waits = [awaited(questions[i]["meta"], questions[i]["shown"]) for i in todo]
+        job["_awaiting_answer"], job["_awaiting_field"] = waits[0]
+        job["_awaiting_more"] = [{"label": text[:300], "kind": "select" if f["options"] and not f["multi"] else "text",
+                                  "options": [] if f["multi"] else [str(o)[:120] for o in f["options"]][:60],
+                                  **({"group": f["group"][:300]} if f["group"] else {})} for text, f in waits[1:]]
+        from selected_apply import owner_wait
+        with owner_wait():
+            got = attention.ask_values(site, job.get("url", ""), [
+                {"reason": questions[i]["shown"] + (f" Options: {' / '.join(questions[i]['options'])}" if questions[i]["options"] else ""),
+                 "meta": {**questions[i]["meta"], "longest": time_left}} for i in todo],
+                job=label, profile=profile, stop=_stop_requested, location=str(job.get("location") or ""))
+        for k in ("_awaiting_answer", "_awaiting_field", "_awaiting_more"):
+            job.pop(k, None)
+        for i, value in zip(todo, got):
+            out[i] = value
+            if not value:
+                skipped.add(questions[i]["shown"])
+        return out
 
     def ask_user(question, options, image: bytes | None = None):
         meta = attention._QUESTION_META.get() or {}
@@ -5117,24 +5306,25 @@ def make_user_asker(profile: dict, job: dict):
         img = image if image is not None else meta.get("image")
         # A reply to another question causes a replan. Don't immediately ask
         # again for a field the owner already skipped in this application.
-        key = (question, tuple(str(o) for o in options or ()))
+        key = question
         ordinary = not img and qtype != "captcha"
-        if ordinary and key in skipped:
+        if ordinary and (key in skipped or attention.too_late(time_left)):
             return None
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
-        # A confirmation also shows a saved answer: keep only its question.
-        job["_awaiting_answer"] = str(meta.get("key") or question) if meta.get("suggest") else question
+        job["_awaiting_answer"], job["_awaiting_field"] = awaited(meta, question)
         from selected_apply import owner_wait
-        with owner_wait():
+        with owner_wait(), attention.question_limit(time_left if ordinary else None):
             answer = attention.ask_value("question", site, job.get("url", ""), reason, job=label, profile=profile,
                                           stop=_stop_requested, location=str(job.get("location") or ""),
                                           image=img, qtype=qtype)
         job.pop("_awaiting_answer", None)
+        job.pop("_awaiting_field", None)
         if ordinary and not answer:
             skipped.add(key)
         return answer
     ask_user.accepts_image = True
+    ask_user.many = ask_together
     return ask_user
 
 
@@ -5424,5 +5614,5 @@ def _step_signature(scope, descs=None, buttons=None):
 
 def _field_structure(descs):
     return tuple((d["kind"], norm(d.get("label")), d.get("name", ""), d.get("id", ""), bool(d.get("required")),
-                  tuple(norm(o.get("text")) for o in d.get("options", []))) for d in descs
+                  tuple(norm(o.get("text")) for o in d.get("options", []) if d.get("widget") != "popup_list")) for d in descs
                  if not d.get("chooser"))  # an upload button shows the file name afterwards: not a new question

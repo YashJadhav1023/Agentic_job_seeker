@@ -154,8 +154,13 @@ def result_page(result: dict) -> str:
                             "a number. Go back and try again. Nothing was saved.")
     if result.get("closed"):
         return message_page("Thank you", "The bot got your answer and goes on. You can close this page.")
+    if result.get("continues"):
+        return message_page("Saved", "The time for this question ran out, but nothing was sent yet. "
+                            "The application will continue with your answer.")
     if result.get("saved_for_next_time"):
         return message_page("This request has expired",
                             "The bot moved on, but your answer is saved for future applications.")
+    if result.get("already_answered"):
+        return message_page("Already answered", "An answer to this question was received before. It was not changed.")
     return message_page("This request has expired",
                         "It is already answered or the time ran out. Nothing was changed.")

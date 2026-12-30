@@ -957,6 +957,8 @@ def create_app() -> FastAPI:
             form_qa.remember(q.strip(), ans.strip())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        import question_guard
+        question_guard.release_answered(q.strip())
         return {"ok": True}
 
     @app.get("/api/v1/resume", dependencies=auth)

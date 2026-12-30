@@ -474,6 +474,32 @@ COLLECT_JS = r"""() => {
       value: cleanTxt(el), checked:false, maxlength:0, autocomplete:'', options:[],
       required: el.getAttribute('aria-required') === 'true' || (/[*\u2731]/.test(label) && !/optional/i.test(label)) || reqLabel(el)});
   }
+  // A dropdown whose trigger is no typed input: a button or div that opens a list, or a read-only combobox. Reported
+  // with what it shows now; career_apply_popup reads the options by opening it (kept in data-ajs-popopts).
+  const noChoice = /^(?:(?:please )?(?:select|choose|pick)\b.*|(?:no|none) (?:selection|selected|option selected)|not selected|none|[-–—.… ]*)$/i;
+  // Workday, Zoho Recruit and the job boards have their own handling of these controls.
+  const ownDropdowns = /(?:^|\.)(?:linkedin|naukri|indeed|myworkdayjobs|myworkdaysite|zohorecruit)\.\w+$/i.test(location.hostname)
+    || !!root.querySelector('[data-automation-id],.crc-form-row,lyte-dropdown');
+  for (const el of ownDropdowns ? [] : root.querySelectorAll('button[aria-haspopup=listbox],[role=combobox]:not(input):not(select):not(textarea),input[readonly][role=combobox],input[readonly][aria-haspopup=listbox]')) {
+    if (!vis(el) || el.disabled || el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('data-ajs') || unrelated(el)
+        || el.closest('[data-ajs-skip],.iti,nav,[role=navigation],[role=search],[role=toolbar],[role=banner]') || root === document && (!el.closest('form') || el.closest('header,footer'))
+        || el.querySelector('input:not([type=hidden]),select,textarea')) continue;
+    // The chevron beside a typed combobox belongs to that input.
+    if ([...(el.parentElement?.querySelectorAll('input:not([type=hidden]),select') || [])].some(x => x !== el && vis(x))
+        || [...(el.parentElement?.parentElement?.querySelectorAll('input[role=combobox]') || [])].some(x => x !== el && vis(x) && !x.readOnly)) continue;
+    const now = (el.tagName === 'INPUT' ? el.value : txt(el)).replace(/[\u200b\u25be\u25bc\u2304]/g, '').trim();
+    let label = labelOf(el);
+    if (now.length > 1 && label !== now) label = label.split(now).join(' ').replace(/\s+/g, ' ').replace(/[\s|]+$/, '').trim();  // the name must not change with the choice
+    if (!label || label.length > 300) continue;  // unnamed: nothing to answer
+    const empty = noChoice.test(now) || now === label.replace(/[\s*\u2731:]+$/, '') || el.hasAttribute('data-placeholder') || !!el.querySelector('[data-placeholder]');
+    let texts = [];
+    try { texts = JSON.parse(el.getAttribute('data-ajs-popopts') || '[]'); } catch (_) {}
+    el.setAttribute('data-ajs', 'e' + (++n));
+    out.push({kind:'select', type:'select', widget:'popup_list', tag:el.tagName.toLowerCase(), role:'', i:el.getAttribute('data-ajs'), label,
+      name:el.getAttribute('name') || '', id:el.id || '', value: empty ? '' : now, checked:false, maxlength:0, autocomplete:'',
+      required: el.getAttribute('aria-required') === 'true' || !!el.required || ((/[*\u2731]/.test(label) || reqLabel(el)) && !/optional/i.test(label)),
+      options: texts.map(t => ({text:t, value:t, placeholder: noChoice.test(t)}))});
+  }
   // Tier 2: generic Yes/No two-button pairs on any career site (not only Ashby).
   const seenYN = new Set();
   for (const yes of queryDeep(root, 'button')) {
@@ -488,7 +514,7 @@ COLLECT_JS = r"""() => {
     const entry = box.closest('[class*=fieldEntry],[class*=field-entry],fieldset,[role=group]') || box.parentElement;
     const lab = entry && (entry.querySelector('label,legend') || null);
     const label = (entry && entry.getAttribute('aria-label')) || txt(lab) || groupQuestion(yes);
-    const sel = b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true'
+    const sel = b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true' || b.getAttribute('aria-selected') === 'true'
       || b.getAttribute('data-selected') === 'true' || b.getAttribute('data-active') === 'true'
       || /^(?:active|selected|checked)$/i.test(b.getAttribute('data-state') || '')
       || /(?:^|[\s_-])(?:active|selected|pressed|checked)(?:$|[\s_-])/i.test(typeof b.className === 'string' ? b.className : '');
@@ -532,6 +558,8 @@ COLLECT_JS = r"""() => {
         uploaded:/\.(?:pdf|docx?|rtf|txt)\b/i.test(all) && /remove|delete|replace|change|[×✕]/i.test(all), resume_done:e.hasAttribute('data-ajs-resume-done')});
     }
   }
+  // The site refused a Submit because of these controls (career_apply_blanks.require): required, marked or not.
+  for (const e of queryDeep(root, '[data-ajs-required]')) { const d = out.find(x => x.i === e.getAttribute('data-ajs')); if (d) d.required = true; }
   return out;
 }
 """
@@ -751,7 +779,7 @@ BUTTONS_JS = r"""() => {
         card_location: single('[itemprop="jobLocation"],[data-job-location],.job-location'),
       type: el.type || (isShadow ? (shadowCtrl.type || 'button') : ''), form: !!el.form, id:el.id || '',
       soft: softEls.has(el), outside: outside.has(el), aux: auxiliary(formOf(el)),
-      form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1,
+      form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1, form_action: el.getAttribute('formaction') || '',
       form_fields: formOf(el) ? [...formOf(el).querySelectorAll(typed)].filter(vis).length : 0,
       owns_fields: !!formOf(el)?.querySelector('[data-ajs]'), beside: oneOwner && !formOf(el),
       rival: !!formOf(el) && held(formOf(el)) < most && [...formOf(el).querySelectorAll(typed)].some(vis),

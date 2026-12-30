@@ -184,7 +184,7 @@ _POSTING_RX = re.compile(r"\b(?:this|these|those|here|team|offer|offered|opportu
                          r"above|below|following|previous question|if yes|if no|acknowledge|submit\w*|apply\w*|"
                          r"date|datum|today|race|gender|religio\w*|age|birth|nationality|marital|caste|pronouns?|"
                          r"clearance|relatives?|related to|\w*solicit\w*|bound by|contact you|whatsapp|sms|alerts?|hourly|earn\w*|"
-                         r"accommodations?|protected|password|pin|otp|aadhaar|pan|ssn|passport|health|medical|disabilit\w*|military|veteran)\b")
+                         r"accommodations?|protected|password|pin|otp|aadhaar|pan|ssn|passport|health|medical|disabilit\w*|military|veteran|convict\w*|felon\w*|misdemeanou?rs?|arrest\w*)\b")
 _MONEY_RX = re.compile(r"[$€£₹]|\b(?:usd|inr|eur|gbp|lpa|lakhs?|rate|budget|package|bonus|equity)\b|\d,\d{2,3}", re.I)
 _ADULT_RX = re.compile(r"(?:have you attained the age of 18(?: years)?|"
                        r"(?:can you confirm (?:that )?you are |are you |you are |i am |i confirm (?:that )?i am )?(?:currently )?(?:of legal age 18 or older|(?:at least|over|above) (?:the age of )?18"
@@ -465,7 +465,8 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
         if _names_employer(canon[1], company):
             rows = [r for r in rows if key(r["company"]) == company_key]
         else:
-            rows = [r for r in rows if not _names_employer((canonical_question(r["question"]) or ("", ()))[1], r["company"])]
+            rows = [r for r in rows if (saved := canonical_question(r["question"])) and saved[0] == "skill_has"
+                    and not _names_employer(saved[1], r["company"])]
         return _saved_presence(canon, rows, opts, kind)
     own, other = [], []
     for row in rows:
@@ -517,7 +518,7 @@ def _saved_presence(canon: tuple, rows: list, opts: list, kind: str) -> tuple[st
     _, skills, any_of, strong = canon
     if opts and not _yes_no_choices(opts):
         return None
-    covered = {}
+    covered, denied = {}, set()
     same = []
     for row in rows:
         saved = canonical_question(row["question"])
@@ -528,7 +529,10 @@ def _saved_presence(canon: tuple, rows: list, opts: list, kind: str) -> tuple[st
             same.append(("Yes" if value else "No", row["asked"]))
         elif value and (not saved[2] or len(saved[1]) == 1) and (saved[3] or not strong):
             for skill in saved[1]:
-                covered.setdefault(skill, row["asked"])
+                if skill not in denied:
+                    covered.setdefault(skill, row["asked"])
+        elif not value and len(saved[1]) == 1 and not saved[3] and saved[1][0] not in covered:
+            denied.add(saved[1][0])  # a newer No about this skill alone wins over an older Yes that included it
     found = same[0] if same else None
     if found is None and (any(s in covered for s in skills) if any_of else all(s in covered for s in skills)):
         found = ("Yes", covered[next(s for s in skills if s in covered)])

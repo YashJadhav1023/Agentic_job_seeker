@@ -14,6 +14,7 @@ from pathlib import Path
 EVAL_MS = 2000
 SHOW_MS = 5000       # how long an idle page may take to show the file
 FALLBACK_MS = 2500   # the same for the chooser and drop-zone attempts
+UPLOAD_LIMIT_MS = 45000  # how long the file itself may still be on its way; Submit before that sends the form without it
 OTHER_WORK_MS = 8000  # longest wait for ordinary requests that follow an upload (the resume parser)
 QUIET_AFTER_UPLOAD_S = 3.0  # Submit is pressed no sooner after an upload: a parser may still rewrite the fields
 MAX_REFILLS = 2      # rounds per step
@@ -87,7 +88,20 @@ _STATE_JS = r"""name => {
     .filter(t => t && t.length <= 240 && bad.test(t) && !parser.test(t) && (!strict || file.test(t)));
   const alerts = [...document.querySelectorAll('[role=alert],[aria-live],[class*=error i],[class*=toast i],[class*=invalid i]')]
     .filter(e => seen(e) && !e.querySelector('input,select,textarea'));
-  return {box: !!box, text: (slot?.innerText || '').slice(0, 1500), count: name ? squeeze(document.body?.innerText).split(squeeze(name)).length - 1 : 0,
+  // "Asha_Rao_Seni...2026.pdf": a long name is often shown cut. The start and the end must both be this file's
+  // (a start alone only when it is long: "Uploading resume..." is no file name).
+  const cut = t => { const m = /^(.*?)(?:\u2026|\.{3})\s*(\S*)/.exec(t.toLowerCase());
+    if (!m) return false;
+    let head = Math.min(m[1].length, name.length - 1);
+    while (head > 0 && !m[1].endsWith(name.slice(0, head))) head--;
+    let tail = Math.min(m[2].length, name.length - 1);
+    while (tail > 0 && !name.endsWith(m[2].slice(0, tail))) tail--;
+    return head >= 4 && tail >= 3 || head >= 10 && !m[2]; };
+  const slotLines = (slot?.innerText || '').split('\n').map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t && t.length <= 160);
+  const did = /\bupload(?:ed)? (?:is )?(?:complete[d]?|success\w*)|\bsuccessfully (?:uploaded|attached|added)|\b(?:file|resume|résumé|cv|document) (?:has been |was |is )?(?:uploaded|attached|added|selected|received)\b|\b(?:1|one) (?:file|document) (?:uploaded|attached|added|selected)\b/i;
+  const notYet = /\b(?:no|not|once|after|when|will|must|should|until|if|please|can|be|max(?:imum)?|only)\b|n't\b|\?/i;
+  return {box: !!box, text: (slot?.innerText || '').slice(0, 1500), done: slotLines.filter(t => did.test(t) && !notYet.test(t) && !bad.test(t)),
+          count: name ? squeeze(document.body?.innerText).split(squeeze(name)).length - 1 + slotLines.filter(cut).length : 0,
           problems: [...new Set([...lines(slot, false), ...lines(box, true), ...alerts.flatMap(e => lines(e, true))])].slice(0, 20)};
 }"""
 
@@ -143,8 +157,8 @@ class _Traffic:
     """Requests in flight since the upload began: the file itself, and what the page asks for after it."""
 
     def __init__(self, page):
-        self.page, self.files, self.other, self.ok, self.status = page, [], [], False, 0
-        self._hooks = [("request", self._start), ("response", self._answer), ("requestfinished", self._end), ("requestfailed", self._end)]
+        self.page, self.files, self.other, self.ok, self.status, self.failed = page, [], [], False, 0, ""
+        self._hooks = [("request", self._start), ("response", self._answer), ("requestfinished", self._end), ("requestfailed", self._fail)]
         for event, fn in self._hooks:
             try:
                 page.on(event, fn)
@@ -167,7 +181,7 @@ class _Traffic:
             body = 0
             if r.method != "GET" and "json" in kind:
                 body = len(r.post_data or "")
-            upload = r.method != "GET" and (re.match(r"multipart/form-data|application/(?:pdf|octet-stream|msword|vnd)", kind) or body > 20000)
+            upload = r.method != "GET" and (re.match(r"multipart/form-data|application/(?:x-)?(?:pdf|rtf|msword|vnd|(?:offset\+)?octet-stream)", kind) or body > 20000)
             (self.files if upload else self.other).append(key)
         except Exception:  # noqa: BLE001 - an unreadable request is not waited for
             pass
@@ -179,6 +193,14 @@ class _Traffic:
                 self.ok = self.ok or response.status < 400
         except Exception:  # noqa: BLE001
             pass
+
+    def _fail(self, r):
+        try:
+            if (r.method, r.url) in self.files:
+                self.failed = re.sub(r"[^\w:. -]", "", str(r.failure or ""))[:60] or "connection lost"
+        except Exception:  # noqa: BLE001
+            pass
+        self._end(r)
 
     def _end(self, r):
         for bucket in (self.files, self.other):
@@ -206,7 +228,7 @@ def _settle(page, scope, traffic=None, most_ms: int | None = None) -> None:
     import career_apply_browser as cb
     start, last, quiet = time.monotonic(), None, 0
     most = (cb.RESUME_SETTLE_MS if most_ms is None else most_ms) / 1000
-    while (spent := time.monotonic() - start) < most and not (cb.ROOT / "data" / "STOP").exists():
+    while ((spent := time.monotonic() - start) < most or most_ms is None and traffic and traffic.files and spent < UPLOAD_LIMIT_MS / 1000) and not (cb.ROOT / "data" / "STOP").exists():
         now = _fields(scope)
         working = bool(traffic and (traffic.files or traffic.other and spent < OTHER_WORK_MS / 1000)) or bool(cb._upload_busy(scope))
         quiet = 0 if working or now != last else quiet + 1
@@ -289,6 +311,8 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
         except Exception:  # noqa: BLE001 - a page busy with the file answers late: that is not a refusal
             if unreadable:
                 return True
+        if "done" in before and any(t not in before["done"] for t in now.get("done") or []):
+            return True  # "File uploaded successfully", "1 file attached": no name is shown
         return (now.get("count") or 0) > (before.get("count") or 0) or (traffic.ok and not traffic.files)
 
     def watch(window_ms) -> bool | None:
@@ -307,7 +331,7 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
                 break
             spent = (time.monotonic() - start) * 1000
             working = traffic.files or cb._upload_busy(scope)
-            if spent > (cb.RESUME_SETTLE_MS if working else window_ms):
+            if spent > (UPLOAD_LIMIT_MS if traffic.files else cb.RESUME_SETTLE_MS if working else window_ms):
                 break
             tick += 1
             page.wait_for_timeout(200)
@@ -317,6 +341,10 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
         problem = refused(now)
         if not problem and traffic.status >= 400 and not traffic.ok and not holds():
             problem = f"the site answered the upload with HTTP {traffic.status}"
+        elif not problem and traffic.files and not holds():
+            problem = f"the upload did not finish within {(time.monotonic() - start):.0f} seconds"
+        elif not problem and traffic.failed and not traffic.ok and not holds():
+            problem = f"the upload was cut off ({traffic.failed})"
         if problem:
             why["reason"] = problem
             return None
@@ -359,6 +387,41 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
         raise
     finally:
         traffic.close()
+
+
+# A resume input that is still switched off: the scan of the form leaves it out, so it must not be forgotten.
+_OFF_JS = r"""() => {
+  const rx = /resume|résumé|curriculum|\bcv\b|lebenslauf/i, txt = e => (e?.innerText || '').replace(/\s+/g, ' ').trim();
+  for (const e of document.querySelectorAll('input[type=file]')) {
+    if (!e.matches(':disabled') || e.closest('[hidden],[inert]')) continue;
+    let t = [e.id, e.name, e.getAttribute('aria-label'), ...[...(e.labels || [])].map(txt)].join(' ').replace(/_/g, ' '), box = null;
+    for (let w = e.parentElement, i = 0; i < 4 && w && w.tagName !== 'FORM' && w !== document.body; i++, w = w.parentElement) {
+      if (w.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1 || txt(w).length > 250) break;
+      box = w;
+    }
+    t += ' ' + txt(box);
+    if (/[\w)]\.(?:pdf|docx?|rtf|txt)\b/i.test(txt(box))) continue;  // it is switched off because it holds a file
+    if (!rx.test(t) || /cover[ _-]?letter/i.test(t) || !(box?.getClientRects().length || [...(e.labels || [])].some(l => l.getClientRects().length))) continue;
+    return {label: t.trim().slice(0, 120), required: e.required || e.getAttribute('aria-required') === 'true' || /[*\u2731]|\brequired\b/i.test(t)};
+  }
+  return null;
+}"""
+
+
+def wait_for_switched_off_resume(page, scope, most_ms: int = 8000) -> tuple[str, dict]:
+    """("none", {}) no such input, ("ready", d) it came to life: plan the step again, ("off", d) it stays switched off."""
+    found, start = {}, time.monotonic()
+    while True:
+        try:
+            now = scope.evaluate(_OFF_JS)
+        except Exception:  # noqa: BLE001 - the page is re-rendering
+            now = found or None
+        if not now:
+            return ("ready", found) if found else ("none", {})
+        found = now
+        if (time.monotonic() - start) * 1000 >= most_ms:
+            return "off", found
+        page.wait_for_timeout(250)
 
 
 # ---------------------------------------------------------------- readback
@@ -409,12 +472,12 @@ def _is_lost(new: dict, act: str, val) -> bool:
                     or digits_a and digits_b and (digits_a.endswith(digits_b[-7:]) or digits_a.startswith(digits_b)))
     if act == "select":
         options = new.get("options") or []
-        if new.get("tag") != "select" or not isinstance(val, int) or val >= len(options):
+        if new.get("tag") != "select" and new.get("role") != "listbox" and new.get("widget") != "popup_list" or not isinstance(val, int) or val >= len(options):
             return False
         return str(new.get("value") or "") != str(options[val].get("value") or "")
     if act == "choose":
         options = new.get("options") or []
-        if new.get("widget") or not isinstance(val, int) or val >= len(options):
+        if new.get("widget") not in (None, "", "yesno_buttons") or not isinstance(val, int) or val >= len(options):
             return False
         return not options[val].get("checked")
     if act == "check":
@@ -471,7 +534,8 @@ class FormState:
         if not slot:
             return "go"
         if slot["ok"]:
-            if d.get("uploaded") or d.get("resume_done") or _state(scope, name).get("count"):
+            now = {} if d.get("uploaded") or d.get("resume_done") else _state(scope, name)
+            if not now or now.get("count") or now.get("done"):
                 return "held"
             return "go" if slot["ok"] < MAX_UPLOADS else "dropped"
         return "failed" if slot["failed"] else "go"

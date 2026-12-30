@@ -447,6 +447,24 @@ def test_make_human_cleared_returns_bot_to_candidate_form_and_keeps_real_blocker
             page.goto(WORKDAY_APPLY_URL, wait_until="domcontentloaded")
             assert cleared() is False
 
+            # Workday keeps the posting URL when the owner chooses Forgot Password.
+            page.set_content("""<main><h2>Forgot Password</h2>
+                <form><label>Email Address<input type=email required></label>
+                <button type=submit>Reset Password</button></form>
+                <a href="/login">Sign In</a></main>""")
+            assert not cleared()
+            result = {}
+            assert cab._blocked(page, result) and result["status"] == "login"
+            for waiting in ("Check your email for a password reset link", "Your password has been reset",
+                            "Please wait", "Create Account/Sign In", ""):
+                page.set_content("<main>" + waiting + "</main>")
+                assert not cleared(), waiting
+            page.set_content("""<main><h2>My Information</h2><form>
+                <label>First name<input required></label><label>Email<input type=email required></label>
+                <label>Phone<input type=tel required></label>
+                <button>Save and Continue</button></form></main>""")
+            assert cleared()
+
             # OTP / verification wall -> must NOT clear
             ctx.unroute("**/*")
             ctx.route(

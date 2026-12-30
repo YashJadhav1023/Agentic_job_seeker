@@ -74,6 +74,23 @@ CODE_RX = re.compile(r"\b(code|otp|passcode|pin)\b|verif|one.?time", re.I)
 NOT_CODE_RX = re.compile(r"country|zip|postal|area|promo|referr|coupon|invite|pin[\s_-]*code", re.I)
 
 
+def in_account_recovery(url: str, body: str) -> bool:
+    """A reset form, its email notice and its confirmation are still part of sign-in."""
+    if re.search(r"/(?:forgot[-_]?password|reset[-_]?password|password[-_/]?(?:reset|recovery|forgot))"
+                 r"(?:[/.]|$)", urlsplit(url).path, re.I):
+        return True
+    text = " ".join((body or "").lower().split())
+    return bool(
+        re.search(r"\b(?:password reset (?:link|email|request|sent|instructions)|"
+                  r"reset (?:your |my )?password link|link to reset your password|create a new password|"
+                  r"password (?:has been |was )?(?:successfully )?reset|passwort zurücksetzen|"
+                  r"réinitialiser (?:votre |le )?mot de passe|restablecer (?:la |tu )?contraseña)\b", text)
+        or (re.search(r"\breset (?:your |my )?password\b", text)
+            and not re.search(r"\b(?:email address|username)\s*\*?\s*password\b", text))
+        or re.search(r"\bforgot (?:your )?password\?? (?:enter |email address|we will |request |check your )", text)
+    )
+
+
 def _blob(f: dict) -> str:
     return " ".join([f["name"], f["id"], f["ac"], f["label"]]).lower()
 
@@ -648,6 +665,9 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
     if gate["challenge"]:
         return "captcha"
     if gate.get("denied"):
+        return "failed"
+    if in_account_recovery(page.url, gate.get("body", "")):
+        log(f"  account step: waiting for sign-in on {host} (password_recovery)")
         return "failed"
     sc, fields = _scope(page)
     if sc is not None and any(_role(f) == "captcha" for f in fields):

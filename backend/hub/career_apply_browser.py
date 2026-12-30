@@ -15,7 +15,8 @@ from urllib.parse import urlparse
 from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
-from career_apply_js import BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SALARY_CONTEXT_JS, SURFACE_JS, UPLOAD_BUSY_JS
+from career_apply_js import (BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SALARY_CONTEXT_JS,
+                             SURFACE_JS, UNANSWERED_REQUIRED_JS, UPLOAD_BUSY_JS)
 
 CONFIRMATION_WAIT_MS = 12000
 UPLOAD_EVAL_MS = 2000  # B45 review 4 (L8): a detached upload input must not hang 30 s
@@ -2776,8 +2777,15 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             if loc.get_attribute("role") == "checkbox" and loc.evaluate("e => e.tagName") != "INPUT":
                 if (loc.get_attribute("aria-checked") == "true") != checked:
                     _safe_click(getattr(loc, "page", None), loc, timeout=6000)
-                return (loc.get_attribute("aria-checked") == "true") == checked
-            return _set_native_checked(scope, loc, checked, why)
+                ok = (loc.get_attribute("aria-checked") == "true") == checked
+            else:
+                ok = _set_native_checked(scope, loc, checked, why)
+            if ok:
+                try:
+                    loc.evaluate("(e, v) => e.setAttribute('data-ajs-answered', v)", "yes" if checked else "no")
+                except Exception:  # noqa: BLE001
+                    pass
+            return ok
         elif act == "upload":
             import career_apply_upload
             return career_apply_upload.attach(scope, d, val, why)
@@ -4764,6 +4772,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="unresolved", reason="Multiple active navigation controls; manual review required")
                 return res
             final = submit is not None and nxt is None
+            if final:
+                try:
+                    missed_req = scope.evaluate(UNANSWERED_REQUIRED_JS) or []
+                except Exception:  # noqa: BLE001
+                    missed_req = []
+                if missed_req:
+                    res.update(
+                        status="unresolved",
+                        reason_code="input_required",
+                        submission_attempted=False,
+                        missing_questions=missed_req[:6],
+                        reason="Required choices are still unanswered before Submit: " + "; ".join(missed_req[:5]),
+                    )
+                    return res
             if final and not dry:
                 _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
                 if platform == "career" and resume_refused and not resume_sent:

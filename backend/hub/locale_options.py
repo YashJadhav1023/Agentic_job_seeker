@@ -421,3 +421,19 @@ def search_terms(answer, phone=False):
     if phone and code:
         terms = ["+" + code, code] + terms
     return list(dict.fromkeys(terms))
+
+
+# The one table of cities and home states. form_qa and career_apply_decide had their own copies.
+HOME_STATES = ("andhra pradesh|arunachal pradesh|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal pradesh|jharkhand|karnataka|kerala|madhya pradesh|"
+                "maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal").split("|")
+# Cities large enough to stand alone in a job location. A city that is not here is read only next to its country.
+CITY_COUNTRY = {city: iso for iso, cities in {
+    "IN": "bangalore|mumbai|navi mumbai|thane|pune|hyderabad|chennai|delhi|noida|gurgaon|kolkata|ahmedabad|kochi|jaipur|indore|coimbatore|chandigarh|nagpur|nashik|lucknow|bhopal|"
+          "surat|vadodara|mysore|mangalore|thiruvananthapuram|visakhapatnam|vijayawada|bhubaneswar|patna|ranchi|dehradun|faridabad|ghaziabad|mohali|goa",
+    "GB": "london|manchester|edinburgh|birmingham|bristol", "FR": "paris|lyon|toulouse|nantes", "DE": "berlin|munich|frankfurt|hamburg|stuttgart|cologne", "NL": "amsterdam|rotterdam|eindhoven|utrecht",
+    "IE": "dublin", "CH": "zurich|geneva|basel", "ES": "madrid|barcelona", "IT": "milan|rome|turin", "SE": "stockholm|gothenburg", "DK": "copenhagen", "NO": "oslo", "FI": "helsinki", "BE": "brussels",
+    "AT": "vienna", "PL": "warsaw|krakow", "CZ": "prague", "PT": "lisbon", "JP": "tokyo|osaka", "SG": "singapore", "AE": "dubai|abu dhabi", "AU": "sydney|melbourne|brisbane|perth",
+    "CA": "toronto|vancouver|montreal|ottawa", "US": "new york|san francisco|seattle|austin|boston|chicago|los angeles|denver|atlanta|dallas|houston|san jose",
+}.items() for city in cities.split("|")}
+CITY_ALIAS = {"gurugram": "gurgaon", "calcutta": "kolkata", "madras": "chennai", "new delhi": "delhi", "trivandrum": "thiruvananthapuram", "cochin": "kochi", "poona": "pune",
+               "mysuru": "mysore", "mangaluru": "mangalore", "vizag": "visakhapatnam", "baroda": "vadodara", "bengaluru": "bangalore", "bombay": "mumbai"}

@@ -162,3 +162,9 @@ def test_missing_preference_is_none():
     assert up.preference({}, "replace_old_resume") is None
     assert up.preference({"answer_rules": {"replace_old_resume": True}}, "replace_old_resume") is True
     assert up.preference({"replace_old_resume": False, "answer_rules": {"replace_old_resume": True}}, "replace_old_resume") is False
+
+
+def test_an_older_resume_that_comes_back_is_never_sent(site, F):  # noqa: F811
+    script = TAKE % "files = [$('rs').files[0].name]; setTimeout(() => { files = ['asha_2019.pdf']; draw(); }, 1500)"
+    r = site(slot("", "asha_2019.pdf", extra=FILE, script=script), facts=dict(F, **YES))
+    assert r["status"] == "unresolved" and r["reason_code"] == "resume_upload_failed" and r["sends"] == [], r

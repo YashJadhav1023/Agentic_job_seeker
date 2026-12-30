@@ -15,7 +15,8 @@ _TEXT = {
     "current location": "city", "current city": "city", "city": "city",
     "state": "state", "country": "country", "postal code": "postal_code",
     "headline": "headline", "degree": "degree", "university": "university",
-    "branch": "branch", "reason for change": "reason_for_change",
+    "branch": "branch", "specialization": "branch", "specialisation": "branch", "reason for change": "reason_for_change",
+    "nationality": "nationality",
     "full name": "name", "candidate name": "name", "name": "name",
     "highest qualification": "degree_level", "degree level": "degree_level",
     "gpa": "gpa", "cgpa": "gpa",
@@ -28,6 +29,8 @@ _BOOL = {
     "open to shifts": "shift_ok", "open to night shifts": "night_shift_ok",
     "willing to work night shifts": "night_shift_ok",
     "at least 18 years old": "adult", "valid passport": "has_valid_passport",
+    # A licence for a car. "Forklift licence" or "Two wheeler licence" is another fact and stays text.
+    **{f"{valid}{who} licen{letter}e": "driving_licence" for valid in ("", "valid ") for who in ("driving", "driver s", "drivers", "driver") for letter in "cs"},
 }
 GENERATED_HEADINGS = ("## Verified profile facts", "## Verified skill durations", "## Work authorization by country")
 _WORK_COUNTRY = re.compile(r"authori[sz]ed to work in (?:the )?([a-z][a-z .&-]{1,50})\s*:\s*(yes|no)", re.I)
@@ -122,6 +125,21 @@ def _lines(prompt: str):
             yield line
 
 
+def answer_rules(profile: dict) -> dict[str, bool]:
+    """How the owner wants to be answered where a fact alone does not decide, from profile.yaml `answer_rules`.
+
+    Only what he really decided is in the result: a missing, empty or unreadable value means that he is asked."""
+    stored = (profile or {}).get("answer_rules")
+    words = {"true": True, "yes": True, "1": True, "on": True, "false": False, "no": False, "0": False, "off": False}
+    read = {name: words.get(str(stored.get(name)).strip().casefold()) for name in answer_rule_names()} if isinstance(stored, dict) else {}
+    return {name: value for name, value in read.items() if value is not None}
+
+
+def answer_rule_names() -> tuple[str, ...]:
+    from question_meaning import ANSWER_RULES
+    return *ANSWER_RULES, "replace_old_resume"
+
+
 def parse_work_authorization(prompt: str) -> dict:
     """{country: bool} from explicit 'Authorized to work in <country>: Yes/No' lines. Conflicting lines are dropped."""
     from career_apply_decide import _authorization_countries
@@ -143,7 +161,7 @@ def parse_master_facts(prompt: str) -> tuple[dict, dict]:
         if notice:
             line = f"Notice period: {notice[1]} days"
         label, sep, value = line.partition(":")
-        key = skill_key(label.replace("_", " "))
+        key = re.sub(r"['\u2019]", " ", skill_key(label.replace("_", " ")))
         value = value.strip()
         if sep and value and not _MISSING.fullmatch(value):
             field, parsed = _field(key, value)

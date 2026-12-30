@@ -131,7 +131,7 @@ def look(scope) -> list[dict]:
     try:
         scope.evaluate(_SHOW_JS, [SKIP_ATTR, False])
         try:
-            descs = cb._collect(scope)
+            descs = cb._this_form(scope)
         finally:
             scope.evaluate(_SHOW_JS, [SKIP_ATTR, True])
         seen = scope.evaluate(_LOOK_JS, [d["i"] for d in descs if d.get("i")])
@@ -160,7 +160,7 @@ def gaps(scope, *, files: bool = True, uploads: dict | None = None) -> list[dict
     from career_apply_upload import _slot
     out, groups = [], set()
     for d in look(scope):
-        if not d.get("required") or d["held"] is not False or not name(d) or d.get("chosen") is False:  # another form's field
+        if not d.get("required") or d["held"] is not False or not name(d):
             continue
         if d.get("kind") == "file" and (not files or (uploads or {}).get(_slot(d), {}).get("ok")):
             continue
@@ -443,8 +443,6 @@ class Submission:
         lines = [ln.casefold() for ln in new_text.splitlines() if ln.strip()]
         out = []
         for k, d in now.items():
-            if d.get("chosen") is False:  # another form of the page, whatever it says
-                continue
             old = self.before.get(k)
             if old is None:  # a question that only this press brought up
                 if d["held"] is False and name(d) and (d.get("required") or d["invalid"] or d["said"]):

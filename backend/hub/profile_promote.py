@@ -548,6 +548,38 @@ def _owner_profile_path():
     return path
 
 
+def save_answer_rules(rules: dict[str, bool | None], *, only_missing: bool = False) -> dict[str, bool]:
+    """Store how the owner wants to be answered in his profile (`answer_rules`); None takes a rule back, so he is asked again.
+    only_missing keeps what he already decided. -> the rules now in force. The app can read and change the same section
+    through GET and PATCH /api/v1/profile."""
+    from master_profile_facts import answer_rule_names, answer_rules
+    unknown = [name for name, value in rules.items() if name not in answer_rule_names() or value is not None and type(value) is not bool]
+    if unknown:
+        raise ValueError("not an answer rule with true, false or none: " + ", ".join(sorted(map(str, unknown))))
+    path = _owner_profile_path()
+    if path is None:
+        raise FileNotFoundError("the owner has no profile yet")
+    with _LOCK, core.profile_lock(path):
+        profile = _read_profile(path)
+        if not isinstance(profile, dict):
+            raise ValueError("the profile must be an object")
+        section, decided = _section(profile, "answer_rules"), answer_rules(profile)
+        new = {name: value for name, value in rules.items() if not (only_missing and name in decided) and section.get(name, "") is not value}
+        if new:
+            section.update(new)
+            _write_profile(path, profile)
+        return answer_rules(profile)
+
+
+def save_owner_decisions() -> dict[str, bool]:
+    """Write the five decisions the owner of this installation gave: total years count as relevant
+    in his own role, he relocates without paid costs, he needs a sponsor outside the countries he may work in, the next
+    longer notice option is taken, and an older resume on an employer's site is replaced. Run once by hand on his server:
+    no other code calls it, so nobody else ever gets these answers. A decision he changed since then is kept."""
+    from master_profile_facts import answer_rule_names
+    return save_answer_rules(dict.fromkeys(answer_rule_names(), True), only_missing=True)
+
+
 def _read_profile(path) -> dict:
     import yaml
     return yaml.safe_load(path.read_text(encoding="utf-8"))

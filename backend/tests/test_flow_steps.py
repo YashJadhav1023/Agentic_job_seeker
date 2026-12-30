@@ -328,3 +328,35 @@ def test_a_newsletter_window_over_the_page_is_closed_before_the_form_is_searched
     window_ = f"<div role=dialog aria-modal=true aria-label='Join our newsletter' style='{COVER};top:0'><h2>Join our newsletter</h2><input type=email aria-label=Email><button type=button onclick=\"fetch('/draft',{{method:'POST'}})\">Subscribe</button><button type=button aria-label=Close onclick='this.parentElement.remove()'>x</button></div>"
     r = site(page(DONE) + window_)
     assert r["status"] == "applied" and not [s for s in r["seen"] if s[1] == "/draft"], r
+
+
+def test_a_form_without_a_button_of_its_own_is_a_part_of_the_application(site):  # noqa: F811
+    # The upload or address box is drawn as a form; its answers are sent together with the main one.
+    part = "<form id=part onsubmit='return false'><label for=co>Current company *</label><input id=co name=org required></form>"
+    html = page(DONE).replace("<form id=f", part + "<form id=f").replace("const data = ", "const data = 'org=' + encodeURIComponent($('co').value) + '&' + ")
+    r = site(html)
+    assert r["status"] == "applied" and "org=Beta%20Corp" in r["sends"][0][2], r
+
+
+COMBO = """<label for=cc>Current company *</label><input id=cc name=org role=combobox aria-controls=lb aria-expanded=false required>
+ <ul id=lb role=listbox hidden><li role=option>Beta Corp</li><li role=option>Other Ltd</li></ul>"""
+COMBO_JS = """const list = open => { $('lb').hidden = !open; $('cc').setAttribute('aria-expanded', open); };
+ $('cc').onclick = $('cc').oninput = () => list(true);
+ $('lb').onmousedown = e => e.preventDefault();
+ $('lb').onclick = e => { $('cc').value = e.target.innerText; list(false); };"""
+
+
+@pytest.mark.parametrize("field,script", [("<label for=cc>Current company *</label><input id=cc name=org required>", ""), (COMBO, COMBO_JS)], ids=["text", "combobox"])
+def test_a_value_the_site_writes_right_after_our_answer_never_passes_as_ours(site, monkeypatch, field, script):  # noqa: F811
+    # The resume parser answers in the moment between the check of the field and the note of what it holds.
+    import career_apply_browser as cb
+    real, wrote = cb._apply_action, []
+
+    def then_the_parser(scope, d, *a, **k):
+        done = real(scope, d, *a, **k)
+        if done and d.get("name") == "org" and not wrote:
+            wrote.append(scope.evaluate("() => { document.getElementById('cc').value = 'Skills'; }"))
+        return done
+    monkeypatch.setattr(cb, "_apply_action", then_the_parser)
+    r = site(page(DONE, field, script))
+    assert wrote and r["status"] == "applied" and "org=Beta" in r["sends"][0][2] and "Skills" not in r["sends"][0][2], r

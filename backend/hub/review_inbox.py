@@ -217,7 +217,10 @@ def _questions_for(
     all_rows: list[dict] | None = None,
     location: str = "",
     groups: list[tuple[str, list[str]]] | None = None,
+    urls: tuple = (),
 ) -> list[dict]:
+    if urls:  # "Please specify" belongs to the form it stood on
+        pending_rows, all_rows = ([q for q in rows or [] if form_qa.belongs_to(q, *urls)] for rows in (pending_rows, all_rows))
     matched = _matched_questions(pending_rows, company, detail, need=need, all_rows=all_rows, location=location)
     return matched + _group_option_questions(groups or [], all_rows or [], form_qa.key(company), location,
                                              {q["id"] for q in matched})
@@ -399,6 +402,7 @@ def items() -> list[dict]:
                 all_rows=all_rows,
                 location=row["location"] or "",
                 groups=_waiting_groups(row["run_id"]) if need == "answer" else None,
+                urls=(row["url"] or "", row["apply_url"] or ""),
             )
             # Older clients could time out before the missing question was saved.
             # An explicit retry can recapture it, but only before any submission.

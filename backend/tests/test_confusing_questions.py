@@ -247,9 +247,8 @@ def stored_answer(d, F, job):
 
 # Questions with an answer in the profile text or in a saved answer that a stored fact alone can not give, and who gives it.
 NOT_FROM_A_STORED_FACT = {
-    "C015": "driving licence is not parsed into a fact yet", "C190": "driving licence is not parsed into a fact yet",
-    "C022": "no last working day is stored", "C026": "two yes/no questions in one", "C031": "a condition: AI with proof, or the owner",
-    "C091": "the job's own location, not a fact of the candidate", "C097": "an unusual wording: AI with proof, or the owner", "C191": "a saved answer",
+    "C022": "no last working day is stored", "C026": "two yes/no questions in one",
+    "C091": "the job's own location, not a fact of the candidate", "C191": "a saved answer",
     "C117": "an instruction", "C118": "an instruction", "C119": "an instruction", "C120": "a trap",
     "C200": "AI with proof", "C204": "AI with proof", "C205": "AI with proof", "C206": "AI with proof", "C207": "AI with proof",
 }

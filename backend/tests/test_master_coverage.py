@@ -90,7 +90,7 @@ FACTS = [
     ("Total work experience in years", [], "4"), ("How many years of relevant work experience do you have?", [], "4"),
     ("Do you have at least 3 years of professional experience?", YN, "Yes"),
     ("Overall experience", ["0-2 years", "3-5 years", "6+ years"], "3-5 years"),
-    ("What is your notice period in days?", [], "30"), ("How soon can you join?", [], "30"),
+    ("What is your notice period in days?", [], "30"), ("How soon can you join?", [], "30 days"),
     ("Available To Join (in days)", [], "30"), ("Is your notice period negotiable?", YN, "Yes"),
     ("When are you available to start working on a full-time basis?", ["Immediately", "Within 2 weeks", "Within 1 month", "Within 2 months"], "Within 1 month"),
     ("Can you join immediately?", YN, "No"), ("Are you currently serving notice?", YN, "No"),
@@ -341,24 +341,25 @@ def test_answering_rules_are_not_evidence():
 
 
 def _item(**kw):
-    return {"id": "a", "status": "answered", "mode": "synthesized", "answer": "I run Terraform.", "confidence": .82,
+    return {"id": "a", "status": "answered", "mode": "synthesized", "answer": "I built Terraform modules.", "confidence": .82,
             "source_quote": "Terraform modules", **kw}
 
 
 def test_one_bad_item_does_not_discard_the_batch_and_formats_are_tolerated():
-    data = "Built Terraform modules for EKS. Notice period: 30 days. Skills: Google Cloud"
-    qs = [{"id": i, "question": "Q", "kind": "text", "options": o, "multi": m, "max_chars": n} for i, o, m, n in (
+    data = "Built Terraform modules for EKS.\nNotice period: 30 days\nSkills: Google Cloud"
+    asks = {"b": "Do you have experience with Terraform?", "c": "Which of these tools have you used?", "g": "How long is your notice?"}
+    qs = [{"id": i, "question": asks.get(i, "Describe your Terraform work"), "kind": "text", "options": o, "multi": m, "max_chars": n} for i, o, m, n in (
         ("a", [], False, None), ("b", ["Yes, I have", "No"], False, None), ("c", ["AWS", "Terraform"], True, None),
         ("d", [], False, 25), ("e", [], False, None), ("f", [], False, None), ("g", ["1 - 2 years", "3+"], False, None))]
     reply = {"note": "extra", "answers": [
         "broken", _item(extra=1),
         _item(id="b", mode="mapped", answer=True, confidence=.9), _item(id="c", mode="mapped", answer="Terraform", confidence=.9),
-        _item(id="d", answer="I run Terraform. I also run many other things every day."),
+        _item(id="d", answer="I built Terraform modules for EKS."),
         _item(id="e", answer="I cut costs by 40%."), _item(id="f", source_quote="Terraform ... Go"),
         _item(id="g", mode="mapped", answer="1", confidence=.99)]}
     out = {r["id"]: r for r in mpq.validate_qa_reply(reply, qs, data)}
-    assert out["a"]["answer"] == "I run Terraform." and out["b"]["answer"] == "Yes, I have"
-    assert out["c"]["answer"] == ["Terraform"] and out["d"]["answer"] == "I run Terraform."
+    assert out["a"]["answer"] == "I built Terraform modules." and out["b"]["answer"] == "Yes, I have"
+    assert out["c"]["answer"] == ["Terraform"] and out["d"]["status"] == "needs_user"
     assert [out[x]["status"] for x in "efg"] == ["needs_user"] * 3  # new number, unquoted word, number prefix
 
 

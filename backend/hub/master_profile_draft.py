@@ -28,9 +28,10 @@ _LABELS = {
     "shift_ok": "Shift OK", "night_shift_ok": "Night shift OK",
     "current_ctc": "Current CTC INR", "expected_ctc": "Expected CTC INR", "min_ctc": "Minimum CTC INR",
     "gpa": "GPA", "adult": "At least 18 years old", "has_valid_passport": "Valid passport",
+    "driving_licence": "Driving licence", "nationality": "Nationality",
 }
 _FLAGS = {"serving_notice", "notice_negotiable", "can_join_immediately", "relocate", "shift_ok", "night_shift_ok",
-          "adult", "has_valid_passport"}
+          "adult", "has_valid_passport", "driving_licence"}
 RESUME_HEADING = "## Additional details"
 SAVED_HEADING = "## Answers I have already given"
 WORK_HEADING = "## Work authorization by country"

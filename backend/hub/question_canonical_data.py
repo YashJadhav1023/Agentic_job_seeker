@@ -182,6 +182,13 @@ supporters tanks tasted tasting texted thinks thorough tiles titled tone tor tra
 unaffected unchanged unclear uncomfortably uncommon uncover undergoes underwood undeveloped undisclosed unemployed unemployment unexpected unfinished
 unhappy universite unknown unlikely unlimited unmarried unnamed unnecessary unofficial unreasonable unrelated unreliable unsigned unspoken
 unsuccessful unsuccessfully unsuitable unusual unusually unwanted usable valued vents verity walls weakly widows willis
+forename forenames rotation rotations salaried certifies certificated qualifies quantify relocates interviewers collage fiend summaries contacting educations tester testers carer carers
+rewarding rewarded awarding importing pasted preset action window decode struct reuse reused loader loaders masking dynamic dynamics filler parens arrange arranged verifies performant informative multiplier separator checker exporting
+planting plating scraping scrapping baring barring staring starring hoping hopping planed scared scarred caring carting casting coasting costing hosting posting pasting tasting testing resting nesting besting wresting
+driven riven given waiver waver wavier relief belief relive believe deceive decent descent dissent recent resent present prevent percent accent ascent access excess except accept expect aspect respect inspect suspect
+adapt adopt adept affect effect allusion illusion elicit illicit eminent imminent moral morale personal personnel principal principle stationary stationery council counsel compliment complement
+desert dessert device devise advice advise loose lose losing loosing quite quiet quit thorough through though thought tough trail trial united untied casual causal conserve converse martial marital
+preform perform form from sever server serve severe severs reverse reserve revere sacred scared angel angle dairy diary bread beard broad board aboard abroad
 """.split())
 
 MISSPELLED = {
@@ -359,7 +366,7 @@ pl: [@what] (kraj|panstwo)
 hi: [@your] (देश) [क्या है|कौन सा है]
 = Country of residence
 de: [@what] (wohnsitzland|land des wohnsitzes)
-fr: [@what] (pays de residence)
+fr: [@what] (pays de residence); [@what] pays de residence (actuel|actuelle)
 es: [@what] (pais de residencia)
 pt: [@what] (pais de residencia)
 it: [@what] (paese di residenza)
@@ -415,7 +422,7 @@ es: [@what] (tratamiento)
 pt: [@what] (forma de tratamento)
 it: [@what] (appellativo)
 nl: [@what] (aanhef)
-pl: [@what] (zwrot grzecznosciowy)
+pl: [@what] (zwrot grzecznosciowy); [@what] forma grzecznosciowa
 = Resume
 de: [bitte] (lebenslauf|lebenslauf hochladen|ihr lebenslauf|dein lebenslauf|laden sie ihren lebenslauf hoch)
 fr: (cv|votre cv|joindre votre cv|ajouter votre cv|telecharger votre cv|curriculum vitae|joindre un cv)
@@ -481,6 +488,16 @@ nl: [@what] (huidige locatie|huidige woonplaats); waar (woont u|woon je) (moment
 pl: [@what] (obecna lokalizacja|aktualna lokalizacja|obecne miejsce zamieszkania|aktualne miejsce zamieszkania); gdzie (obecnie|aktualnie) mieszkasz
 hi: [@your] (वर्तमान स्थान|वर्तमान पता शहर) [क्या है]; आप (अभी|वर्तमान में) कहां रहते हैं
 hi-Latn: @your current location [kya|kahan] [hai]; (aap|tum) (abhi|currently|filhaal) kahan (rehte|rahte|rehti) (hain|ho|hai)
+= Current city
+de: [@what] (aktueller wohnort stadt|aktuelle stadt|derzeitige stadt|wohnort aktuell)
+fr: [@what] (ville actuelle|ville de residence actuelle|ville actuelle de residence)
+es: [@what] (ciudad actual|ciudad de residencia actual|ciudad actual de residencia)
+pt: [@what] (cidade atual|cidade actual|cidade de residencia atual|cidade onde mora atualmente)
+it: [@what] (citta attuale|citta di residenza attuale)
+nl: [@what] (huidige stad|huidige woonplaats stad)
+pl: [@what] (aktualne miasto|obecne miasto) [zamieszkania]
+hi: [@your] वर्तमान शहर [क्या है|कौन सा है]
+hi-Latn: @your current city [kya|kaunsi] [hai]
 = In which city do you currently live?
 de: in welcher stadt (wohnen sie|wohnst du|leben sie|lebst du) (derzeit|aktuell|zurzeit|momentan)
 fr: dans quelle ville (habitez vous|residez vous|vivez vous) actuellement
@@ -492,7 +509,7 @@ pl: w (jakim|ktorym) miescie (obecnie|aktualnie) mieszkasz
 hi: आप (अभी|वर्तमान में) किस शहर में रहते हैं
 hi-Latn: (aap|tum) (abhi|currently|filhaal) (kis|kaunsi|kaun si) (city|shahar|sheher) (me|mein) (rehte|rahte|rehti) (hain|ho|hai)
 = Notice period
-de: [@what] (kündigungsfrist|aktuelle kündigungsfrist); wie lange ist @your [aktuelle] kündigungsfrist; welche kündigungsfrist haben sie
+de: [@what] (kündigungsfrist|aktuelle kündigungsfrist); (wie lange|wie lang) ist @your [aktuelle] kündigungsfrist; welche kündigungsfrist haben sie
 fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis|duree du preavis|duree de votre preavis)
 es: [@what] (preaviso|periodo de preaviso|plazo de preaviso|tiempo de preaviso)
 pt: [@what] (aviso previo|periodo de aviso previo|prazo de aviso previo|tempo de aviso previo)
@@ -562,15 +579,15 @@ hi-Latn: @your current ctc [kya|kitna|kitni] [hai|h] [{pay}]
 = Expected CTC{pay}
 hi-Latn: @your expected ctc [kya|kitna|kitni] [hai|h] [{pay}]
 = Earliest start date
-de: [@what] (frühestmögliches eintrittsdatum|frühester eintrittstermin|frühestmöglicher eintrittstermin|eintrittsdatum|möglicher eintrittstermin|verfügbar ab|frühestmögliches startdatum|frühester starttermin); (ab wann|wann) (sind sie|bist du) verfügbar; (ab wann|wann) (können sie|könnten sie|kannst du) [frühestens] (anfangen|beginnen|starten|bei uns anfangen); (ab wann|wann) wären sie verfügbar
+de: [@what] (frühestmögliches eintrittsdatum|frühester eintrittstermin|frühestmöglicher eintrittstermin|eintrittsdatum|möglicher eintrittstermin|verfügbar ab|frühestmögliches startdatum|frühester starttermin); (ab wann|wann) (sind sie|bist du) verfügbar; (ab wann|wann) (können sie|könnten sie|kannst du) [frühestens] (anfangen|beginnen|starten|bei uns anfangen); (ab wann|wann) wären sie verfügbar; [@what] (gewünschtes eintrittsdatum|gewünschter eintrittstermin|gewünschtes startdatum)
 fr: [@what] (date de disponibilite|date de debut possible au plus tot|date de debut la plus proche possible|date de debut souhaitee|date de prise de poste|date de demarrage souhaitee|date de disponibilite la plus proche); quand (pouvez vous|pourriez vous|peux tu) (commencer|demarrer|debuter); (a partir de quand|quand) (etes vous|seriez vous) disponible; date de debut au plus tot
-es: [@what] (fecha de incorporacion|fecha de disponibilidad|fecha de inicio disponible|fecha mas temprana de inicio); (cuando|desde cuando) (podria|podrias|puede|puedes) (empezar|comenzar|incorporarse|incorporarte|iniciar); cuando estaria[s] disponible para (empezar|comenzar)
-pt: [@what] (data de disponibilidade|data de inicio disponivel|data mais proxima de inicio); (quando|a partir de quando) [voce] (pode|poderia) (comecar|iniciar); quando voce estaria disponivel para (comecar|iniciar)
+es: [@what] (fecha de incorporacion|fecha de disponibilidad|fecha de inicio disponible|fecha mas temprana de inicio); (cuando|desde cuando) (podria|podrias|puede|puedes) (empezar|comenzar|incorporarse|incorporarte|iniciar); cuando estaria[s] disponible para (empezar|comenzar); [@what] (fecha de incorporacion|fecha de inicio) mas temprana [posible]
+pt: [@what] (data de disponibilidade|data de inicio disponivel|data mais proxima de inicio); (quando|a partir de quando) [voce] (pode|poderia) (comecar|iniciar); quando voce estaria disponivel para (comecar|iniciar); [@what] data de inicio mais proxima [possivel]
 it: [@what] (data di disponibilita|data di inizio disponibile|prima data di inizio disponibile|prima data di inizio possibile|prima data utile di inizio); (quando|da quando) (potrebbe|potresti|puo|puoi) (iniziare|cominciare)
 nl: [@what] (vroegst mogelijke startdatum|beschikbaar vanaf|mogelijke startdatum|vroegste startdatum|gewenste startdatum); (wanneer|per wanneer|vanaf wanneer) (kunt u|kun je|kan je) (beginnen|starten); (per wanneer|wanneer|vanaf wanneer) (bent u|ben je) beschikbaar
-pl: [@what] (dostepnosc od|data rozpoczecia pracy|najwczesniejsza data rozpoczecia|mozliwa data rozpoczecia pracy|dostepny od|najwczesniejszy termin rozpoczecia pracy); (kiedy|od kiedy) (mozesz|moglbys|moglabys|moze pan pani) (zaczac|rozpoczac) [prace]; od kiedy (jestes|bylbys|bylabys) (dostepny|dostepna|dyspozycyjny)
-hi: आप कब (से शुरू|शुरू|ज्वाइन|से काम शुरू) कर सकते हैं; आप कब (शामिल|ज्वाइन) हो सकते हैं
-hi-Latn: (aap|tum) kab (join|start) kar (sakte|sakti|sakte) (hain|ho|hai); (aap|tum) kab se (join|start|kaam start|kaam shuru) kar (sakte|sakti) (hain|ho|hai); kab (join|start) kar (sakte|sakti) (hain|ho|hai)
+pl: [@what] (dostepnosc od|data rozpoczecia pracy|najwczesniejsza data rozpoczecia|mozliwa data rozpoczecia pracy|dostepny od|najwczesniejszy termin rozpoczecia pracy); (kiedy|od kiedy) (mozesz|moglbys|moglabys|moze pan pani) (zaczac|rozpoczac) [prace]; od kiedy (jestes|bylbys|bylabys) (dostepny|dostepna|dyspozycyjny); [@what] najwczesniejsza mozliwa data rozpoczecia [pracy]
+hi: आप कब (से शुरू|शुरू|ज्वाइन|से काम शुरू) कर सकते हैं; आप कब (शामिल|ज्वाइन) हो सकते हैं; [काम] शुरू करने की सबसे (शीघ्र|जल्दी) [संभावित] (तिथि|तारीख)
+hi-Latn: (aap|tum) kab (join|start) kar (sakte|sakti|sakte) (hain|ho|hai); (aap|tum) kab se (join|start|kaam start|kaam shuru) kar (sakte|sakti) (hain|ho|hai); kab (join|start) kar (sakte|sakti) (hain|ho|hai); (aap|tum) sabse jaldi (kis date se|kab|kab se) join kar (sakte|sakti) (hain|ho|hai)
 = Current salary{pay}
 de: [@what] (aktuelles gehalt|derzeitiges gehalt|aktuelle vergütung) [{pay}]
 fr: [@what] (salaire actuel|remuneration actuelle) [{pay}]
@@ -602,6 +619,16 @@ fr: [@what] (salaire annuel souhaite|pretentions salariales annuelles) [{pay}]
 es: [@what] (salario anual deseado|expectativa salarial anual) [{pay}]
 it: [@what] (ral desiderata|retribuzione annua desiderata) [{pay}]
 nl: [@what] (gewenst jaarsalaris) [{pay}]
+= How many years of total work experience do you have?
+de: [@what] (berufserfahrung insgesamt|gesamte berufserfahrung|gesamtberufserfahrung) [in jahren|jahre]
+fr: [@what] (experience totale|experience professionnelle totale) [en annees|annees]; nombre total d annees d experience [professionnelle]
+es: [@what] (anos de experiencia total|anos totales de experiencia) [laboral|profesional]; [@what] (experiencia total|experiencia laboral total) [en anos|anos]; anos de experiencia [laboral|profesional] en total
+pt: [@what] (total de anos de experiencia|anos totais de experiencia) [profissional]; [@what] (experiencia total|experiencia profissional total) [em anos|anos]
+it: [@what] anni totali di esperienza [lavorativa|professionale]; [@what] (esperienza totale|esperienza lavorativa totale) [in anni|anni]
+nl: [@what] totaal aantal (jaren|jaar) (werkervaring|ervaring); totale werkervaring [in jaren|jaren]
+pl: [@what] (laczna|calkowita) liczba lat doswiadczenia [zawodowego]; (laczne|calkowite) doswiadczenie [zawodowe] [w latach]
+hi: [@your] कुल (अनुभव|कार्य अनुभव) [वर्षों में]
+hi-Latn: @your (total|kul) @exp (kitne|kitna) (saal|years|sal) ka hai; kul kitne (saal|years|sal) ka @exp hai; (total|kul) @exp kitna (hai|h) [years|yrs|saal]
 = How many years of work experience do you have?
 de: wie viele jahre [an] (berufserfahrung|arbeitserfahrung) @have; wie viel (berufserfahrung|arbeitserfahrung) in jahren @have; (jahre [an] berufserfahrung|berufserfahrung in jahren|anzahl der jahre [an] berufserfahrung)
 fr: combien d annees d experience [professionnelle] @have; (annees d experience [professionnelle]|nombre d annees d experience [professionnelle])
@@ -629,7 +656,7 @@ it: quanti anni di @exp @have @in {skills}; (anni di @exp) @in {skills}; da quan
 nl: hoeveel jaar @exp @have @in {skills}; (jaren @exp|aantal jaren @exp) @in {skills}; hoeveel jaar @have @exp @in {skills}
 pl: ile lat @exp (masz|posiadasz|ma pan pani|posiada pan pani) @in {skills}; ile lat @exp @in {skills} (masz|posiadasz); ile masz lat @exp @in {skills}; (lata @exp|liczba lat @exp) @in {skills}; [od] ile lat (pracujesz|pracuje pan pani) @in {skills}; od ilu lat (pracujesz @in|pracuje pan pani @in|uzywasz|korzystasz z) {skills}
 hi: [आपके पास|आपको] {skills} @in कितने (साल|वर्ष|वर्षों) का @exp है
-hi-Latn: [aapke paas|apke paas|aapke pas|apke pas|aapko|apko|tumhare paas] {skills} @in kitne (saal|years|sal) ka @exp (hai|h); [aapke paas|apke pas|aapko|apko] {skills} @in kitna @exp (hai|h) (saal|years) me[in]; {skills} @in kitne (saal|years|sal) ka @exp (hai|h) [aapka|apka|aapko|aapke paas]; (aap|tum) {skills} (par|pe) kitne (saal|sal|years) se kaam kar (rahe|rahi) (hain|ho|hai)
+hi-Latn: [aapke paas|apke paas|aapke pas|apke pas|aapko|apko|tumhare paas] {skills} @in kitne (saal|years|sal) ka @exp (hai|h); [aapke paas|apke pas|aapko|apko] {skills} @in kitna @exp (hai|h) (saal|years) me[in]; {skills} @in kitne (saal|years|sal) ka @exp (hai|h) [aapka|apka|aapko|aapke paas]; (aap|tum) {skills} (par|pe) kitne (saal|sal|years) se kaam kar (rahe|rahi) (hain|ho|hai); {skills} (pe|par|me|mein) kitne (saal|sal|years) kaam kiya (hai|h)
 = Do you have experience with {skills}?
 de: @have [bereits|praktische] @exp @in {skills}
 fr: @have [deja] [une|de l|de la|des] @exp @in {skills}
@@ -639,7 +666,7 @@ it: @have @exp @in {skills}
 nl: @have @exp @in {skills}
 pl: @have @exp @in {skills}
 hi: क्या (आपके पास|आपको) {skills} @in @exp है
-hi-Latn: kya (aapke paas|apke paas|aapke pas|apke pas|aapko|apko) {skills} @in @exp (hai|h)
+hi-Latn: kya (aapke paas|apke paas|aapke pas|apke pas|aapko|apko) {skills} @in @exp (hai|h); kya (aapne|apne) {skills} (pe|par|me|mein) kaam kiya (hai|h)
 = Are you legally authorized to work in {country}?
 de: (sind sie|bist du) [gesetzlich|rechtlich] (berechtigt|befugt) in [der|den] {country} zu arbeiten; (dürfen sie|darfst du) [rechtlich|legal] in [der|den] {country} arbeiten; (haben sie|hast du|besitzen sie|verfügen sie über) (eine|die) arbeitsberechtigung (für|in) [die|der|den] {country}
 fr: etes vous [legalement] autorise[s|e|e e] a travailler (en|au|aux|dans l) {country}; (avez vous|disposez vous d) (le droit de|l autorisation de) travailler (en|au|aux|dans l) {country}
@@ -657,7 +684,7 @@ es: @have [un] permiso de trabajo [valido|vigente] (para|en) [la|los] {country}
 pt: @have [uma] (autorizacao|permissao|visto) de trabalho valid[a|o] (para|no|na) [o|a] {country}
 it: @have [un] permesso di lavoro [valido] (per|in) [l|la|il] {country}
 nl: @have een [geldige] werkvergunning voor [de|het] {country}
-pl: czy (masz|posiadasz|ma pan pani|posiada pan pani) [wazne] pozwolenie na prace (w|na) {country}
+pl: czy (masz|posiadasz|ma pan pani|posiada pan pani) [wazne] pozwolenie na [legalna] prace (w|na) {country}
 = Do you have a valid work permit?
 de: (haben sie|hast du|besitzen sie|verfügen sie über) eine [gültige] (arbeitserlaubnis|arbeitsgenehmigung); gültige arbeitserlaubnis
 fr: @have un permis de travail [valide|en cours de validite]
@@ -732,8 +759,26 @@ nl: @ready [om] in ploegendienst te werken
 pl: @ready (do pracy zmianowej|pracowac w systemie zmianowym|pracowac na zmiany|do pracy w systemie zmianowym)
 hi: क्या आप शिफ्ट में काम करने के लिए तैयार हैं
 hi-Latn: kya (aap|tum) (shift|shifts|rotational shift|rotational shifts) (me|mein) kaam (kar sakte|kar sakti|karne ke liye ready|karne ke liye taiyar) (hain|ho|hai)
+= Are you willing to work night shifts?
+de: @ready (in nachtschicht|in der nachtschicht|nachtschicht|nachts) zu arbeiten
+fr: @ready travailler (de nuit|la nuit|en equipe de nuit)
+es: @ready trabajar (en turno de noche|en turnos de noche|en turnos nocturnos|en el turno de noche|en el turno nocturno)
+pt: @ready trabalhar (no turno da noite|em turnos noturnos|no turno noturno); [voce] (aceita|aceitaria) trabalhar (no turno da noite|em turnos noturnos|no turno noturno)
+it: @ready lavorare (su turni notturni|nei turni notturni|di notte)
+nl: @ready [om] (nachtdiensten te draaien|in nachtdienst te werken|in de nachtdienst te werken)
+pl: @ready (do pracy w nocy|pracowac w nocy|do pracy na nocne zmiany|pracowac na nocne zmiany|do pracy na nocnej zmianie)
+hi: क्या आप (नाइट शिफ्ट|रात की पाली|रात की शिफ्ट) में काम करने के लिए तैयार हैं
+hi-Latn: kya (aap|tum) night (shift|shifts) (me|mein) kaam (kar sakte|kar sakti|karne ke liye ready|karne ke liye taiyar) (hain|ho|hai)
+= Are you willing to travel for work?
+de: @ready (beruflich|geschäftlich) zu reisen
+fr: @ready voyager pour (le travail|affaires)
+es: @ready viajar por (trabajo|negocios)
+pt: @ready viajar (a trabalho|por trabalho)
+it: @ready viaggiare per lavoro
+nl: @ready [om] voor [het|uw|je] werk te reizen
+pl: @ready podrozowac sluzbowo
 = Are you 18 years of age or older?
-de: (sind sie|bist du) (mindestens 18 [jahre alt]|18 [jahre alt] oder älter|über 18 [jahre alt]); (ich bin|sind sie) mindestens 18 jahre alt; (haben sie|hast du) das 18 lebensjahr [bereits] vollendet
+de: (sind sie|bist du) (mindestens 18 [jahre alt]|18 [jahre alt] oder älter|über 18 [jahre alt]); (ich bin|sind sie) mindestens 18 jahre alt; (haben sie|hast du) das 18 lebensjahr [bereits] vollendet; (sind sie|bist du) volljährig 18
 fr: (avez vous|as tu) (18 ans ou plus|au moins 18 ans|plus de 18 ans); (etes vous|es tu) (age de 18 ans ou plus|age d au moins 18 ans)
 es: (tiene|tienes) [usted] (18 anos o mas|al menos 18 anos|mas de 18 anos|18 anos de edad o mas); (es|eres) [usted] mayor de 18 anos
 pt: [voce] tem (18 anos ou mais|pelo menos 18 anos|mais de 18 anos|no minimo 18 anos); [voce] e maior de 18 anos
@@ -755,11 +800,11 @@ de: (haben sie|hast du|besitzen sie|verfügen sie über) einen [gültigen] führ
 fr: @have (le|un) permis de conduire [valide|en cours de validite]
 es: @have [licencia de conducir|carnet de conducir|permiso de conducir] [valida|vigente|valido]
 pt: @have (carteira de motorista|carteira nacional de habilitacao|carta de conducao|cnh) [valida]
-it: @have [la] patente [di guida] [valida]
+it: @have [la] patente [di guida] [valida]; e in possesso [di] [una|della] patente [di guida] [valida|b valida]
 nl: @have een [geldig] rijbewijs
 pl: czy (masz|posiadasz|ma pan pani|posiada pan pani) [wazne] prawo jazdy
 hi: क्या आपके पास [वैध] ड्राइविंग लाइसेंस है
-hi-Latn: [kya] (aapke|apke) (paas|pas) [valid] driving (licence|license) (hai|h) [kya|kia|ya nahi]
+hi-Latn: [kya] (aapke|apke) (paas|pas) [valid] driving (licence|license) (hai|h) [kya|kia|ya nahi]; kya (aapke|apke) (paas|pas|pass) valid driving (licence|license) (hai|h)
 = How did you hear about this job?
 de: (wie|wo) (haben sie|hast du|sind sie|bist du) (von|auf) (dieser|diese|der) (stelle|stellenanzeige|position|ausschreibung) (erfahren|aufmerksam geworden|gehört); (wie|wodurch) (sind sie|bist du) auf (uns|diese stelle) aufmerksam geworden; woher kennen sie uns
 fr: comment avez vous (entendu parler de|connu|decouvert|eu connaissance de) (ce poste|cette offre|cette offre d emploi|cette opportunite|nous|notre entreprise)
@@ -815,8 +860,9 @@ fr: [@what] niveau (d|de|en) {language}; niveau (d|de|en) {language}
 es: [@what] nivel de {language}
 pt: [@what] nivel de {language}
 it: [@what] (livello di|livello d) {language}
-nl: [@what] niveau (van het|in het|van) {language}; hoe goed (spreekt u|spreek je) {language}
-pl: [@what] (poziom znajomosci|znajomosc) [jezyka] {language}
+nl: [@what] niveau (van het|in het|van) {language}; hoe goed (spreekt u|spreek je) {language}; niveau {language}
+pl: [@what] (poziom znajomosci|znajomosc) [jezyka] {language}; poziom jezyka {language}
+hi: {language} [भाषा] का स्तर
 = Why do you want to work for us?
 de: warum (möchten sie|möchtest du|wollen sie) (bei|für) uns arbeiten
 fr: pourquoi (souhaitez vous|voulez vous) (nous rejoindre|travailler chez nous|travailler avec nous)
@@ -826,6 +872,14 @@ it: perche (vuole|vuoi|vorrebbe|vorresti) lavorare (con noi|per noi)
 nl: waarom (wilt u|wil je) (bij|voor) ons werken
 pl: dlaczego (chcesz|chcialbys|chcialabys) (u nas pracowac|pracowac u nas|dla nas pracowac)
 hi-Latn: (aap|tum) (hamari company|hamare saath|humare saath) (me|mein) kyu[n] kaam karna chahte (hain|ho|hai)
+= Are you willing to undergo a background check?
+de: @ready [sich] einer (hintergrundüberprüfung|hintergrundprüfung|zuverlässigkeitsüberprüfung) zu unterziehen
+fr: (accepteriez vous|acceptez vous) [de] [vous soumettre a] une verification de vos antecedents; @ready vous soumettre a une verification de vos antecedents
+es: @ready someterse a una (verificacion|comprobacion) de antecedentes
+pt: @ready passar por uma verificacao de antecedentes
+it: @ready sottoporsi a (una verifica|un controllo) dei precedenti
+nl: @ready [om] een achtergrondcontrole te ondergaan
+pl: @ready poddac sie (weryfikacji przeszlosci|sprawdzeniu przeszlosci)
 = Do you have a criminal record?
 de: (sind sie|bist du) vorbestraft
 fr: avez vous un casier judiciaire

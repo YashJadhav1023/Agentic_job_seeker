@@ -21,7 +21,9 @@ from typing import Any
 import core
 import form_qa
 import llm
+import answer_proof
 from career_apply_fields import NO_LLM, SALARY_INTENTS, facts, intent, is_captcha_text
+from question_meaning import fact_for, render, understand
 from screening_answers import (
     NEGATION_RX, month_skill, skill_key, skill_presence, skill_question, skill_threshold, verified_skill_years, verified_skills,
 )
@@ -609,92 +611,6 @@ def _match_allowed_option(raw: Any, options: list[str]) -> str | None:
     return None
 
 
-def _quote_grounded(quote: str, data_blob: str) -> bool:
-    """Every part of the quote is copied from the data. A model may join two excerpts with '...' or a new line."""
-    data = f" {_norm_text(data_blob)} "
-    parts = [_norm_text(p) for p in re.split(r"\.{3,}|…|\n|\s\|\s|;\s", str(quote or ""))]
-    parts = [p for p in parts if p]
-    if not parts or sum(map(len, parts)) < 2:
-        return False
-    # Short quotes must match whole words: "go" is not evidence inside "google".
-    return all((f" {p} " in data) if len(p.split()) < 3 else (f" {p}" in data) for p in parts)
-
-
-def _numbers_grounded(answer: str, question: str, data_blob: str) -> bool:
-    """A written answer may not contain an amount, date or metric that is in neither the data nor the question."""
-    from master_profile_draft import _NUMBER_WORDS, _numbers
-    allowed = _numbers(f"{data_blob} {question}")
-    allowed |= {_NUMBER_WORDS[w] for w in set(_norm_text(data_blob).split()) & _NUMBER_WORDS.keys()}
-    return _numbers(answer) <= allowed
-
-
-_YEARS_CLAIM = re.compile(r"\b(\d+(?:\.\d+)?|" + "|".join("zero one two three four five six seven eight nine ten".split())
-                          + r")\+?[\s-]*(year|yr|month)s?\b", re.I)
-
-
-def _durations(text: str) -> set[tuple[str, str]]:
-    from master_profile_draft import _NUMBER_WORDS
-    return {(_NUMBER_WORDS.get(n.lower(), n), "month" if unit.lower() == "month" else "year") for n, unit in _YEARS_CLAIM.findall(str(text or ""))}
-
-
-_CLAIM_RX = re.compile(r"\b(?:experience\w*|us(?:e|ed|ing)|work(?:ed|ing)|buil[dt]\w*|manag\w*|deploy\w*|wrote|written|design\w*|led|"
-                       r"implement\w*|creat\w*|develop\w*|automat\w*|maintain\w*|certified|skilled|proficient|familiar|hands.on)\b", re.I)
-
-
-_PLAIN_NAMES = frozenset("i qa ci cd iac sre api apis devops infrastructure code english january february march april may june july august september october november december "
-                         "monday tuesday wednesday thursday friday saturday sunday".split())
-
-
-def _names_something_else(sentence: str, own: set) -> bool:
-    """A capitalised name inside the sentence ("I used Datadog") that is not in `own`."""
-    return any(w not in own and not set(_norm_text(skill_key(w)).split()) <= own
-               for name in re.findall(r"(?<=[a-z0-9,;:(] )\(?([A-Z][\w+#]*)", sentence) if (w := name.lower()) not in _PLAIN_NAMES)
-
-
-def _own_claims_only(text: str, question: str, data_blob: str, job: dict) -> str:
-    """`text` without sentences that claim a tool, employer or duration the candidate's data does not contain. A tool the
-    question or the job posting names is no evidence that the candidate used it."""
-    from master_profile_draft import _numbers, _unsupported, _words
-    own, known = {*_words(data_blob), *_norm_text(data_blob).split()}, _durations(data_blob)
-    seen = own | set(_words(" ".join([question, *(str(job.get(k) or "") for k in ("company", "title", "location", "description"))])))
-    employer = set(_words(" ".join(str(job.get(k) or "") for k in ("company", "title"))))
-    numbers = _numbers(f"{data_blob} {question}")
-    kept = []
-    for sentence in re.split(r"(?<=[.!?])\s+", text):
-        claims = _CLAIM_RX.search(sentence) and not NEGATION_RX.search(sentence)
-        mine = own | employer | _PLAIN_NAMES if claims else seen | _PLAIN_NAMES
-        if not (_durations(sentence) <= known) or _unsupported(sentence, mine, numbers) or claims and _names_something_else(sentence, mine):
-            continue
-        kept.append(sentence)
-    return " ".join(kept).strip()
-
-
-def _in_data(name: str, data: str) -> bool:
-    """A skill, or another accepted name for it, is written in the candidate's data (normalized, with spaces around it)."""
-    from screening_answers import ALIASES
-    names = {name, skill_key(name), *(k for k, v in ALIASES.items() if v == skill_key(name))}
-    return any(n and f" {n} " in data for n in map(_norm_text, names))
-
-
-def _yes_is_grounded(question: str, answer: Any, data_blob: str) -> bool:
-    """Yes to "experience with X?" needs X itself in the data; a true quote about something else is no evidence."""
-    if not isinstance(answer, str) or not re.match(r"\W*yes\b", answer, re.I):
-        return True
-    asked = skill_presence(question)
-    groups = ([list(asked["skills"])] if asked["any_of"] else [[s] for s in asked["skills"]]) if asked else _experience_terms(question)
-    data = f" {_norm_text(data_blob)} "
-    return all(any(_in_data(name, data) for name in group) for group in groups or [])
-
-
-_TOOL_LIST_RX = re.compile(r"\b(?:experience|used|worked (?:with|on)|familiar|proficien\w*|skills?|tools?|technolog\w*|certifications?|certified)\b", re.I)
-
-
-def _choice_in_data(option: str, data_blob: str) -> bool:
-    data = f" {_norm_text(data_blob)} "
-    parts = [option, *re.split(r"[()/,]", option)]
-    return any(_in_data(p.strip(), data) for p in parts if len(_norm_text(p)) > 1 or p.strip().lower() in ("c", "r"))
-
-
 def _fit(text: str, limit: int) -> str:
     """Keep whole sentences within the field limit, or '' when not even the first one fits."""
     if len(text) <= limit:
@@ -790,9 +706,13 @@ def build_qa_prompt(
     ]
     from master_profile_draft import RULES_HEADING, _sections
     # The owner's answering rules guide the wording. They are not evidence about the owner.
-    evidence = "\n".join(line for heading, lines in _sections(mp) if heading != RULES_HEADING for line in lines)
+    evidence = "\n".join(line for heading, lines in _sections(mp) if heading != RULES_HEADING for line in (heading, *lines))
     grounding_blob = "\n".join([evidence, facts_json, fact_lines, add_block, resume])
     return "\n\n".join(s for s in sections if s), grounding_blob
+
+
+def _asked(q: dict, job: dict | None):
+    return understand({"label": str(q.get("question") or ""), "kind": q.get("kind") or "text", "options": [{"text": str(o)} for o in q.get("options") or []]}, job or {})
 
 
 def _abstain(qid: str, reason: str, *, blocked: bool = False) -> dict[str, Any]:
@@ -866,10 +786,6 @@ def validate_qa_reply(
             continue
 
         quote = str(item.get("source_quote") or "").strip()
-        if not _quote_grounded(quote, grounding_blob):
-            seen[qid] = _abstain(qid, "Answer could not be verified against your Master Profile Prompt.")
-            continue
-
         options = [str(o) for o in (q.get("options") or []) if str(o).strip()]
         raw_answer = item.get("answer")
         max_chars = q.get("max_chars")
@@ -902,19 +818,11 @@ def validate_qa_reply(
                 if not ok_all or not matched_list:
                     seen[qid] = _abstain(qid, "Model choice did not match allowed options.")
                     continue
-                if _TOOL_LIST_RX.search(str(q.get("question") or "")):
-                    matched_list = [o for o in matched_list if _choice_in_data(o, grounding_blob)]
-                    if not matched_list:
-                        seen[qid] = _abstain(qid, "None of the chosen options is in your profile.")
-                        continue
                 final_answer: Any = matched_list
             else:
                 hit = _match_allowed_option(raw_answer, options)
                 if hit is None:
                     seen[qid] = _abstain(qid, "Model choice did not match an allowed option.")
-                    continue
-                if not _yes_is_grounded(str(q.get("question") or ""), hit, grounding_blob):
-                    seen[qid] = _abstain(qid, "Your profile does not mention everything this question names.")
                     continue
                 final_answer = hit
         else:
@@ -925,19 +833,10 @@ def validate_qa_reply(
             if _echoes_spec(text):
                 seen[qid] = _abstain(qid, "Model reply echoed internal prompt rules.")
                 continue
-            if (re.match(r"\W*(?:how (?:many|much)|(?:the )?number of|years? of)\b", str(q.get("question") or ""), re.I)
-                    and not re.search(r"\d|\b(?:none|zero|one|two|three|four|five|six|seven|eight|nine|ten)\b", text, re.I)):
-                seen[qid] = _abstain(qid, "This question asks for a number that is not in your profile.")
-                continue
-            if not _numbers_grounded(text, str(q.get("question") or ""), grounding_blob):
-                seen[qid] = _abstain(qid, "The draft contained a number that is not in your profile.")
-                continue
-            if not _yes_is_grounded(str(q.get("question") or ""), text, grounding_blob):
-                seen[qid] = _abstain(qid, "Your profile does not mention everything this question names.")
-                continue
-            text = _own_claims_only(text, str(q.get("question") or ""), grounding_blob, job or {})
-            if not text:
-                seen[qid] = _abstain(qid, "The draft claimed something that is not in your profile.")
+            asked = _asked(q, job)
+            why = answer_proof.supports(asked, text, quote, grounding_blob) or answer_proof.prose_ok(asked, text, quote, grounding_blob, job or {})
+            if why:
+                seen[qid] = _abstain(qid, why)
                 continue
             if max_chars is not None:
                 text = _fit(text, max_chars)
@@ -945,6 +844,9 @@ def validate_qa_reply(
                 seen[qid] = _abstain(qid, f"Draft exceeded the {max_chars}-character field limit.")
                 continue
             final_answer = text
+        if options and (why := answer_proof.supports(_asked(q, job), final_answer, quote, grounding_blob, options)):
+            seen[qid] = _abstain(qid, why)
+            continue
 
         seen[qid] = {
             "id": qid,
@@ -971,6 +873,8 @@ def _plain_question(question: str) -> str:
     q = re.sub(r"^where (?:are|do) you (?:currently|presently|now) (?:based|located|live|living|reside|residing)\b", "Current location", q, flags=re.I)
     q = re.sub(r"^how many days (?:do|will|would) you (?:need|take|require) (?:to|before you can) join\b.*", "Notice period in days", q, flags=re.I)
     q = re.sub(r"^(?:what|how much) (salary|compensation|ctc|pay) (?:are|do|would) you (?:be )?expect(?:ing)?\b", r"Expected \1", q, flags=re.I)
+    # How many days of the week are on site does not change whether he works on site at all.
+    q = re.sub(r"\b(on.?site|hybrid|(?:from|in) (?:the|our) office)(?: for)? (?:\d|one|two|three|four|five)(?: (?:to|-) \d)? days? (?:a|per|each|every) week\b", r"\1", q, flags=re.I)
     language = re.fullmatch(r"(?:(?:please )?rate |what is )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:proficiency|fluency)(?: level)?[ ?:*]*", q, re.I)
     if language and language[1].lower() not in {"language", "your"}:
         q = f"Language skill ({language[1]})"
@@ -1013,65 +917,55 @@ def _experience_terms(question: str) -> list[list[str]] | None:
     return groups or None
 
 
+def _stored_answer(question: str, options: list[str], candidate: dict, job: dict, kind: str = "text", max_chars=None,
+                   topics: set | None = None) -> tuple[str, str] | None:
+    """(answer, evidence) from the stored profile fact that answers this question completely, written as this field takes it.
+    question_meaning.fact_for is the only door to the profile: a word it does not understand means no answer from here."""
+    asked = _asked({"question": question, "kind": kind, "options": options}, job)
+    if topics and asked.topic not in topics:
+        return None
+    fact = fact_for(asked, candidate, job or {})
+    if fact is None or asked.topic == "work_mode_ok" and not _place_fits(question, asked, candidate, job or {}):
+        return None
+    value = render({"label": question, "kind": "radio" if options else kind, "options": [{"text": o} for o in options],
+                    "maxlength": max_chars if type(max_chars) is int else 0}, asked, fact)
+    if options:
+        value = options[value] if type(value) is int and options.count(options[value]) == 1 else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    skill = asked.scope.skill
+    if asked.topic == "work_mode_ok":
+        return value, f"Work mode: {candidate.get('work_mode')}"
+    if skill and fact.type == "number":
+        return value, f"{skill.upper()}: {fact.value:g} year" + ("" if fact.value == 1 else "s")
+    return value, f"Recorded skills: {skill}" if skill else "Profile: " + (fact.source or asked.topic).replace("_", " ")
+
+
+def _place_fits(question: str, asked, candidate: dict, job: dict) -> bool:
+    """On-site and hybrid work happen somewhere: a place the candidate accepts, or he is willing to move."""
+    if asked.negated:
+        return False
+    if asked.scope.limit == "remote" or _said_yes(candidate.get("relocate")):
+        return True
+    places = set(_norm_text(" ".join(map(str, [candidate.get("city"), candidate.get("state"), candidate.get("country"),
+                                               *(candidate.get("preferred_locations") or [])]))).split())
+    where = _norm_text(str(job.get("location") or "").split(",")[0]) or _norm_text(question)
+    return bool(set(where.split()) & {*places, "remote"})
+
+
+def _said_yes(value) -> bool:
+    from career_apply_decide import explicit_bool
+    return explicit_bool(value) is True
+
+
 def _experience_answer(question: str, options: list[str], candidate: dict) -> tuple[str, str] | None:
-    """(answer, evidence) for 'Do you have experience with A and B?', using only recorded skills.
-
-    Every named skill needs a positive duration or a place in the candidate's own skills list. An unknown skill
-    leaves the question open. Amounts are answered by career_apply_decide from the recorded durations."""
-    from career_apply_fields import yesno
-    from career_apply_decide import _yes_no_choices
-    groups = _experience_terms(question)
-    if groups is None:
-        return None
-    # "Yes, 5+ years" also states an amount, and a bare "Experience with Docker" text field wants more than Yes.
-    if not (_yes_no_choices([{"text": o} for o in options]) if options else re.match(r"\W*(?:do|have|are)\b", question, re.I)):
-        return None
-    listed = {skill_key(s) for s in verified_skills(candidate)}
-    opts = [{"text": o} for o in options]
-    years = {n: verified_skill_years(candidate, n) for g in groups for n in g}
-    if all(any(years[n] or (years[n] is None and n in listed) for n in g) for g in groups):
-        yes = True
-    elif any(all(years[n] == 0 for n in g) for g in groups):
-        yes = False
-    else:
-        return None
-    index = yesno(opts, yes) if opts else None
-    answer = options[index] if index is not None else "" if opts else "Yes" if yes else "No"
-    return (answer, "Recorded skills: " + ", ".join(n for g in groups for n in g)) if answer else None
-
-
-_MODE_QUESTION = re.compile(
-    r"^(?:are you|would you be|will you be) (?:comfortable|open|willing|okay|ok|able|happy)(?: with| to)? "
-    r"(?:a |an |work(?:ing)? )?.{0,40}?\b(remote|hybrid|on.?site)\b(?P<rest>.*)$", re.I)
-# What may follow the work mode. Travel, shifts, pay, an interview or a bond is a second question the mode cannot answer.
-_MODE_REST = re.compile(r"(?:(?:ly|a|an|the|our|this|in|at|from|of|for|role|roles|job|position|work|working|setup|arrangement|"
-                        r"environment|mode|model|schedule|basis|office|location|full time|home|"
-                        r"(?:\d|one|two|three|four|five) (?:to \d )?(?:days?|times?)|days?|(?:a|per|each) week) ?)*")
+    """'Do you have experience with A and B?' from the recorded skills only. An unknown skill leaves the question open."""
+    return _stored_answer(question, options, candidate, {}, topics={"skill_presence"})
 
 
 def _work_mode_answer(question: str, options: list[str], candidate: dict, job: dict) -> tuple[str, str] | None:
-    """'Yes' to a remote/hybrid/on-site question that the stored work mode covers, in a place the candidate accepts."""
-    from career_apply_decide import explicit_bool
-    from career_apply_fields import yesno
-    match = _MODE_QUESTION.match(question.strip())
-    mode = re.sub(r"\W", "", str(candidate.get("work_mode") or "").lower())
-    if not match or NEGATION_RX.search(question) or mode not in {"any", re.sub(r"\W", "", match[1].lower())}:
-        return None
-    places = _norm_text(" ".join(map(str, [candidate.get("city"), candidate.get("state"), candidate.get("country"),
-                                           *(candidate.get("preferred_locations") or [])]))).split()
-    rest = " ".join(w for w in _norm_text(match["rest"]).split() if w not in places)
-    if not _MODE_REST.fullmatch(rest):
-        return None
-    named = re.findall(r"(?<!^)\b[A-Z][a-z]+\b", question.strip())
-    if any(w.lower() not in {*places, "hybrid", "remote", "onsite", "office", "site"} for w in named):
-        return None  # another city is a relocation or commuting question
-    city = _norm_text(str(job.get("location") or "").split(",")[0])
-    if (match[1].lower() != "remote" and not set(city.split() or _norm_text(question).split()) & {*places, "remote"}
-            and explicit_bool(candidate.get("relocate")) is not True):
-        return None
-    index = yesno([{"text": o} for o in options], True) if options else None
-    answer = options[index] if index is not None else "" if options else "Yes"
-    return (answer, f"Work mode: {candidate['work_mode']}") if answer else None
+    """A remote/hybrid/on-site question that the stored work mode covers."""
+    return _stored_answer(_plain_question(question), options, candidate, job, topics={"work_mode_ok"})
 
 
 def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
@@ -1080,17 +974,17 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
 
     label, options = q["question"], q["options"]
     if (not label or q["multi"] or q["kind"] not in {"text", "textarea", "number", "radio", "select", "tel", "email", "url"}
-            or _HARD_BLOCK_RX.search(label) or is_captcha_text(label)):
+            or is_captcha_text(label)
+            or _HARD_BLOCK_RX.search(label) and _asked(q, job).topic != "driving_licence"):  # "Do you have one?" is a profile fact; its number is not
         return None
     it = intent({"kind": "radio" if options else "text", "label": label})
     if _gate_exempt(label, it):
         return None  # a request to describe work needs prose, never the short profile value for a word it contains
-    experience = None
-    if form_qa.answer_key(label) not in candidate["qa"]:
-        experience = _experience_answer(label, options, candidate) or _work_mode_answer(label, options, candidate, job)
-    if experience:
-        return {"id": q["id"], "status": "answered", "mode": "mapped" if options else "direct", "answer": experience[0],
-                "confidence": 1.0, "source_quote": experience[1][:200], "missing_reason": "", "blocked": False}
+    own = form_qa.saved(candidate, {"label": label, "options": [{"text": o} for o in options]}, job)
+    stored = None if own else _stored_answer(label, options, candidate, job, q["kind"], q["max_chars"])  # his own answer comes first
+    if stored:
+        return {"id": q["id"], "status": "answered", "mode": "mapped" if options else "direct", "answer": stored[0],
+                "confidence": 1.0, "source_quote": stored[1][:200], "missing_reason": "", "blocked": False}
     if it in {"captcha", "consent", "marketing", "demographic", "prev_employee"}:
         return None
     if it == "hear" and not (candidate.get("how_did_you_hear") or job.get("source")):
@@ -1100,7 +994,7 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
     }:
         return None
     simple_skills = re.fullmatch(r"(?:what are your |list your |your )?(?:technical )?(?:skills|technologies|tools|tech stack)[?*: ]*", label, re.I)
-    if it not in NO_LLM and it != "website" and not simple_skills and form_qa.answer_key(label) not in candidate["qa"]:
+    if it not in NO_LLM and it != "website" and not simple_skills and not own:
         return None
     threshold = skill_threshold(label)
     skill = threshold[0] if threshold else skill_question(label) or month_skill(label)
@@ -1240,6 +1134,8 @@ def _answer_english(
             results[q["id"]] = _abstain(q["id"], gate, blocked=True)
         elif not mp:
             results[q["id"]] = _abstain(q["id"], "Add your Master Profile Prompt first.")
+        elif not answer_proof.may_ask_model(_asked(q, job_info), q["kind"]):
+            results[q["id"]] = _abstain(q["id"], "Only you can answer this question.")
         else:
             eligible.append(q)
 
@@ -1337,8 +1233,9 @@ def make_master_asker(F: dict, job: dict, *, max_questions: int = 8):
         if kind not in ("text", "textarea", "radio", "select"):
             return None
         opts = [str(o) for o in (options or []) if str(o).strip()]
+        own = form_qa.saved(F, {"label": question, "options": [{"text": o} for o in opts]}, job)
         experience = (_experience_answer(question, opts, F) or _work_mode_answer(question, opts, F, job or {})
-                      if "skill_years" in F else None)
+                      if "skill_years" in F and own is None else None)
         if experience:
             return experience[0]
         plain = _plain_question(question)
@@ -1347,9 +1244,12 @@ def make_master_asker(F: dict, job: dict, *, max_questions: int = 8):
                                    "max_chars": None}, F, job or {})
             if local and local["status"] == "answered":
                 return local["answer"]
-        if len(opts) > QA_OPTIONS or is_hard_gated(question, kind):
+        if own is not None and not opts:
+            return None  # he answered this himself and this box did not take it: nothing else may be written instead
+        if (len(opts) > QA_OPTIONS or is_hard_gated(question, kind)
+                or not answer_proof.may_ask_model(_asked({"question": question, "kind": kind, "options": opts}, job), kind)):
             return None
-        if not opts and any(_OWN_WORDS_RX.search(k) and explicit_bool(v) is not False for k, v in (F.get("qa") or {}).items()):
+        if not opts and any(_OWN_WORDS_RX.search(k) and explicit_bool(v) is not False for k, v in form_qa.given(F)):
             return None  # the owner promised this employer an application without AI-written text
         ck = (question, tuple(opts), kind)
         if ck in cache:

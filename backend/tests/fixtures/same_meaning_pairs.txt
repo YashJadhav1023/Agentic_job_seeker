@@ -1,0 +1,1119 @@
+# Pairs of questions for question_meaning.same_question (synthetic). Each part: the first number is what was recognised the
+# first time the part was run, before any rule was changed for it: that is what to expect of wordings nobody has seen.
+# [same] = one meaning in other words; [diff] = look-alikes, never SAME.
+[same known] first run 20/24
+Which cloud platform do you know best?|What is your strongest cloud platform?
+Why are you leaving your current job?|What is your reason for leaving your current job?
+Who is your current manager?|What is the name of your current manager?
+What are your hobbies?|What do you do in your free time?
+Which programming language do you use most?|What programming language do you use most often?
+What is your biggest achievement?|What accomplishment are you most proud of?
+How many people report to you?|How many direct reports do you have?
+How would your colleagues describe you?|How would coworkers describe you?
+Which operating systems have you worked with?|What operating systems do you have experience with?
+Which certifications do you hold?|What certifications do you have?
+Which monitoring tools have you used?|What tools have you used for monitoring?
+What are your career goals?|Where do you see your career going?
+Do you have a reliable internet connection?|Is your internet connection reliable?
+Do you own a laptop?|Do you have your own laptop?
+Are you comfortable with on-call work?|Would you be comfortable being on call?
+Can you work from the office on Fridays?|Are you able to work from the office on Fridays?
+What was your biggest failure?|Tell us about your biggest failure
+Do you have experience leading a team?|Have you ever led a team?
+What is your preferred work location?|Which location would you prefer to work in?
+Are you currently employed?|Do you currently have a job?
+How do you handle conflict in a team?|How do you deal with team conflicts?
+What motivates you at work?|What drives you at work?
+Describe a project you are proud of|Tell us about a project you are proud of
+Which Agile methods have you used?|What Agile methodologies have you worked with?
+[same 1] first run 47/100
+What is your greatest professional strength?|What would you say is your biggest strength at work?
+What are your weaknesses?|Tell us about your weaknesses
+Have you ever managed a budget?|Do you have experience managing budgets?
+Do you hold an AWS certification?|Are you AWS certified?
+Which databases have you worked with?|What databases do you have experience with?
+Why do you want to work here?|What makes you want to join our company?
+Why should we hire you?|What makes you the right candidate for this role?
+Do you have any relatives working at our company?|Are any of your family members employed by our company?
+Have you worked in an Agile environment?|Do you have experience working in Agile environments?
+Are you able to attend an interview in person?|Can you attend an in-person interview?
+What is the size of your current team?|How many people are in your current team?
+How did you become interested in DevOps?|What got you interested in DevOps?
+Which scripting languages are you proficient in?|What scripting languages are you skilled in?
+Do you have a personal vehicle?|Do you own a vehicle?
+Can you work on weekends?|Are you available to work weekends?
+Are you open to contract work?|Would you consider contract work?
+Have you ever been dismissed from a job?|Have you ever been fired from a job?
+What is your mother tongue?|What is your native language?
+Who referred you to us?|What is the name of the person who referred you?
+Do you have any medical conditions we should know about?|Is there any medical condition we should be aware of?
+Do you have experience with on-call rotations?|Have you been part of an on-call rotation?
+What type of employment are you looking for?|Which employment type are you seeking?
+Have you published any research papers?|Do you have any published research papers?
+Are you a team player?|Do you work well in a team?
+How do you prioritize your work?|How do you decide what to work on first?
+Which version control systems have you used?|What version control tools do you have experience with?
+Do you have a home office?|Is there a home office available to you?
+Describe a time you resolved a production outage|Tell us about a time when you fixed a production outage
+What salary are you currently earning?|What is your current salary?
+When did you start your current job?|What is the start date of your current job?
+Do you hold any security clearance?|Do you have a security clearance?
+Have you ever worked remotely?|Do you have any remote work experience?
+What is your experience level with Kubernetes?|How experienced are you with Kubernetes?
+How many hours per week can you work?|How many hours a week are you available to work?
+Can you travel internationally?|Are you able to travel abroad?
+Do you know how to write SQL queries?|Can you write SQL queries?
+What interests you about this position?|Why are you interested in this role?
+Are you currently a student?|Are you studying at the moment?
+Do you need any accommodations for the interview?|Will you require any accommodation during the interview?
+How many projects have you delivered?|What is the number of projects you have delivered?
+Have you ever mentored junior engineers?|Do you have experience mentoring junior engineers?
+What tools do you use for infrastructure automation?|Which infrastructure automation tools do you use?
+Do you have a degree in computer science?|Is your degree in computer science?
+Do you have any questions for us?|Is there anything you would like to ask us?
+Have you signed a non-disclosure agreement with your current employer?|Do you have an NDA with your current employer?
+Where did you complete your degree?|From which institution did you get your degree?
+What do you know about our company?|How much do you know about our company?
+What are your salary requirements?|What salary do you require?
+Which shifts can you work?|What shifts are you available for?
+Do you have other job offers?|Are you holding any other job offers?
+Have you ever built a CI/CD pipeline from scratch?|Do you have experience building CI/CD pipelines from scratch?
+Are you familiar with Terraform modules?|Do you have familiarity with Terraform modules?
+What is the biggest team you have managed?|What is the largest team you have led?
+Do you have customer-facing experience?|Have you worked in a customer-facing role?
+What is your typical working day like?|Describe your typical working day
+Are you interviewing with other companies?|Are you currently in interview processes with other companies?
+What do you like most about your current job?|What do you enjoy most about your current role?
+What do you dislike about your current job?|What do you not like about your current role?
+Which industries have you worked in?|What industries do you have experience in?
+Do you have a valid work permit for Canada?|Are you in possession of a valid Canadian work permit?
+What is your preferred start time?|What time would you prefer to start?
+Have you completed any training courses recently?|Which training courses have you completed recently?
+Do you have access to high-speed internet at home?|Do you have a high-speed internet connection at home?
+How would you describe your management style?|What is your management style?
+How would you rate your communication skills?|Please rate your communication skills
+Can you provide references?|Are you able to provide references?
+Are you comfortable speaking with clients?|Are you comfortable talking to customers?
+Do you drink alcohol?|Do you consume alcohol?
+Have you ever been convicted of a crime?|Do you have any criminal convictions?
+What is the most challenging project you have worked on?|What was your most challenging project?
+Do you have a second job?|Do you currently work another job?
+Do you have any holidays booked?|Do you have any upcoming vacation planned?
+How long have you been in your current role?|How much time have you spent in your current role?
+What time zone are you in?|What is your time zone?
+Which Linux distributions have you administered?|What Linux distributions do you have experience administering?
+Do you hold a master's degree?|Have you earned a master's degree?
+Do you have experience migrating applications to the cloud?|Have you migrated applications to the cloud?
+Who is your ideal employer?|What does your ideal employer look like?
+Do you contribute to open source projects?|Are you an open source contributor?
+Are you able to lift 20 kg?|Can you lift 20 kg?
+What was your role in your last project?|What role did you play in your last project?
+Do you have experience in the healthcare industry?|Have you worked in healthcare?
+Are you willing to work overtime?|Would you be willing to work overtime?
+Are you willing to take a drug test?|Would you agree to a drug test?
+Is English your first language?|Are you a native English speaker?
+Do you have a LinkedIn account?|Are you on LinkedIn?
+What makes you a good fit for this role?|Why are you a good fit for this position?
+Which department would you like to work in?|What is your preferred department?
+What courses are you taking at the moment?|Which courses are you currently taking?
+How do you stay up to date with new technology?|How do you keep up with new technologies?
+Have you ever been self-employed?|Do you have experience being self-employed?
+Can you start work at 7 AM?|Are you able to start work at 7 AM?
+Do you have any allergies?|Are you allergic to anything?
+What are your long-term goals?|Tell us your long-term goals
+Which frameworks are you most comfortable with?|What frameworks are you most comfortable using?
+Have you ever given a presentation to executives?|Do you have experience presenting to executives?
+Do you have reliable transportation?|Is your transportation reliable?
+What is the reason for the gap in your employment?|Please explain the gap in your employment
+Are you related to anyone who works for us?|Do you have a relative who works for us?
+How many employees did you supervise?|What was the number of employees you supervised?
+[diff 1]
+What is your greatest strength?|What is your greatest weakness?
+Have you ever managed a budget?|Have you ever exceeded a budget?
+Do you hold an AWS certification?|Is your AWS certification expired?
+Which databases have you worked with?|Which databases would you like to work with?
+Why do you want to work here?|Why do you want to work remotely?
+Do you have any relatives working at our company?|Do you have any friends working at our company?
+Have you worked in an Agile environment?|Have you worked in a Waterfall environment?
+What is the size of your current team?|What is the size of your previous team?
+What is the size of your current team?|What is the size of your ideal team?
+Which scripting languages are you proficient in?|Which scripting languages do you want to learn?
+Do you have a personal vehicle?|Do you have a company vehicle?
+Can you work on weekends?|Can you work on weekdays?
+Can you work on weekends?|Do you currently work on weekends?
+Are you open to contract work?|Are you currently in contract work?
+Have you ever been dismissed from a job?|Have you ever resigned from a job?
+What is your native language?|What is your second language?
+Who referred you to us?|Who did you refer to us?
+Do you have a security clearance?|Would you be willing to obtain a security clearance?
+Do you have a security clearance?|Has your security clearance ever been revoked?
+How many hours per week can you work?|How many hours per day can you work?
+How many hours per week can you work?|How many hours per week do you currently work?
+Are you able to travel abroad?|Have you travelled abroad?
+Can you write SQL queries?|Can you optimise SQL queries?
+Are you currently a student?|Were you previously a student?
+Have you ever mentored junior engineers?|Have you ever been mentored by senior engineers?
+Have you ever mentored junior engineers?|Have you ever mentored senior engineers?
+Do you have a degree in computer science?|Do you have a degree in mechanical engineering?
+Do you have other job offers?|Have you declined other job offers?
+What is the largest team you have led?|What is the smallest team you have led?
+What is the largest team you have led?|What is the largest team you have worked in?
+What do you like most about your current job?|What do you like least about your current job?
+Which industries have you worked in?|Which industries do you want to work in?
+Do you have a valid work permit for Canada?|Do you have a valid work permit for Germany?
+Do you have a valid work permit for Canada?|Have you applied for a work permit for Canada?
+How would you describe your management style?|How would you describe your manager's style?
+How would you rate your communication skills?|How would your manager rate your communication skills?
+Can you provide references?|Can we contact your references?
+What was your role in your last project?|What was your role in your first project?
+How many people are in your current team?|How many people have left your current team?
+Are you willing to work overtime?|Are you willing to work unpaid overtime?
+Is English your first language?|Is Hindi your first language?
+What courses are you currently taking?|What courses have you completed?
+Can you start work at 7 AM?|Can you finish work at 7 AM?
+Do you own a car?|Do you rent a car?
+Do you have experience leading a team?|Do you have experience working in a team?
+Do you have experience leading a team?|Do you want to lead a team?
+Do you have experience leading a team?|Are you currently leading a team?
+Have you ever led a team?|Have you ever led a remote team?
+Are you currently employed?|Were you employed last year?
+Are you currently employed?|Are you currently self-employed?
+Which certifications do you hold?|Which certifications are you working towards?
+Which certifications do you hold?|Which certifications have expired?
+What are your hobbies?|What are your partner's hobbies?
+Why are you leaving your current job?|Why did you leave your previous job?
+Why are you leaving your current job?|Why did you take your current job?
+Who is your current manager?|Who is your favourite manager?
+Which programming language do you use most?|Which programming language do you like most?
+Which programming language do you use most?|Which programming language did you use first?
+What is your biggest achievement?|What is your most recent achievement?
+How many people report to you?|How many people do you report to?
+How would your colleagues describe you?|How would you describe your colleagues?
+Which monitoring tools have you used?|Which monitoring tools have you built?
+What are your career goals?|What are your financial goals?
+Do you have your own laptop?|Do you have your own desktop?
+Are you comfortable being on call?|Are you currently on call?
+Can you work from the office on Fridays?|Can you work from home on Fridays?
+What is your preferred work location?|What is your least preferred work location?
+How do you handle conflict in a team?|How do you handle stress in a team?
+What motivates you at work?|What frustrates you at work?
+Describe a project you are proud of|Describe a project you regret
+Which Agile methods have you used?|Which Agile methods have you taught?
+Do you require any accommodations?|Did you require any accommodations?
+Are you interviewing with other companies?|Have you interviewed with us before?
+Do you have access to high-speed internet at home?|Do you have access to high-speed internet at work?
+What is your current salary?|What was your starting salary?
+What is your current salary?|What is the salary for this role?
+Have you ever been convicted of a crime?|Have you ever been a victim of a crime?
+Have you ever been convicted of a crime?|Have you ever been charged with a crime?
+Do you have any criminal convictions?|Do you have any unspent criminal convictions?
+Do you smoke?|Did you smoke?
+Have you built a CI/CD pipeline from scratch?|Have you maintained a CI/CD pipeline?
+Do you have experience migrating applications to the cloud?|Do you have experience migrating applications from the cloud?
+Do you have customer-facing experience?|Do you want a customer-facing role?
+Do you have a notice period?|Does your contract have a probation period?
+How long have you been in your current role?|How long do you plan to stay in your current role?
+How long have you been in your current role?|How long have you been in your current city?
+Are you willing to relocate within India?|Are you willing to relocate outside India?
+Are you willing to take a drug test?|Have you ever failed a drug test?
+Do you have experience with PostgreSQL?|Do you have experience with MySQL?
+Do you have experience with AWS?|Do you have experience selling AWS?
+Do you have experience managing budgets?|Do you have experience managing people?
+What time zone are you in?|What time zones can you support?
+Do you have a relative who works for us?|Do you have a relative who works for a competitor?
+What is your highest qualification?|What qualification are you pursuing?
+How many projects have you delivered?|How many projects are you working on?
+Which department would you like to work in?|Which department do you work in?
+Do you have reliable transportation?|Do you need transportation?
+What is your expected salary?|What is your minimum salary?
+Have you ever been self-employed?|Are you self-employed?
+Do you have experience in the healthcare industry?|Do you have experience in the banking industry?
+[same 2] first run 54/100
+Are you comfortable working in a fast-paced environment?|Would you be comfortable in a fast-paced environment?
+Do you have experience with incident management?|Have you worked with incident management before?
+What configuration management tools have you worked with?|Which configuration management tools do you have experience with?
+Do you have any experience working with offshore teams?|Have you worked with offshore teams?
+Have you ever designed a disaster recovery plan?|Do you have experience designing disaster recovery plans?
+Can you join us for a video interview?|Are you available for a video interview?
+What is your biggest professional achievement?|What is your greatest professional accomplishment?
+Tell us about your current responsibilities|What are your current responsibilities?
+Which programming languages do you know?|What programming languages are you familiar with?
+Do you have a GitHub account?|Do you own a GitHub account?
+What is the name of your current supervisor?|Who is your current supervisor?
+Are you willing to work in rotational shifts?|Would you be open to working rotational shifts?
+Have you ever led a migration project?|Do you have experience leading a migration project?
+How many direct reports do you have?|How many people directly report to you?
+Do you have a laptop of your own?|Do you own a laptop?
+What are your interests outside work?|What do you like to do outside of work?
+Why did you leave your last job?|What was your reason for leaving your last job?
+Are you eligible to work in Germany?|Do you have the right to work in Germany?
+How do you deal with stress at work?|How do you handle stress at work?
+What are your short-term career goals?|Tell us about your short-term career goals
+Have you ever worked in a startup?|Do you have any startup experience?
+Is your passport valid?|Do you have a valid passport?
+What is your current employment status?|Please state your current employment status
+Do you have a first aid certificate?|Do you hold a first aid certification?
+Which cloud certifications do you hold?|What cloud certifications do you currently have?
+Would you be prepared to work on public holidays?|Are you willing to work on public holidays?
+What is your preferred method of contact?|How would you prefer to be contacted?
+Do you require any special equipment?|Do you need any special equipment?
+Are you able to commute to our Pune office?|Can you commute to our Pune office?
+Describe your experience with Terraform|Tell us about your experience with Terraform
+Which project are you most proud of?|What project are you most proud of?
+Have you ever given technical training?|Do you have experience giving technical training?
+Do you currently have any active job applications with us?|Do you have any active applications with us at the moment?
+What is your typical response time during incidents?|During incidents, what is your typical response time?
+Do you hold a driving licence?|Are you a licence holder for driving?
+Can you explain the gap in your resume?|Please explain the gap in your resume
+Are you a citizen of India?|Are you an Indian citizen?
+What percentage of your time do you spend coding?|How much of your time do you spend coding?
+Which IDE do you prefer?|What is your preferred IDE?
+What motivates you to do your best work?|What drives you to do your best work?
+Do you have experience with budget planning?|Have you done budget planning?
+Have you ever worked night shifts?|Do you have experience working night shifts?
+How many languages do you speak?|What is the number of languages you speak?
+What is the best way to reach you?|What is the best way to contact you?
+When did you finish your degree?|When did you complete your degree?
+Do you have management experience?|Have you ever worked as a manager?
+What is your desired job title?|What job title are you looking for?
+Have you handled production incidents?|Do you have experience handling production incidents?
+Do you enjoy working with customers?|Do you like working with clients?
+Could you work from our Bangalore office?|Are you able to work from our Bangalore office?
+How many years have you worked at your current company?|How long have you been working at your current company?
+Can you work without supervision?|Are you able to work without supervision?
+Which databases are you most experienced with?|What databases are you most experienced in?
+What would your manager say about you?|How would your manager describe you?
+Are you interested in relocating?|Would you be interested in relocation?
+Do you have a valid Schengen visa?|Do you hold a valid Schengen visa?
+What do you do in your current role?|Describe what you do in your current role
+Have you ever used Datadog in production?|Do you have experience using Datadog in production?
+Do you have experience in automating deployments?|Have you automated deployments?
+What are your expectations from this job?|What do you expect from this job?
+Which operating system are you most comfortable with?|What operating system are you most comfortable using?
+Have you ever been part of a layoff?|Have you ever been laid off?
+Would you accept a fixed-term contract?|Are you open to a fixed-term contract?
+What is your availability for an interview?|When are you available for an interview?
+Do you have a dedicated workspace at home?|Is there a dedicated workspace available to you at home?
+Do you have your own transport?|Do you have your own means of transportation?
+What are the biggest challenges you have faced?|What are your biggest challenges?
+Which of our products have you used?|What products of ours have you used?
+Are you presently serving in the military?|Are you currently serving in the military?
+Which monitoring platform do you use most?|What monitoring platform do you use most frequently?
+What kind of projects have you worked on?|What types of projects have you worked on?
+Do you know Docker?|Are you familiar with Docker?
+What is your educational background?|Please describe your educational background
+Are you comfortable giving presentations?|Would you be comfortable giving presentations?
+How often do you deploy to production?|How frequently do you deploy to production?
+Have you ever managed remote employees?|Do you have experience managing remote employees?
+Are you willing to sign a two-year bond?|Would you be willing to sign a two-year bond?
+Do you have relatives employed at this company?|Do any of your relatives work for this company?
+What is your notice period with your current employer?|How long is the notice period at your current employer?
+Do you have experience writing Helm charts?|Have you written Helm charts?
+What did you study at university?|What was your subject at university?
+Are you active on Stack Overflow?|Do you actively use Stack Overflow?
+Can you take calls outside business hours?|Are you available to take calls outside business hours?
+What is the hardest bug you have ever fixed?|What is the most difficult bug you have fixed?
+Do you currently live within commuting distance?|Do you live within commuting distance at present?
+Have you worked with Kafka in the past?|Have you previously worked with Kafka?
+How many servers do you manage?|What is the number of servers you manage?
+Do you have any disciplinary actions pending?|Are there any disciplinary actions pending against you?
+What role are you applying for?|Which position are you applying for?
+How would you describe yourself?|Describe yourself
+Do you hold dual citizenship?|Do you have dual citizenship?
+What salary would you like?|What is your desired salary?
+Which social media platforms do you use?|What social media platforms do you currently use?
+Have you received any awards?|Have you been given any awards?
+Have you attended any conferences this year?|Did you attend any conferences this year?
+Are you able to provide proof of your qualifications?|Can you provide proof of your qualifications?
+Which cities would you consider working in?|What cities would you be willing to work in?
+Do you have hands-on experience with Linux administration?|Have you done hands-on Linux administration?
+What do you consider your key strengths?|What are your key strengths?
+Can you work under pressure?|Do you work well under pressure?
+[diff 2]
+Are you comfortable working in a fast-paced environment?|Do you prefer working in a fast-paced environment?
+Have you worked with offshore teams?|Have you worked in an offshore team?
+Have you ever designed a disaster recovery plan?|Have you ever tested a disaster recovery plan?
+Do you have experience designing disaster recovery plans?|Do you have experience designing recovery tests?
+Are you available for a video interview?|Are you available for an on-site interview?
+What is your biggest professional achievement?|What is your biggest personal achievement?
+What are your current responsibilities?|What were your previous responsibilities?
+Who is your current supervisor?|Who was your last supervisor?
+Who is your current supervisor?|Whom do you currently supervise?
+Why did you leave your last job?|Why did you leave your first job?
+Why did you leave your last job?|Why are you leaving your job?
+Do you have the right to work in Germany?|Do you have the right to work in France?
+Have you ever worked in a startup?|Have you ever founded a startup?
+Do you have a valid passport?|Do you have a valid driving licence?
+Is your passport valid?|Is your passport expired?
+What is your current employment status?|What is your current marital status?
+Which cloud certifications do you hold?|Which security certifications do you hold?
+Which cloud certifications do you hold?|Which cloud certifications do you plan to get?
+Are you willing to work on public holidays?|Are you willing to work on Sundays?
+Do you need any special equipment?|Do you have any special equipment?
+Can you commute to our Pune office?|Can you commute to our Mumbai office?
+Tell us about your experience with Terraform|Tell us about your experience with Ansible
+Which project are you most proud of?|Which project are you least proud of?
+Are you a citizen of India?|Are you a resident of India?
+Are you an Indian citizen?|Are you an Italian citizen?
+Which IDE do you prefer?|Which IDE do you avoid?
+How many languages do you speak?|How many languages do you write?
+When did you complete your degree?|When did you begin your degree?
+Do you have management experience?|Do you want management experience?
+What is your desired job title?|What is your current job title?
+Have you handled production incidents?|Have you caused production incidents?
+Do you like working with clients?|Do you like working with colleagues?
+How long have you been working at your current company?|How long did you work at your previous company?
+Can you work without supervision?|Can you work under supervision?
+How would your manager describe you?|How would you describe your manager?
+How would your manager describe you?|How would your friends describe you?
+Do you have a valid Schengen visa?|Do you need a Schengen visa?
+Have you used Datadog in production?|Have you used Datadog in development?
+Have you ever been laid off?|Have you ever laid off employees?
+Are you open to a fixed-term contract?|Are you open to a permanent contract?
+When are you available for an interview?|When are you available to start?
+Do you have your own transport?|Do you use public transport?
+What are your biggest challenges?|What are your biggest successes?
+Are you currently serving in the military?|Have you served in the military?
+How often do you deploy to production?|How do you deploy to production?
+Have you ever managed remote employees?|Have you ever been a remote employee?
+Are you willing to sign a two-year bond?|Are you willing to sign a one-year bond?
+Are you willing to sign a two-year bond?|Have you signed a two-year bond?
+Have you written Helm charts?|Have you used Helm charts?
+What did you study at university?|What do you teach at university?
+Do you live within commuting distance?|Would you move within commuting distance?
+How many servers do you manage?|How many servers do you own?
+How many servers do you manage?|How many servers did you manage?
+Which position are you applying for?|Which position do you currently hold?
+Have you received any awards?|Have you presented any awards?
+Have you attended any conferences this year?|Have you attended any conferences last year?
+Can you provide proof of your qualifications?|Can you provide proof of your address?
+Which cities would you consider working in?|Which cities have you worked in?
+What are your key strengths?|What are your key weaknesses?
+Do you work well under pressure?|Do you work well in a team?
+Do you have a company car?|Do you want a company car?
+Are you registered with the tax office?|Are you registered with the medical council?
+How many patients did you treat per day?|How many patients did you treat per week?
+What is your fastest marathon time?|What is your slowest marathon time?
+Do you have experience teaching adults?|Do you have experience teaching children?
+Have you taught at a school?|Have you studied at a school?
+Can you drive a manual car?|Can you drive an automatic car?
+Do you have a forklift licence?|Do you have a truck licence?
+Are you trained in first aid?|Can you train others in first aid?
+Have you ever borrowed money from an employer?|Have you ever lent money to an employer?
+Did you sell to enterprises?|Did you buy from enterprises?
+Did your team grow last year?|Did your team shrink last year?
+What is the maximum team size you have managed?|What is the minimum team size you have managed?
+Do you agree to a credit check?|Have you had a credit check?
+Is your current employer aware of your application?|Is your current employer hiring?
+May we contact your current employer?|May we contact your previous employer?
+Do you have outstanding loans?|Have you repaid your loans?
+Are you the main earner in your household?|Are you the only earner in your household?
+How many children do you have?|How many children do you want?
+Do you have experience importing goods?|Do you have experience exporting goods?
+Were you promoted in your last job?|Were you demoted in your last job?
+Did you hire people in your last job?|Did you fire people in your last job?
+What is your lunch break preference?|What is your shift preference?
+Can you work with children?|Can you work with animals?
+Which school did your children attend?|Which school did you attend?
+Do you have experience with data entry?|Do you have experience with data analysis?
+Do you have a permanent address in India?|Do you have a temporary address in India?
+Are you registered to vote?|Are you registered to work?
+Do you prefer tea?|Do you prefer coffee?
+Have you completed the online test?|Have you started the online test?
+Do you work for a competitor?|Did you work for a competitor?
+Can you attend the training in March?|Can you attend the training in April?
+Have you ever reported a manager?|Have you ever been reported by a manager?
+Have you ever sued an employer?|Have you ever been sued by an employer?
+Is your degree relevant to this role?|Is your experience relevant to this role?
+Do you have experience managing servers?|Do you have experience managing service desks?
+Who do you live with?|Who do you work with?
+What was your first salary?|What was your last salary?
+Do you have access to a car?|Do you own a car?
+Are you exempt from military service?|Are you eligible for military service?
+[same 3] first run 46/100
+What tools do you use for monitoring?|Which monitoring tools do you use?
+Have you ever built a CI/CD pipeline from scratch?|Do you have experience building a CI/CD pipeline from scratch?
+Are you able to start work at 7 am?|Can you start work at 7 am?
+Do you hold a master's degree?|Do you have a master's degree?
+What is your favorite programming language?|Which programming language do you like most?
+Who is your present employer?|What is the name of your current employer?
+Have you worked on any government projects?|Do you have experience working on government projects?
+Are you willing to work from the office five days a week?|Would you be willing to work from the office five days per week?
+What do you find most rewarding about your work?|Which part of your work do you find most rewarding?
+How do you stay up to date with new technologies?|How do you keep up with new technologies?
+Is there anything that would prevent you from working overtime?|Would anything prevent you from working overtime?
+Do you have a police clearance certificate?|Do you hold a police clearance certificate?
+Have you ever mentored junior engineers?|Do you have experience mentoring junior engineers?
+How soon could you join us?|How soon can you join?
+What is your current designation?|What is your current job title?
+Which shifts are you able to work?|What shifts can you work?
+Tell us about a conflict you resolved at work|Describe a conflict you resolved at work
+Would you consider a contract role?|Are you open to a contract role?
+Do you smoke?|Are you a smoker?
+How many employees does your current company have?|What is the number of employees at your current company?
+Do you require relocation assistance?|Will you need relocation assistance?
+What is your experience level with Python?|How experienced are you with Python?
+What was your final grade?|What final grade did you get?
+Have you ever owned a business?|Have you ever been a business owner?
+Are you currently freelancing?|Do you currently work as a freelancer?
+Have you supported clients in the United States?|Have you supported US clients?
+Can you provide two professional references?|Are you able to provide two professional references?
+What attracted you to this role?|Why are you interested in this role?
+Which cloud platform do you have the most experience with?|What cloud platform are you most experienced with?
+Do you have a home office?|Do you have an office at home?
+What is your preferred start time?|What time would you prefer to start?
+How large is your current team?|What is the size of your current team?
+Have you completed your probation period?|Did you complete your probation period?
+Do you have a bachelor's degree in computer science?|Is your bachelor's degree in computer science?
+What is your current level of responsibility?|Describe your current level of responsibility
+Do you have experience with agile methodologies?|Have you worked with agile methods?
+Are you prepared to travel abroad for work?|Would you be willing to travel internationally for work?
+Do you have a personal website?|Is there a personal website you have?
+What percentage of travel are you comfortable with?|How much travel are you comfortable with?
+Have you had any workplace accidents?|Have you ever had an accident at work?
+Can you lift 20 kg?|Are you able to lift 20 kg?
+Do you have any food allergies?|Are you allergic to any food?
+When was your last performance review?|What was the date of your last performance review?
+What are you looking for in your next role?|What do you want from your next role?
+Which certificates have you obtained?|What certifications have you earned?
+Are you a morning person?|Do you consider yourself a morning person?
+Have you automated any manual processes?|Do you have experience automating manual processes?
+What is your proudest accomplishment?|What achievement are you most proud of?
+Do you have a non-compete clause?|Is there a non-compete clause in your contract?
+Which office would you like to work from?|What office would you prefer to work from?
+Are you covered by a notice period?|Do you have a notice period?
+What are the main duties of your current job?|What are your main duties in your current job?
+How comfortable are you with public speaking?|What is your comfort level with public speaking?
+Do you possess strong communication skills?|Do you have strong communication skills?
+Have you ever migrated a database?|Do you have experience with database migration?
+Are you happy to work alone?|Are you comfortable working alone?
+What is your mother tongue?|What is your native language?
+Did someone refer you to this role?|Were you referred to this role by someone?
+Do you have access to a private vehicle?|Is a private vehicle available to you?
+How do you approach learning a new tool?|What is your approach to learning a new tool?
+Are you available on Saturdays?|Can you work on Saturdays?
+Do you have an active security clearance?|Do you hold an active security clearance?
+Would you be able to attend an onsite interview in Pune?|Can you attend an onsite interview in Pune?
+How would you rate your SQL skills?|Rate your SQL skills
+In which country were you born?|What is your country of birth?
+What is the reason for the gap in your employment?|Why is there a gap in your employment?
+Have you been employed by a bank?|Have you worked for a bank?
+Are you enrolled in any course at present?|Are you currently enrolled in any course?
+Do you use Terraform at work?|Do you use Terraform in your job?
+How many hours a week can you work?|How many hours per week are you available to work?
+What is your working style?|How would you describe your work style?
+Do you have a UAN number?|Is a UAN number available to you?
+Have you ever presented at a conference?|Have you given a presentation at a conference?
+What is the biggest team you have managed?|What is the largest team you have led?
+Can you read technical documents in German?|Are you able to read technical documents in German?
+What are your areas of expertise?|Which areas do you have expertise in?
+Have you ever failed a background check?|Did you ever fail a background check?
+Do you have knowledge of Ansible?|Do you know Ansible?
+Would you agree to a trial period?|Are you willing to accept a trial period?
+Have you got a webcam?|Do you have a webcam?
+What benefits are important to you?|Which benefits matter most to you?
+Are you currently under contract with another employer?|Do you currently have a contract with another employer?
+What is your visa expiry date?|When does your visa expire?
+Do you have any commitments that limit your availability?|Are there any commitments that limit your availability?
+How did you prepare for this interview?|What did you do to prepare for this interview?
+Have you ever worked on weekends?|Do you have experience working weekends?
+Which modules of SAP have you used?|What SAP modules have you worked with?
+Are you good at problem solving?|Do you have good problem solving skills?
+What subjects did you study in school?|Which subjects did you study at school?
+Would you relocate at your own expense?|Are you willing to relocate at your own expense?
+Do you have a preferred work location?|Is there a work location you prefer?
+What is your current take-home pay?|What is your current take-home salary?
+Have you ever used a ticketing system?|Do you have experience using a ticketing system?
+Do you require a parking space?|Do you need a parking space?
+What do your colleagues like about you?|What do your coworkers like about you?
+Have you taken a career break?|Did you ever take a career break?
+Which day would you prefer for the interview?|What is your preferred interview day?
+Do you hold any patents?|Do you have any patents?
+Can you work independently?|Are you able to work independently?
+What is the main reason you want to change jobs?|Why do you want to change jobs?
+[diff 3]
+Which monitoring tools do you use?|Which monitoring tools did you build?
+Have you built a CI/CD pipeline from scratch?|Have you built a CI/CD pipeline?
+Can you start work at 7 am?|Can you start work at 7 pm?
+Do you have a master's degree?|Do you have a bachelor's degree?
+Do you have a master's degree?|Are you studying for a master's degree?
+Which programming language do you like most?|Which programming language do you use most?
+What is the name of your current employer?|What is the name of your current manager?
+Have you worked on government projects?|Have you led government projects?
+Are you willing to work from the office five days a week?|Are you willing to work from the office three days a week?
+Do you hold a police clearance certificate?|Can you get a police clearance certificate?
+Have you mentored junior engineers?|Have you been mentored by senior engineers?
+What shifts can you work?|What shifts do you work?
+Describe a conflict you resolved at work|Describe a conflict you caused at work
+Are you open to a contract role?|Are you in a contract role?
+Do you smoke?|Did you ever smoke?
+How many employees does your current company have?|How many employees do you have?
+Do you need relocation assistance?|Did you receive relocation assistance?
+What is your experience level with Python?|What is your experience level with Java?
+What was your final grade?|What was your first grade?
+Have you ever owned a business?|Do you own a business?
+Have you supported clients in the United States?|Have you supported clients in the United Kingdom?
+Can you provide two professional references?|Can you provide three professional references?
+Can you provide two professional references?|Can you provide two personal references?
+Do you have a home office?|Do you want a home office?
+What is your preferred start time?|What is your preferred end time?
+What is the size of your current team?|What is the size of your current company?
+Did you complete your probation period?|Did you extend your probation period?
+Are you willing to travel abroad for work?|Are you willing to move abroad for work?
+Do you have a personal website?|Do you have a company website?
+Have you had an accident at work?|Have you witnessed an accident at work?
+Can you lift 20 kg?|Can you lift 20 lbs?
+Do you have any food allergies?|Do you have any drug allergies?
+When was your last performance review?|When is your next performance review?
+What are you looking for in your next role?|What did you dislike in your last role?
+Do you have experience automating manual processes?|Do you have experience documenting manual processes?
+Which office would you like to work from?|Which office do you work from?
+What are your main duties in your current job?|What were your main duties in your previous job?
+Have you ever migrated a database?|Have you ever designed a database?
+Are you comfortable working alone?|Do you live alone?
+Do you have an active security clearance?|Do you have an expired security clearance?
+Do you have an active security clearance?|Are you eligible for a security clearance?
+Can you attend an onsite interview in Pune?|Can you attend an onsite interview in Delhi?
+Rate your SQL skills|Rate your NoSQL skills
+What is your country of birth?|What is your country of citizenship?
+Have you worked for a bank?|Have you worked with a bank?
+Are you currently enrolled in any course?|Have you completed any course?
+How many hours per week can you work?|How many hours per day can you work?
+Do you use Terraform at work?|Do you teach Terraform at work?
+Can you read technical documents in German?|Can you write technical documents in German?
+Have you failed a background check?|Have you passed a background check?
+Do you know Ansible?|Have you used Ansible in production?
+Are you willing to accept a trial period?|Are you in a trial period?
+Do you have a webcam?|Do you have a microphone?
+Do you have a contract with another employer?|Do you have a contract with this employer?
+When does your visa expire?|When was your visa issued?
+Which SAP modules have you used?|Which SAP modules have you taught?
+Are you willing to relocate at your own expense?|Are you willing to relocate at our expense?
+What is your current take-home salary?|What is your current gross salary?
+Do you need a parking space?|Do you have a parking space?
+What do your colleagues like about you?|What do you like about your colleagues?
+Have you taken a career break?|Are you on a career break?
+Do you hold any patents?|Have you applied for any patents?
+Can you work independently?|Can you work from home?
+Do you have children under 5?|Do you have children over 5?
+Can you work until 10 pm?|Can you work from 10 pm?
+Is your father employed?|Is your mother employed?
+Did you leave voluntarily?|Did you leave involuntarily?
+Do you supervise nurses?|Do nurses supervise you?
+Are you paid monthly?|Are you paid weekly?
+Do you accept cash payments?|Do you make cash payments?
+Are you older than 21?|Are you younger than 21?
+Do you have at least 5 years of experience?|Do you have at most 5 years of experience?
+Is your notice period negotiable?|Is your salary negotiable?
+Have you worked in Dubai?|Have you worked with Dubai?
+Have you worked in a hospital?|Have you worked with a hospital?
+Did you report to the CEO?|Did the CEO report to you?
+Do you have experience with children?|Do you have children?
+Are you familiar with Kafka?|Do you have experience with Kafka?
+Do you know Kafka?|Do you teach Kafka?
+Which tools do you know?|Which tools do you use?
+Can you type fast?|Do you type fast?
+Do you want to relocate?|Are you able to relocate?
+Would you be interested in a permanent job?|Do you have a permanent job?
+What do you do at work?|What did you do at work?
+Why do you want to leave your job?|Why did you leave your job?
+Why do you want to change jobs?|Why did you change jobs?
+How long have you been in India?|How long will you be in India?
+How long have you worked at your company?|How long do you want to work at your company?
+Do you have travel restrictions?|Do you have work restrictions?
+Do you need a visa for Germany?|Do you have a visa for Germany?
+Are you a German citizen?|Are you a German resident?
+Do you have a valid German work permit?|Do you have a valid French work permit?
+Have you ever been awarded a scholarship?|Have you ever awarded a scholarship?
+Have you been promoted this year?|Have you been promoted last year?
+What is your best language?|What is your second language?
+Which month did you join?|Which month did you leave?
+Are you available during school holidays?|Are you available except school holidays?
+Can you work alone or in a team?|Can you work in a team?
+Have you worked with more than one client?|Have you worked with one client?
+What is your office phone number?|What is your office address?
+[same 4] first run 45/100
+Please indicate whether you hold a valid passport|Do you hold a valid passport?
+Have you had any experience with vendor management?|Do you have vendor management experience?
+What is your expected joining date?|When do you expect to join?
+Are you able to work under tight deadlines?|Can you work under tight deadlines?
+Which version control tools have you worked with?|What version control tools have you used?
+How many projects have you delivered?|What is the number of projects you have delivered?
+What do you know about our products?|How much do you know about our products?
+Do you have any tattoos?|Have you got any tattoos?
+In which year did you graduate?|What year did you graduate?
+Did you serve in the armed forces?|Have you served in the armed forces?
+Are you currently pursuing any degree?|Are you pursuing any degree at the moment?
+What is the current size of your team?|How big is your team currently?
+Would you be happy to work in Chennai?|Are you willing to work in Chennai?
+What challenges do you face in your current role?|Which challenges do you face in your current job?
+Are you comfortable with frequent travel?|Would you be comfortable travelling frequently?
+Do you have any experience in customer support?|Have you worked in customer support?
+What is your total monthly income?|What is your total income per month?
+Do you have your own car?|Do you own a car?
+Have you ever been arrested?|Were you ever arrested?
+Which languages can you read and write?|What languages are you able to read and write?
+What made you apply for this role?|Why did you apply for this role?
+Are you open to working in a small team?|Would you be open to working in a small team?
+What is your highest qualification?|Which is your highest qualification?
+Do you have experience with cloud cost optimization?|Have you optimized cloud costs?
+How long is your commute?|What is the length of your commute?
+What would you change about your current job?|If you could, what would you change about your current job?
+Please share your LinkedIn URL|What is your LinkedIn URL?
+Can you provide a work sample?|Are you able to share a work sample?
+When can we call you?|What is a good time to call you?
+Do you have any pets?|Do you own any pets?
+Have you applied to us before?|Have you previously applied to us?
+Does your current employer know you are looking?|Is your current employer aware that you are looking?
+What is your date of birth?|When were you born?
+How do you organise your day?|How do you organize your day?
+Have you ever worked with a remote team?|Do you have experience working with remote teams?
+What is your comfort level with Linux?|How comfortable are you with Linux?
+Do you belong to any professional associations?|Are you a member of any professional associations?
+Do you have a driving licence and a car?|Do you have a car and a driving licence?
+Can you travel to client sites?|Are you able to travel to client locations?
+What was your role in the migration project?|Which role did you have in the migration project?
+Are you legally allowed to work in Ireland?|Do you have the legal right to work in Ireland?
+How many times have you changed jobs?|How often have you changed jobs?
+Are you presently on notice?|Are you currently serving your notice period?
+Do you have GST registration?|Are you registered for GST?
+What is your emergency contact's name?|What is the name of your emergency contact?
+Have you taught any courses?|Have you ever taught a course?
+What hours are you available?|Which hours are you available to work?
+What is your preferred working language?|Which language do you prefer to work in?
+Do you have any concerns about this role?|Is there anything about this role that concerns you?
+Will you be able to work overtime?|Can you work overtime?
+Do you mind working alone?|Are you okay with working alone?
+Which university did you attend?|What university did you go to?
+Have you ever worked with GraphQL?|Do you have GraphQL experience?
+Are you fully vaccinated?|Have you been fully vaccinated?
+What size of company do you prefer?|What is your preferred company size?
+How did you learn about this vacancy?|How did you find out about this vacancy?
+Do you have a stable internet connection at home?|Is your internet connection at home stable?
+What are your plans for the next five years?|What do you plan to do in the next five years?
+What is your blood type?|What is your blood group?
+Do you need a work permit?|Do you require a work permit?
+Are you able to work flexible hours?|Can you work flexible hours?
+Do you have a portfolio to share?|Can you share a portfolio?
+Do you have experience debugging network problems?|Have you debugged network problems?
+Which operating systems have you administered?|What operating systems do you have experience administering?
+Why are you leaving your current company?|What is your reason for leaving your current company?
+Describe your ideal manager|What is your ideal manager like?
+Has your visa ever been refused?|Have you ever had a visa refused?
+Which city do you live in?|In which city do you live?
+What is your shoe size?|What size shoes do you wear?
+Are you eligible for rehire at your last company?|Would your last company rehire you?
+Have you ever resigned without notice?|Did you ever resign without notice?
+What was the reason for your last job change?|Why did you last change jobs?
+Are you involved in any legal dispute?|Are you a party to any legal dispute?
+Do you have experience working in a bank?|Have you worked in a bank?
+Do you have a bank account?|Do you hold a bank account?
+Can you start immediately?|Are you available to start immediately?
+What are your salary expectations?|How much salary do you expect?
+Who recommended you for this job?|Who referred you for this job?
+Do you have an email address?|Is there an email address you use?
+Are you willing to be on call?|Would you be willing to be on call?
+Which skills do you want to improve?|What skills would you like to improve?
+Do you have a religious objection to weekend work?|Do you object to weekend work for religious reasons?
+Have you ever broken a production system?|Did you ever break a production system?
+What teams have you worked with?|Which teams did you work with?
+Do you drink alcohol?|Do you consume alcohol?
+What is your maximum travel distance?|How far are you willing to travel?
+Do you have a signed offer from another company?|Have you signed an offer from another company?
+How do you test your code?|What is your approach to testing your code?
+Are there any days you cannot work?|Which days can you not work?
+Do you have any outstanding fines?|Are there any outstanding fines against you?
+Can you operate a forklift?|Are you able to operate a forklift?
+What is your current shift?|Which shift do you currently work?
+Do you have experience using Jira?|Have you used Jira?
+Would you prefer a permanent contract?|Do you prefer a permanent contract?
+Have you ever received a warning at work?|Did you ever receive a warning at work?
+What are your monthly expenses?|How much are your monthly expenses?
+Do you hold shares in any competitor?|Do you own shares in any competitor?
+Is English your first language?|Is English your mother tongue?
+How many leaves did you take last year?|What was the number of leaves you took last year?
+Do you wear glasses?|Do you use glasses?
+[diff 4]
+When do you expect to join?|When did you join?
+Do you have vendor management experience?|Do you have vendor experience?
+Can you work under tight deadlines?|Can you set tight deadlines?
+How many projects have you delivered?|How many projects have you cancelled?
+How much do you know about our products?|How much do you use our products?
+What year did you graduate?|What year will you graduate?
+What year did you graduate?|What month did you graduate?
+Are you pursuing any degree?|Have you completed any degree?
+How big is your team?|How old is your team?
+What is the size of your team?|What is the location of your team?
+Are you willing to work in Chennai?|Do you work in Chennai?
+Are you willing to work in Chennai?|Are you willing to work in Kochi?
+Which challenges do you face in your current job?|Which challenges did you face in your previous job?
+What is your total income per month?|What is your total income per year?
+Do you own a car?|Do you rent a car?
+Have you ever been arrested?|Have you ever been audited?
+Why did you apply for this role?|Why did you apply for that role?
+Which languages can you read?|Which languages can you write?
+Are you open to working in a small team?|Are you open to working in a large team?
+What is your highest qualification?|What is your latest qualification?
+Have you optimized cloud costs?|Have you calculated cloud costs?
+Can you provide a work sample?|Can you provide a work permit?
+Do you have any pets?|Do you want any pets?
+Have you applied to us before?|Have you interviewed with us before?
+What is your date of birth?|What is your place of birth?
+Do you have experience working with remote teams?|Do you have experience working remotely?
+Are you a member of any professional associations?|Are you a leader of any professional associations?
+Do you have a driving licence and a car?|Do you have a driving licence or a car?
+Do you have a driving licence and a car?|Do you have a car?
+Can you travel to client sites?|Do you travel to client sites?
+What was your role in the migration project?|What was your role in the billing project?
+How many times have you changed jobs?|How many times have you changed cities?
+Are you currently serving your notice period?|Have you served your notice period?
+What is the name of your emergency contact?|What is the number of your emergency contact?
+Have you ever taught a course?|Have you ever taken a course?
+Which language do you prefer to work in?|Which language do you prefer to speak at home?
+Can you work overtime?|Do you work overtime?
+Are you okay with working alone?|Are you okay with working nights?
+Which university did you attend?|Which university did you apply to?
+Which university did you attend?|Which school did you attend?
+Are you fully vaccinated?|Are you partially vaccinated?
+What is your preferred company size?|What is your current company size?
+How did you find out about this vacancy?|When did you find out about this vacancy?
+What are your plans for the next five years?|What are your plans for the next two years?
+Do you require a work permit?|Do you have a work permit?
+Have you debugged network problems?|Have you caused network problems?
+Which operating systems have you administered?|Which operating systems have you developed?
+Why are you leaving your current company?|Why did you join your current company?
+What is your ideal manager like?|What is your current manager like?
+Has your visa ever been refused?|Has your visa ever been renewed?
+Have you ever refused a visa?|Have you ever been refused a visa?
+Which city do you live in?|Which city do you work in?
+Would your last company rehire you?|Would you rejoin your last company?
+Have you resigned?|Have you been asked to resign?
+Do you have experience working in a bank?|Do you have experience working with a bank?
+Do you have a bank account?|Do you have a bank loan?
+Can you start immediately?|Can you start next month?
+Who referred you for this job?|Whom would you refer for this job?
+Are you willing to be on call?|Are you currently on call?
+Which skills do you want to improve?|Which skills have you improved?
+Do you drink alcohol?|Do you sell alcohol?
+What is your maximum travel distance?|What is your minimum travel distance?
+Have you signed an offer from another company?|Have you received an offer from another company?
+How do you test your code?|How do you deploy your code?
+Which days can you not work?|Which days can you work?
+Can you operate a forklift?|Can you repair a forklift?
+What is your current shift?|What is your preferred shift?
+Would you prefer a permanent contract?|Would you prefer a temporary contract?
+Have you ever received a warning at work?|Have you ever given a warning at work?
+What are your monthly expenses?|What are your yearly expenses?
+Do you own shares in any competitor?|Do you own shares in this company?
+How many leaves did you take last year?|How many leaves did you take this year?
+Is English your first language?|Is English your second language?
+Do you have a sister?|Do you have a brother?
+Have you worked at night?|Have you worked at noon?
+Do you use Windows?|Do you use Linux?
+Do you test software?|Do you sell software?
+Were you the team lead?|Were you in the team?
+Did you plan the budget?|Did you exceed the budget?
+Do you support Python developers?|Do you write Python?
+Are you allergic to nuts?|Do you eat nuts?
+Is your degree complete?|Is your degree in progress?
+Do you have an uncle working here?|Do you have a friend working here?
+How many hours do you sleep?|How many hours do you work?
+What is the smallest team you have led?|What is the largest team you have led?
+Do you have experience in finance?|Do you have a degree in finance?
+Do you manage budgets?|Do you have a budget?
+Is your address permanent?|Is your job permanent?
+Can you attend on Monday?|Can you attend on Tuesday?
+Do you have a printer?|Do you have a printer at work?
+Do you like your job?|Do you like your boss?
+Do you have experience training staff?|Do you have experience as trained staff?
+Did you train the team?|Did the team train you?
+Have you ever hired a contractor?|Have you ever been hired as a contractor?
+Are you a contractor?|Are you an employee?
+What was your start date?|What was your end date?
+How many years did you work there?|How many months did you work there?
+Do you have experience with SAP on AWS?|Do you have experience with SAP?
+Do you have experience with Python or Java?|Do you have experience with Python and Java?
+Would you accept less than your current salary?|Would you accept your current salary?
+[same 5] first run 42/100
+What accounting software have you used?|Which accounting software do you have experience with?
+Do you currently hold any directorships?|Are you currently a director of any company?
+How many hours of sleep do you need?|What is the number of hours you sleep?
+Are you ready to start next week?|Can you start next week?
+What is your passport number?|Please enter your passport number
+Do you have experience teaching adults?|Have you ever taught adults?
+Which country issued your passport?|What is the issuing country of your passport?
+Have you completed a safety course?|Did you complete a safety course?
+Do you get along well with others?|Are you able to get along with others?
+Can you share your screen during the interview?|Are you able to share your screen during the interview?
+What time zone do you work in?|Which time zone do you work in?
+What is your expected notice buyout?|Please state your expected notice buyout
+Is your current role full time?|Do you currently work full time?
+Would you be comfortable reporting to a younger manager?|Are you comfortable reporting to a younger manager?
+Have you ever closed a deal alone?|Do you have experience closing deals alone?
+When did you last use Python?|When was the last time you used Python?
+What is the name of your college?|What is your college's name?
+Do you hold a CPR certificate?|Are you CPR certified?
+What did you like most about your last job?|What did you enjoy most about your last job?
+How many people were on your team?|What was the size of your team?
+Please confirm whether you are able to travel|Are you able to travel?
+Do you have a home printer?|Do you have a printer at home?
+Which frameworks do you know?|What frameworks are you familiar with?
+Do you have a criminal record?|Have you got a criminal record?
+How do you handle criticism?|How do you deal with criticism?
+What are your expectations for salary?|What are your salary expectations?
+Are you available for part-time work?|Can you work part-time?
+Have you ever audited a supplier?|Do you have experience auditing suppliers?
+Why did you choose engineering?|What made you choose engineering?
+Which newspapers do you read?|What newspapers do you read?
+Do you know how to drive?|Can you drive?
+Are you okay with a background check?|Are you comfortable with a background check?
+In what year were you born?|What year were you born?
+Do you have an accountant's licence?|Are you a licensed accountant?
+What is your weekly availability?|What is your availability per week?
+Do you have any plans to study further?|Are you planning to study further?
+What is your monthly rent?|How much is your monthly rent?
+Which team would you like to join?|What team would you prefer to join?
+Do you do volunteer work?|Do you volunteer?
+Have you had your work published?|Has your work been published?
+Do you live near our office?|Is your home near our office?
+What did you earn in your last job?|What was your salary in your last job?
+Are you a trained nurse?|Do you have nursing training?
+Do you have a health condition?|Do you suffer from a health condition?
+Who will be your guarantor?|What is the name of your guarantor?
+Can you handle multiple projects at once?|Are you able to handle several projects at the same time?
+What are the reasons for your interest in this position?|Why are you interested in this position?
+Do you have a uniform?|Do you own a uniform?
+How many sick days did you take last year?|What was the number of sick days you took last year?
+Would you work for a lower salary?|Are you willing to work for a lower salary?
+Is Hindi one of your languages?|Do you speak Hindi?
+What do you do for a living?|What is your occupation?
+Are you taking any medication?|Do you take any medication?
+Do you play any sports?|Which sports do you play?
+Have you ever dealt with angry customers?|Do you have experience dealing with angry customers?
+What is your marital status?|Are you married or single?
+Are you currently in India?|Are you in India at the moment?
+What are your computer skills?|Describe your computer skills
+Can you work in a noisy environment?|Are you able to work in a noisy environment?
+Do you have any upcoming travel plans?|Are you planning to travel soon?
+When will your degree be completed?|When will you complete your degree?
+What was your last drawn salary?|How much was your last drawn salary?
+Which department are you interested in?|What department interests you?
+Do you use any project management software?|Which project management software do you use?
+Do you need training on Excel?|Do you require Excel training?
+Are you a certified scrum master?|Do you have a scrum master certification?
+What is your greatest fear?|What do you fear most?
+Have you worked in retail before?|Do you have experience in retail?
+What is your nearest railway station?|Which railway station is nearest to you?
+Do you have a reference letter?|Can you provide a reference letter?
+How many children do you have?|What is the number of children you have?
+How long did you work at your last company?|What was the length of your employment at your last company?
+Do you speak any foreign languages?|Which foreign languages do you speak?
+Were you referred by an employee?|Did an employee refer you?
+Do you have any dietary requirements?|Do you have any dietary restrictions?
+Are you willing to be photographed?|Do you agree to be photographed?
+What is your current project?|Which project are you currently working on?
+Do you have a tax number?|Do you possess a tax number?
+What is your typing speed?|How fast can you type?
+How would your friends describe you?|What would your friends say about you?
+Have you worked for a non-profit?|Do you have non-profit experience?
+What would you do in your first 90 days?|How would you spend your first 90 days?
+Do you have reliable transportation to work?|Do you have reliable transport to work?
+Are you a veteran?|Do you identify as a veteran?
+Have you ever designed a logo?|Do you have experience designing logos?
+Please describe your management style|What is your management style?
+Are you willing to work alone at night?|Would you be willing to work alone at night?
+Do you want a permanent job?|Are you looking for a permanent job?
+What are your weekend plans?|What are you doing this weekend?
+Have you led any training sessions?|Have you conducted any training sessions?
+What percentage of your work is manual?|How much of your work is manual?
+Which client did you enjoy working with most?|What client did you like working with most?
+Do you have the ability to lift heavy boxes?|Are you able to lift heavy boxes?
+Do you have a deadline for your decision?|By when do you need to decide?
+Are you prepared to wear a uniform?|Are you willing to wear a uniform?
+Which of these shifts do you prefer?|What is your preferred shift among these?
+Do you require sponsorship for a work visa?|Will you need work visa sponsorship?
+How many cars do you own?|What is the number of cars you own?
+Is there a gap in your resume?|Do you have a gap in your resume?
+Can you name your last three employers?|Who were your last three employers?
+[diff 5]
+What accounting software have you used?|What accounting software have you sold?
+Are you a director of any company?|Do you report to a director of any company?
+How many hours do you need?|How many hours do you have?
+Can you start next week?|Did you start last week?
+What is your passport number?|What is your phone number?
+Have you taught adults?|Have you taught teenagers?
+Which country issued your passport?|Which country rejected your passport?
+Have you completed a safety course?|Have you designed a safety course?
+Can you share your screen during the interview?|Can you share your notes during the interview?
+Are you comfortable reporting to a younger manager?|Are you comfortable managing a younger person?
+When did you last use Python?|When did you first use Python?
+What did you like most about your last job?|What did you like least about your last job?
+Are you CPR certified?|Are you SCUBA certified?
+Which frameworks do you know?|Which frameworks do you avoid?
+How do you deal with criticism?|How do you give criticism?
+Can you work part-time?|Can you work full-time?
+Do you have experience auditing suppliers?|Do you have experience paying suppliers?
+Why did you choose engineering?|Why did you leave engineering?
+Can you drive?|Can you drive at night?
+Are you a licensed accountant?|Are you a licensed electrician?
+Do you volunteer?|Do you want to volunteer?
+Has your work been published?|Has your work been rejected?
+Do you live near our office?|Do you live far from our office?
+What was your salary in your last job?|What was your title in your last job?
+Do you have a health condition?|Do you have a health insurance?
+Who is your guarantor?|Who is your landlord?
+How many sick days did you take last year?|How many vacation days did you take last year?
+Are you willing to work for a lower salary?|Are you willing to work for a lower title?
+Do you speak Hindi?|Do you speak Tamil?
+Do you speak Hindi?|Do you teach Hindi?
+Do you take any medication?|Do you sell any medication?
+Do you play any sports?|Do you watch any sports?
+Are you married?|Are you divorced?
+Are you currently in India?|Are you often in India?
+Are you currently in India?|Are you from India?
+When will you complete your degree?|When did you start your degree?
+Which department are you interested in?|Which department are you in?
+Do you require Excel training?|Do you provide Excel training?
+Do you have a scrum master certification?|Do you want a scrum master certification?
+Have you worked in retail before?|Have you worked in wholesale before?
+What is your nearest railway station?|What is your nearest airport?
+Can you provide a reference letter?|Can you provide a cover letter?
+Did an employee refer you?|Did you refer an employee?
+Which project are you currently working on?|Which project did you last work on?
+How fast can you type?|How long can you type?
+Have you worked for a non-profit?|Have you donated to a non-profit?
+What would you do in your first 90 days?|What did you do in your first 90 days?
+Are you a veteran?|Are you related to a veteran?
+Have you designed logos?|Have you designed labels?
+What is your management style?|What is your manager's style?
+Are you looking for a permanent job?|Are you looking for a temporary job?
+Have you conducted any training sessions?|Have you attended any training sessions?
+How much of your work is manual?|How much of your work is automated?
+Which client did you like working with most?|Which client did you like working with least?
+Are you able to lift heavy boxes?|Are you able to lift light boxes?
+Are you willing to wear a uniform?|Are you required to wear a uniform?
+How many cars do you own?|How many cars do you need?
+Is there a gap in your resume?|Is there a mistake in your resume?
+Who were your last three employers?|Who were your last three managers?
+Have you worked in the office this week?|Have you worked in the office this month?
+Do you have experience in a call centre?|Do you have experience with a call centre software?
+Did you work in Mumbai?|Did you work in Pune?
+Do you work in shifts?|Can you work in shifts?
+Do you have a landline?|Do you have a mobile?
+What is your permanent address?|What is your current address?
+What is your permanent address?|What is your office address?
+Are you taller than 170 cm?|Are you shorter than 170 cm?
+Do you earn more than 10 LPA?|Do you earn less than 10 LPA?
+Is your experience mostly in testing?|Is your experience partly in testing?
+Do you only work remotely?|Do you also work remotely?
+Can you work every weekend?|Can you work every other weekend?
+Can you work two weekends a month?|Can you work two weekdays a month?
+Have you ever worked for us?|Have you ever worked with us?
+Have you applied for this job before?|Have you done this job before?
+Do you know anyone in our company?|Does anyone in our company know you?
+Is anyone in your family a doctor?|Is anyone in your family ill?
+Did you graduate with honours?|Did you graduate on time?
+Did you pay for your training?|Did your employer pay for your training?
+Is your visa a student visa?|Is your visa a tourist visa?
+Will you have a visa by June?|Will you need a visa by June?
+Are you a manager?|Do you want to be a manager?
+Do you manage a manager?|Does a manager manage you?
+How many teams do you manage?|How many people do you manage?
+Is your team remote?|Is your job remote?
+Do you prefer email?|Do you prefer phone?
+Can we email you?|Can you email us?
+Do you have Git experience?|Do you have GitHub experience?
+Have you used Java?|Have you used JavaScript?
+Do you have experience with AWS Lambda?|Do you have experience with AWS?
+Do you have experience administering Linux?|Do you have experience using Linux?
+Have you written unit tests?|Have you written integration tests?
+Have you deployed to production?|Have you deployed to staging?
+Have you migrated from AWS to Azure?|Have you migrated from Azure to AWS?
+Is your notice period more than 30 days?|Is your notice period 30 days?
+Do you have experience with C?|Do you have experience with C++?
+Are you comfortable with cold calling?|Are you good at cold calling?
+Do you have a second passport?|Do you have a passport?
+Was your last job in finance?|Is your next job in finance?
+Do you have children in school?|Do you have children in college?
+Do you object to a drug test?|Do you agree to a drug test?
+[diff 6]
+What is your expected salary?|What is your current salary?
+How much is your current salary?|How much is your expected salary?
+Are you looking for a job?|Do you have a job?
+Do you want a job change?|Did you have a job change?
+Are you registered for GST?|Are you exempt from GST?
+Are you a member of a union?|Are you a leader of a union?
+When does your contract end?|When does your contract start?
+When was your last promotion?|When is your next promotion?
+How long is your commute?|How far is your commute?
+How long have you lived in Pune?|How long did you live in Pune?
+How long have you worked with Docker?|How long have you worked with Podman?
+Why did you leave your last job?|What do you miss about your last job?
+What is the reason for your job change?|What is the date of your job change?
+What attracted you to this role?|What worries you about this role?
+Is there anything that would prevent you from travelling?|Is there anything that would help you with travelling?
+What do you want from your next role?|What do you want from your manager?
+Do you have any allergies?|Do you have any allergies to medication?
+Are you allergic to nuts?|Are you allergic to milk?
+Are you good at maths?|Are you good at physics?
+Do you have good communication skills?|Do you have good leadership skills?
+Are you under contract with another employer?|Were you under contract with another employer?
+Can you work on Saturdays?|Can you work on Sundays?
+Can you work weekends?|Can you work weekdays?
+Would you work for a competitor?|Do you work for a competitor?
+Are you a certified welder?|Are you a trained welder?
+Do you have experience with database migration?|Do you have experience with database backup?
+Do you have experience with cloud migration?|Do you have experience with cloud automation?
+Have you worked in finance?|Have you worked with finance?
+Do you have experience in sales?|Do you have a degree in sales?
+How many employees does your company have?|How many offices does your company have?
+How many teams do you lead?|How many teams have you led?
+What was your final grade?|What was your expected grade?
+What is your monthly income?|What is your annual income?
+What is your monthly income?|What is your spouse's monthly income?
+Please provide your phone number|Please provide your manager's phone number
+Please enter your passport number|Please enter your passport expiry date
+Please indicate whether you have a visa|Please indicate whether you need a visa
+Please confirm whether you can travel|Please confirm whether you have travelled
+Did you ever fail an exam?|Did you ever skip an exam?
+Were you ever arrested?|Were you ever convicted?
+Has your visa ever been refused?|Has your visa ever been cancelled?
+Are you vaccinated?|Do you want to be vaccinated?
+Are you fully vaccinated?|Are you vaccinated?
+What is your blood type?|What is your father's blood type?
+What percentage of your time is spent coding?|What percentage of your time is spent testing?
+Which country were you born in?|Which country do you live in?
+Which country were you born in?|Which country was your father born in?
+In which year did you graduate?|In which year did you start college?
+From which date can you start?|Until which date can you stay?
+Are you willing to accept a contract role?|Have you accepted a contract role?
+Are you subject to a non-compete agreement?|Are you subject to a confidentiality agreement?
+Are you under 18?|Are you over 18?
+Have you completed 18 years of age?|Have you completed 21 years of age?
+What tools do you use at work?|What tools do you use at home?
+Do you use Terraform at work?|Do you use Terraform?
+Do you have a dog at home?|Do you have a dog at work?
+Describe your current role|Describe your ideal role
+Describe your strengths|Describe your weaknesses
+What do you do in your free time?|How much free time do you have?
+Is there a person you would recommend?|Is there a person who recommended you?
+Are you available for full-time work?|Are you available for part-time work?
+Do you have a preferred location?|What is your current location?
+How comfortable are you with Linux?|How comfortable are you with Windows?
+How old are you?|How old is your degree?
+What is your height?|What is your weight?
+Can you share your screen?|Can you share your salary slip?
+Do you belong to a scheduled caste?|Do you belong to a scheduled tribe?
+Are you a US citizen?|Are you a UK citizen?
+Do you have a valid US visa?|Do you have a valid US work permit?
+Do you have a valid US visa?|Do you have a valid UK visa?
+Have you been promoted this year?|Were you promoted last year?
+Did you attend training this year?|Did you attend training this month?
+What are your plans for the next year?|What were your plans for the last year?
+Have you managed several projects?|Have you managed one project?
+Have you ever had a job offer withdrawn?|Have you ever withdrawn from a job offer?
+Did you resign or were you dismissed?|Did you resign?
+Have you hired more than ten people?|Have you hired fewer than ten people?
+Is this your first job?|Is this your second job?
+Do you have relatives at our company?|Do you have friends at our company?
+Do you have relatives working in the government?|Do you have relatives working at this company?

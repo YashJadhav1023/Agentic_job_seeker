@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 
 import core
+from question_meaning import _PEOPLE
 
 SAME, LIKELY, DIFFERENT = "same", "likely", "different"
 # text: the wording on the form. english: the same question in clean English (the text itself when it is not known).
@@ -94,8 +95,7 @@ _DECISIVE = [re.compile(rf"\b(?:{words})\b") for words in (
     r"expected|expect|desired|preferred|future|target",
     r"previous|previously|last|past|former|formerly|prior|earlier",
     r"days?|daily", r"weeks?|weekly", r"months?|monthly", r"years?|yearly|annual|annually", r"hours?|hourly",
-    r"manager|supervisor", r"references?|referees?", r"emergency", r"father|mother|parents?|spouse|partner|children",
-    r"contact (?:person|name)|person to contact|next of kin|nominee|guardian|relatives?|friends?|colleagues?|beneficiary|representative",
+    *_PEOPLE.split("|"), r"contact (?:person|name)|person to contact|beneficiary|representative",  # whose data it is
     r"employer|company|organi[sz]ation", r"employees?", r"recruiter|agency",
     r"home", r"work|office|business", r"permanent", r"temporary", r"alternat\w*|secondary|second|other", r"primary|main",
     r"minimum|min|at least", r"maximum|max|at most", r"first|given", r"middle", r"family|surname",
@@ -133,6 +133,9 @@ def default_matcher(new: Question, saved: Question) -> str:
     a_text, b_text = new.english or new.text, saved.english or saved.text
     if norm(a_text) == norm(b_text):
         return SAME
+    parts = form_qa._same(a_text, b_text)
+    if parts in (SAME, DIFFERENT):
+        return parts
     canon = form_qa.canonical_question(a_text)
     if canon is not None and canon == form_qa.canonical_question(b_text):
         return SAME
@@ -237,6 +240,11 @@ def _comparable(text: str, reading: Reading) -> bool:
 def compare(new: Question, saved: Question) -> str:
     """The matcher's verdict inside the limits no matcher may cross."""
     import form_qa
+    places = [form_qa.place(q.text) for q in (new, saved)]
+    if places[0][1] or places[1][1]:  # a label that only has a meaning in its section, or on its own form
+        return SAME if places[0][1] != form_qa._ONCE and form_qa._storage_key(new.text, new.company, new.location) == form_qa._storage_key(
+            saved.text, saved.company, saved.location) else DIFFERENT
+    new, saved = new._replace(text=places[0][0]), saved._replace(text=places[1][0])
     new_scope = _scope(new.text, new.company, new.location)
     saved_scope = _scope(saved.text, saved.company, saved.location)
     known = "__unknown_" not in new_scope
@@ -247,6 +255,11 @@ def compare(new: Question, saved: Question) -> str:
     same_employer = not form_qa._hidden_employer(new.company) and form_qa.key(new.company) == form_qa.key(saved.company)
     a, b = read(new.text, new.company), read(saved.text, saved.company)
     trusted = min(a.confidence, b.confidence) >= _TRUSTED
+    parts = form_qa._same(new.text, saved.text, company=new.company, saved_company=saved.company, location=new.location, saved_location=saved.location)
+    if parts == DIFFERENT:
+        return DIFFERENT  # a part that decides is not equal
+    if parts == SAME and (known and same_employer or _portable(new.text, new.company) and _portable(saved.text, saved.company, saved.answer)):
+        return SAME if trusted else LIKELY
     named = _named(a.english)
     if named:
         # The form filler already treats equal dedicated forms as one question; nothing else is comparable to them.
@@ -322,7 +335,7 @@ def aliased(question: str, company: str = "", options: list | None = None, kind:
     """(answer, saved question) through a stored alias of this exact wording: the target's CURRENT answer, if this form
     can take it. Used by form_qa.equivalent_answer."""
     import form_qa
-    if form_qa.is_location_dependent(question):
+    if form_qa.is_location_dependent(question) or form_qa.place(question)[1]:
         return None
     with form_qa._db() as c:
         rows = c.execute("SELECT a.scope AS alias_scope,q.* FROM question_alias a JOIN form_qa q ON q.qkey=a.target_qkey "
@@ -469,6 +482,23 @@ def _options(row) -> list:
         return []
 
 
+def follow_key(c, old: str, new: str, promoted: bool = True) -> None:
+    """A saved question is stored under another key now: links, copies and waiting employers follow, and so does the profile
+    value it gave (promoted), unless that value belongs to an answer that is no longer in force."""
+    c.execute("UPDATE question_alias SET target_qkey=? WHERE target_qkey=?", (new, old))
+    for table, column in (("question_copy", "qkey"), ("question_copy", "target_qkey"), ("question_waiter", "qkey"), ("question_claim", "qkey")):
+        c.execute(f"UPDATE OR IGNORE {table} SET {column}=? WHERE {column}=?", (new, old))
+        c.execute(f"DELETE FROM {table} WHERE {column}=?", (old,))
+    c.execute("DELETE FROM question_copy WHERE qkey=target_qkey")
+    for row in c.execute("SELECT key,value FROM kv WHERE key LIKE 'profile_promotion:%'").fetchall() if promoted else ():
+        layers = json.loads(row["value"])
+        mine = [x for x in (layers if isinstance(layers, list) else [layers]) if isinstance(x, dict) and x.get("qkey") == old]
+        if mine:
+            for layer in mine:
+                layer["qkey"] = new
+            c.execute("UPDATE kv SET value=? WHERE key=?", (json.dumps(layers), row["key"]))
+
+
 def after_delete(c, qkey: str, question: str) -> list[tuple]:
     """A saved question was deleted: its aliases go, and so do the copies of its answer."""
     gone = [(a["question"], a["answer"], None, a["qkey"], a["scope"]) for a in c.execute(
@@ -577,8 +607,8 @@ def release_answered(question: str, company: str = "", location: str = "", url: 
     from screening_answers import skill_question
     try:
         skill = skill_question(question)
-        key = (form_qa._storage_key(f"Skill experience years: {skill}") if skill else
-               form_qa._storage_key(question, form_qa.canonical_company(company, url), location))[0]
+        key = (form_qa._storage_key(f"Skill experience years: {skill}")[0] if skill else
+               form_qa.stored_key(question, form_qa.canonical_company(company, url), location, url))
         release_waiting(qkey=key)
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("Could not release the jobs that waited for an answer")
@@ -607,7 +637,7 @@ def link_answered(question: str, options: list | None = None, company: str = "",
     asking. -> True when a new link was stored, so the form's own rules can look again. Never on a mere likeness, never
     when employers were given different answers."""
     import form_qa
-    if kind == "file" or group or multi or not norm(question) or not form_qa.is_semantic_eligible(question):
+    if kind == "file" or group or multi or not norm(question) or not form_qa.is_semantic_eligible(question) or form_qa.place(question)[1]:
         return False
     try:
         # Translated even when nothing is saved yet: the answer to this question must be found from other languages later.
@@ -652,7 +682,7 @@ def suggest(question: str, options: list | None = None, company: str = "", locat
     import form_qa
     from career_apply_decide import explicit_bool
     options = [str(o) for o in options or []]
-    if kind in ("checkbox", "file") or group or multi or not norm(question) or (options and _yes_no(options)):
+    if kind in ("checkbox", "file") or group or multi or not norm(question) or form_qa.place(question)[1] or (options and _yes_no(options)):
         return None
     try:
         rows = [r for r in form_qa._saved_rows() if not r["context"] and "@" not in (r["scope"] or "")

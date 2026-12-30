@@ -1,6 +1,6 @@
 """How many form questions are answered, asked or answered wrongly, for any checkout of the backend.
 
-  python tools/answer_coverage.py [--root BACKEND] [--sets confusing,ordinary,corpus,rules,meaning] [--out result.json]
+  python tools/answer_coverage.py [--root BACKEND] [--sets confusing,ordinary,corpus,rules,meaning,same] [--out result.json]
 
 --root lets an exported older commit be measured with today's questions. Sets:
   confusing  210 confusing questions through the four production entry points (tests/test_confusing_questions.py)
@@ -8,6 +8,7 @@
   corpus     the 344 positive and 302 look-alike pairs of tests/test_same_question_corpus.py
   rules      tests/test_question_canonical.py and tests/test_question_equivalence.py
   meaning    question_meaning alone: the stored answer of each question, or the words nobody understood
+  same       question_meaning.same_question alone: rewordings and look-alikes of tests/fixtures/same_meaning_pairs.txt
 Everything is synthetic. No network, no real profile, no language model. Sets that need a browser are not here."""
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 RETYPED = {"How soon can you join?": "30 days"}  # the contract changes this expected value with step 4; "30" alone has no unit
-SETS = ("confusing", "ordinary", "corpus", "rules", "meaning")
+SETS = ("confusing", "ordinary", "corpus", "rules", "meaning", "same")
 
 
 def _isolate(root: Path, work: Path) -> dict:
@@ -145,6 +146,15 @@ def meaning(work: Path) -> dict:
     return out
 
 
+def same(work: Path) -> dict:
+    """Of the look-alikes no pair may be "same", of the rewordings none "different"."""
+    import test_same_meaning as t
+    out = {part: dict(Counter(t.same_question(*pair, t.ACME) for pair in pairs)) for part, pairs in t.PAIRS.items()}
+    for part in ("positive", "negative"):
+        out[f"corpus {part}"] = dict(Counter(t.same_question(*t._corpus(c)) for c in t.CORPUS[part]))
+    return out
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", type=Path, default=HERE)
@@ -160,7 +170,7 @@ def main() -> int:
         for name in a.sets.split(","):
             if name == "meaning" and not (root / "hub" / "question_meaning.py").exists():
                 continue
-            out[name] = {"confusing": confusing, "ordinary": ordinary, "meaning": meaning}[name](work) if name not in ("corpus", "rules") \
+            out[name] = {"confusing": confusing, "ordinary": ordinary, "meaning": meaning, "same": same}[name](work) if name not in ("corpus", "rules") \
                 else {"corpus": corpus, "rules": rules}[name](root, env)
     text = json.dumps(out, indent=1, ensure_ascii=False)
     if a.out:

@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace
 from datetime import date, datetime
 from functools import lru_cache
 from urllib.parse import unquote, urlparse
@@ -17,6 +18,7 @@ from urllib.parse import unquote, urlparse
 import requests
 
 import core
+from locale_options import CITY_ALIAS, CITY_COUNTRY, _NAMES
 from screening_answers import NEGATION_RX, experience_skills, skill_presence, skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
@@ -63,9 +65,14 @@ _LOCATION_DEPENDENT = re.compile(
     r"in[- ]office|on[- ]site|onsite|commut\w*|work(?:ing)?\s+from\s+(?:the\s+)?office|location\s+requirements?|"
     r"country\s+where\s+this\s+(?:role|job|position|vacancy)|"
     r"where\s+this\s+(?:role|job|position|vacancy)\s+is\s+(?:located|posted|based)|in\s+this\s+country)\b", re.I)
-_CITY_COUNTRY = {c: "india" for c in ("pune", "mumbai", "bengaluru", "bangalore", "hyderabad", "chennai", "delhi",
-                                      "new delhi", "noida", "gurgaon", "gurugram", "kolkata", "ahmedabad", "kochi")}
-_CITY_COUNTRY["london"] = "united kingdom"
+# The shared table of cities, with the country names and city spellings that the older callers of this module use.
+_CITY_NAMES = {**{a: c for a, c in CITY_ALIAS.items() if a not in ("bengaluru", "gurugram")}, "bangalore": "bengaluru", "gurgaon": "gurugram"}
+_CITY_COUNTRY = {city: _NAMES[iso][0].casefold() for city, iso in CITY_COUNTRY.items()}
+_CITY_COUNTRY.update({alias: _CITY_COUNTRY[city] for alias, city in CITY_ALIAS.items()})
+# Alone in a job location these may be another place of the same name (Dublin in Ohio, Vancouver in Washington). An answer
+# that depends on the country is then kept for this place, not for a guessed country.
+_NOT_ONLY_THERE = set("dublin|birmingham|manchester|bristol|edinburgh|melbourne|perth|vienna|rome|milan|paris|berlin|hamburg|frankfurt|geneva|lisbon|amsterdam|warsaw|"
+                      "vancouver|ottawa|brisbane|prague|lyon|san jose".split("|"))
 _EXTRA_COUNTRY_ALIASES = {"turkiye": "turkey"}
 _UK_DOTTED_RX = re.compile(r"\bu\s+k\b")
 _AMBIGUOUS_MODIFIED_RX = re.compile(r"\b(?:new\s+jersey|isle\s+of\s+man|west\s+virginia|new\s+mexico)\b")
@@ -104,7 +111,7 @@ def location_country_key(location: str) -> str:
         found = _extract_countries(part, profile=True)
         if found:
             return sorted(found)[0]
-        if len(raw_parts) == 1 and folded in _CITY_COUNTRY:
+        if len(raw_parts) == 1 and folded in _CITY_COUNTRY and folded not in _NOT_ONLY_THERE:
             return _CITY_COUNTRY[folded]
     folded = fold(location)
     if folded in ("remote", "remote only"):
@@ -228,38 +235,39 @@ _START_DATE_RX = re.compile(
     r"what is the (?:soonest|earliest) (?:possible )?date you (?:can|could) (?:start|join)(?: us)?|(?:earliest possible )?date of (?:joining|start)(?: earliest possible)?")
 _BASED_RX = re.compile(r"(?:(?:are you|do you|i am|i) )?(?:currently |presently |now )?(?:based|located|living|live|residing|reside|staying)"
                        r"(?: out)? (?:of|in|at|from) (?:the )?(.+?)(?: city)?(?: currently| now| at present| right now)?")
-_CITY_NAMES = {"bangalore": "bengaluru", "gurgaon": "gurugram", "bombay": "mumbai", "madras": "chennai",
-               "calcutta": "kolkata", "new delhi": "delhi", "trivandrum": "thiruvananthapuram", "poona": "pune"}
 _WORKED_HERE_RX = re.compile(
     r"(?:have you (?:(?:previously|ever|formerly) )?(?:been )?(?:worked|employed)|(?:previously|ever|formerly) (?:been )?(?:worked|employed)) "
     r"(?:for|at|by|with) (.+?)(?: (?:previously|before|in the past))?"
     r"(?: in an? (?:full time|part time|contract(?:or)?|intern(?:ship)?|or| )+ capacity|(?: including)? as an? (?:contractor|intern|employee|or|an?| )+)?")
 
 
-_LIVE = r"(?:do|are) you (?:currently |presently |now )?(?:live|living|reside|residing|based|located|staying)(?: in)?"
-_NAMED_YEARS = r"(?:professional |work |working )*"
 # Facts about the candidate that forms ask for in many fixed ways. Each pattern must cover the whole question.
-_FACT_FORMS = tuple((name, re.compile(rx)) for name, rx in (
-    ("notice_days", r"(?:(?:what is )?(?:your )?(?:current |official |standard )?notice period(?: in)? days|how many days(?: of)? notice (?:do you (?:have|need|must)|must you|are you required)(?: to (?:serve|give))?(?: (?:to )?(?:your )?(?:current )?employer)?|"
-                    r"(?:specify |enter )?(?:the )?number of days in your notice period)"),
-    ("city", rf"(?:what is )?(?:your )?current city|(?:in )?(?:which|what) city {_LIVE}|(?:what is )?(?:your )?(?:current )?city of residence|"
-             r"where are you (?:currently )?(?:based|living|located)(?: (?:currently|now|right now|at the moment))? city"),
-    ("country", rf"(?:what is )?(?:your )?current country|(?:in )?(?:which|what) country {_LIVE}|(?:what is )?(?:your )?(?:current )?country of (?:current )?residence"),
-    ("degree_level", r"(?:what is )?(?:your |the )?highest (?:level of )?(?:education|(?:education|educational) qualification|qualification|degree)(?: level)?"
-                     r"(?: (?:you have )?(?:attained|completed|earned|obtained|achieved))?"),
-    ("university", r"(?:what is )?(?:the )?(?:name of )?(?:the |your )?(?:college|university)(?:(?: or| and)? (?:college|university))?(?: name| attended)?|"
-                   r"(?:which|what) (?:university|college) did you attend"),
-    ("grad_year", r"(?:what (?:is|was) )?(?:your )?(?:graduation year|year of (?:grad|graduation|passing|completion))|(?:in )?(?:which|what) year did you graduate"),
-    ("major", r"(?:what (?:is|was) )?(?:your )?(?:major|field of study|major field of study)"),
-    ("total_years", rf"(?=.*\b(?:total|overall)\b)(?:(?:(?:how many|(?:total )?number of) )?(?:total )?years of (?:total |overall )?{_NAMED_YEARS}experience(?: do you have)?(?: in total)?|"
-                    rf"(?:what is )?(?:your )?(?:total|overall) {_NAMED_YEARS}experience(?: in)? years|how many years have you been working (?:professionally )?in total)"),
+# Known facts are read by question_meaning.TOPICS. These two are no profile fact, so they have no topic.
+_OTHER_FORMS = tuple((name, re.compile(rx)) for name, rx in (
     ("github_user", r"(?:what is )?(?:your )?github (?:username|user name|handle)"),
     ("team_size", r"how many (?:people|employees|team members|engineers) do you (?:currently )?manage|(?:what is )?(?:the )?size of the team (?:that )?you (?:currently )?manage|"
                   r"how (?:large|big) is the team (?:that )?you (?:currently )?manage"),
-    ("driving_licence", r"(?:do you (?:currently )?(?:have|hold|possess)|are you in possession of|have you got) (?:a )?(?:current )?valid (?:driving|driver s?|drivers) licen[cs]e"),
-    ("passport", r"(?:do you (?:currently )?(?:have|hold|possess)|are you in possession of|have you got) (?:a )?(?:current )?valid passport"),
 ))
-_TOTAL_YEARS_RX = dict(_FACT_FORMS)["total_years"]
+# topic -> (name of the form, what the question itself must say). A box "Notice period" may be answered "1 month" and
+# "Location" with a region, so only a question that names the unit or the thing has one kind of answer.
+_TOPIC_FORMS = {"notice": ("notice_days", r"days"), "years": ("total_years", r"(?=.*\b(?:total|overall)\b)(?!.*\bmonths?\b)"), "city": ("city", "city"), "country": ("country", ""),
+                "degree_level": ("degree_level", ""), "university": ("university", ""), "grad_year": ("grad_year", ""), "branch": ("major", ""),
+                "driving_licence": ("driving_licence", "valid"), "passport": ("passport", "valid")}
+
+
+@lru_cache(maxsize=16384)
+def _topic_form(question: str) -> str:
+    """The name of the plain profile fact an English question asks for ("notice_days", "city"), else ""."""
+    from question_canonical import canonical
+    from question_meaning import Scope, understand
+    asked = understand({"label": question})
+    name, says = _TOPIC_FORMS.get(asked.topic, ("", ""))
+    if (not name or asked.shape != "question" or asked.subject != "me" or asked.negated or asked.rest or asked.parts or asked.context
+            or replace(asked.scope, period="") != Scope() or not all(re.search(says, text, re.I) for text in (question, asked.english)) or canonical(question).language != "en"):
+        return ""
+    return name
+
+
 _DATE_HINT_RX = re.compile(r"\(?\b(?:dd|tt|gg|jj|mm)[./-](?:mm|dd)[./-](?:yy|yyyy|jjjj|aaaa|rrrr)\b\)?", re.I)
 _LANGUAGE_LEVEL_RX = re.compile(
     r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)")
@@ -374,7 +382,8 @@ def canonical_question(question: str) -> tuple | None:
     text = str(question or "").strip()
     if not text or len(text) >= 295 or is_raw_field_key(text):
         return None  # form_qa keeps 300 characters, so a longer question may differ after them
-    if _TOTAL_YEARS_RX.fullmatch(_plain_question(text)):
+    fact = _topic_form(text)
+    if fact == "total_years":
         return ("total_years",)  # before the skills: "What is your total experience (years)?" names none
     skills = experience_skills(text)
     if skills:
@@ -396,7 +405,9 @@ def canonical_question(question: str) -> tuple | None:
         return ("last_working_day",)
     if _START_DATE_RX.fullmatch(plain):
         return ("start_date",)
-    for name, rx in _FACT_FORMS:
+    if fact:
+        return (fact,)
+    for name, rx in _OTHER_FORMS:
         if rx.fullmatch(plain):
             return (name,)
     level = _LANGUAGE_LEVEL_RX.fullmatch(plain)
@@ -505,9 +516,11 @@ def _fits_question(canon: tuple, answer: str, options: list, kind: str) -> str |
 
 
 def _saved_rows() -> list:
+    """Answered questions that may be compared with another wording: never those that only have a meaning in their section."""
     with _db() as c:
-        return c.execute("SELECT qkey,question,answer,options,company,scope,context,answered_at,location FROM form_qa "
+        rows = c.execute("SELECT qkey,question,answer,options,company,scope,context,answered_at,location,multi FROM form_qa "
                          "WHERE answer IS NOT NULL AND TRIM(answer)<>'' ORDER BY answered_at DESC, id DESC").fetchall()
+    return [r for r in rows if not _in_context(r) and (r["context"] or r["multi"] or _read_place(r["question"])[2])]
 
 
 def _agree(found: list) -> tuple[str, str] | None:
@@ -532,16 +545,21 @@ def _said_in_english(row) -> dict:
 _FOREIGN_YES_NO = {"tak", "nie", "ja", "nein", "oui", "non", "si", "sì", "sí", "sim", "nee", "haan", "nahi", "não", "nao"}
 
 
+def _time_for(seconds: float) -> float:
+    """How long a model may take now: a job that is nearly out of time needs what is left for the form itself."""
+    try:
+        from selected_apply import job_time_left, owner_time_left
+        left = min((x for x in (job_time_left(), owner_time_left()) if x is not None), default=None)
+        return seconds if left is None else min(seconds, left - 30)
+    except Exception:  # noqa: BLE001 - outside a job there is no limit
+        return seconds
+
+
 def translate_saved_questions(more: list | None = None, seconds: float = 20) -> int:
     """English readings for the saved questions (and `more` new ones) that have none yet. Asked for in one request and
     kept permanently, so old rows are translated when they are first needed and never again. -> how many were added."""
     import question_canonical
-    try:  # a job that is nearly out of time needs what is left for the form itself
-        from selected_apply import job_time_left, owner_time_left
-        left = min((x for x in (job_time_left(), owner_time_left()) if x is not None), default=None)
-        seconds = seconds if left is None else min(seconds, left - 30)
-    except Exception:  # noqa: BLE001 - outside a job there is no limit
-        pass
+    seconds = _time_for(seconds)
     if seconds <= 0:
         return 0
     with _db() as c:
@@ -593,10 +611,59 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
     return None
 
 
+@lru_cache(maxsize=65536)
+def _same(new: str, saved: str, options: tuple = (), saved_options: tuple = (), kind: str = "text", company: str = "", saved_company: str = "",
+          location: str = "", saved_location: str = "") -> str:
+    """question_meaning.same_question for two questions with the choices they offer: same, different or unknown."""
+    from question_meaning import same_question
+    return same_question({"label": new, "kind": kind, "options": [{"text": o} for o in options]}, {"label": saved, "options": [{"text": o} for o in saved_options]},
+                         {"company": company, "location": location}, {"company": saved_company, "location": saved_location})
+
+
+def _same_as_row(question: str, row, opts: list, kind: str, company: str, location: str) -> str:
+    try:
+        offered = tuple(str(o) for o in json.loads(row["options"] or "[]"))
+    except (ValueError, TypeError):
+        offered = ()
+    return _same(question, row["question"], tuple(str(o.get("text") or "") for o in opts), offered, kind, company, row["company"] or "", location, row["location"] or "")
+
+
+def _understood_answer(question: str, company: str, location: str, opts: list, kind: str) -> tuple[str, str] | None:
+    """The answer to a saved question whose every part was read and is equal to this one's."""
+    import question_guard
+    here = scope_for(question, company, location)
+    if "__unknown_location__" in here:
+        return None
+    portable = "@" not in here and _reads_portable(question, company)
+    own, other = [], []
+    for row in _saved_rows():  # newest first
+        mine = key(row["company"]) == key(company) and not _hidden_employer(company)
+        if row["context"] or row["multi"] or str(row["answer"]).startswith("[") or not (mine or portable):
+            continue
+        if "@" in here or "@" in (row["scope"] or ""):
+            if here != row["scope"]:
+                continue  # permission to work and the like: one employer and one country
+        elif not mine and not is_portable(row["question"], row["company"], row["answer"]):
+            continue
+        if _same_as_row(question, row, opts, kind, company, location) != "same":
+            continue
+        answer = _fits_question(canonical_question(question) or ("text",), row["answer"], opts, kind)
+        if answer is not None and kind != "checkbox":  # in the words and the language of this form, or not at all
+            answer = question_guard._written(answer, row["question"], row["company"] or "", question, company, [str(o.get("text") or "") for o in opts])
+        if answer is None:
+            continue
+        (own if mine else other).append((answer, row["question"]))
+    return own[0] if own else _agree(other)
+
+
 def equivalent_answer(question: str, company: str = "", options: list | None = None,
-                      kind: str = "text", location: str = "") -> tuple[str, str] | None:
+                      kind: str = "text", location: str = "", context: str = "") -> tuple[str, str] | None:
     """(answer, saved question) of an already answered question that asks exactly the same thing in other words,
-    also when another employer asked it. Deterministic; None unless the canonical forms are equal."""
+    also when another employer asked it. Deterministic; None unless every part of both questions is equal. A question that
+    only has a meaning in its section (`context`, see place()) equals no other one."""
+    question, inside = place(question)
+    if context or inside:
+        return None
     try:
         import question_guard
         confirmed = question_guard.aliased(question, company, options, kind)
@@ -614,6 +681,21 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     if own_answer:
         return own_answer
     canon = canonical_question(question)
+    found = _canonical_answer(canon, question, company, opts, kind)
+    if found or (canonical_question(_english(question, company)) or canon or ("text",))[0] != "text":
+        return found  # a dedicated form is compared completely, the kind of answer included
+    try:
+        import question_own_employer
+        if (question_own_employer.form(question) or ("",))[0] == "employee_of":
+            return None  # "Yes, I worked there" does not say as what; a No was used above
+        return _understood_answer(question, company, location, opts, kind)
+    except Exception:  # noqa: BLE001 - optional: the caller asks instead
+        logging.getLogger(__name__).warning("Could not compare the parts of two questions")
+        return None
+
+
+def _canonical_answer(canon: tuple | None, question: str, company: str, opts: list, kind: str) -> tuple[str, str] | None:
+    """equivalent_answer for questions with one of the known canonical forms."""
     if canon is None or (canon[0] == "text" and not _reads_portable(question, company)):
         return None
     if canon[0] == "salutation" and (question.casefold().startswith("how ") or question.strip(" *:").casefold().startswith("title")) and not any(
@@ -752,8 +834,11 @@ def _model_picks(question: str, candidates: list[str]) -> int | None:
     cfg = llm.cfg()
     if cfg.get("provider") == "kiro" or not llm.available(cfg)[0]:
         return None
+    seconds = _time_for(min(10, int(cfg.get("timeout_sec") or 10)))
+    if seconds < 2:
+        return None  # not remembered: the next job has time to ask
     _LLM_CHECKS[cache_key] = None
-    cfg = dict(cfg, fallback_provider="", timeout_sec=min(10, int(cfg.get("timeout_sec") or 10)))
+    cfg = dict(cfg, fallback_provider="", timeout_sec=int(seconds))
     prompt = (
         "A job applicant answered the SAVED questions before. Decide whether the NEW question is one of them in other "
         "words, so that the earlier answer is certainly also the correct answer to it. It is NOT the same when the two "
@@ -790,7 +875,7 @@ def _index_answer(qkey: str, question: str, answer: str, scope: str) -> None:
 
 def semantic_match(question: str, company: str = "", options: list | None = None,
                    kind: str = "text", intent_name: str = "", location: str = "",
-                   allow_model: bool = False) -> tuple[str, str] | None:
+                   allow_model: bool = False, context: str = "") -> tuple[str, str] | None:
     """Saved answer to a question with the same meaning: from this scope, or from any employer when both questions are
     about the candidate alone. Similarity only proposes; guards_pass, the content words or (allow_model) the model
     must confirm that it is the same question."""
@@ -800,6 +885,9 @@ def semantic_match(question: str, company: str = "", options: list | None = None
     if not is_semantic_eligible(question, intent_name):
         return None
     scope = scope_for(question, company, location)
+    question, inside = place(question)
+    if context or inside:
+        return None
     portable = _reads_portable(question, company)
     if not portable and (scope == "__unknown_company__" or scope.endswith("@__unknown_location__")):
         return None
@@ -859,6 +947,7 @@ def semantic_match(question: str, company: str = "", options: list | None = None
             exact = lambda text: set(_EXACT_RX.findall(text))
             if any(ch.isalpha() and not ch.isascii() for ch in question):
                 return None  # decide() asks again with the English reading, whose words can be checked
+            ranked = [item for item in ranked if _same_as_row(question, item[1], opts, kind, company, location) != "different"]
             shortlist = [row for _, row in ranked if _text_form(row["question"])[0] == polar
                          and exact(plain) == exact(_plain_question(row["question"])) and row["question"].isascii() and not any(
                 bool(rx.search(plain)) != bool(rx.search(_plain_question(row["question"]))) for rx in question_guard._DECISIVE)
@@ -935,7 +1024,103 @@ def _is_postal_fact(question: str) -> bool:
     return bool(_POSTAL_EXPLICIT_RX.search(full) or _PIN_CODE_RX.search(full))
 
 
+_IN = "\x1e"  # between a question and its context in a key; "\x1f" separates the employer
+_ONCE = "form"  # an unclear label on a form nobody can name: the answer is used once and never read back
+
+
+def _joined(question: str) -> bool:
+    """'Reference 1 > Name', written by question_meaning.join_label. "Do you have > 5 years" is no such label."""
+    return bool(re.search(r"\S > (?!=? ?[$€£₹]? ?\d)", str(question or "")))
+
+
+@lru_cache(maxsize=16384)
+def _read_place(label: str, section: str = "", entry: int = 0, parent: str = "", kind: str = "", options: tuple = ()) -> tuple[str, str, bool]:
+    """(question alone, its context, does the question say by itself what is asked) of one field."""
+    from question_meaning import split_label, stands_alone, understand
+    d = {"label": label, "section": section, "entry": entry, "parent": parent, "kind": kind, "options": [{"text": o} for o in options]}
+    asked = understand(d)
+    bare = split_label(label)["question"] if _joined(label) else label
+    # Labels are kept up to 300 characters. Nobody read the end of a longer one, so its answer stays with its own posting.
+    alone = len(bare) < 295 and (stands_alone(asked) or bool(skill_question(bare)) or (canonical_question(asked.english or bare) or ("text",))[0] != "text"
+             or sum(ch.isalpha() and ord(ch) > 0x2AF for ch in bare) >= 6)  # a language that writes no spaces between words
+    if alone and asked.subject == "me" or not asked.context:
+        return bare, "", alone
+    # "Reference 2", "Reference 2" with entry 2 and "Reference" with entry 2 are one block; so are "Reference 1" and "Reference".
+    block = re.sub(rf"\b{asked.entry}\b", " ", asked.context) if asked.entry else asked.context
+    return bare, " ".join(block.split()) + (f" {asked.entry}" if asked.entry > 1 else "") or f"entry {asked.entry}", alone
+
+
+def _form_of(url: str) -> str:
+    """The form an unclear label ("Please specify") stands on. Its answer belongs to this posting and to no other."""
+    if not str(url or "").strip():
+        return _ONCE
+    from posting_identity import canonical_posting_url
+    return f"{_ONCE} {hashlib.sha1(canonical_posting_url(str(url)).encode('utf-8')).hexdigest()[:16]}"
+
+
+def place(d: dict | str, job: dict | None = None) -> tuple[str, str]:
+    """(question, context) under which the answer to a field is kept. d: the field descriptor, or a label alone.
+
+    context is "" when the label says by itself what is asked and its section does not change whose data it is: such an
+    answer is used again as always. Otherwise the section, entry and parent question belong to it. An unclear label with
+    nothing around it is tied to this one posting."""
+    d = {"label": d} if isinstance(d, str) else d or {}
+    group = str(d.get("group") or "").strip()
+    parent = str(d.get("parent") or "")
+    if group and not parent and key(group) != key(d.get("label") or ""):
+        parent = group  # "Other" under "Which clouds do you know?"
+    question, context, alone = _read_place(str(d.get("label") or ""), str(d.get("section") or ""), int(d.get("entry") or 0), parent,
+                                           str(d.get("kind") or ""), tuple(str(o.get("text") if isinstance(o, dict) else o) for o in d.get("options") or [])[:30])
+    return question, context or ("" if alone else _form_of((job or {}).get("url") or ""))
+
+
+def saved(F: dict, d: dict | str, job: dict | None = None) -> str | None:
+    """The owner's own answer to exactly this question in this context, or None. The only reader of F["qa"]."""
+    question, context = place(d, job)
+    qa, group = F.get("qa") or {}, "" if isinstance(d, str) else str(d.get("group") or "").strip()
+    answer = qa.get(answer_key(question, context))
+    if answer is None and group and (F.get("qa_context") or {}).get(answer_key(question)) == key(group):
+        answer = qa.get(answer_key(question))  # an option saved under the prompt of its group
+    return None if answer is None or not str(answer).strip() else str(answer)
+
+
+def given(F: dict) -> list[tuple[str, str]]:
+    """(question key without its context, answer) of every answer loaded for this form, to look for a promise the owner made."""
+    return [(str(k).partition(_IN)[0], str(v)) for k, v in (F.get("qa") or {}).items()]
+
+
+def keep(F: dict, d: dict | str, answer: str, job: dict | None = None) -> None:
+    """Put an answer the owner just gave where saved() finds it for the rest of this form."""
+    F.setdefault("qa", {})[answer_key(*place(d, job))] = answer
+
+
+def _placed(question: str, context: str, job_url: str) -> tuple[str, str]:
+    """(question, context) for storing. Callers that know only a label give no context: it is read from the label."""
+    if context:
+        return (_read_place(question)[0] if _joined(question) else question), context
+    question, context = place(question, {"url": job_url})
+    return question, "" if context == _ONCE else context  # kept for the owner to see; answers() never hands it out
+
+
+def belongs_to(row, *urls: str) -> bool:
+    """False for an unclear label that was asked on the form of another posting."""
+    context = str(row["qkey"] or "").partition("\x1f")[0].partition(_IN)[2]
+    return not context.startswith(_ONCE + " ") or context in {_form_of(u) for u in urls if u}
+
+
+def _row_key(row) -> str:
+    """The key an answered row is found under: its context is kept in the stored key."""
+    stored = str(row["qkey"] or "").partition("\x1f")[0]
+    return stored if _IN in stored else answer_key(row["question"])
+
+
+def _in_context(row) -> bool:
+    return _IN in str(row["qkey"] or "")
+
+
 def scope_for(question: str, company: str = "", location: str = "") -> str:
+    if _joined(question):
+        question = _read_place(question)[0]
     if skill_question(question):
         return ""
     q = key(question)
@@ -954,8 +1139,13 @@ def scope_for(question: str, company: str = "", location: str = "") -> str:
     return key(company) or "__unknown_company__"
 
 
-def answer_key(question: str) -> str:
-    """All equivalent skill-amount and postal-code questions share one canonical key."""
+def answer_key(question: str, context: str = "") -> str:
+    """All equivalent skill-amount and postal-code questions share one canonical key. `context` (section, entry and parent
+    question, see place()) keeps the answers to "Name" under two references apart; "" when the label stands alone."""
+    if not context and _joined(question):
+        question, context, _ = _read_place(question)
+    if context:
+        return f"{key(question)}{_IN}{key(context)}"
     skill = skill_question(question)
     if skill:
         return "skill experience years:" + skill
@@ -964,9 +1154,15 @@ def answer_key(question: str) -> str:
     return key(question)
 
 
-def _storage_key(question: str, company: str = "", location: str = "") -> tuple[str, str]:
+def _storage_key(question: str, company: str = "", location: str = "", context: str = "") -> tuple[str, str]:
     scope = scope_for(question, company, location)
-    return (answer_key(question) + ("\x1f" + scope if scope else ""), scope)
+    return (answer_key(question, context) + ("\x1f" + scope if scope else ""), scope)
+
+
+def stored_key(question: str, company: str = "", location: str = "", job_url: str = "", context: str = "") -> str:
+    """The key of the row that remember() and record_unanswered() write for this question."""
+    asked, context = _placed(question, context, job_url)
+    return _storage_key(asked, company, location, context)[0]
 
 
 def _db():
@@ -1003,7 +1199,71 @@ def _db():
                 c.execute("UPDATE form_qa SET qkey=?,scope=? WHERE id=?", (stored, scope, row["id"]))
     import question_guard
     question_guard.ensure(c)
+    if str(core.DB_PATH) not in _TIDIED:
+        _TIDIED.add(str(core.DB_PATH))
+        try:
+            _tidy_old_rows(c)
+        except Exception:  # noqa: BLE001 - the rows stay as they are: answers() already prefers the newest one
+            c.rollback()
+            logging.getLogger(__name__).warning("Could not bring older saved answers under their present keys")
     return c
+
+
+_TIDIED: set[str] = set()
+
+
+def _misnamed_total(question: str) -> str:
+    """"Skill experience years: what is your total work" was saved by an older version for a question about all years."""
+    m = re.fullmatch(r"skill experience years: (.+)", str(question or "").strip(), re.I)
+    if not m:
+        return ""
+    from question_meaning import understand
+    said = f"{m[1][:1].upper()}{m[1][1:]} experience in years"
+    asked = understand({"label": said})
+    return said if asked.topic in ("years", "relevant_years") and not asked.rest and not asked.scope.skill else ""
+
+
+def _tidy_old_rows(c) -> int:
+    """Rows stored under a key that an older version made get their present key, once per process. When two rows turn out to
+    hold one question, the owner's newest answer stays; the other row is kept in form_qa_merged. -> how many rows moved."""
+    import question_guard
+    moves = {}
+    for r in c.execute("SELECT id,qkey,question,scope FROM form_qa").fetchall():
+        if _in_context(r):
+            continue
+        question = _misnamed_total(r["question"]) or r["question"]
+        employer, at, country = str(r["scope"] or "").partition("@")  # "acme@dubai": a city this version knows the country of
+        scope = employer + at + (country if "/" in country or country.startswith("__") else location_country_key(country) or country)
+        k = _storage_key(question)[0] if question != r["question"] else answer_key(question) + ("\x1f" + scope if scope else "")
+        if k != r["qkey"]:
+            moves[r["qkey"]] = (k, question)
+    if not moves:
+        return 0
+    wrong_skills = []
+    c.commit()
+    c.execute("BEGIN IMMEDIATE")
+    c.execute("CREATE TABLE IF NOT EXISTS form_qa_merged(id INTEGER PRIMARY KEY, qkey TEXT, row TEXT, merged_into TEXT, at TEXT)")
+    for old, (new, question) in moves.items():
+        row = c.execute("SELECT * FROM form_qa WHERE qkey=?", (old,)).fetchone()
+        if row is None:
+            continue
+        there = c.execute("SELECT * FROM form_qa WHERE qkey=?", (new,)).fetchone()
+        if question != row["question"] and row["answer"]:
+            wrong_skills.append((row["question"], row["answer"], old))
+        age = lambda r: (bool(str(r["answer"] or "").strip()), r["answered_at"] or "", r["id"])
+        lost = None
+        if there is not None:
+            lost = row if age(there) >= age(row) else there
+            c.execute("INSERT INTO form_qa_merged(qkey,row,merged_into,at) VALUES(?,?,?,?)", (lost["qkey"], json.dumps(dict(lost)), new, core.now_iso()))
+            c.execute("DELETE FROM form_qa WHERE id=?", (lost["id"],))
+            c.execute("UPDATE form_qa SET seen=? WHERE id=?", ((row["seen"] or 0) + (there["seen"] or 0), (there if lost is row else row)["id"]))
+        if lost is not row:
+            c.execute("UPDATE form_qa SET qkey=?,question=?,scope=? WHERE id=?", (new, question, new.partition("\x1f")[2], row["id"]))
+        question_guard.follow_key(c, old, new, promoted=lost is not row and question == row["question"])
+    c.commit()
+    for question, answer, old in wrong_skills:
+        _demote_answer(question, answer, old)  # "what is your total work" is no skill in the profile either
+    return len(moves)
 
 
 def greenhouse_slug(url: str) -> str:
@@ -1127,16 +1387,18 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
     with _db() as c:
         if scopes:
             placeholders = ",".join("?" for _ in scopes)
-            rows = c.execute("SELECT id,question,answer,scope,answered_at FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
         else:
-            rows = c.execute("SELECT id,question,answer,scope,answered_at FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              "AND scope='' ORDER BY scope")
         # Two rows can hold one question when an older version stored it under another key: the owner's newest answer wins.
         rows = sorted(rows, key=lambda r: (rank.get(r["scope"] or "", 0), r["answered_at"] or "", r["id"]))
         # A salary amount is reused only for the employer it was given to, never as a global fact.
-        return {answer_key(r["question"]): r["answer"] for r in rows
-                if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
+        # An unclear label ("Please specify") that an older version stored without its context is history: nobody knows what it answered.
+        return {_row_key(r): r["answer"] for r in rows
+                if (_in_context(r) or r["context"] or r["multi"] or _read_place(r["question"])[2])
+                and (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
                 and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
                 and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
 
@@ -1149,10 +1411,10 @@ def answer_contexts(company: str = "", aliases: tuple[str, ...] = (), location: 
         return {}
     placeholders = ",".join("?" for _ in scopes)
     with _db() as c:
-        rows = c.execute("SELECT question,scope,context FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+        rows = c.execute("SELECT qkey,question,scope,context FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                          f"AND context<>'' AND scope IN ({placeholders})", scopes).fetchall()
     rows = sorted(rows, key=lambda r: rank.get(r["scope"] or "", 0))
-    return {answer_key(r["question"]): key(r["context"]) for r in rows}
+    return {_row_key(r): key(r["context"]) for r in rows}
 
 
 def _answer_scopes(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> tuple[list, dict]:
@@ -1215,9 +1477,9 @@ def _clean_provenance(job_id: int | None, job_title: str, job_url: str, *, is_sk
 
 
 def record_unanswered(question: str, options: list, company: str = "", group: str = "", location: str = "",
-                      job_url: str = "", job_id: int | None = None, job_title: str = "", multi: bool = False) -> None:
+                      job_url: str = "", job_id: int | None = None, job_title: str = "", multi: bool = False, context: str = "") -> None:
     """Remember a question the bot could not answer. `group` is the prompt a checkbox option belongs to
-    (shown by the app); it never changes the saved key, so answers keep matching on the option text."""
+    (shown by the app); it never changes the saved key, so answers keep matching on the option text. `context`: see place()."""
     from career_apply_fields import is_captcha_text
     if is_raw_field_key(question) or is_captcha_text(question):
         return
@@ -1227,8 +1489,11 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
         question, options, company, group, location = f"Skill experience years: {skill}", [], "", "", ""
     location = str(location or "").strip()[:120]
     src_id, src_title, src_url = _clean_provenance(job_id, job_title, job_url, is_skill=bool(skill))
-    k, scope = _storage_key(question, company, location)
-    if len(key(question)) < 3:
+    asked, context = _placed(question, context, job_url)
+    if not skill and (group or multi) and context.startswith(_ONCE):
+        context = ""  # an option of a named group is told apart by its group
+    k, scope = _storage_key(asked, company, location, context)
+    if len(key(asked)) < 3:
         return
     group = str(group or "").strip()[:300]
     if group and key(group) == key(question):
@@ -1237,7 +1502,10 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
     import question_guard
     question_guard.prepare(question, company)
     options = [str(o) for o in options or []]
-    if not skill and question_guard.link_answered(question, options, company, location, group=group, multi=multi):
+    if group and not context and job_url:  # first seen without the prompt it belongs to: one row, not two
+        with _db() as c:
+            c.execute("UPDATE OR IGNORE form_qa SET qkey=? WHERE qkey=?", (k, stored_key(question, company, location, job_url)))
+    if not skill and not context and question_guard.link_answered(question, options, company, location, group=group, multi=multi):
         return  # it has an answer now; the job is retried with it
     with _db() as c:
         if not c.in_transaction:
@@ -1270,11 +1538,11 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                     c.execute("UPDATE form_qa SET options=? WHERE qkey=?",
                               (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
-        twin = question_guard.pending_twin(c, question, options, company, location, group, multi, k)
+        twin = None if context else question_guard.pending_twin(c, question, options, company, location, group, multi, k)
         if twin is not None:
             question_guard.join_pending(c, question, options, company, twin)
             return
-        if question_guard.just_answered(question, options, company, location):
+        if not context and question_guard.just_answered(question, options, company, location):
             return
         c.execute("INSERT INTO form_qa(qkey,question,options,company,asked_at,scope,context,location,"
                   "source_job_id,source_job_title,source_job_url,multi) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1282,7 +1550,7 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                    core.now_iso(), scope, group, location, src_id, src_title, src_url, int(bool(multi))))
         inserted = True
     if inserted:
-        suggestion = None if skill else question_guard.suggest(question, options, company, location, group=group, multi=multi)
+        suggestion = None if skill or context else question_guard.suggest(question, options, company, location, group=group, multi=multi)
         if suggestion:
             with _db() as c:
                 c.execute("UPDATE form_qa SET suggest=? WHERE qkey=? AND (answer IS NULL OR answer='')", (json.dumps(suggestion), k))
@@ -1398,7 +1666,7 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
     placeholders = ",".join("?" for _ in allowed_scopes)
     with _db() as c:
         rows = c.execute(
-            f"SELECT id, question, answer, scope, company, location, answered_at "
+            f"SELECT id, qkey, question, answer, scope, company, location, answered_at "
             f"FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' AND scope IN ({placeholders}) "
             f"ORDER BY CASE WHEN scope='' THEN 1 ELSE 0 END, answered_at DESC, id DESC LIMIT ?",
             (*sorted(allowed_scopes), cap),
@@ -1408,8 +1676,8 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
         q = str(row["question"] or "").strip()
         a = str(row["answer"] or "").strip()
         scope = str(row["scope"] or "")
-        if not q or not a or is_captcha_text(q):
-            continue
+        if not q or not a or is_captcha_text(q) or _in_context(row) or not _read_place(q)[2]:
+            continue  # "Please specify: Kafka" says nothing about the owner without its place
         if global_only and is_sensitive(q):
             continue
         out.append({
@@ -1434,7 +1702,7 @@ def delete_question(qid: int) -> bool:
         c.execute("DELETE FROM form_qa WHERE id=?", (qid,))
         import question_guard
         copies = question_guard.after_delete(c, row["qkey"], row["question"])
-    if row["answer"]:
+    if row["answer"] and not _in_context(row):
         _demote_answer(row["question"], row["answer"], row["qkey"])
     _follow_copies(copies)
     try:
@@ -1468,7 +1736,7 @@ def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
             if not isinstance(country, str) or len(country) > 100 or len(_extract_countries(country, profile=True)) != 1:
                 raise ValueError("Enter one recognized country of employment before saving this answer.")
             country = country.strip()
-            new_key, scope = _storage_key(row["question"], row["company"], country)
+            new_key, scope = _storage_key(row["question"], row["company"], country, row["qkey"].partition("\x1f")[0].partition(_IN)[2])
             dup = c.execute("SELECT id FROM form_qa WHERE qkey=? AND id<>?", (new_key, qid)).fetchone()
             if dup:
                 raise ValueError(f"This question already exists for that country (#{dup['id']}). "
@@ -1481,10 +1749,11 @@ def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
             raise ValueError("Skill experience must be a number between 0 and 50 years")
         saved = bool(c.execute("UPDATE form_qa SET answer=?, answered_at=? WHERE id=?", (answer, core.now_iso(), qid)).rowcount)
         copies = question_guard.after_save(c, row["qkey"], row["question"], answer) if saved else []
-    if saved:
+    if saved and not _in_context(row):
         if "@" not in (row["scope"] or ""):
             _replace_promoted(row["question"], row["answer"], answer, row["qkey"])
         _index_answer(row["qkey"], row["question"], answer, row["scope"])
+    if saved:
         _follow_copies(copies)
     return saved
 
@@ -1531,8 +1800,9 @@ def _demote_answer(question: str, answer: str, qkey: str) -> None:
 
 def remember(question: str, answer: str, company: str = "", location: str = "", group: str = "",
              job_url: str = "", job_id: int | None = None, job_title: str = "", multi: bool = False,
-             options: list | None = None) -> None:
-    """Save an answer the user typed while a form was waiting (the question may or may not have been seen before)."""
+             options: list | None = None, context: str = "") -> None:
+    """Save an answer the user typed while a form was waiting (the question may or may not have been seen before).
+    `context` (see place()) keeps it apart from the same label elsewhere; a joined label brings its own."""
     from career_apply_fields import is_captcha_text
     if is_captcha_text(question):
         return
@@ -1547,9 +1817,12 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
         group = ""
     location = str(location or "").strip()[:120]
     src_id, src_title, src_url = _clean_provenance(job_id, job_title, job_url, is_skill=bool(skill))
-    k, scope = _storage_key(question, company, location)
+    asked, context = _placed(question, context, job_url)
+    if not skill and (group or multi) and context.startswith(_ONCE):
+        context = ""  # an option of a named group is told apart by its group
+    k, scope = _storage_key(asked, company, location, context)
     answer = str(answer or "").strip()[:1000]
-    if len(key(question)) < 3 or not answer:
+    if len(key(asked)) < 3 or not answer:
         return
     choices = json.dumps([str(o)[:120] for o in (options or [])][:30] if not skill else [])
     import question_guard
@@ -1577,7 +1850,8 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
                       (k, str(question)[:300], choices, answer, str(company)[:120], core.now_iso(), core.now_iso(), scope,
                        group, location, src_id, src_title, src_url, int(bool(multi))))
         copies = question_guard.after_save(c, k, question, answer)
-    if "@" not in scope:
-        _replace_promoted(question, old["answer"] if old else None, answer, k)
-    _index_answer(k, question, answer, scope)
+    if not context:  # "Reference 1 > Notice period" is nothing about the owner
+        if "@" not in scope:
+            _replace_promoted(question, old["answer"] if old else None, answer, k)
+        _index_answer(k, question, answer, scope)
     _follow_copies(copies)

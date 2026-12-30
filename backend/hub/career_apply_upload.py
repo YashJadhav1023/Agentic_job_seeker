@@ -538,6 +538,15 @@ def _holds_another(new: dict, act: str, now: str | None) -> bool:
     return act == "uncheck" or act == "check" and bool(new.get("group"))
 
 
+def _copied(scope, d: dict) -> bool:
+    """A page that writes its own HTML back copies our mark with it, but not the file: the new box is empty. The mark goes."""
+    try:
+        return scope.locator(f'[data-ajs="{d["i"]}"]').first.evaluate("""e => { if (e.__ajsTook || !e.hasAttribute('data-ajs-resume-done') || e.files?.length) return false;
+          e.removeAttribute('data-ajs-resume-done'); return true; }""", timeout=EVAL_MS)
+    except Exception:  # noqa: BLE001 - unread: the mark keeps its meaning
+        return False
+
+
 REFUSED = "\0"   # stands for "what the box showed" when the site did not take the answer
 
 
@@ -574,15 +583,18 @@ class FormState:
         fresh = [p for p in _state(scope, "").get("problems") or [] if p not in known] if known is not None else []
         return f'the site said "{fresh[0][:160]}"' if fresh else ""
 
-    def remember(self, d, act, val, scope=None, failed=False) -> None:
-        """failed: the box shows something else than this answer; recheck() tries again and otherwise stops the form."""
+    def remember(self, d, act, val, failed=False) -> None:
+        """What the box showed is the text the filler itself verified, never a later look at the page: a resume parser may
+        write in between, and its value would pass as ours. failed: the box shows something else than this answer;
+        recheck() tries again and otherwise stops the form."""
         if act == "upload":
             return
         self.last_answer = time.monotonic()
+        shown = REFUSED if failed else "" if d.get("became_chip") else d.get("verified_text") if act == "fill" else None
         def replaced(old):
             same = _same_control(old, d)
             return same == 3 or same == 2 and old.get("i") == d.get("i")
-        self.answers = [x for x in self.answers if not replaced(x[0])] + [(d, act, val, REFUSED if failed else _shown(scope, d) if scope is not None else None)]
+        self.answers = [x for x in self.answers if not replaced(x[0])] + [(d, act, val, shown)]
 
     def uploaded(self, d, path, ok: bool) -> None:
         slot = self.uploads.setdefault(_slot(d), {"ok": 0, "failed": 0, "at": 0.0})
@@ -600,7 +612,7 @@ class FormState:
         if not slot:
             return "go"
         if slot["ok"]:
-            now = {} if d.get("uploaded") or d.get("resume_done") else _state(scope, name)
+            now = {} if d.get("uploaded") or d.get("resume_done") and not _copied(scope, d) else _state(scope, name)
             if not now or now.get("count") or now.get("done"):
                 return "held"
             return "go" if slot["ok"] < MAX_UPLOADS else "dropped"
@@ -658,6 +670,8 @@ def recheck(scope, state: FormState, F=None) -> dict:
                 state.uploaded(d, val, ok)
                 if ok:
                     cb._mark_resume_done(scope, d)
+            elif ok:
+                state.remember(d, act, val)
         cb._leave_field(scope)  # many sites change a value only when its field is left
         page.wait_for_timeout(800)  # long enough to see a field that is cleared again at once
 

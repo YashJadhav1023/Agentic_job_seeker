@@ -87,9 +87,16 @@ def test_a_second_question_or_a_condition(more):
 
 @pytest.mark.parametrize("country", ["the United States", "Germany", "Canada", "Japan", "Atlantis"])
 def test_another_country(country):
-    named = [(re.sub(r"\bIndia\b", country, q), o) for q, o in FORMS if "India" in q]
+    named = [(re.sub(r"\bIndia\b", country, q), o) for q, o in FORMS if re.search(r"\bIndia\b", q)]
     assert named and not _wrong(named)
     assert not _wrong([(q.rstrip(" ?*.") + f" in {country}", o) for q, o in FORMS if "India" not in q])
+
+
+@pytest.mark.parametrize("nation", ["Polish", "Canadian", "Atlantian", "diplomatic"])
+def test_the_passport_of_another_country(nation):
+    ask = "Do you possess a valid Indian passport?"
+    assert answer(ask, YN) == "Yes"
+    assert not _wrong([(ask.replace("Indian", nation), YN)])
 
 
 @pytest.mark.parametrize("unit", ["hours", "weeks", "months", "quarters", "USD", "million", "crores", "thousands"])

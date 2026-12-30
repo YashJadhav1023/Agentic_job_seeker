@@ -130,7 +130,7 @@ def test_hard_gates_block_sensitive_kyc_consent_and_captcha():
 def test_validate_qa_reply_enforces_options_grounding_confidence_and_anti_echo():
     blob = "Notice period: 30 days negotiable. Migrated 4 microservices to EKS using Terraform."
     questions = [
-        {"id": "q1", "question": "Select notice bracket", "kind": "select", "options": ["Immediate", "15-30 days", "60+ days"]},
+        {"id": "q1", "question": "Which tool have you used?", "kind": "select", "options": ["Ansible", "Terraform", "Puppet"]},
         {"id": "q2", "question": "Describe a challenge", "kind": "textarea", "options": []},
         {"id": "q3", "question": "Pick option", "kind": "radio", "options": ["Yes", "No"]},
         {"id": "q4", "question": "Echo test", "kind": "text", "options": []},
@@ -141,8 +141,8 @@ def test_validate_qa_reply_enforces_options_grounding_confidence_and_anti_echo()
         "answers": [
             {
                 "id": "q1", "status": "answered", "mode": "mapped",
-                "answer": "15-30 DAYS", "confidence": 0.95,
-                "source_quote": "Notice period: 30 days negotiable", "missing_reason": "",
+                "answer": "TERRAFORM", "confidence": 0.95,
+                "source_quote": "Migrated 4 microservices to EKS using Terraform", "missing_reason": "",
             },
             {
                 "id": "q2", "status": "answered", "mode": "synthesized",
@@ -172,7 +172,7 @@ def test_validate_qa_reply_enforces_options_grounding_confidence_and_anti_echo()
         ]
     }
     out = {r["id"]: r for r in mpq.validate_qa_reply(reply, questions, blob)}
-    assert out["q1"]["status"] == "answered" and out["q1"]["answer"] == "15-30 days"  # canonical option case
+    assert out["q1"]["status"] == "answered" and out["q1"]["answer"] == "Terraform"  # canonical option case
     assert out["q2"]["status"] == "answered"
     assert out["q3"]["status"] == "needs_user"  # invalid option rejected
     assert out["q4"]["status"] == "needs_user"  # spec echo rejected

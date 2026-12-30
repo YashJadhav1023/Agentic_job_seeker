@@ -124,28 +124,31 @@ def check(question, answer, quote="Migrated 4 services to EKS with Terraform", o
 def test_yes_about_an_unknown_skill_is_refused_even_with_a_true_quote():
     assert check("Strong experience with Rust", "Yes", options=YN) is None
     assert check("Do you have experience with Rust?", "Yes, I have used it at work.") is None
-    assert check("Strong experience with Kubernetes", "Yes", options=YN) == "Yes"
-    assert check("Strong experience with K8s and Terraform", "Yes", options=YN) == "Yes"
+    k8s = "I use Kubernetes daily."
+    assert check("Do you have experience with Kubernetes?", "Yes", k8s, YN) == "Yes" and check("Do you have experience with K8s and Terraform?", "Yes", k8s, YN) == "Yes"
+    assert check("Do you have experience with Kubernetes?", "Yes", options=YN) is None  # a true line about something else
+    assert check("Strong experience with Kubernetes", "Yes", k8s, YN) is None  # how strong is his to say
 
 
-def test_a_written_answer_loses_claims_the_profile_does_not_contain():
+def test_a_written_answer_with_a_claim_the_profile_does_not_contain_is_asked():
     job = {"company": "Beta Corp", "title": "SRE", "description": "You will run Istio and Kafka."}
     good = "I migrated 4 services to EKS with Terraform."
-    assert check("Describe a project", f"{good} I also deployed Istio with Helm.", job=job) == good
+    assert check("Describe a project", f"{good} I also deployed Istio with Helm.", job=job) is None and check("Describe a project", good, job=job) == good
     assert check("Do you meet our requirement of 7+ years?", "I have 7 years of experience.", job=job) is None
-    assert check("Describe your Docker work", "I have 4 years of experience with Docker.") is None  # 4 is a number of services
-    assert check("Describe your Docker work", "I have 3 years of experience with Docker.")
+    assert check("Describe your Docker work", "I have 4 years of experience with Docker.", "Docker: 3 years") is None  # 4 is a number of services
+    assert check("Describe your Docker work", "I have 3 years of experience with Docker.", "Docker: 3 years")
     assert check("Why Beta Corp?", f"{good} I want to bring this to Beta Corp.", job=job).endswith("Beta Corp.")
-    for fine in ("I'm part of the team that built CI/CD for EKS.", "I use Infrastructure as Code (IaC) with Terraform."):
-        assert check("Describe your work", fine, job=job) == fine
-    assert check("Describe a project", f"{good} I used Datadog too.", job=job) == good
-    assert check("Have you used Kafka?", "I have not used Kafka.", job=job) == "I have not used Kafka."
+    for claim in ("I'm part of the team that built CI/CD for EKS.", "I use Infrastructure as Code (IaC) with Terraform."):
+        assert check("Describe your work", claim, job=job) is None  # no line says so
+    assert check("Describe a project", f"{good} I used Datadog too.", job=job) is None
+    assert check("Have you used Kafka?", "I have not used Kafka.", job=job) is None  # a No needs a line that says no
 
 
 def test_only_tools_from_the_profile_are_ticked():
     tools = ("Ceph", "Kubernetes", "Terraform", "Juju")
     question = "Which technologies do you have experience with?"
-    assert check(question, ["Kubernetes", "Ceph", "Terraform"], options=tools, multi=True) == ["Kubernetes", "Terraform"]
+    assert check(question, ["Kubernetes", "Terraform"], "I use Kubernetes daily.", tools, True) == ["Kubernetes", "Terraform"]
+    assert check(question, ["Kubernetes", "Ceph", "Terraform"], "I use Kubernetes daily.", tools, True) is None
     assert check(question, ["Ceph"], options=tools, multi=True) is None
 
 

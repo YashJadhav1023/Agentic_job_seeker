@@ -132,35 +132,8 @@ def _plain(text: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ polarity
-_AUX = r"(?:are|is|am|do|does|did|will|would|can|could|have|has|had|was|were|should|may)"
-# Every opposite here is read as its positive twin plus one negation. An opposite that is not listed stays in the text, so
-# the question is asked, never turned round.
-_NEGATORS = [(re.compile(p), r) for p, r in (
-    (rf"\b({_AUX}) (you|i|we|your notice period) not\b", r"\1 \2"), (rf"\b({_AUX}) not\b", r"\1"), (r"\bnever\b", "ever"),
-    (r"\bunwilling\b", "willing"), (r"\bunable\b", "able"), (r"\buncomfortable\b", "comfortable"), (r"\bunavailable\b", "available"),
-    (r"\bunauthori[sz]ed\b", "authorized"), (r"\bineligible\b", "eligible"), (r"\bnon (?=negotiable\b)", ""),
-    (r"\bdo you (?:refuse|decline) to\b", "are you willing to"), (r"\bi (?:refuse|decline) to\b", "i am willing to"),
-    (r"\bdo you lack (?:the )?", "do you have "), (r"\bi lack (?:the )?", "i have "),
-    (r"\b(is (?:it|this|that)) (?:incorrect|false|untrue|wrong)\b", r"\1 correct"),
-    (r"\b(?:under|below|less than|younger than) (?:the age of )?18\b(?: years?)?(?: old| of age)?", "at least 18"),
-)]
-
-
-def negated(text: str, language: str = "en") -> bool | None:
-    """The one source of polarity. None: two negatives, or a language without a table, so nobody can tell."""
-    base = qc.negated(text, language)
-    if language != "en" or base is None:
-        return base
-    count = _positive(_plain(text))[1]
-    return None if count > 1 else bool(count) or base
-
-
-def _positive(plain: str) -> tuple[str, int]:
-    count = 0
-    for rx, to in _NEGATORS:
-        plain, n = rx.subn(to, plain)
-        count += n
-    return plain, count
+negated = qc.negated      # the one source of polarity
+_AUX, _positive = qc.AUX, qc.positive
 
 
 # ------------------------------------------------------------------------------------------------ sentence frames
@@ -235,7 +208,8 @@ _RULES: dict[str, _Rule] = {
     # ---- where the candidate lives
     "city": _r("place", "city",
                ("noun", rf"{_ADDRESS}(?:(?:current|present|residence|residential) )*(?:city(?: (?:/|or) town)?|town(?: (?:/|or) city)?|location(?: city)?)|(?:(?:current|present) )?(?:city|place|town) of (?:current )?residence|(?:city|town){_HERE}"),
-               ("sentence", rf"where (?:are|do) you {_CUR}{_LIVE}(?: in)?{_NOW}|(?:in )?(?:which|what) (?:city|town) (?:are|do) you {_CUR}{_LIVE}(?: in)?{_NOW}")),
+               ("sentence", rf"where (?:are|do) you {_CUR}{_LIVE}(?: in)?{_NOW}|(?:in )?(?:which|what) (?:city|town) (?:are|do) you {_CUR}{_LIVE}(?: in)?{_NOW}"),
+               ("noun", r"(?:city|town|location|place) (?:that )?you (?:would|will) (?:be )?relocat(?:e|ing) from")),
     "state": _r("place", "state", ("noun", rf"{_ADDRESS}(?:(?:current|present|residence|residential) )*(?:state|province|state (?:/|or) (?:province|region|territory|county|union territory)(?: (?:/|or) (?:region|county|territory))?|(?:province|county) (?:/|or) state)(?: of (?:current )?residence)?{_HERE}"),
                 ("sentence", rf"(?:in )?(?:which|what) (?:state|province) (?:are|do) you {_CUR}{_LIVE}(?: in)?{_NOW}")),
     "country": _r("place", "country", ("noun", rf"{_ADDRESS}(?:(?:current|present|residence|residential) )*country(?: (?:/|or) region)?(?: of (?:current )?residence)?{_HERE}"),
@@ -246,7 +220,7 @@ _RULES: dict[str, _Rule] = {
                    ("sentence", rf"do you {_CUR}(?:live|reside|stay) in (?P<place>.+)"), slots=("place",)),
     # ---- where and how he would work
     "preferred_locations": _r("list", "preferred_locations", ("noun", r"(?:preferred|desired|target) (?:(?:work|job|working|office) )?(?:locations?|city|cities)(?: (?:to|for) work)?"),
-                              ("sentence", r"(?:which|what) (?:locations?|city|cities) (?:do|would) you prefer(?: to work)?(?: (?:from|in|at))?")),
+                              ("sentence", r"(?:if (?:relocating|you relocate|you were to relocate) , )?(?:which|what) (?:locations?|city|cities) (?:do|would) you prefer(?: to work)?(?: (?:from|in|at))?")),
     "relocate": _r("yesno", "relocate", ("willing", rf"(?:relocate|relocating|relocation|(?:move|moving|shift|shifting)(?= to ))(?: (?:to|for|within) (?P<place>.+?))??(?: for {_THIS_JOB})?{_IF_HIRED}"), slots=("place",)),
     "work_mode": _r("choice", "work_mode", ("noun", r"(?:(?:preferred|desired) )?(?:work|working) (?:mode|arrangement|model|set ?up|location type)(?: preference)?|preferred mode of work(?:ing)?")),
     "work_mode_ok": _r("yesno", "work_mode",
@@ -258,7 +232,7 @@ _RULES: dict[str, _Rule] = {
     "travel_percent": _r("number", "willing_to_travel_percent",
                          ("noun", r"(?:percentage|percent|%) of travel(?: you are (?:comfortable with|willing to do))?|willingness to travel(?: in)? (?:percentage|percent|%)"),
                          ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel"), unit="%"),
-    "travel_ok": _r("yesno", "willing_to_travel_percent", ("willing", rf"travel(?:ing)?(?: (?:up to )?(?P<limit>\d+) ?(?:%|percent)(?: of the time)?)?(?: for (?:work|business))?{_IF_HIRED}"), slots=("limit",)),
+    "travel_ok": _r("yesno", "willing_to_travel_percent", ("willing", rf"(?:undertake )?(?:(?:work|business) related )?travel(?:ing)?(?: (?:up to )?(?P<limit>\d+) ?(?:%|percent)(?: of the time)?)?(?: for (?:work|business))?{_IF_HIRED}"), slots=("limit",)),
     "full_time": _r("yesno", "job_types", ("be", r"interested in (?:a )?full time (?:employment|position|role|job|work|contract)"), ("willing", r"(?:work(?:ing)? )?full time")),
     # ---- the present job
     "company": _r("name", "company", ("noun", rf"(?:{_CURRENT} )?{_ORG}(?: name)?|name of (?:the |your )?(?:{_CURRENT} )?{_ORG}|{_ORG}(?: name)? (?:current|present)"),
@@ -283,8 +257,8 @@ _RULES: dict[str, _Rule] = {
                                r"how many (?P<unit>days|weeks|months) (?:do|will|would) you (?:need|require|take) to (?:join|start)(?: us)?"),
                   ("noun", r"(?:number of )?(?P<unit>days|weeks) (?:required|needed) to join|(?:available|availability) to join in (?P<unit>days|weeks)|time (?:needed|required|taken) to join(?: (?:in )?(?P<unit>days|weeks))?|joining (?:time|period)(?: in (?P<unit>days|weeks|months))?"), unit="days"),
     "start": _r("date", "earliest_start_date",
-                ("noun", r"(?:(?:earliest|desired|preferred|expected|available|possible|potential|tentative)(?: (?:possible|available))? )?(?:start|starting|joining) date|date of joining|(?:earliest )?date you (?:can|could) (?:start|join)|available from|earliest availability(?: date)?|earliest available date|date of availability|availability (?:date|to (?:start|join))"),
-                ("sentence", rf"when (?:(?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?|are you (?:able|available|ready|free) to )(?:start|join)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)?(?: (?:on a )?full time(?: basis)?)?{_IF_HIRED}")),
+                ("noun", r"(?:(?:earliest|desired|preferred|expected|available|possible|potential|tentative)(?: (?:possible|available))? )?(?:start|starting|joining) date|date of joining|(?:earliest )?date you (?:can|could) (?:start|join)|available from|earliest availability(?: date)?|earliest available date|(?:earliest|soonest) date (?:that )?you (?:can|could|would be able to) (?:start|join)|date of availability|availability (?:date|to (?:start|join))"),
+                ("sentence", rf"when (?:(?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?|are you (?:able|available|ready|free) to )(?:start|join)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)?(?: (?:on a )?full time(?: basis)?)?{_IF_HIRED}|(?:from (?:which|what) date|from when) (?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?(?:start|join)")),
     "last_day": _r("date", "last_working_day", ("noun", rf"(?:(?:official|expected|confirmed) )?last work(?:ing)? (?:day|date)(?: (?:at|with|in) (?:your )?(?:current|present) (?:{_ORG}|job|role))?"),
                    ("sentence", r"when (?:is|was|will be) your (?:official )?last work(?:ing)? (?:day|date)")),
     "serving_notice": _r("yesno", "serving_notice", ("be", rf"(?:serving|on) (?:(?:a|the|your) )?notice(?: period)?{_NOW}")),
@@ -295,9 +269,10 @@ _RULES: dict[str, _Rule] = {
     "join_now": _r("yesno", "can_join_immediately", ("willing", rf"(?:join|start|joining|starting)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)? (?:immediately|right away){_IF_HIRED}"), ("be", r"(?:(?:an )?immediate joiner|available immediately)")),
     "join_within": _r("yesno", "notice_days", ("willing", rf"(?:join|start|joining|starting)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)? (?:within|in|in under|in less than) (?P<limit>\d+ (?:days?|weeks?|months?)){_IF_HIRED}"), slots=("limit",)),
     # ---- pay
-    "current_ctc": _r("money", "current_ctc", ("noun", rf"(?:current|present|existing|last drawn|latest|current (?:/|or) last drawn) {_PAY}{_MONEY_TAIL}|{_PAY} (?:current|present){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
-    "expected_ctc": _r("money", "expected_ctc", ("noun", rf"(?:expected|desired|target) {_PAY}(?: expectations?)?{_MONEY_TAIL}|{_PAY} (?:expectations?|expected){_MONEY_TAIL}|expectations? (?:of|on|for|regarding) {_PAY}{_MONEY_TAIL}"),
-                       ("sentence", rf"(?:what|how much) {_PAY} (?:are you expecting|do you expect){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
+    "current_ctc": _r("money", "current_ctc", ("noun", rf"(?:current|present|existing|last drawn|latest|current (?:/|or) last drawn) {_PAY}{_MONEY_TAIL}|{_PAY} (?:current|present){_MONEY_TAIL}"),
+                      ("sentence", rf"(?:what|how much)(?: {_PAY})? (?:are you {_CUR}(?:earning|drawing)|do you {_CUR}(?:earn|draw))(?: (?:currently|now|at present|presently|at the moment))?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
+    "expected_ctc": _r("money", "expected_ctc", ("noun", rf"(?:expected|desired|target) {_PAY}(?: expectations?)?{_MONEY_TAIL}|{_PAY} (?:expectations?|expected){_MONEY_TAIL}|expectations? (?:of|on|for|regarding) {_PAY}{_MONEY_TAIL}|{_PAY} requirements?{_MONEY_TAIL}"),
+                       ("sentence", rf"(?:what|how much) {_PAY} (?:are you (?:expecting|looking for|seeking)|(?:do|would) you (?:expect|require|want)){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
     "min_ctc": _r("money", "min_ctc", ("noun", rf"(?:min|minimum|lowest)(?: (?:expected|acceptable|desired|required))? {_PAY}(?: expectations?)?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
     # ---- legal
     "work_auth": _r("yesno", "work_auth", ("be", rf"{_AUTH} to work(?: (?:in|within) (?P<country>.+?))??(?: (?:on a )?full time(?: basis)?)?{_NOW}"),
@@ -305,10 +280,10 @@ _RULES: dict[str, _Rule] = {
                     ("sentence", rf"(?:can|could|may) you (?:legally|lawfully) work(?: in (?P<country>.+?))??{_NOW}"), slots=("country",)),
     "auth_no_sponsorship": _r("yesno", "work_auth", ("be", rf"(?:{_AUTH}|able) to work(?: in (?P<country>.+?))? without (?:(?:the need for|requiring|needing|any) )?{_SPONSOR}{_FUTURE}"),
                               ("sentence", rf"(?:can|could) you (?:legally )?work(?: in (?P<country>.+?))? without (?:(?:the need for|requiring|needing|any) )?{_SPONSOR}{_FUTURE}"), slots=("country",)),
-    "sponsorship": _r("yesno", "sponsorship", ("sentence", rf"(?:(?:do|will|would) (?:you|i)|you|i)(?: do| will)?{_FUTURE}(?: (?:will|do|would) (?:you|i){_FUTURE})? (?:require|need)(?: (?:a|an|any|the))? {_SPONSOR}(?: for (?:an? |your )?(?:(?:employment|work) visa(?: status)?|work|employment))?{_FUTURE}(?: to (?:legally )?(?:continue )?work(?:ing)?)?(?: in (?P<country>.+?))??{_FUTURE}"), slots=("country",)),
+    "sponsorship": _r("yesno", "sponsorship", ("sentence", rf"(?:(?:do|will|would) (?:you|i)|you|i)(?: do| will)?{_FUTURE}(?: (?:will|do|would) (?:you|i){_FUTURE})? (?:require|need)(?: (?:a|an|any|the))? {_SPONSOR}(?: for (?:an? |your )?(?:(?:employment|work) visa(?: status)?|work|employment))?{_FUTURE}(?: to (?:legally )?(?:continue )?work(?:ing)?)?(?: in (?P<country>.+?))??{_FUTURE}(?: or will you (?:need|require) it{_FUTURE})?"), slots=("country",)),
     "adult": _r("yesno", "adult", ("be", rf"(?:(?:at least|over|above) (?:the age of )?{_18}(?: (?:or|and) (?:older|over|above))?|{_18} (?:or|and|/) (?:older|over|above)|18 \+(?: years?)?(?: old| of age)?|{_18} \+)"),
-                ("sentence", rf"(?:at least {_18}|{_18} or (?:older|over|above))"), slots=("limit",)),
-    "passport": _r("yesno", "has_valid_passport", ("have", r"(?:(?:valid|current) )*passport")),
+                ("sentence", rf"(?:at least {_18}|{_18} or (?:older|over|above))|have you (?:attained|reached|completed) (?:the age of )?{_18}"), slots=("limit",)),
+    "passport": _r("yesno", "has_valid_passport", ("have", r"(?:(?:valid|current)(?: ,)? )*(?:(?P<nation>[a-z]+) )?(?:(?:valid|current) )*passport")),
     "driving_licence": _r("yesno", "driving_licence", ("have", r"(?:(?:valid|current|full) )*(?:driving|driver|driver 's|drivers) licen[cs]e")),
     "prev_employee": _r("yesno", "past_employers", ("sentence", r"(?:(?:have you|i have)(?: (?:ever|previously|formerly))*(?: been)? (?:worked|employed|an employee)|did you (?:ever|previously) work)(?: (?:ever|previously))? (?P<how>for|at|by|with|in|of) (?P<employer>.+?)(?: (?:before|previously|in the past|earlier))?"),
                         ("be", r"(?:previously|ever|formerly) employed (?P<how>by|at|with) (?P<employer>.+?)(?: (?:before|previously|in the past))?|(?:an? )?(?:former|previous|ex) employee (?P<how>of|at) (?P<employer>.+)|(?:an? )?(?:former|previous|ex) (?P<employer>.+) employee"), slots=("employer",)),
@@ -331,7 +306,7 @@ _RULES: dict[str, _Rule] = {
     # ---- languages
     "languages": _r("list", "languages", ("noun", r"language known|languages(?: (?:spoken|known|(?:that )?you (?:can |are able to )?(?:speak|know)))?"), ("sentence", r"(?:which|what) languages? (?:do|can) you (?:speak|know)")),
     "language_level": _r("level", "languages", ("noun", r"(?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|fluency|skills?|level)(?: level)?|level of (?P<skill>[a-z]+)|(?:level of )?(?:proficiency|fluency|skill level) (?:in|of) (?P<skill>[a-z]+)(?: language)?|language (?:skills?|proficiency|level)(?: in)? (?P<skill>[a-z]+)"),
-                         ("sentence", r"(?:please )?rate your (?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|skills?)|how (?:fluent|proficient) are you in (?P<skill>[a-z]+)"), slots=("skill",)),
+                         ("sentence", r"(?:please |how (?:would|do) you )?rate your (?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|skills?)|how (?:fluent|proficient) are you in (?P<skill>[a-z]+)"), slots=("skill",)),
     "speaks": _r("yesno", "languages", ("sentence", r"(?:do|can) you speak (?P<skill>[a-z]+)"), slots=("skill",)),
     # ---- the application
     "hear": _r("choice", "how_did_you_hear", ("sentence", rf"(?:how|where) did you (?:(?:first|originally) )?(?:hear|find out|learn|come to know|get to know|find)(?: (?:about|of))? (?:{_THIS_JOB}|us)"), ("noun", r"(?:application|job|referral) source")),
@@ -402,19 +377,7 @@ def _alternatives(phrase: str) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ places
-_HOME_STATES = ("andhra pradesh|arunachal pradesh|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal pradesh|jharkhand|karnataka|kerala|madhya pradesh|"
-                "maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal").split("|")
-# Cities large enough to stand alone in a job location. A city that is not here is read only next to its country.
-CITY_COUNTRY = {city: iso for iso, cities in {
-    "IN": "bangalore|mumbai|navi mumbai|thane|pune|hyderabad|chennai|delhi|noida|gurgaon|kolkata|ahmedabad|kochi|jaipur|indore|coimbatore|chandigarh|nagpur|nashik|lucknow|bhopal|"
-          "surat|vadodara|mysore|mangalore|thiruvananthapuram|visakhapatnam|vijayawada|bhubaneswar|patna|ranchi|dehradun|faridabad|ghaziabad|mohali|goa",
-    "GB": "london|manchester|edinburgh|birmingham|bristol", "FR": "paris|lyon|toulouse|nantes", "DE": "berlin|munich|frankfurt|hamburg|stuttgart|cologne", "NL": "amsterdam|rotterdam|eindhoven|utrecht",
-    "IE": "dublin", "CH": "zurich|geneva|basel", "ES": "madrid|barcelona", "IT": "milan|rome|turin", "SE": "stockholm|gothenburg", "DK": "copenhagen", "NO": "oslo", "FI": "helsinki", "BE": "brussels",
-    "AT": "vienna", "PL": "warsaw|krakow", "CZ": "prague", "PT": "lisbon", "JP": "tokyo|osaka", "SG": "singapore", "AE": "dubai|abu dhabi", "AU": "sydney|melbourne|brisbane|perth",
-    "CA": "toronto|vancouver|montreal|ottawa", "US": "new york|san francisco|seattle|austin|boston|chicago|los angeles|denver|atlanta|dallas|houston|san jose",
-}.items() for city in cities.split("|")}
-_CITY_ALIAS = {"gurugram": "gurgaon", "calcutta": "kolkata", "madras": "chennai", "new delhi": "delhi", "trivandrum": "thiruvananthapuram", "cochin": "kochi", "poona": "pune",
-               "mysuru": "mysore", "mangaluru": "mangalore", "vizag": "visakhapatnam", "baroda": "vadodara", "bengaluru": "bangalore", "bombay": "mumbai"}
+CITY_COUNTRY, _CITY_ALIAS, _HOME_STATES = locale_options.CITY_COUNTRY, locale_options.CITY_ALIAS, locale_options.HOME_STATES
 _JOB_PLACE = re.compile(r"(?:this|the|that) (?:location|city|job location|job 's location|office|office location|place of work|role|position|job|country)|your office|your location|our office|our location|"
                         r"(?:the )?(?:country|location|city) (?:where|in which) (?:this|the) (?:job|role|position|office) is (?:located|based)")
 
@@ -614,6 +577,11 @@ def _slots(topic: str, groups: dict, plain: str, english: str, job: dict) -> _Re
             scope = replace(scope, country=iso)
         else:
             rest += country.split()
+    if nation := groups.get("nation"):
+        if re.search(r"(?:an|ese|ish|ch|i)$", nation) and re.search(rf"\b{nation.capitalize()}\b", english):
+            scope = replace(scope, country=nation)
+        else:
+            rest += [nation]
     if skill := groups.get("skill"):
         if skill in _LANGUAGES:
             scope = replace(scope, skill=skill)
@@ -1013,7 +981,7 @@ def _spoken_out(plain: str, english: str, job: dict) -> tuple[str, str] | None:
     found = {}
     if len(plain.split()) < 2:
         return None  # "Remote?" may be about the job
-    for start in ("can you",) if plain.startswith("can ") else ("are you", "do you", "do you have"):
+    for start in ("can you",) if plain.startswith("can ") else ("are you", "are you willing to", "do you", "do you have"):
         said = plain.removeprefix("can ") if start == "can you" else plain
         read = _one(_clause(f"{start} {said}", f"{start.capitalize()} {english}", job))
         if read and (read.wants or _topic_wants(read.topic)) == "yesno":
@@ -1036,6 +1004,629 @@ def stands_alone(a: Asked) -> bool:
     if a.parts or a.topic and not a.rest:
         return True
     return a.shape in ("question", "consent") and len([w for w in _plain(a.english).split() if w not in _EMPTY_WORDS]) >= 2
+
+
+# ------------------------------------------------------------------------------------------------ two questions
+# same_question() writes both questions in one normal form and compares the forms. Every rewriting below keeps the meaning
+# (another word for the same thing, another sentence for the same question); nothing is dropped except articles, politeness
+# and "currently" in a question about today. A word nobody knows stays where it is, so it has to stand in both questions.
+SAME, DIFFERENT, UNKNOWN = "same", "different", "unknown"
+
+
+def _inflected(word: str) -> set:
+    """work -> works, worked, working. For the regular words of the tables below."""
+    if " " in word:
+        first, rest = word.split(" ", 1)
+        return {f"{x} {rest}" for x in _inflected(first)}
+    if word.endswith("y") and word[-2] not in "aeiou":
+        return {word, word[:-1] + "ies", word[:-1] + "ied", word + "ing"}
+    stem = word[:-1] if word.endswith("e") else word
+    return {word, word + ("es" if re.search(r"(?:s|x|z|ch|sh)$", word) else "s"), stem + "ed", stem + "ing"}
+
+
+_IRREGULAR = {"lead": "led leads leading", "build": "built builds building", "write": "wrote written writes writing", "get": "got gotten gets getting", "speak": "spoke spoken speaks speaking",
+              "take": "took taken takes taking", "run": "ran runs running", "give": "gave given gives giving", "teach": "taught teaches teaching", "make": "made makes making", "hold": "held holds holding",
+              "begin": "began begun begins beginning", "drive": "drove driven drives driving", "sell": "sold sells selling", "go": "went gone goes going", "set": "sets setting",
+              "leave": "left leaves leaving", "find": "found finds finding", "know": "knew known knows knowing", "see": "saw seen sees seeing", "plan": "planned plans planning", "keep": "kept keeps keeping",
+              "win": "won wins winning", "buy": "bought buys buying", "grow": "grew grown grows growing", "deal": "dealt deals dealing", "become": "became becomes becoming", "choose": "chose chosen chooses choosing",
+              "think": "thought thinks thinking", "bring": "brought brings bringing", "spend": "spent spends spending", "work": "works worked working", "ship": "shipped ships shipping",
+              "break": "broke broken breaks breaking", "wear": "wore worn wears wearing", "draw": "drew drawn draws drawing", "fly": "flew flown flies flying", "eat": "ate eaten eats eating", "fall": "fell fallen falls falling",
+              "steal": "stole stolen steals stealing", "throw": "threw thrown throws throwing", "feel": "felt feels feeling", "catch": "caught catches catching", "send": "sent sends sending", "stand": "stood stands standing",
+              "lose": "lost loses losing", "pay": "paid pays paying", "say": "said says saying", "tell": "told tells telling", "meet": "met meets meeting", "hear": "heard hears hearing", "show": "showed shown shows showing",
+              "undergo": "underwent undergone undergoes undergoing", "overcome": "overcame overcomes overcoming", "withdraw": "withdrew withdrawn withdraws withdrawing", "understand": "understood understands understanding", "sleep": "slept sleeps sleeping"}
+# One word for words that mean the same on an application form. Words that are only close (able / willing, method / tool,
+# car / vehicle, manager / team lead) are not here.
+_ONE_WORD = {
+    "company": ("employer", "organization", "organisation", "firm"), "colleague": ("coworker", "co worker"), "achievement": ("accomplishment",), "certification": ("certificate",),
+    "job": ("role", "position"), "client": ("customer",), "relative": ("family member",), "methodology": ("method",), "biggest": ("largest", "greatest"), "transport": ("transportation",),
+    "abroad": ("internationally", "overseas"), "salary": ("pay", "compensation", "remuneration"), "technology": ("tech",),
+    "challenging": ("difficult",), "favorite": ("favourite",), "program": ("programme",), "license": ("licence",), "exam": ("examination",), "laptop": ("notebook computer",), "movie": ("film",),
+    "challenge": ("difficulty",), "strength": ("strong point",), "weakness": ("weak point", "area of improvement", "area for improvement"),
+}
+_ONE_VERB = {
+    "use": ("utilize", "utilise"), "need": ("require",), "like": ("enjoy",), "resolve": ("fix", "solve"), "complete": ("finish",), "handle": ("deal with", "cope with"), "start": ("begin", "commence"), "help": ("assist",),
+    "speak": ("talk",), "dismiss": ("fire",), "live": ("reside",), "seek": ("look for", "search for"), "keep up with": ("stay up to date with", "stay updated with", "stay current with", "stay up to date on", "keep up to date with"),
+    "get": ("obtain", "earn", "acquire", "receive"), "mentor": ("coach",), "prioritize": ("prioritise",), "organize": ("organise",), "optimize": ("optimise",), "quit": ("resign from",), "supervise": ("oversee",), "drink": ("consume",),
+}
+
+
+def _forms_of(lemma: str, verb: str) -> dict:
+    """{'led team': 'lead+ed'}: another verb of the same meaning keeps its time, which counts outside the place of the verb."""
+    first, _, rest = lemma.partition(" ")
+    words = {first, *_IRREGULAR[first].split()} if first in _IRREGULAR else _inflected(first)
+    base = {first, *(w for w in words if w.endswith("s") and not first.endswith("s"))}
+    return {f"{w} {rest}".strip(): verb if w in base or w == first else verb + ("+ing" if w.endswith("ing") else "+ed") for w in words}
+
+
+@lru_cache(maxsize=1)
+def _one_words() -> tuple:
+    table = {}
+    for word, others in _ONE_WORD.items():
+        for w in (word, *others):
+            table |= {w: word, w + ("es" if w.endswith("s") else "s"): word, w[:-1] + "ies" if w.endswith("y") else w: word}
+    for verb, others in _ONE_VERB.items():
+        for v in (verb, *others):
+            table |= _forms_of(v, verb)
+    for verb in _IRREGULAR:
+        table |= _forms_of(verb, table.get(verb, verb))
+    longest = "|".join(re.escape(w) for w in sorted(table, key=len, reverse=True))
+    return table, re.compile(rf"(?<!\S)(?:{longest})(?!\S)")
+
+
+_DAY = r"(?:weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|nights?|evenings?)"
+_SOON = r"(?:currently|presently|now|right now|at present|at the moment|at this time|these days|as of (?:now|today)|today)"
+_POLITELY = [(re.compile(p), r) for p, r in (
+    (r"^(?:(?:please|kindly) )*(?:(?:can|could|would|will) you (?:(?:please|kindly) )*)?(?=(?:tell|describe|explain|rate|list|specify|state|let|walk|share (?=.*(?:link|url|profile|details?|number|address|experience|about))\w*)\b)", ""),
+    (r"^(?:please|kindly) ", ""), (r"^(?:enter|provide|mention|write|input|type|fill in|give)(?: us)?(?: with)? (?:your|the) ", "what is your "), (r" (?:please|if any|if applicable)$", ""), (r"^(?:tell|let|share with|walk) (?:us|me)(?: know)?(?: (?=about)| through | )", "tell "),
+    (r"^(what|who|which|how|why) (?:would|do) you (?:say|think|consider) (?:is|are) ", r"\1 is "), (r"^what do you consider (?:to be )?your ", "what are your "),
+    (r"^((?:during|in|at|for|on|outside|after|before|within) [^,?.]+) , ((?:what|which|how|do|have|are|can) .+)$", r"\2 \1"),
+    (r"^(?:describe|explain|tell about) (what|how|why) you (?!(?:are|were|have|can|would|will)\b)", r"\1 do you "),
+    (r"^(?:tell|indicate|confirm|state|specify|advise|mention)(?: us)? (?:if|whether(?: or not)?) you (are|have|can|will|would|were|did|do)\b", r"\1 you"), (r"^(?:tell|indicate|confirm|state|specify|advise|mention)(?: us)? (?:if|whether(?: or not)?) you ", "do you "),
+    (r"^would you say (?:that )?you are\b", "are you"), (r"^have you got\b", "do you have"), (r"^do you (?:consider|regard|see) yourself (?:to be |as )?(?=an? )", "are you "), (r"^did you ever\b", "have you ever"),
+    (r"^were you ever ", "have you ever been "), (r"^have you had (?=(?:any |some )?(?:experience|exposure)\b)", "do you have "), (r"^would you prefer (?!to\b)", "do you prefer "), (r"^if you could , (?=what would you\b)", ""), (r"^how much (is|are|was|were) (?=(?:your|the)\b)", r"what \1 "),
+    (r"^(?:has|was) your (.+?) ever (?:been )?(\w+ed)$", r"have you ever had a \1 \2"), (r"^what is (?:your|the) (.+?) 's name$", r"what is the name of your \1"), (r"^when were you born$", "what is your date of birth"), (r"^what made you (?!interested\b)", "why did you "),
+    (r"^are you (?:a )?members? of ", "do you belong to "), (r"^are you registered for (.+)$", r"do you have \1 registration"), (r"^have you been (fully |partially )?vaccinated\b", lambda m: f"are you {m[1] or ''}vaccinated"),
+    (r"^what do you plan to do (?:in|within|over) ", "what are your plans for "), (r"^(?:is|are) there (?:any |an? )?(.+) against you$", r"do you have \1"), (r"^are you (?:currently |presently )?(?:subject to|under|restricted by) (?=(?:any |an? )?(?:[\w ]+ )?(?:agreement|clause|bond|obligation|restriction|covenant)s?\b)", "are you bound by "), (r"\b(github|gitlab|twitter|instagram|skype|telegram) handle\b", r"\1 username"), (r"^who recommended you\b", "who referred you"), (r"\bblood group\b", "blood type"),
+    (r"^(in|on|at|to|for|from|with|by|under) (which|what|whom) (.+)$", lambda m: f"{'who' if m[2] == 'whom' else m[2]} {m[3]}" + ("" if m[1] in ("in", "on", "at") and re.match(r"(?:year|month|day|date|time)\b", m[3]) else f" {m[1]}")),
+    (r"\b(which|what) of our (\w+)", r"\1 our \2"), (r"\b(\w+) of ours\b", r"our \1"),
+)]
+_DISLIKE = re.compile(r"\bdo(?: you)? not(?: you)? (?:like|enjoy)\b")
+_SAYINGS = [(re.compile(p), r) for p, r in (
+    (r"^what is the number of ([\w ]+?) (?:that )?you (?!(?:have \w|are\b|can\b|did\b|were\b|will\b|would\b))(\w+)", r"how many \1 do you \2"), (r"^(?:what|which) (?:percentage|proportion|share|part) of your time\b|^(?:what|which) (?:percentage|proportion) of your time\b", "how much of your time"), (r"^(?:what|which) (?:percentage|proportion) of ", "how much of "),
+    (r"^are you (?:currently )?(?:looking for|seeking|searching for) (?=an? )", "do you want "), (r"\bseveral\b", "multiple"), (r"\b(?:at the same time|simultaneously)$", "at once"), (r"^(which|what) (\w+) interests you(?: most)?$", r"\1 \2 are you interested in"),
+    (r"^are you available for (part|full) time work$", r"can you work \1 time"), (r"^are you an? certified (.+)$", r"do you have \1 certification"), (r"\btraining (?:on|in) (\w+)$", r"\1 training"),
+    (r"^what (is|was) (?:the|your) (?:main )?reason for (\w+ing)\b", lambda m: f"why are you {m[2]}" if m[1] == "is" else f"why did you {m[2]}"),
+    # how big it is, and its size; when it was, and its date; why it is so, and the reason for it
+    (r"^how (?:large|big) (is|was) ", r"what \1 the size of "), (r"^how old are you$", "what is your age"), (r"^how tall are you$", "what is your height"), (r"^how long (is|was|does|did) (your|the) ((?:\w+ )*?(?:commute|shift|contract|assignment|internship|project|probation|probation period|break|gap))(?: (?:take|last))?$", lambda m: f"what {'was' if m[1] in ('was', 'did') else 'is'} the length of {m[2]} {m[3]}"),
+    (r"^what (is|was) the duration of ", r"what \1 the length of "), (r"^(what|which) (days?|hours?|times?|shifts?|weekdays?) are you available$", r"which \2 can you work"), (r"^what was the number of ([\w ]+?) (?:that )?you (?!were\b)", r"how many \1 did you "),
+    (r"^how (comfortable|confident|familiar) are you (?:with|in|about|using) ", lambda m: f"what is your {dict(comfortable='comfort', confident='confidence', familiar='familiarity')[m[1]]} level with "),
+    (r"^when (?:does|will|did) ((?:your|the) .+?) (expire|end|start|begin|finish)$", lambda m: f"what is {m[1]} {dict(expire='expiry', begin='start', finish='end').get(m[2], m[2])} date"), (r"\bexpiration\b", "expiry"), (r"^when (is|was) ((?:your|the) .+)$", r"what \1 the date of \2"),
+    (r"^what (?:is|are) (?:the|your) (?:main |primary )?reasons? (?:that |why )?you (are|have) ", r"why \1 you "), (r"^what (?:is|are) (?:the|your) (?:main |primary )?reasons? (?:that |why )?you ", "why do you "), (r"^why (?:is|was) there (?=an? )", "what is the reason for "),
+    (r"^what (?:attracted|attracts|interested|interests|drew|draws) you (?:to|in|about) ", "why are you interested in "), (r"^what (?:are you looking for|do you (?:want|expect)) (?:in|from) ", "what do you want from "),
+    (r"^how do you approach ", "what is your approach to "), (r"^is there anything (?:that|which) would ", "would anything "), (r"^(which|what) (country|city|town|state|district) were you born(?: in)?$", r"what is your \2 of birth"),
+    (r"^(?:is|are) there (?:any |an? )?(.+?) (?:that )?you (?:have|use)$", r"do you have \1"), (r"^is there (?:any |an? )?(.+?) (?:that )?you (?:would )?prefer$", r"do you have a preferred \1"),
+    (r"^how many ([\w ]+?) does ((?:your|the) .+?) have$", r"how many \1 at \2"), (r"^(?:what|which) (.+?) did you (?:get|receive|achieve|score|obtain)$", r"what was your \1"),
+    (r"\bdo you have (?:the )?most experience (?:with|in|using)$", "are you most experienced with"), (r"\b(?:the )?most experience (?:with|in|using)$", "most experienced with"),
+    # what somebody is, and what he does
+    (r"^are you (?:currently )?a smoker$", "do you smoke"), (r"^(?:are|do) you (?:currently )?(?:work as )?(?:a )?freelanc(?:er|ing)(?: currently)?$", "are you freelancing"), (r"^are you allergic to (?!any ?thing\b)(?:any )?(.+)$", r"do you have \1 allergies"),
+    (r"^(?:are you (?:good|strong)|do you (?:have|possess|hold) (?:good|strong)) (?:at|in )?(?: ?)(.+?)(?: skills)?$", r"are you good at \1"), (r"^are you (?:currently )?under contract\b", "do you have a contract"), (r"\bbeen employed (?:by|with|at)\b", "worked for"),
+    (r"^are you available (?:on )?(?=(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|weekends?$)", "can you work "), (r"^would you (?=(?:relocate|travel|move|commute|sign|join|work)\b)", "are you willing to "),
+    (r"\bproudest (?:\w+ )?(?:accomplishment|achievement|moment)\b", "biggest achievement"), (r"\bin (?=(?:school|college|university)\b)", "at "), (r"\bworkplace (?=\w)", "work "), (r"\bin (?:your|the) (?:job|workplace)$", "at work"),
+    (r"^how long have you (?:been )?(?=(?!been\b)\w+(?:ed|ing|en)\b)", "how long have you been "), (r"\bfrequently\b", "often"), (r"\b(?:toughest|hardest)\b", "most challenging"),
+    (r"^what is your availability for\b", "when are you available for"), (r"\bmeans of transport(?:ation)?\b", "transport"), (r"\bbest way to (?:reach|contact) you\b", "best way to contact you"),
+    (r"^what (?:would|will|does) (your .+?) say about you$", r"how would \1 describe you"), (r"^how long is (?:the|your) notice period\b", "what is your notice period"),
+    (r"\b(?:been|being) (?:given|awarded)\b", "received"), (r"\byou have ever (?=\w+$)", "you have "), (r"\b(?:employed|working|works?) (?:at |for |by |with )?@here", "working @here"),
+    (r"\b(would) you (?:consider|be (?:willing|open|prepared|ready) to(?: consider)?) (?=\w+(?: (?:in|on|for|with|at))?$)", r"\1 you consider "), (r"\bactions? pending against you$", lambda m: m[0].removesuffix(" against you")),
+    (r"^(?:would|will) you be (?=interested\b)", "are you "), (r"\brelocating\b", "relocation"),
+    (r"\b(?:briefly|in brief|in (?:a )?few words)\b", ""),
+    (r"\b(hourly|daily|weekly|monthly|quarterly|yearly|annual)\b", lambda m: "per " + dict(daily="day", annual="year").get(m[1], m[1][:-2])), (r"\b(?:every day|each day)\b", "per day"), (rf"^{_SOON} (?:, )?(.+)$", r"\1 currently"), (rf"\b{_SOON}(?= |$)", "currently"),
+    (r"(?:(?<= )|\b)(?:every|each|a|/) (?=(?:hour|day|week|month|quarter|year)$)", "per "), (r"\b(hours?|days?|times?|weeks?) (?:1|a|every|each|/) (?=(?:day|week|month|quarter|year)\b)", r"\1 per "),
+    (rf"\b(?:on|during|over|at) (?:the )?(?={_DAY}\b)", ""), (r"\bin person\b", "inperson"), (r"\b(\w+) inperson$", r"inperson \1"),
+    (r"\bmost (?:often|frequently|of the time)\b", "most"), (r"\bthe (most|least|best)\b", r"\1"),
+    (r"\b(?:kind|type|sort)s? of ([\w ]+?)(?= (?:are|do|have|did|would|is)\b|$)", r"\1 type"),
+    (r"\bwould you like to\b", "do you want to"),
+    (r"\b(?:free|spare|leisure) time\b", "free time"), (r"\bwhat do you (?:like to |enjoy )?do(?:ing)? (?:in|with|during) (?:your )?free time\b", "what is your hobby"), (r"\bhobbies(?: and interests)?\b", "hobby"),
+    (r"\b(?:drives|inspires) you\b", "motivates you"), (r"\bdirect reports do you have\b", "people report to you"), (r"\bdirectly report\b", "report"),
+    (r"^(?:how many|what is the number of) (?:people|members|engineers|persons) (?:are|were|do you have|did you have|work)(?: there)? (?:in|on) (?:your )?(.*team)$", lambda m: f"what {'was' if re.search(r' (?:were|did) ', m[0]) else 'is'} the size of your {m[1]}"),
+    (r"^what is the size of the team (?:that )?you (?:currently )?(lead|manage)$", r"how many people do you \1"),
+    (r"\b(?:accomplishment|achievement|moment) (?:are you|you are) (?:the )?most proud of\b", "is your biggest achievement"), (r"^(what|which) is your biggest", r"what is your biggest"),
+    (r"^where do you see your career (?:going|heading|in the (?:long term|future))$|^what are your (?:professional|career) (?:goals|aspirations|ambitions)$", "what are your career goals"),
+    (r"\byour strongest (.+)$", r"\1 do you know best"), (r"^what is (.+ do you know best)$", r"which \1"),
+    (r"\b(?:lead|led|leading|manage|managed|managing|head|headed|heading|supervise|supervised|supervising|leads|manages) (?=(?:(?:a|an|the|your|any|small|large|big|cross functional|engineering|remote|current) )*teams?\b)", lambda m: {"s": "leads ", "d": "led ", "g": "leading "}.get("d" if m[0].strip() == "led" else m[0].strip()[-1] if m[0].strip() != "lead" else "", "lead ")),
+    (r"\bteam (?:(?:that|which) )?you have (?:ever )?(?:led|managed|headed|supervised)\b", "team you have led"), (r"\bmanage (?=(?:people|employees|staff|persons|engineers)\b)|\b(?<=people do you )manage$|\b(?<=employees do you )manage$", "supervise "),
+    (r"\b(?:high speed |broadband )?internet (?:connection|access)\b", lambda m: m[0].replace(" connection", "").replace(" access", "")), (r"\baccess to (?=(?:(?:a|an|the|\w+) )?(?:high speed |broadband |stable |reliable )?internet\b)", ""),
+    (r"\bon call (?:work|duty|duties|shifts?|rotations?|support)\b", "on call"), (r"\b(?:been|being|be) (?:a )?(?:part of|on|involved in) (?=(?:(?:a|an|the|any) )?on call\b)", "worked with "), (r"\b(?:participated|taken part|been involved) in\b", "worked with"),
+    (r"\bremote work experience\b", "experience working remotely"), (r"\bwork(?:ed|ing) from home\b", lambda m: m[0]),
+    (r"\b(?:look like|(?<!you )(?<!do )like)$", ""), (r"\b(?:family members|relatives|anyone in your family)\b", "relative"),
+    (r"^(?:how did you (?:become|get)|what (?:got|made) you) interested in ", "how did you get interested in "),
+    (r"^what (?:is|was) (?:the|your) (start|end) date (?:of|in|at|for) ", r"when did you \1 "), (r"^from when have you been in ", "how long have you been in "), (r"^how much time have you spent in ", "how long have you been in "),
+    (r"^how (experienced|proficient|skilled|fluent) are you (?:with|in|at|using) ", lambda m: f"what is your { {'experienced': 'experience', 'fluent': 'fluency'}.get(m[1], 'proficiency')} level with "), (r"\blevel of (experience|proficiency|fluency|knowledge) (?:with|in|of)\b", r"\1 level with"),
+    (r"\b(speak|speaking|spoken|spoke|talk|talking|talked) to\b", r"\1 with"), (r"^(?:what|which) time zone are you (?:currently )?in$", "what is your time zone"),
+    (r"^what (?:does|do|would) (your ideal .+?)(?: look like| be)?$|^who is (your ideal .+)$", lambda m: f"what is {m[1] or m[2]}"),
+    (r"^(?:are you|do you consider yourself) (?:a )?native ([a-z]+) speaker$", r"is \1 your native language"), (r"\b(?:mother tongue|first language)\b", "native language"),
+    (r"^(?:what|which) role did you (?:play|have) in ", "what was your role in "), (r"^are you allergic to anything$", "do you have any allergies"),
+    (r"\b(?:give|gave|given|giving) (?:a |any )?presentations?\b", lambda m: "presented" if m[0].startswith("g") and not m[0].startswith("giving") else "presenting"), (r"\bnda\b", "non disclosure agreement"),
+    (r"^(?:are|is|do|does) any(?:one)?(?: (?:of|in) )?(?: ?your)? (?:family members?|relatives?|family)\b", "do you have a relative"), (r"^are you related to (?:anyone|anybody|someone)\b", "do you have a relative"),
+    (r"\b(relatives?|family members?|friends?) (?:(?:who|that) )?(?:(?:is|are|currently) )*(?:employed(?: by)?|works?|working)(?= )", r"\1 working"),
+    (r"^why should we (?:hire|choose|select|pick) you\b", "why are you a good fit"), (r"\bwho referred you to (?:@here|@role)$|\bwhat is the name of the person (?:who|that) referred you(?: to (?:@here|@role))?$", "who referred you"),
+    (r"\bgood (?:candidate|person|match)\b|\b(?:right|best|ideal|perfect|strong|great) (?:fit|candidate|match|person)\b|\bsuitable\b|\bwell suited\b", "good fit"), (r"\bgood fit (?:for|in|to) (?:@role|@here)$", "good fit"),
+)]
+_FOR_US = [(re.compile(p), r) for p, r in (
+    (r"\b(?:work|working|worked) (?:here|(?:for|with|at) (?:us|(?:our|this) (?:company|organi[sz]ation|firm)))\b", "work @here"), (r"\bjoin(?:ing)? (?:us|(?:our|this) (?:company|organi[sz]ation|firm|team))\b", "work @here"),
+    (r"\b(?:employed|working) by (?:us|our company)\b", "working @here"), (r"\b(?:us|(?:our|this) (?:company|organi[sz]ation|firm))\b|\babout the company\b", "@here"), (r"\bour\b", "@here 's"),
+    (r"\b(?:this|the) (?:role|position|job|opportunity|vacancy|opening)\b(?! (?:you|where|that|at|in|with)\b)", "@role"),
+)]
+_PEOPLE_OF = {w: iso for iso, w in (pair.split(":") for pair in "IN:indian CA:canadian US:american GB:british DE:german FR:french IT:italian ES:spanish PL:polish NL:dutch IE:irish AU:australian PT:portuguese SE:swedish AT:austrian "
+              "BE:belgian CH:swiss DK:danish NO:norwegian FI:finnish CZ:czech JP:japanese CN:chinese SG:singaporean NZ:newzealand MX:mexican BR:brazilian".split())}
+_PEOPLE_RX = [(re.compile(rf"\b({'|'.join(_PEOPLE_OF)}) (citizen|national|resident)s?\b"), lambda m: f"{m[2]} of country{_PEOPLE_OF[m[1]].lower()}"),
+              (re.compile(rf"\b({'|'.join(_PEOPLE_OF)}) ((?:valid )?(?:work permit|work visa|work authorization|residence permit|passport|visa))\b"), lambda m: f"{m[2]} for country{_PEOPLE_OF[m[1]].lower()}")]
+_ARTICLES = {"a", "an", "the", "any", "some", "your", "my", "of your", "please", "own"} - {"own"}
+_KEEP_S = frozenset("aws kubernetes sas ios macos windows devops business process access address status analysis series news goods sales express class is was us has this his less plus js css tls dns jenkins postgres redis pandas news thanks canvas basis bonus campus always".split())
+
+
+def _singular(word: str) -> str:
+    if word.endswith("sses"):
+        return word[:-2]
+    if len(word) < 4 or word in _KEEP_S or not word.endswith("s") or word.endswith(("ss", "us", "is")):
+        return word
+    return word[:-3] + "y" if word.endswith("ies") and len(word) > 4 else word[:-2] if re.search(r"(?:ses|xes|ches|shes)$", word) and not word.endswith("ses") else word[:-1]
+
+
+def _verb(word: str) -> str:
+    """The stem of the word in the place of the verb: migrating, migrated, migrate -> migrat."""
+    word = word.partition("+")[0]
+    if word in _IRREGULAR or word in _ONE_VERB:
+        return word
+    stem = re.sub(r"(?:ing|ed|es|s|e)$", "", word) if len(word) > 4 else word
+    return stem[:-1] if len(stem) > 3 and stem[-1] == stem[-2] and stem[-1] not in "sl" else stem
+
+
+def _thing(text: str, order: bool = True) -> str:
+    """The words of a noun phrase or of what follows a verb: no articles, singular, 'conflict in a team' as 'team conflict'."""
+    words = [w for w in text.split() if w not in _ARTICLES]
+    while words and words[-1] in (",", ".", "/", "currently"):
+        words.pop()
+    out = " ".join(_singular(w) for w in words)
+    out = re.sub(r"^(\S+(?: \S+)?) at (home|work)$", r"\2 \1", out) if order else out  # "office at home", "accident at work"
+    out = re.sub(r"^(.+?) (per (?:hour|day|week|month|quarter|year)) (.+)$", r"\1 \3 \2", re.sub(r"^(per (?:hour|day|week|month|quarter|year)) (.+)$", r"\2 \1", out))  # "monthly income", "income per month"
+    if order and (m := re.fullmatch(r"([^,]+) (and|or) ([^,]+)", out)) and not re.search(r" (?:and|or|in|of|to|for|with|from|on|at|by) ", f" {m[1]} {m[3]} "):
+        out = f" {m[2]} ".join(sorted((m[1], m[3])))
+    if order and (m := re.fullmatch(r"(.*?)(\S+) (?:in|of) ((?:\S+ ){0,2}\S+)", out)) and not re.search(r" (?:in|of|and|or|to|for|with|from|on|at|,) ", f" {m[3]} ") and m[2] not in ("work", "part", "list", "year", "month", "day", "week", "lead", "live"):
+        out = f"{m[1]}{m[3]} {m[2]}"
+    return out
+
+
+# Nouns in -ing: "experience with testing" is about testing, "experience managing people" about what he did.
+_ING_NOUN = set("engineering marketing networking testing monitoring scripting programming accounting banking consulting training recruiting purchasing manufacturing nursing logging hosting computing learning trading clustering "
+                "processing reporting modeling modelling mentoring advertising coding virtualization licensing billing pricing planning budgeting mining streaming caching routing switching provisioning tuning troubleshooting debugging".split())
+_PLACE_WORD = re.compile(r"(?<=\S) (?:job|environment|setting|setup|industry|sector|field|domain|space|experience|background)$")
+# What such a noun means does not depend on whether the form says "describe", "tell us about" or "what is".
+_STORY = re.compile(r"(?:responsibility|background|(?<!team )(?<!company )duty|strength|weakness|failure|mistake|achievement|goal|hobby|management style|leadership style|working style|work style|working day|work day|work\+ing (?:day|style)|day at work|challenge|conflict|success|philosophy|motivation|most challenging \w+|career plan|expectation)s?$")
+_DO = r"(?:do|did|have|are|were|can|would|will)"
+
+
+def _done(text: str) -> tuple[str, str]:
+    """('used', 'Docker') and ('worked with', 'Docker') are one experience; ('lead', 'team') is what somebody did."""
+    first, _, rest = text.strip().partition(" ")
+    text = f"{first.partition('+')[0]} {rest}".strip()
+    if first in _ARTICLES or first == "good":
+        return "be", _thing(text)
+    if m := re.match(r"experience in (.+)$", text):
+        kind, thing = _done("work in " + m[1])
+        return "exp" if kind == "in" else kind, thing
+    if (m := re.match(r"work in (.+)$", text)) and not all(w in SKILLS or w in ALIASES or w in _ING_NOUN or w in ("and", "or", ",") for w in m[1].split()):
+        return "in", _PLACE_WORD.sub("", _thing(m[1], False))  # "worked in Dubai", "worked with Dubai"
+    if re.match(r"(?:work )?in (?:.* )?(?:team|company|startup|start up|agency|department|office|hospital|school|bank|factory|warehouse|country|city|shift|group|store|shop|hotel|restaurant)s?$", text):
+        return "in", _thing(text.partition("in ")[2], False)
+    if m := re.match(r"(?:with|in) (?:the )?(.+) (?:industry|sector|domain)$", text):
+        return "in", _thing(m[1], False)
+    if m := re.match(r"(?:use|using|work with|work in|work on|work using|with|in|on|using|of) (?:using |use |work with |working with )?(?!home\b|team\b)(.+)$", text):
+        return "with", _PLACE_WORD.sub("", _thing(m[1], False)) if not re.search(r"\b(?:in|at|for|of|on) \S+$", m[1]) else _thing(m[1], False)
+    if m := re.match(r"(?:work )?as (.+)$", text):
+        return "as", _thing(m[1], False)
+    first, _, rest = text.partition(" ")
+    return "v " + _verb(first), _thing(rest)
+
+
+def _act(text: str) -> str:
+    kind, thing = _done(text)
+    return f"{kind} | {thing}"
+
+
+# "experience with database migration" is having migrated a database.
+_DOING = {"migration": "migrat", "automation": "automat", "deployment": "deploy", "administration": "administer", "configuration": "configur", "optimization": "optimize", "implementation": "implement", "installation": "install",
+          "integration": "integrat", "planning": "plan", "preparation": "prepar", "translation": "translat", "moderation": "moderat", "negotiation": "negotiat", "investigation": "investigat", "evaluation": "evaluat"}
+
+
+def _had(text: str) -> str:
+    """What somebody has experience with: "done budget planning" is experience with budget planning."""
+    did = _did(text)
+    m = re.fullmatch(r"(?:with|exp) \| (\S+(?: \S+)?) (\S+)", did)
+    return f"v {_DOING[m[2]]} | {m[1]}" if m and m[2] in _DOING else did
+
+
+def _did(text: str) -> str:
+    return _act(re.sub(r"^with (?:hands on|practical) ", "with ", re.sub(r"^(?:done|do|doing|performed|performing|carried out) (?!it\b|this\b|that\b|so\b|you\b)", "with ", text)))
+
+
+def _asks(p: str) -> tuple[str, str]:
+    """(kind of question, what about) of a rewritten text. Kind 'text' when no sentence form fits: then only equal words count."""
+    p = re.sub(r"\s+", " ", p).strip(" .,")
+    p = re.sub(r"^(?:i|you) (?=have |hold |own )", "do you ", p)
+    m = re.match(r"(?:have you|i have|you have)(?: ever| previously| already| personally)* (.+?)(?: (?:before|previously|in the past|so far|till date|to date|already))*$", p)
+    if m and not re.match(r"(?:a|an|any|the|no)\b", m[1]):
+        if got := re.match(r"(?:get|complete)(?:\+ed)? (.*(?:degree|certification|diploma|license)\b.*)$", m[1]):
+            return "have", _thing(got[1])
+        return ("have", _thing(m[1].partition(" ")[2])) if re.match(r"get(?:\+ed)? (?:a|an|any|your)\b", m[1]) else ("ever", _had(m[1]))
+    if m := re.match(r"(?:do you (?:currently )?have|(?:are|is) there) (?:(?:any|some|a|an|the|prior|previous|past|practical|professional|hands on|working|work|direct|proven) )*(?:experience|exposure)(?: (in|with|of|at|to|as|on|using|for))? (.+)$", p):
+        word, _, after = m[2].partition(" ")
+        if m[1] == "as":
+            return "ever", _had("as " + m[2])
+        if word == "using" or m[1] == "using":
+            return "ever", _had("use " + m[2].removeprefix("using "))
+        if word == "being" or word.endswith("ing") and (word not in _ING_NOUN and (after or not m[1]) or not m[1]):
+            return "ever", _had(m[2])
+        return "ever", _had(("experience in " if m[1] == "in" else "with ") + m[2])
+    if m := re.match(r"do you (?:currently )?have (?:(?:any|some|a|an) )?(.+?) experience$", p):
+        return "ever", _had("experience in " + m[1])
+    if m := re.match(r"are you (?:currently )?experienced (?:with|in|at) (.+)$", p):
+        return "ever", _had("with " + m[1])
+    if m := re.match(r"(?:are you (?:currently )?familiar with|do you know(?! how\b)|do you have (?:(?:any|some|a) )*(?:knowledge|familiarity) (?:of|with|in)) (.+)$", p):
+        return "know", _thing(m[1])
+    if m := re.match(r"(?:(?:can|could) you|are you (?:currently )?(?:able|available|free) to|(?:would|will) you be (?:able|available|free) to|is it possible for you to|do you have the ability to|are you capable of|do you know how to) (?:currently )?(.+)$", p):
+        return "can", _act(m[1])
+    if m := re.match(r"(?:(?:are|would|will) you (?:currently )?(?:be )?(?:willing|open|ready|prepared|agreeable|happy|glad)(?: and able)? (to|for)|(?:would|will|do) you (?:be willing to )?(consider|agree to|accept)) (.+)$", p) if not re.match(r"do you accept", p) else None:
+        said = re.sub(r"^(?:accept|consider|agree to) (?=(?:a|an|the)\b)|^(?:take|undergo|do|complete|submit to|consider) (?=(?:.*(?:test|check|screening|assessment|exam|verification))\b)", "", m[3])
+        verb = said == m[3] and (re.match(r"(?:are|would|will) you (?:currently )?(?:be )?(?:willing|ready|prepared|happy|glad)", p) or said.split()[0].endswith("ing"))
+        return "willing", _act(said) if verb else f"to | {_thing(said)}"
+    if m := re.match(r"(?:are|would|will) you (?:currently )?(?:be )?(?:comfortable|ok|okay|fine)(?: (?:with|to|in|about))?(?: (?:be|being))?(?: (?:working|work\+ing)(?= (?:in|with|under|on|at)\b))?(?: (?:in|with|under|on|at)\b)? (.+)$", p):
+        return "comfortable", _act(m[1]) if m[1].split()[0].endswith("ing") else f"to | {_thing(m[1])}"
+    if re.fullmatch(r"are you (?:currently )?(?:employed|in employment|in a job|working)(?: currently)?|do you (?:currently )?have (?:a )?job(?: currently)?", p):
+        return "be", "employed"
+    if re.fullmatch(r"are you (?:currently )?(?:a )?(?:student|studying)(?: currently)?", p):
+        return "be", "student"
+    if m := re.match(r"(?:do you (?:currently )?(have|hold|possess|own)|are you in possession of|is there|are there) (.+?)(?: currently)?$", p):
+        thing = _thing(re.sub(r" available to you\b", "", m[2]) if m[0].startswith("is") else m[2])
+        own = re.match(r"(?:own|personal) ", thing)
+        return "own" if m[1] == "own" or own else "have", thing[own.end():] if own else thing
+    if m := re.match(r"are you (?:currently )?(?:a |an )?(.+?) certified$", p):
+        return "have", _thing(m[1]) + " certification"
+    if m := re.fullmatch(r"is your (degree|major|certification|experience) in (.+)", p):
+        return "have", f"{_thing(m[2])} {m[1]}"
+    if m := re.match(r"are you (?:currently )?hold\+ing (.+)$", p):
+        return "have", _thing(m[1])
+    if m := re.fullmatch(r"is your (\w+(?: \w+)?) (?!(?:in|on|at|of|for|to|a|an|the)\b)(\w+)", p):
+        return "have", f"{_singular(m[2])} {_thing(m[1])}"
+    if m := re.match(r"are you (?:currently )?([\w+]+ing)(?: (.+))?$", p):
+        return "now", _act(f"{m[1]} {m[2] or ''}")
+    if m := re.match(r"are you (?:currently )?(.+)$", p):
+        return "be", _thing(m[1], False)
+    if m := re.match(r"(do|did|will|would) you (?:currently |ever )?(.+)$", p):
+        return m[1], _act(m[2])
+    # ---- what, which, how many, why, how
+    if m := re.match(r"(?:how many|what (?:is|was) the (?:total )?number of) (.+)$", p):
+        if free := re.match(r"(.+?) are you (?:currently )?(?:able|available|free) to (.+)$", m[1]):
+            return "number can", f"{_act(free[2])} | {_thing(free[1])}"
+        said = re.match(rf"(.+?) (?:that )?(?:(have) you(?: ever)?|you (have)|(did) you|(do) you(?: currently)?|(can) you) (.+)$", m[1])
+        if said and re.match(r"what", p) and said[4] is None and not said[3]:
+            return "text", _thing(p, False)
+        if said:
+            aux = next(x for x in said.groups()[1:6] if x)
+            return ("number", _thing(said[1])) if said[7] in ("have", "hold") and aux == "do" else (f"number {aux}", f"{_act(said[7])} | {_thing(said[1])}")
+        if (past := re.fullmatch(r"(.+?) you ([\w+]+)", m[1])) and " was " in p:
+            return "number did", f"{_act(past[2])} | {_thing(past[1])}"
+        return "number", _thing(m[1], False)
+    if m := re.match(r"(?:what|which) is your (?:preferred|favorite|ideal|desired) (.+)$", p) if not re.search(r"\bideal\b", p) else None:
+        return "prefer", _thing(re.sub(r"^(?:work|job|office) (?=location)", "", m[1]))
+    if m := re.match(r"(?:what|which) (.+?) (?:would|do) you (?:prefer|like|want) for (.+)$", p):
+        return "prefer", f"{_thing(m[2])} {_thing(m[1])}"
+    if m := re.match(r"(?:what|which) (.+?) (?:would|do) you (?:want|like) to (?:work|use|live)(?: (?:in|with|from|at|on))?$", p):
+        return "prefer", _thing(m[1])
+    if m := re.match(r"(?:what|which) (.+?) do you have (expertise)(?: in)?$", p):
+        return "what", f"{m[2]} {_thing(m[1])}"
+    if m := re.match(r"(?:what|which) (.+?) (?:are you (?:currently )?(?:seek\+ing|hoping for|after)|(?:would|do) you (?:like|want|desire))$", p):
+        return "prefer", _thing(m[1])
+    if m := re.match(r"(?:what|which) (time|date|day|shift) (?:would|do) you prefer to (\w+)$", p):
+        return "prefer", f"{m[2]} {m[1]}"
+    if m := re.match(r"(?:what|which) (.+?) (?:(?:do|would) you prefer(?: (?:to (?:work|use|live)|work\+ing|use\+ing|working|using))?(?: (?:in|with|from|at))?|do you (?:want to work in|like (?:(?:to )?(?:work|working|use|using|work\+ing|use\+ing)(?: (?:in|with|on))? )?(?:most|best)))$", p):
+        return "prefer", _thing(m[1])
+    if m := re.match(r"(?:what|which) (.+?) are you (?:currently )?(?:able|available|free) (?:to|for)(?: (.+))?$", p):
+        return "which can", f"{_act(m[2] or 'work')} | {_thing(m[1])}"
+    if m := re.match(r"(?:what|which) (.+?) (?:do you (?:currently )?(?:have|hold|possess))(?: currently)?$", p):
+        return "what", _tools(_thing(m[1]))
+    if m := re.match(r"(?:what|which) (.+?) (?:have you (?:ever )?|do you have (?:any )?experience )(.+)$", p):
+        thing, did = m[1], m[2]
+        most = re.search(r" (?:the )?most$", did)
+        did = did[:most.start()] if most else did
+        if (g := re.match(r"(.+) for (\w+(?: \w+)?)$", did)) and re.search(r"(?:tool|software|platform|framework|library|method)s?$", thing):
+            did, thing = g[1], f"{g[2]} {thing}"
+        did = re.sub(r"^(?:(?:use|work|using|with|in|on)(?:\+(?:ed|ing))?(?: (?:with|in|on|using))?)$", "with", did)
+        return "which ever" + (" most" if most else ""), f"{did if did == 'with' else _act(did)} | {_tools(_thing(thing))}"
+    if m := re.match(r"(?:what|which) (.+?) are you (?:currently )?(most |best )?(proficient|skilled|experienced|fluent|comfortable|familiar)(?: (?:in|with|at|using|use\+ing|work\+ing))*$", p):
+        if m[3] == "familiar" and not m[2]:
+            return "which do", f"v know |  | {_tools(_thing(m[1]))}"
+        return "which good", f"{m[2] or ''}{ {'skilled': 'proficient', 'experienced': 'proficient'}.get(m[3], m[3])} | {_thing(m[1])}"
+    if m := re.match(r"(?:what|which) (.+?) (do|did|can|are|were|would|will|have) you (?:currently )?(?!(?:have|hold)$)(.+?)(?: currently)?$", p):
+        thing, did = m[1], m[3]
+        if (g := re.match(r"(.+) for (\w+(?: \w+)?)$", did)) and re.search(r"(?:tool|software|platform|framework|library|method)s?$", thing):
+            did, thing = g[1], f"{g[2]} {thing}"
+        if did.startswith("consider "):
+            return f"which {m[2]}", f"consider {_act(did[9:])} | {_tools(_thing(thing))}"
+        return f"which {m[2]}", f"{_act(did)} | {_tools(_thing(thing))}"
+    if m := re.match(r"(?:who (?:is|was) (?:your )?|what (?:is|was) the name of (?:the |your )?)(.+)$", p):
+        return "who", ("was " if " was " in p[:14] or "what was" in p else "") + _thing(m[1])
+    if m := re.match(r"(?:why are you|what (?:is|are) (?:your|the) (?:main )?reasons? for|what make you) (.+)$", p):
+        return ("explain", _thing(m[1])) if re.match(r"(?:the|a|an|any|your) ", m[1]) and " reason" in p else ("why", _act(m[1]))
+    if m := re.match(r"what (?:interests|attracts) you (?:about|in|to) (.+)$", p):
+        return "why", _act("interested in " + m[1])
+    if m := re.match(r"why (do|did) you (.+)$", p):
+        return "why" if m[1] == "do" else "why did", _act(m[2])
+    if m := re.match(r"(?:how would you )?rate your (.+)$", p):
+        return "rate", _thing(m[1])
+    if m := re.match(r"(describe|explain|tell about|tell|list|state|specify|how would you describe|(?:what|which) (?:is|are|was|were)) (.+)$", p):
+        thing = _thing(re.sub(r"\btime (?:when |that |where )", "time ", m[2]))
+        yours = bool(re.search(r"\b(?:you|your|i|my)\b", p))
+        thing = re.sub(r"^(most challenging project|biggest challenge|biggest mistake|biggest problem) (?:that )?you (?:have )?(?:ever )?(?:work on|do|face|faced|make|encountered|had|have)$", r"\1", thing)
+        if _STORY.search(thing) or thing.startswith("ideal "):
+            return "what", thing
+        if not yours and re.match(r"what|which", m[1]):
+            return "text", _thing(p, False)
+        said = {"tell about": "describe", "explain": "explain", "how would you describe": "describe"}.get(m[1], m[1])
+        if said == "describe" and yours:
+            return "what", thing  # "Describe your ..." and "What is your ...?" have the same true answer
+        return ("describe" if said in ("describe",) else "explain" if said == "explain" else "was" if said.endswith(("was", "were")) else "what"), thing
+    if len(p.split()) <= 6 and not re.match(rf"(?:{_AUX}|how|what|which|who|whose|why|when|where|i|you|we|to|if|the|from|in|on|at|for|with|as)\b", p) and "." not in p:
+        return "what" if " " in p else "word", _thing(p)  # the bare noun phrase "Certifications held"; one word alone can mean anything
+    return "text", _tools(_thing(p, p.startswith("how do you ")))
+
+
+def _tools(thing: str) -> str:
+    """'version control systems' and 'version control tools' are the same things."""
+    return re.sub(r"(?<!operating) (?:system|software|solution)$", " tool", thing)
+
+
+@lru_cache(maxsize=8192)
+def _same_places(english: str) -> str:
+    """Country names as ISO codes, read while capitals still tell 'US' from 'us'."""
+    words, out, i = english.split(" "), [], 0
+    while i < len(words):
+        for size in range(min(4, len(words) - i), 0, -1):
+            name = " ".join(words[i:i + size])
+            core = name.strip("?,.;:()!")
+            if core[:1].isupper() and (core.replace(".", "").isupper() or len(core) > 3) and (iso := _iso(core)):
+                out.append(name.replace(core, f"country{iso.lower()}"))
+                i += size
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    return " ".join(out)
+
+
+# Words that exclude each other. Two questions that hold different words of one line are different questions.
+_EXCLUDE = [{w: g for g in line.split("|") for w in g.split(",")} for line in (
+    "current,currently,present|previous,former,last,past|next|first|expected|ideal|preferred", "hour,hours|day,days|week,weeks|month,months|quarter,quarters|year,years", "monday,mondays|tuesday,tuesdays|wednesday,wednesdays|thursday,thursdays|friday,fridays|saturday,saturdays|sunday,sundays",
+    "january|february|april|june|july|august|september|october|november|december", "am|pm", "weekend,weekends|weekday,weekdays", "strength,strengths|weakness,weaknesses", "best|worst", "most|least", "biggest,largest,greatest|smallest", "success,successes|failure,failures",
+    "remote,remotely|onsite|hybrid", "father|mother|brother|sister|spouse|son|daughter", "junior|senior", "$,usd|\u20ac,eur|\u00a3,gbp|\u20b9,inr|cad|chf|aud", "like|dislike", "before|after", "gross|net", "fixed|variable", "bachelor|master|doctorate|diploma",
+    "small,smaller|large,larger,big,bigger", "read|write|speak", "member|leader", "manual|automated,automatic", "unit|integration", "hardware|software", "school|college", "often|once",
+    "fulltime|parttime", "minimum|maximum", "more than|less than|at least|at most", "inch,inches|cm", "kg|lbs", "km|miles", "own|rent",
+)]
+
+
+def _excludes(a: str, b: str) -> bool:
+    x, y = (f" {re.sub(r'full time', 'fulltime', re.sub(r'part time', 'parttime', t))} " for t in (a, b))
+    for line in _EXCLUDE:
+        one, two = ({g for w, g in line.items() if f" {w} " in t} for t in (x, y))
+        if one and two and not one & two:
+            return True
+    return False
+
+
+# What somebody did to the same thing, in groups of verbs that are never said for one another. A verb with many senses (take, do,
+# have, get, run) is not here; verbs that may stand for one another share a group.
+_DEEDS = {v: g for g, line in enumerate(("use operat", "sell", "buy purchas", "build develop design creat writ write program", "read", "teach train mentor", "study learn attend", "watch", "play", "eat", "drink", "need", "own", "know", "test", "hire recruit",
+                                         "dismiss", "reject", "caus", "cancel", "borrow", "lend lent", "pay", "want", "avoid", "hate")) for v in line.split()}
+
+
+def _another_deed(x: _Compared, y: _Compared) -> bool:
+    """The same words around two verbs that never mean the same: "Do you drink alcohol?", "Do you sell alcohol?"."""
+    verb = r"(?:v ([\w']+)|(with)) \| (.*)"
+    m, n = re.fullmatch(verb, x.thing), re.fullmatch(verb, y.thing)
+    if not (m and n and x.kind == y.kind):
+        return False
+    a, b = (_DEEDS.get(k[1] or "use") for k in (m, n))
+    alike = [re.sub(r"^\| ", "", re.sub(r"\s+", " ", k[3]).strip()) for k in (m, n)]
+    return a is not None and b is not None and a != b and alike[0] == alike[1]
+
+
+def _turned_round(one: str, other: str) -> bool:
+    """"From AWS to Azure" and "from Azure to AWS", "Python or Java" and "Python and Java"."""
+    a, b = one.split(), other.split()
+    return a != b and (sorted(a) == sorted(b) and {"from", "to"} <= set(a) or [w for w in a if w not in ("and", "or")] == [w for w in b if w not in ("and", "or")] and len(a) == len(b))
+
+
+# He can, he is willing to, he does, he did: the same deed, never the same question. "Can you" and "are you willing to" are close.
+_FACT_OR_NOT = [{"do", "can"}, {"do", "willing"}, {"do", "ever"}, {"do", "comfortable"}, {"now", "can"}, {"now", "willing"}, {"now", "did"}, {"ever", "can"}, {"ever", "willing"}, {"did", "can"}, {"did", "willing"}, {"do", "did"}, {"now", "ever"},
+                {"have", "will"}, {"what", "was"}, {"which do", "which did"}, {"which can", "which did"}, {"number do", "number did"}, {"number do", "number can"}, {"why", "why did"}]
+
+_YES_NO_KINDS = {"ever", "know", "can", "willing", "comfortable", "be", "have", "own", "now", "do", "did", "will", "would"}
+
+
+class _Compared(NamedTuple):
+    asked: Asked
+    raw: str = ""            # English text in lower case, signs as words
+    plain: str = ""          # the same with every opposite as its positive twin
+    kind: str = ""           # _asks()
+    thing: str = ""
+    said: str = ""           # plain in the common words
+    note: tuple = ()         # helper text and unit that may change the question
+    choices: tuple = ()      # answers offered to a yes/no question that are more than Yes and No
+    odd: bool | None = None  # an odd number of negations; None: nobody can tell
+    here: bool = False       # about this employer or this posting
+
+
+def _label(d: dict) -> dict:
+    """The field with "> 5" and its relatives as words: a sign must not get lost, nor be taken for a section."""
+    words = {">": "more than", "<": "less than", ">=": "at least", "\u2265": "at least", "=>": "at least", "<=": "at most", "\u2264": "at most"}
+    return {**d, "label": re.sub(r"(>=|=>|<=|[<>\u2264\u2265]) ?(?=[$\u20ac\u00a3\u20b9]? ?\d)", lambda m: f" {words[m[1]]} ", str(d.get("label") or ""))}
+
+
+def _compared(d: dict, job: dict) -> _Compared:
+    parts = tuple(sorted((k, clean(d.get(k))) for k in ("label", "section", "hint", "parent", "unit", "format", "autocomplete", "trap") if d.get(k)))
+    options = tuple(clean(o.get("text") if isinstance(o, dict) else o) for o in d.get("options") or ())
+    place = tuple((k, str(job.get(k) or "")) for k in ("company", "title", "location", "country"))
+    return _compared_once(parts, options, int(d.get("entry") or 0), tuple(clean(p) for p in d.get("peers") or ()), str(d.get("type") or ""), place)
+
+
+@lru_cache(maxsize=8192)
+def _compared_once(parts: tuple, options: tuple, entry: int, peers: tuple, kind: str, place: tuple) -> _Compared:
+    d, job = {**dict(parts), "options": [{"text": o} for o in options], "entry": entry, "peers": list(peers), "type": kind}, dict(place)
+    d = _label(d)
+    a = understand(d, job)
+    at = split_label(d.get("label") or "")
+    note = " ".join(x for x in (at["question"].partition("|")[2], at["hint"], str(d.get("hint") or ""), str(d.get("unit") or "")) if x)
+    note = tuple(sorted({w for w in _plain(note).split() if w not in _HELPER_WORDS}))
+    english = a.english
+    company = clean(job.get("company"))
+    if len(_fold(company)) > 2:
+        english = re.sub(rf"(?<!\w){re.escape(company)}(?!\w)(?! \w*[A-Z])", "this company", english, flags=re.I)
+    raw = _plain(_same_places(english))
+    plain, odd = _positive(_DISLIKE.sub("do you dislike", raw))
+    if _TAG.search(a.english):
+        odd = 2
+    said = plain
+    for rx, to in (*_POLITELY, *_FOR_US, *_PEOPLE_RX):
+        said = " ".join(rx.sub(to, said).split())
+    here = "@" in said or a.shape == "consent" or a.scope.employer == "@job" or a.scope.place == "@job" or a.scope.country == "@job"
+    for rx, to in _SAYINGS:
+        said = " ".join(rx.sub(to, said).split())
+    table, words = _one_words()
+    said = words.sub(lambda m: table[m[0]], said)
+    language = qc.options_language([{"text": o} for o in options]) or "en" if options else "en"
+    yes_no = {"yes", "no"} <= {_fold(qc.option_english(o, language) or o) for o in options}
+    if yes_no and not re.match(rf"(?:{_AUX}|how|what|which|who|why|when|where|tell|describe|explain|i|you|to|if)\b", said) and 2 <= len(said.split()) <= 5:
+        said = "do you have " + said  # "Reliable internet?" beside Yes and No
+    asks, thing = _asks(said)
+    choices = tuple(sorted(_fold(o) for o in options)) if options and not yes_no and (a.wants == "yesno" or asks in _YES_NO_KINDS) else ()
+    return _Compared(a, raw, plain, asks, thing, said, note, choices, None if odd > 1 or a.negated is None else bool(odd), here)
+
+
+def same_question(one: "dict | str", other: "dict | str", job: dict | None = None, other_job: dict | None = None) -> str:
+    """Do two questions ask the same? SAME, DIFFERENT or UNKNOWN. one, other: a field descriptor (label, options, section,
+    hint ...) or a plain label; job, other_job: the postings they stood in (company, title, location, country).
+
+    SAME: every part of both was read and is equal, so a true answer to one is a true answer to the other. The caller still
+    decides whether an answer may leave its employer or country, and whether it fits the box (choices, unit, length).
+    DIFFERENT: a part that decides is not equal; no model may overrule that. UNKNOWN: ask a model or the owner.
+    Readings are cached; the first reading of a text takes some milliseconds."""
+    one, other = ({"label": x} if isinstance(x, str) else x for x in (one, other))
+    job, other_job = job or {}, other_job if other_job is not None else job or {}
+    x, y = _compared(one, job), _compared(other, other_job)
+    a, b = x.asked, y.asked
+    if a.shape not in ("question", "consent") or b.shape not in ("question", "consent"):
+        return UNKNOWN
+    if (x.here or y.here) and job.get("company") and other_job.get("company") and _same_company(job["company"], other_job["company"]) is not True:
+        return DIFFERENT  # "Have you worked for us?" on the form of somebody else
+    if a.context != b.context or max(a.entry, 1) != max(b.entry, 1):
+        return DIFFERENT if {a.subject, b.subject} in ({"me", "other"}, {"me", "me_past"}) else UNKNOWN
+    if x.choices != y.choices:
+        return UNKNOWN  # "Yes" is no complete answer where "Yes, 1-2 years" is offered
+    numbers = [sorted(re.findall(r"(?<![^\W_])\d+(?:[.,]\d+)*", q.said)) for q in (x, y)]
+    if numbers[0] != numbers[1] and sorted(re.findall(r"\d+", x.said)) == sorted(re.findall(r"\d+", y.said)):
+        return UNKNOWN  # "M365" and "Microsoft 365"
+    if numbers[0] != numbers[1] or _money_names(x.plain) != _money_names(y.plain) or _excludes(x.plain, y.plain):
+        return DIFFERENT
+    if _turned_round(x.said, y.said):
+        return DIFFERENT
+    if x.raw == y.raw and x.note == y.note and (x.kind != "word" or _bare_label(one) == _bare_label(other) or _translated(x, one) or _translated(y, other)):
+        return SAME
+    if "consent" in (a.shape, b.shape):
+        return UNKNOWN  # what exactly somebody agrees to is never the same in other words
+    known = [bool(q.topic) and not q.rest and not q.parts and q.negated is not None and q.topic != "protected" for q in (a, b)]
+    if all(known):
+        if a.topic != b.topic:
+            return UNKNOWN if TOPICS[a.topic].fact == TOPICS[b.topic].fact or x.note != y.note else DIFFERENT
+        if a.topic == "skill_presence" and x.kind != y.kind and "know" in (x.kind, y.kind):
+            return UNKNOWN  # to know a tool is less than to have worked with it
+        if a.topic == "skill_presence" and x.kind == y.kind == "ever" and x.thing != y.thing and x.thing.split(" | ")[1] == y.thing.split(" | ")[1]:
+            return SAME if _same_experience(x.thing, y.thing) else UNKNOWN  # "working in a bank", "working with a bank"
+        for topics, rx in _TELLS_MORE:
+            if a.topic in topics and len({bool(rx.search(q.plain)) for q in (x, y)}) > 1:
+                return UNKNOWN
+        if a.topic == "university" and len({bool(re.search(r"\bschools?\b", q.said)) for q in (x, y)}) > 1:
+            return UNKNOWN
+        if a.scope.skill != b.scope.skill and (x.kind, x.thing) == (y.kind, y.thing) and replace(a.scope, skill="") == replace(b.scope, skill=""):
+            return SAME  # nobody knows this skill, but it is the same one: "agile methods", "agile methodologies"
+        return _same_topic(a, b)
+    if x.odd is not None and y.odd is not None and x.odd != y.odd:
+        return DIFFERENT
+    if a.topic and a.topic == b.topic and _people(x) != _people(y):
+        return DIFFERENT  # "Phone number", "Phone number of your doctor"
+    if None in (x.odd, y.odd, a.negated, b.negated) or x.note != y.note or a.parts or b.parts or not x.thing or "word" in (x.kind, y.kind):
+        return UNKNOWN
+    if x.kind == y.kind == "ever" and _same_experience(x.thing, y.thing):
+        return SAME
+    if x.thing == y.thing:
+        if x.kind == y.kind:
+            return SAME
+        if {x.kind, y.kind} == {"did", "ever"} and not _THEN.search(x.said) and not _THEN.search(y.said):
+            return SAME  # "Did you complete ...?", "Have you completed ...?"
+        if {x.kind, y.kind} in _FACT_OR_NOT:
+            return DIFFERENT
+    return DIFFERENT if _another_deed(x, y) or x.kind == y.kind and _turned_round(x.thing, y.thing) else UNKNOWN
+
+
+# A word that one topic leaves out and that can change the answer: a client worked with a company, a contractor worked for it,
+# neither was its employee; a passport can have expired.
+_TELLS_MORE = ((("prev_employee",), re.compile(r"\bwith\b")), (("prev_employee",), re.compile(r"\b(?:employed|employees?)\b")), (("passport", "driving_licence"), re.compile(r"\b(?:valid|current)\b")))
+_THEN = re.compile(r"\b(?:last|yesterday|ago|while|when|during|before|after|then|previous|former|past|there|that)\b")
+
+
+def _same_experience(one: str, other: str) -> bool:
+    """"Experience in customer support" is having worked in it, or with it. "Worked in a bank" is not "worked with a bank"."""
+    (a, x), (b, y) = one.split(" | ", 1), other.split(" | ", 1)
+    return x == y and (a == b or {a, b} in ({"exp", "in"}, {"exp", "with"}))
+
+
+def _bare_label(d: dict) -> str:
+    label = clean(d.get("label")).strip(" *:?.")
+    return label if len(label) < 5 else label.casefold()  # "NIE" is a Spanish number, "Nie" is Polish for no
+
+
+def _translated(x: _Compared, d: dict) -> bool:
+    """A word that the tables translated has one meaning ("Anrede"), other than an English word alone ("Title")."""
+    return _bare_label(d) != x.asked.english.strip(" *:?.").casefold() and _said_in(clean(d.get("label")))
+
+
+def _said_in(label: str) -> bool:
+    read = qc.canonical(label)
+    return read.language != "en" and read.source == "table" and read.usable
+
+
+_MONEY_NAMES = {"$": "usd", "dollar": "usd", "us dollar": "usd", "\u20ac": "eur", "euro": "eur", "\u00a3": "gbp", "pound": "gbp", "\u20b9": "inr", "rs": "inr", "rupee": "inr", "indian rupee": "inr", "\u00a5": "yen", "jpy": "yen", "dirham": "aed", "rmb": "cny"}
+
+
+def _money_names(plain: str) -> set:
+    found = re.findall(rf"(?:^|(?<=\s))(?:{_FOREIGN_MONEY}|\u20b9|inr|rs|(?:indian )?rupees?)(?=\s|$)", plain)
+    return {_MONEY_NAMES.get(_singular(w), _singular(w)) for w in found}
+
+
+def _people(x: _Compared) -> set:
+    return {_singular(w) for w in re.findall(rf"\b(?:{_PEOPLE}|doctor|landlord|lawyer|witness|nurse|accountant|teacher)\b", x.said)}
+
+
+def _same_topic(a: Asked, b: Asked) -> str:
+    if a.negated != b.negated:
+        return DIFFERENT
+    s, t = a.scope, b.scope
+    if (s.employer, s.place, s.country, s.skill, s.limit) != (t.employer, t.place, t.country, t.skill, t.limit):
+        return DIFFERENT
+    if s.period != t.period and a.topic in ("notice", "join_in"):
+        return UNKNOWN  # "1 month" is no answer to "in days"
+    money = [{"ctc": ""}.get(q.currency, q.currency) for q in (s, t)]
+    if money[0] != money[1] or a.unit != b.unit:
+        return UNKNOWN if a.wants == "money" and "" in money else DIFFERENT
+    return SAME if a.wants == b.wants else UNKNOWN
 
 
 # ------------------------------------------------------------------------------------------------ stored facts
@@ -1270,6 +1861,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
     if a.topic == "travel_ok":
         share = number(F.get(key), 100)
         return None if share is None else fact("yesno", _meets(float(_limit(s.limit)[1]), f"<={share:g} %", "%") if s.limit else share > 0)
+    if a.topic == "passport" and s.country and s.country != _fold(F.get("nationality")):
+        return None  # a passport of a country that is not known to be his
     if a.topic == "full_time":
         types = F.get(key) or []
         types = [types] if isinstance(types, str) else types
@@ -1797,7 +2390,7 @@ def split_label(label: str) -> dict:
     if m := re.search(r" \| now: ([^|]*)$", text):
         text, now = text[:m.start()], m[1].strip()
     section, sign, rest = text.partition(" > ")
-    if not sign:
+    if not sign or re.match(r"[\d$\u20ac\u00a3\u20b9]", rest):  # "Is your GPA > 3?" compares
         section, rest = "", text
     question, _, hint = rest.partition(" | ")
     m = re.search(r"(?:^|\s)(\d{1,2})$", section)

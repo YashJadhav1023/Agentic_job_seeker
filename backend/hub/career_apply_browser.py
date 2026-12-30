@@ -117,10 +117,25 @@ def _collect(scope) -> list:
         return []
 
 
+# Which of these controls stand in a form of their own that has its own button. A form without one is a part of the
+# application (an upload box drawn as a form), and a control outside every form is never taken for another form's.
+_RIVALS_JS = r"""ids => ids.filter(i => { const f = document.querySelector('[data-ajs="' + i + '"]')?.form;
+  return !!f && [...f.querySelectorAll('button,input[type=submit],input[type=image],[role=button]')].some(b => (b.type === 'submit' || b.type === 'image')
+    || /\b(?:submit|send|search|subscribe|sign|log ?in|apply|ask|refer)\b/i.test(b.innerText || b.value || '')); })"""
+
+
 def _this_form(scope) -> list:
     """SEAM to the page reader (contract U12): the controls of the application form only. The reader scores the forms of a
     page and marks the controls of every other form with chosen=False (search, newsletter, a second enquiry form)."""
-    return [d for d in _collect(scope) if d.get("chosen") is not False]
+    descs = _collect(scope)
+    ids = [d["i"] for d in descs if d.get("chosen") is False and d.get("i")]
+    if not ids or len(ids) == len(descs):
+        return descs
+    try:
+        others = set(scope.evaluate(_RIVALS_JS, ids))
+    except Exception:  # noqa: BLE001 - the page moved on
+        return descs
+    return [d for d in descs if d.get("i") not in others]
 
 
 def _several_forms(descs) -> bool:
@@ -2858,6 +2873,7 @@ def _choose_suggestion(scope, loc, d, val, F, why) -> bool | None:
         if len(hits) == 1:
             if loc.input_value(timeout=2000) != hits[0]:
                 loc.fill(hits[0], timeout=3000)
+            d["verified_text"] = hits[0]
             return True
         if why is not None:
             why.update(reason="the site accepts only an entry of its own list", options=list(dict.fromkeys(own))[:30])
@@ -2896,12 +2912,14 @@ def _choose_suggestion(scope, loc, d, val, F, why) -> bool | None:
     page.wait_for_timeout(250)
     now = loc.input_value(timeout=2000)
     if norm(now) in (norm(picked), norm(str(val))):
+        d["verified_text"] = now
         return True
     # The entry may become a chip beside the emptied box.
     chip = not now.strip() and loc.evaluate("(e, t) => { let w = e.parentElement; for (let i = 0; i < 3 && w && w.tagName !== 'FORM'; i++, w = w.parentElement)"
                                             " if ((w.innerText || '').replace(/\\s+/g, ' ').includes(t)) return true; return false; }", picked, timeout=2000)
     if not chip and why is not None:
         why["reason"] = "the site did not take the entry chosen from its list"
+    d["became_chip"] = bool(chip)  # from now on an empty box is the right state
     return bool(chip)
 
 
@@ -2980,7 +2998,7 @@ def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                         if not handled or index is None:
                             continue
                         _safe_click(getattr(loc, "page", None), visible[index], timeout=3000)
-                        actual = _combobox_value(loc)
+                        actual = d["verified_text"] = _combobox_value(loc)
                         return bool(actual.strip()) and match_locale_option([{"text": actual}], choices[index]["text"]) == (True, 0)
                     loc.fill("", timeout=3000)
                     return False
@@ -3016,14 +3034,15 @@ def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                                 return False  # ambiguous: never guess
                             _safe_click(getattr(loc, "page", None), visible[hits[0]], timeout=3000)
                             chosen = texts[hits[0]]
-                            actual = _combobox_value(loc)
+                            actual = d["verified_text"] = _combobox_value(loc)
                             return bool(actual.strip()) and (norm(actual) in (norm(val), norm(chosen))
                                                              or any(re.search(p2, actual, re.I) for p2 in pats))
                     return False
                 if len(matches) != 1:
                     return False
                 _safe_click(getattr(loc, "page", None), matches[0], timeout=3000)
-            actual = _combobox_value(loc) if d.get("role") == "combobox" else loc.input_value()
+            # The text this check reads is what later looks compare with. A second reading could be the site's own value already.
+            actual = d["verified_text"] = _combobox_value(loc) if d.get("role") == "combobox" else loc.input_value()
             if intent(d) == "phone" and actual.strip() and digits(actual) != digits(val):
                 return _iti_phone_ok(loc, actual, val)
             matches_value = digits(actual) == digits(val) if intent(d) == "phone" else norm(actual) == norm(val)
@@ -5089,7 +5108,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         if not done and not career_apply_upload.PARSER_SLOT_RX.search(d.get("label") or ""):
                             resume_refused = _resume_not_sent(d, why.get("reason", ""))
                 elif platform == "career" and done:
-                    form_state.remember(d, act, val, scope)
+                    form_state.remember(d, act, val)
                 elif (platform == "career" and form_state.rerenders < 3
                       and not scope.locator(f'[data-ajs="{d["i"]}"]').count()):
                     form_state.rerenders += 1  # the page rebuilt this field while the step was being filled
@@ -5185,6 +5204,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 continue
             errors = refusals.live(_field_errors(scope))
+            if errors and platform == "career":  # the page may have dropped an answer in this moment: put it back once
+                blanks.wait_quiet(scope)
+                if _answers_lost(scope, form_state, F, res):
+                    return res
+                errors = refusals.live(_field_errors(scope))
+                fresh = _this_form(scope)
+                if _field_structure(fresh) != _field_structure(descs):  # the error stands on a question that came up just now
+                    if not plan_anew(fresh, "filling"):
+                        return res
+                    continue
             if errors:
                 res.update(status="unresolved", reason="field validation failed: " + "; ".join(errors)[:400])
                 return res
@@ -5222,6 +5251,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 continue
             errors = refusals.live(_field_errors(scope))
+            if errors and platform == "career":  # the page may have dropped an answer in this moment: put it back once
+                blanks.wait_quiet(scope)
+                if _answers_lost(scope, form_state, F, res):
+                    return res
+                errors = refusals.live(_field_errors(scope))
+                fresh = _this_form(scope)
+                if _field_structure(fresh) != _field_structure(descs):  # the error stands on a question that came up just now
+                    if not plan_anew(fresh, "filling"):
+                        return res
+                    continue
             if errors:
                 res.update(status="unresolved", reason="field validation failed: " + "; ".join(errors)[:400])
                 return res
@@ -5344,6 +5383,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     submit = ready
                     form_state.wait_after_upload(page)
                     if _answers_lost(scope, form_state, F, res):  # the last look before the click
+                        return res
+                    back = career_apply_upload.old_resume(scope, F.get("resume_path")) if res.get("resume_replaced") else None
+                    if back and not back["current"] and set(back["old"]) & set(res["resume_replaced"]["old"]):
+                        res.update(status="unresolved", reason_code="resume_upload_failed",
+                                   reason="Not sent: the site put the older resume back into the form. The bot did not press Submit. Retry, or apply yourself.")
                         return res
                     submit = _find_again(nav_scope, submit, platform, kind, STEP_WAIT_MS)
                     if submit is None:
@@ -6062,7 +6106,7 @@ def _mark_resume_done(scope, d: dict) -> None:
     try:
         loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
         if loc.count():
-            loc.evaluate("e => e.setAttribute('data-ajs-resume-done', '1')", timeout=UPLOAD_EVAL_MS)
+            loc.evaluate("e => { e.setAttribute('data-ajs-resume-done', '1'); e.__ajsTook = true; }", timeout=UPLOAD_EVAL_MS)
     except Exception:  # noqa: BLE001 - a swapped-out input is gone and cannot be uploaded into again
         pass
 
@@ -6090,12 +6134,14 @@ def _of_this_form(scope, script: str) -> list:
     """The result of a page script that skips disabled controls, without the controls of other forms on the page. Those
     count as disabled for this one synchronous call; nothing in the page changes."""
     found = scope.evaluate(script) or []
-    others = [d["i"] for d in _collect(scope) if d.get("chosen") is False] if found else []
-    if not others:
+    if not found:
         return found
-    return scope.evaluate("""ids => { const others = ids.map(i => document.querySelector('[data-ajs="' + i + '"]')).filter(Boolean);
+    own = [d["i"] for d in _this_form(scope) if d.get("i")]
+    return scope.evaluate("""ids => { const own = new Set(ids.map(i => document.querySelector('[data-ajs="' + i + '"]')?.form).filter(Boolean));
+      const others = own.size ? [...document.querySelectorAll('input,select,textarea')].filter(e => e.form && !own.has(e.form)
+        && [...e.form.querySelectorAll('button,input[type=submit]')].some(b => b.type === 'submit')) : [];
       others.forEach(e => Object.defineProperty(e, 'disabled', {value: true, configurable: true}));
-      try { return (%s)(); } finally { others.forEach(e => { delete e.disabled; }); } }""" % script, others) or []
+      try { return (%s)(); } finally { others.forEach(e => { delete e.disabled; }); } }""" % script, own) or []
 
 
 def _field_errors(scope) -> list[str]:

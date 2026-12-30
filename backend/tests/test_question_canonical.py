@@ -391,3 +391,38 @@ def test_real_english_questions_are_left_alone():
                  "Are you bound by any current or pending non-compete, confidentiality or similar agreements with another employer or entity?", "How many years of experience with m365? (0-50)"):
         got = canon(text)
         assert got.confidence == 1 and not got.corrections and got.text == re.sub(r" \?", "?", text)
+
+
+# ---------------------------------------------------------------- one source of polarity, words that are no slips, short forms
+@pytest.mark.parametrize("text,expected", [
+    ("Are you willing to travel?", False), ("Are you unwilling to travel?", True), ("Do you lack a passport?", True), ("Is it incorrect that you hold a licence?", True), ("Are you under 18?", True),
+    ("Are you not unwilling to travel?", None), ("Do you not lack a passport?", None), ("Do you have at least 3 years of experience?", False), ("Can't you travel?", True),
+])
+def test_one_source_of_polarity(text, expected):
+    assert qc.negated(text) is expected
+    assert qc.positive("are you unwilling to travel") == ("are you willing to travel", 1)
+
+
+@pytest.mark.parametrize("word", "rewarding rotations salaried certifies qualifies relocates interviewers tester carers linker computes reuse decode importing arrange contacting summaries".split())
+def test_a_real_word_is_never_repaired_into_another(word):
+    assert word in canon(f"Do you have {word} in your work?").text
+
+
+def test_real_slips_are_still_repaired():
+    assert canon("Do you have experiance with Kubernets?").text == "Do you have experience with Kubernetes?"
+
+
+@pytest.mark.parametrize("asked,english", [
+    ("Ville actuelle", "Current city"), ("\u0935\u0930\u094d\u0924\u092e\u093e\u0928 \u0936\u0939\u0930", "Current city"), ("Wie lang ist Ihre K\u00fcndigungsfrist?", "Notice period"),
+    ("Exp\u00e9rience totale (ann\u00e9es)", "How many years of total work experience do you have?"), ("A\u00f1os de experiencia total", "How many years of total work experience do you have?"),
+    ("Forename(s)", "Forename(s)"), ("Desig.", "Designation"), ("Expctd CTC", "Expected CTC"), ("Valid DL? (driving licence)", "Valid driving licence"),
+    ("Kya aap night shift me kaam kar sakte ho?", "Are you willing to work night shifts?"), ("Kya aap rotational shift me kaam kar sakte ho?", "Are you willing to work in shifts?"),
+    ("Czy ma Pan/Pani pozwolenie na legaln\u0105 prac\u0119 w Polsce?", "Do you have a valid work permit for Poland?"),  # a permit, not the right to work
+])
+def test_labels_that_were_asked_for_want_of_a_reading(asked, english):
+    got = canon(asked)
+    assert got.usable and got.text.replace("license", "licence").casefold() == english.casefold()
+
+
+def test_letters_in_brackets_are_only_replaced_by_their_own_words():
+    assert "SAP" in canon("SAP (systems and products)").text and "PM" in canon("PM (product owner)").text

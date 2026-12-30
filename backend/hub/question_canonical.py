@@ -193,6 +193,15 @@ def _distance(a: str, b: str) -> int:
     return rows[-1][-1]
 
 
+_ENDING = re.compile(r"(.{3,}?)(?:ies|ied|ying|ing|ed|ers?|es|s|or|ors|ly|al|able)$")
+
+
+def _other_ending(a: str, b: str) -> bool:
+    """'certifies' and 'certified', 'linker' and 'linked': two words of one stem, not a slip."""
+    x, y = _ENDING.fullmatch(a), _ENDING.fullmatch(b)
+    return bool(x and y and x[1] == y[1] and a != b)
+
+
 def _inflection(a: str, b: str) -> bool:
     """'clouds'/'cloud', 'employe'/'employee': one letter at the end changes the word, so it is not taken for a slip."""
     short, long = sorted((a, b), key=len)
@@ -246,7 +255,7 @@ def _nearest(token: str, vocabulary: _Vocabulary) -> tuple[str, int, bool]:
             continue
         if word[0] != token[0] and word[:2] != token[1::-1]:
             continue
-        if _inflection(token, word) and not (word == token + "s" and n >= 6 and word in _SKILL_WORDS and word not in data.WORDS):
+        if word not in vocabulary.named and _other_ending(token, word) or _inflection(token, word) and not (word == token + "s" and n >= 6 and word in _SKILL_WORDS and word not in data.WORDS):
             continue  # 'Jenkin' is no word of its own, so it can only be the product
         slips = _slips(token, word, limit)
         if slips and n < 7 and len(word) == n and word in _SKILL_WORDS and sorted(word) != sorted(token):
@@ -303,7 +312,7 @@ _ABBREVIATIONS = [(re.compile(p, re.I), r) for p, r in (
     (r"\b(?:do|does|did|are|have|can|could|would|will|when|how soon can) u\b", lambda m: m[0][:-1] + "you"), (r"\bk8s\b", "Kubernetes"), (r"\bb'?lore\b|\bblr\b", "Bangalore"),
     (r"\btot\.?(?= (?:work |relevant )?(?:exp\w*|years?|yrs?)\b)", "total"), (r"\bd\.?o\.?j\b\.?", "date of joining"), (r"^y\.?o\.?p\b\.?$", "Graduation year"),
     (r"\bmob\.? no\b\.?", "mobile number"), (r"\bw\.?f\.?o\b\.?", "working from the office"), (r"\bw\.?f\.?h\b\.?", "working from home"),
-    (r"\bqual\b\.?", "qualification"), (r"\bcost to company \(ctc\)", "CTC"), (r"\bhand on (?=experience|exp)", "hands-on "), (r"\belastic (?:search|serach)\b", "Elasticsearch"),
+    (r"\bqual\b\.?", "qualification"), (r"\bdesig\b\.?", "designation"), (r"\buniv\b\.?(?= name\b)", "university"), (r"\bnotice p(?:rd|er)\b\.?", "notice period"), (r"\bexpctd\b\.?", "expected"), (r"\batleast\b", "at least"), (r"\bcost to company \(ctc\)", "CTC"), (r"\bhand on (?=experience|exp)", "hands-on "), (r"\belastic (?:search|serach)\b", "Elasticsearch"),
     (r"\bjava script\b", "JavaScript"), (r"\btype script\b", "TypeScript"), (r"\bpower shell\b", "PowerShell"), (r"\bdev ops\b", "DevOps"),
     (r"\b(?:current|present) (?:organi[sz]ation|org)\b\.?", "current company"), (r"\bpresent (?=(?:company|employer|salary|ctc|location|address)\b)", "current "),
     (r"^(?:what is your )?(?:(?:year|yr) of (?:passing|passout|pass out|graduation|completion)|(?:passing|pass ?out|passed out|graduation) year)[ ?.]*$", "Graduation year"),
@@ -311,6 +320,13 @@ _ABBREVIATIONS = [(re.compile(p, re.I), r) for p, r in (
 )]
 _ABOUT_SKILLS_RX = re.compile(r"\b(?:with|in|using|experien\w*|skills?|tools?|technolog\w*|knowledge|years?|proficien\w*|certifi\w*)\b", re.I)
 _TOKEN_RX = re.compile(r"\.?[^\W_]+(?:['’./&-][^\W_]+)*[+#]*")
+
+
+def _spelled_acronym(label: str) -> str:
+    """'Valid DL? (driving licence)' -> 'Valid driving licence': the brackets only spell out the letters before them."""
+    m = re.fullmatch(r"(.*?)\b([A-Z]{2,5})\b\??\s*\(([^()]+)\)(.*)", label)
+    words = _words(m[3]) if m else []
+    return f"{m[1]}{m[3]}{m[4]}" if m and len(words) > 1 and "".join(w[0] for w in words).upper() == m[2] and m[2].casefold() not in data.SKILLS and m[2].casefold() not in ALIASES else label
 
 
 def _case_like(word: str, source: str) -> str:
@@ -418,12 +434,37 @@ def _or_not(text: str) -> str:
     return text if not cut else " ".join(text.split()[:len(said[:cut.start()].split())])
 
 
+AUX = r"(?:are|is|am|do|does|did|will|would|can|could|have|has|had|was|were|should|may)"
+# Every opposite here is read as its positive twin plus one negation. An opposite that is not listed stays in the text, so
+# the question is asked, never turned round.
+_NEGATORS = [(re.compile(p), r) for p, r in (
+    (rf"\b({AUX}) (you|i|we|your notice period) not\b", r"\1 \2"), (rf"\b({AUX}) not\b", r"\1"), (r"\bnever\b", "ever"),
+    (r"\bunwilling\b", "willing"), (r"\bunable\b", "able"), (r"\buncomfortable\b", "comfortable"), (r"\bunavailable\b", "available"),
+    (r"\bunauthori[sz]ed\b", "authorized"), (r"\bineligible\b", "eligible"), (r"\bnon (?=negotiable\b)", ""),
+    (r"\bdo you (?:refuse|decline) to\b", "are you willing to"), (r"\bi (?:refuse|decline) to\b", "i am willing to"),
+    (r"\bdo you lack (?:the )?", "do you have "), (r"\bi lack (?:the )?", "i have "),
+    (r"\b(is (?:it|this|that)) (?:incorrect|false|untrue|wrong)\b", r"\1 correct"),
+    (r"\b(?:under|below|less than|younger than) (?:the age of )?18\b(?: years?)?(?: old| of age)?", "at least 18"),
+)]
+
+
+def positive(plain: str) -> tuple[str, int]:
+    """Lower-case English text with every opposite read as its positive twin, and how many there were."""
+    count = 0
+    for rx, to in _NEGATORS:
+        plain, n = rx.subn(to, plain)
+        count += n
+    return plain, count
+
+
 def negated(text: str, language: str = "en") -> bool | None:
-    """Does the text contain a negation? None when this language has no table, so nobody can tell."""
+    """Does the text contain a negation? None when nobody can tell: two negatives, or a language without a table."""
     text = _or_not(text)
     if language == "en":
         text = re.sub(r"\bat least\b|\bno\.? ?of\b|\byes ?(?:/|or|,) ?no\b|\blast but not least\b", " ", text, flags=re.I)
-        return bool(NEGATION_RX.search(text))
+        plain = re.sub(r"\bcan't\b|\bcannot\b", "can not", re.sub(r"\bwon't\b", "will not", text.casefold().replace("\u2019", "'")))
+        count = positive(" ".join(re.sub(r"n't\b", " not", plain).replace("-", " ").split()))[1]
+        return None if count > 1 else bool(count) or bool(NEGATION_RX.search(text))
     if language in _CJK_NEGATION:
         return bool(re.search(_CJK_NEGATION[language], text))
     if language not in data.NEGATION:
@@ -444,7 +485,10 @@ def _polarity_kept(source: str, english: str, language: str) -> bool | None:
         return None if said is None else said == negated(english)
     rx, folded = _marker(foreign[language]), _fold(source)
     there = bool(negated(rx.sub(" ", folded), language)), bool(rx.search(folded))
-    here = negated(english_rx.sub(" ", english)), bool(english_rx.search(english))
+    turned = negated(english_rx.sub(" ", english))
+    if turned is None:
+        return False  # a translation that denies twice says nothing certain
+    here = turned, bool(english_rx.search(english))
     return there == here or sum(there) == sum(here) == 1
 
 
@@ -476,6 +520,7 @@ def _city(text: str) -> tuple[str, set]:
 
 def _countries(text: str) -> set:
     _load_countries()
+    text = re.sub(r"\b([A-Z])\.([A-Z])\.?(?![A-Za-z])", r"\1\2", text)  # "U.S.", "U.K."
     original = _words(text)
     folded = [_fold(w) for w in original]
     found = set()
@@ -1242,7 +1287,7 @@ def canonical(question: str, options=(), context: dict | None = None) -> Canonic
 @lru_cache(maxsize=8192)
 def _segment(text: str, hint: str, company: str, vocabulary: _Vocabulary) -> Canonical:
     """One label or question from local rules only."""
-    label = _clean(text)
+    label = _spelled_acronym(_clean(text))
     base = Canonical(label, text, "en")
     if not re.search(r"[^\W\d_]", label):
         return base

@@ -12,11 +12,15 @@ answers never reached the page, Submit was pressed, the page said "This field is
 from __future__ import annotations
 
 import re
+import time
+from urllib.parse import unquote_plus, urlsplit
 
 SKIP_ATTR = "data-ajs-skip"          # ats.kit: an adapter handled this control
 REQUIRED_ATTR = "data-ajs-required"  # the site refused a Submit because of this control: required, marked or not
 MAX_REFUSALS = 2   # corrected and submitted again at most this often, each time only after a proven refusal
 MAX_REPLANS = 3    # how often one step is planned again because a required control is still empty
+MAX_PLANS = 12     # and at most this often in all, new questions included
+OPEN_REQUEST_S = 5.0  # a request open for longer is a held connection, not an answer the form waits for
 
 # held(e): true = the control holds a value, false = it is empty, null = this page does not say.
 HELD_JS = r"""
@@ -156,7 +160,7 @@ def gaps(scope, *, files: bool = True, uploads: dict | None = None) -> list[dict
     from career_apply_upload import _slot
     out, groups = [], set()
     for d in look(scope):
-        if not d.get("required") or d["held"] is not False or not name(d):
+        if not d.get("required") or d["held"] is not False or not name(d) or d.get("chosen") is False:  # another form's field
             continue
         if d.get("kind") == "file" and (not files or (uploads or {}).get(_slot(d), {}).get("ok")):
             continue
@@ -184,67 +188,203 @@ _CHECK_RX = re.compile(r"^https://(?:[\w-]+\.)*(?:google\.com/recaptcha|recaptch
 _REFUSED_STATUS = (400, 422)
 
 
+# A shared worker sends requests no browser event reports: a page that started one can never prove that nothing was sent.
+_SHARED_WORKER_JS = """() => { const S = window.SharedWorker; if (S) window.SharedWorker = new Proxy(S, {construct(t, a) { window.__ajsShared = true; return new t(...a); }}); }"""
+
+
+def _site(host: str) -> str:
+    """The site a host belongs to: api.acme.example and careers.acme.example are one. A shared hosting address stands alone."""
+    from career_apply_browser import _registrable_domain
+    import career_resolve
+    if career_resolve.ATS_HOST_RX.search(host):
+        return ".".join(host.split(".")[-2:])
+    return _registrable_domain(host) or host
+
+
 class Traffic:
     """The requests of this browser context, from before the form is opened."""
 
     def __init__(self, ctx):
         self.ctx, self.seen, self.scripted, self.writes, self.pages = ctx, 0, False, None, 0
+        self.sites, self.values, self.who, self.checks = set(), set(), set(), []
+        self.status, self.open = {}, {}   # request -> HTTP status (0 = failed); request -> when it began
         self.remote = getattr(getattr(ctx, "browser", None), "via_obscura", False) is True
+        self._hooks = [("request", self._request), ("response", self._response), ("requestfailed", self._failed),
+                       ("requestfinished", self._done), ("page", self._page)]
         try:
-            ctx.on("request", self._request)
-            ctx.on("page", self._page)
+            for event, fn in self._hooks:
+                ctx.on(event, fn)
             for page in ctx.pages:
                 self._page(page)
             self.on = True
         except Exception:  # noqa: BLE001 - a context without events proves nothing
             self.on = False
+        try:
+            ctx._ajs_traffic = self  # wait_quiet() and the entry step find it here
+            ctx.add_init_script(f"({_SHARED_WORKER_JS})()")
+        except Exception:  # noqa: BLE001 - a stand-in context in a test
+            pass
+
+    def _own(self, url: str) -> bool:
+        return _site(urlsplit(url).hostname or "") in self.sites
+
+    def _text(self, r) -> str | None:
+        """What the request says, lower case; None when nobody can read it (a file, a blob)."""
+        try:
+            body = "" if r.method in ("GET", "HEAD", "OPTIONS") else r.post_data
+        except Exception:  # noqa: BLE001 - binary
+            return None
+        return None if body is None else unquote_plus(f"{r.url} {body}").casefold()
+
+    def _names_applicant(self, text: str) -> bool:
+        flat = re.sub(r"[\s().+-]", "", text)
+        return any(w in text if "@" in w else w in flat for w in self.who)
+
+    def _noise(self, r) -> bool:
+        """Statistics and human checks: they never carry the application. On the site itself only the content decides."""
+        from career_apply_upload import _TELEMETRY_RX
+        own, text = self._own(r.url), self._text(r)
+        if not own and (_CHECK_RX.search(r.url) or _TELEMETRY_RX.search(f"https://{urlsplit(r.url).hostname}/")):
+            return True
+        if not _TELEMETRY_RX.search(r.url) or text is None and own:
+            return False
+        return text is None or not self._names_applicant(text)
 
     def _request(self, r):
         try:
             self.seen += 1
-            self.scripted = self.scripted or r.resource_type in ("xhr", "fetch")
-            if self.writes is None or r.method in ("GET", "HEAD", "OPTIONS"):
+            script = r.resource_type in ("xhr", "fetch")
+            self.scripted = self.scripted or script
+            reads = r.method in ("GET", "HEAD", "OPTIONS")
+            if script and not self._noise(r):
+                self.open[r] = time.monotonic()
+            if self.writes is None:
                 return
-            from career_apply_upload import _TELEMETRY_RX
-            if not _TELEMETRY_RX.search(r.url) and not _CHECK_RX.search(r.url):
+            if _CHECK_RX.search(r.url) and not reads:
+                self.checks.append(r)  # the form often leaves only after this answer
+            if not self._noise(r) and (not reads or self._names_applicant(self._text(r) or "")):  # a form can also travel in an address (method=get)
                 self.writes.append(r)
         except Exception:  # noqa: BLE001 - an unreadable request could be the application
             if self.writes is not None:
                 self.writes.append(None)
 
+    def _response(self, answer):
+        try:
+            self.status[answer.request] = answer.status
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _failed(self, r):
+        self.status[r] = 0
+        self.open.pop(r, None)
+
+    def _done(self, r):
+        self.open.pop(r, None)
+
     def _page(self, page) -> None:
         """A form can also be sent over an open socket (Blazor, LiveView): no request shows it, so a sent frame is no proof."""
-        def frame(_data):
+        def frame(data):
             if self.writes is not None:
-                self.writes.append(None)
+                self.writes.append(data if isinstance(data, str) else None)
         try:
             page.on("websocket", lambda ws: ws.on("framesent", frame))
         except Exception:  # noqa: BLE001 - a browser without this event is judged by its requests
             pass
 
-    def start(self) -> None:
-        self.writes, self.pages = [], len(self.ctx.pages)
+    def start(self, *urls: str, values=()) -> None:
+        """A press of Submit, Next or Apply follows. urls: the application's page (and frame); values: what the form holds."""
+        self.sites = {_site(urlsplit(u or "").hostname or "") for u in urls} - {""}
+        self.values = {v for v in (str(x).strip().casefold() for x in values) if len(v) >= 6}
+        for v in self.values:  # kept from step to step: the last step of a form often holds no name
+            digits = re.sub(r"\D", "", v)
+            if "@" in v or len(digits) >= 8 and not re.search(r"[a-z]", v):
+                self.who.add(v if "@" in v else digits[-10:])
+        self.writes, self.checks, self.pages = [], [], len(self.ctx.pages)
+
+    def accepted(self) -> bool:
+        """A write to the application's own site got a success reply."""
+        for r in self.writes or []:
+            try:
+                if r is None or isinstance(r, str) or not self._own(r.url):
+                    continue
+                while 300 <= self.status.get(r, 0) < 400 and r.redirected_to is not None:
+                    r = r.redirected_to
+                if 200 <= self.status.get(r, 0) < 300:
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
 
     def nothing_sent(self) -> bool:
         """True only when every request of this browser was visible and none of them can have carried the application."""
         # Obscura reports what it implements: without one script request seen before, silence means nothing.
         if not self.on or not self.seen or self.writes is None or (self.remote and not self.scripted) or len(self.ctx.pages) > self.pages:
             return False
-        for r in self.writes:
-            try:
-                answer = r.response() if r is not None and r.failure is None else None
-                if answer is None or answer.status not in _REFUSED_STATUS:
-                    return False
-            except Exception:  # noqa: BLE001
-                return False
-        return True
+        if any(r is None or isinstance(r, str) or self.status.get(r) not in _REFUSED_STATUS for r in self.writes):
+            return False
+        if any(r not in self.status for r in self.checks):
+            return False  # a human check is still being answered: the form may leave right after it
+        try:
+            return not any(f.evaluate("() => window.__ajsShared === true") for p in self.ctx.pages for f in p.frames)
+        except Exception:  # noqa: BLE001 - a frame nobody can ask
+            return False
+
+    def sent_later(self) -> bool:
+        """After a proven refusal: did the site still send the application by itself? Saving one field while the form is
+        corrected is no application, so the request must name the applicant and hold one more value of the form."""
+        for r in self.writes or []:
+            text = r.casefold() if isinstance(r, str) else None if r is None or self.status.get(r) in _REFUSED_STATUS else self._text(r)
+            if text and self._names_applicant(text) and sum(v in text for v in self.values) >= 2:
+                return True
+        return False
+
+    def busy(self) -> bool:
+        """The page still waits for an answer it asked for. A connection held open for long (chat, live updates) does not count."""
+        now = time.monotonic()
+        return any(now - began < OPEN_REQUEST_S for began in list(self.open.values()))
 
     def close(self) -> None:
+        for event, fn in self._hooks:
+            try:
+                self.ctx.remove_listener(event, fn)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def traffic_of(scope) -> Traffic | None:
+    try:
+        return getattr(getattr(scope, "page", scope).context, "_ajs_traffic", None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# What decides whether the form is still changing: its visible controls and what the page calls busy. Never the values.
+_FORM_VIEW_JS = r"""() => {
+  const out = [], walk = (root, deep) => { for (const e of root.querySelectorAll('*')) {
+    if (e.shadowRoot && deep < 5) walk(e.shadowRoot, deep + 1);
+    if (!e.matches('input,select,textarea,button,[role=combobox],[role=radio],[role=checkbox],[role=listbox],[contenteditable=true],[aria-busy=true]') || !e.getClientRects().length) continue;
+    out.push([e.tagName, e.type || e.getAttribute('role'), e.id, e.name, !!e.disabled, e.getAttribute('aria-required') || !!e.required, e.options ? e.options.length : ''].join('|'));
+  } };
+  walk(document, 0);
+  return out.join('\n');
+}"""
+
+
+def wait_quiet(scope, most_ms: int = 3000) -> None:
+    """Until the form stops changing and no answer it asked for is still on its way: a question can appear late.
+    A page that is never quiet costs at most most_ms."""
+    page, traffic = getattr(scope, "page", scope), traffic_of(scope)
+    end, last, calm = time.monotonic() + most_ms / 1000, None, 0
+    while True:
         try:
-            self.ctx.remove_listener("request", self._request)
-            self.ctx.remove_listener("page", self._page)
-        except Exception:  # noqa: BLE001
-            pass
+            now = scope.evaluate(_FORM_VIEW_JS)
+        except Exception:  # noqa: BLE001 - the page is re-rendering
+            now = None
+        calm = calm + 1 if now is not None and now == last and not (traffic and traffic.busy()) else 0
+        if calm >= 2 or time.monotonic() >= end:
+            return
+        last = now
+        page.wait_for_timeout(100)
 
 
 class Submission:
@@ -259,7 +399,20 @@ class Submission:
             scope.evaluate("t => { window.__ajsPressed = t; }", self.token)
         except Exception:  # noqa: BLE001
             self.token = ""
-        traffic.start()
+        traffic.start(page.url, getattr(scope, "url", ""), values=[d.get("value") for d in self.before.values() if d.get("kind") in ("text", "textarea")])
+
+    def form_gone(self) -> bool:
+        """Nothing of the pressed form is on the page any more: no field it had and, for a page without fields, no Submit."""
+        import career_apply_browser as cb
+        try:
+            for sc in cb._scopes(self.page):
+                if self.before and {key(d) for d in cb._collect(sc)} & set(self.before):
+                    return False
+                if not self.before and cb._nav_controls(cb._buttons(sc))[1]:
+                    return False
+            return bool(cb._body_text(self.page).strip())
+        except Exception:  # noqa: BLE001 - an unreadable page proves nothing
+            return False
 
     def maybe_sent(self) -> bool:
         """Something speaks for a sent application: a request the server did not refuse, a new tab, or the form is gone."""
@@ -290,6 +443,8 @@ class Submission:
         lines = [ln.casefold() for ln in new_text.splitlines() if ln.strip()]
         out = []
         for k, d in now.items():
+            if d.get("chosen") is False:  # another form of the page, whatever it says
+                continue
             old = self.before.get(k)
             if old is None:  # a question that only this press brought up
                 if d["held"] is False and name(d) and (d.get("required") or d["invalid"] or d["said"]):

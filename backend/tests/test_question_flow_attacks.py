@@ -155,6 +155,15 @@ def test_an_edited_or_deleted_answer_is_never_used_through_a_link(model):
     assert fill(TOOL_PL) is None and not guard.link_answered(TOOL_PL, [], "Beta", "Pune, India")
 
 
+def test_the_newest_answer_wins_when_an_older_version_stored_the_question_under_another_key():
+    question = "Which team did you like most?"
+    with form_qa._db() as c:
+        for key, answer, at in (("which team\x1facme", "Edited today", "2026-12-31T10:00:00"), ("which team did you like most\x1facme", "Yesterday", "2026-12-30T10:00:00")):
+            c.execute("INSERT INTO form_qa(qkey,question,options,answer,company,asked_at,answered_at,scope) VALUES(?,?,'[]',?,'Acme',?,?,'acme')",
+                      (key, question, answer, at, at))
+    assert form_qa.answers("Acme")[form_qa.answer_key(question)] == "Edited today"
+
+
 def test_parallel_jobs_in_several_languages_leave_one_question(model):
     model.delay, errors = .05, []
 

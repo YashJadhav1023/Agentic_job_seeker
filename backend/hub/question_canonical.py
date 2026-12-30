@@ -406,7 +406,7 @@ _LETTERS = r"[^\s,.;:()?!/]*"
 _CJK_NEGATION = {"ja": r"ない|ません|無い|なし|ずに", "zh": r"不|没|沒|無|无|非|未|否"}
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=2048)
 def _marker(pattern: str) -> re.Pattern:
     return re.compile(rf"(?:^|(?<={_GAP}))(?:{pattern.replace(chr(92) + 'w*', _LETTERS)})(?=$|{_GAP})")
 

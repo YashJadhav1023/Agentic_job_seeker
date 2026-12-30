@@ -168,7 +168,8 @@ def test_presubmit_gate_blocks_submit_on_missed_required_radio(browser, tmp_path
 
 
 def test_presubmit_gate_allows_answered_radio_and_grouped_checkbox(browser, tmp_path):
-    from career_apply_js import UNANSWERED_REQUIRED_JS
+    # One gate since the shared page reader: career_apply_blanks.gaps() lists what is still missing, UNANSWERED_REQUIRED_JS goes away.
+    import career_apply_blanks as blanks
     page = browser.new_page()
     try:
         page.set_content("""
@@ -185,6 +186,38 @@ def test_presubmit_gate_allows_answered_radio_and_grouped_checkbox(browser, tmp_
             </fieldset>
           </form>
         """)
-        assert page.evaluate(UNANSWERED_REQUIRED_JS) == []
+        assert blanks.gaps(page) == []
+    finally:
+        page.close()
+
+
+def test_opacity_zero_radio_with_aria_hidden_label_collected_and_gated(browser):
+    """The real radio is transparent and its drawn label is aria-hidden: read, required, and a gap until it is answered."""
+    import career_apply_blanks as blanks
+    page = browser.new_page()
+    try:
+        page.set_content("""
+          <style>.opt{position:relative;height:32px} .opt input{position:absolute;opacity:0;width:320px;height:32px;margin:0}</style>
+          <form>
+            <div>
+              <label for="ai_grp">AI-Assisted Application Review*</label>
+              <div role="radiogroup" id="ai_grp">
+                <div class="opt"><input type="radio" id="ai_y" name="ai" value="yes" required><label for="ai_y" aria-hidden="true">Yes, use AI</label></div>
+                <div class="opt"><input type="radio" id="ai_n" name="ai" value="no" required><label for="ai_n" aria-hidden="true">No, opt out</label></div>
+              </div>
+            </div>
+            <div style="display:none">
+              <div role="radiogroup" aria-label="Hidden question*">
+                <input type="radio" id="h_y" name="hid" required><label for="h_y" aria-hidden="true">Yes</label>
+              </div>
+            </div>
+          </form>
+        """)
+        radio, = cb._collect(page)
+        assert (radio["kind"], radio["label"], radio["required"]) == ("radio", "AI-Assisted Application Review*", True)
+        assert [o["text"] for o in radio["options"]] == ["Yes, use AI", "No, opt out"]
+        assert [blanks.name(d) for d in blanks.gaps(page)] == ["AI-Assisted Application Review*"]
+        page.check("#ai_n")
+        assert blanks.gaps(page) == []
     finally:
         page.close()

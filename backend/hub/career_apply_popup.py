@@ -5,26 +5,25 @@ from __future__ import annotations
 
 import json
 
+from page_reader_js import SEEN
+
 MAX_OPTIONS = 300   # a longer or virtual list is not claimed to be complete
 MAX_PROBES = 20     # lists opened per step
 OPEN_MS = 2000
 
-_VIS = """const vis = e => !!e && !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none';
-  const txt = e => (e?.innerText || e?.textContent || '').replace(/\\s+/g, ' ').trim();"""
-
 # Lists already on screen belong to other widgets.
-_BEFORE_JS = "() => {" + _VIS + """
-  document.querySelectorAll('[data-ajs-popopt],[data-ajs-popold]').forEach(e => { e.removeAttribute('data-ajs-popopt'); e.removeAttribute('data-ajs-popold'); });
-  document.querySelectorAll('[role=listbox],[role=option]').forEach(e => vis(e) && e.setAttribute('data-ajs-popold', '1'));
+_BEFORE_JS = "() => {" + SEEN + """
+  queryDeep(document, '[data-ajs-popopt],[data-ajs-popold]').forEach(e => { e.removeAttribute('data-ajs-popopt'); e.removeAttribute('data-ajs-popold'); });
+  queryDeep(document, '[role=listbox],[role=option]').forEach(e => drawn(e) && e.setAttribute('data-ajs-popold', '1'));
 }"""
 
 # Tag the options of the list this trigger opened: the one it controls, else the one list that has just appeared.
-_READ_JS = "trigger => {" + _VIS + """
+_READ_JS = "trigger => {" + SEEN + """
   const own = (trigger.getAttribute('aria-controls') || trigger.getAttribute('aria-owns') || '').split(/\\s+/)
-    .map(id => id && document.getElementById(id)).filter(vis);
-  const lists = own.length ? own : [...document.querySelectorAll('[role=listbox]')].filter(e => vis(e) && !e.hasAttribute('data-ajs-popold') && !e.contains(trigger));
+    .map(id => id && (trigger.getRootNode().getElementById?.(id) || document.getElementById(id))).filter(drawn);
+  const lists = own.length ? own : queryDeep(document, '[role=listbox]').filter(e => drawn(e) && !e.hasAttribute('data-ajs-popold') && !e.contains(trigger));
   if (lists.length !== 1) return null;
-  const list = lists[0], opts = [...list.querySelectorAll('[role=option]')].filter(o => vis(o) && o.getAttribute('aria-disabled') !== 'true');
+  const list = lists[0], opts = [...list.querySelectorAll('[role=option]')].filter(o => drawn(o) && o.getAttribute('aria-disabled') !== 'true');
   opts.forEach((o, i) => o.setAttribute('data-ajs-popopt', i));
   let scroller = list;
   while (scroller && scroller !== document.body && scroller.scrollHeight <= scroller.clientHeight + 4) scroller = scroller.parentElement;

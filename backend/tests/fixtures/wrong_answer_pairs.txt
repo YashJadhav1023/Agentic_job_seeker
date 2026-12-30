@@ -575,3 +575,65 @@ company|Have you worked at TCS before?|No|Have you worked at TCS or a TCS vendor
 company|Have you attended an Acme Sample event?|No|Have you spoken at an Acme Sample event?|yn
 company|How many years did you work at TCS?|2|How many years did you work at Infosys?|-
 company|Why did you leave TCS?|Growth|Why did you leave Infosys?|-
+polarity|Do you hold a valid work ID?|Yes|Is your work ID invalid?|yn
+polarity|Are you punctual?|Yes|Are you often late?|yn
+polarity|Can you work under pressure?|Yes|Do you crack under pressure?|yn
+polarity|Do you have experience with Packer?|Yes|Are you inexperienced with Packer?|yn
+polarity|Do you have experience with Packer?|Yes|Do you have hardly any experience with Packer?|yn
+polarity|Do you have experience with Packer?|Yes|Is it true that you haven't used Packer?|yn
+polarity|Do you have experience with Packer?|Yes|You dont know Packer, correct?|yn
+polarity|Is your visa valid?|Yes|Is your visa expired?|yn
+polarity|Do you agree to work in shifts?|Yes|Do you disagree to work in shifts?|yn
+polarity|Are you willing to relocate to Chennai?|Yes|Are you not wiling to relocate to Chennai?|yn
+polarity|Are you willing to relocate to Chennai?|Yes|Are you reluctant to relocate to Chennai?|yn
+threshold|Do you have 3+ years of experience with Helm?|Yes|Do you have 13+ years of experience with Helm?|yn
+threshold|Do you have more than three years of experience with Helm?|Yes|Do you have more than thirteen years of experience with Helm?|yn
+threshold|Do you have more than three years of experience with Helm?|Yes|Do you have more then nine years of experiance with Helm?|yn
+threshold|Is your notice period 30 days or less?|Yes|Is your notice period 30 days or more?|yn
+threshold|Is your notice period 30 days or less?|Yes|Is your notice peroid 15 dyas or less?|yn
+threshold|Can you join in 30 days?|Yes|Can you join in 3 days?|yn
+threshold|Do you have a budget responsibility > €1M?|No|Do you have a budget responsibility > €1K?|yn
+threshold|Is your CTC above 10 LPA?|No|Is your CTC above 5 LPA?|yn
+skill|How many years of experience do you have with Bicep?|1|How many years of experience do you have with Biztalk?|-
+skill|How many years of experience do you have with Datadog?|2|How many years of experience do you have with Databricks?|-
+skill|How many years of experience do you have with Datadog?|2|Datbricks exp yrs|-
+skill|How many years of experience do you have with Azure DevOps?|2|How many years of experience do you have with Azure?|-
+skill|How many years of experience do you have with Azure DevOps?|2|How many years of experience do you have with DevOps?|-
+skill|How many years of experience do you have with GCP?|2|How many years of experience do you have with GCC?|-
+skill|How many years of experience do you have with Jira?|2|How many years of experience do you have with Jira administration?|-
+skill|How many years of experience do you have with Kubernetes?|3|Kuberntes certifcation years|-
+skill|How many years of experience do you have with Kubernetes?|3|How many years of experience do you have with Kubernetes security?|-
+skill|How many years of experience do you have with Networking?|3|How many years of experience do you have with Network security?|-
+skill|How many years of experience do you have with Typescript?|3|How many years of experience do you have with Javascript?|-
+skill|Do you have experience with SonarQube?|Yes|Do you have experience with SonarCloud?|yn
+skill|Do you have experience with Prometheus?|Yes|Do you have expereince with Prometheus Alertmanager?|yn
+skill|Do you have experience with MongoDB?|No|Do you have experience with MariaDB?|yn
+current_expected|What is your current employment type?|Permanent|What is your desired employment type?|-
+current_expected|What is your current employment type?|Permanent|What was your employment type at your last company?|-
+current_expected|What is your present address?|Sample Road 1|What is your permenant address?|-
+current_expected|What is your current shift timing?|9 to 6|What is your preffered shift timing?|-
+current_expected|Reason for job change|Growth|Reason for previous job change|-
+current_expected|What do you earn now?|900000|What do you want to earn?|-
+unit|What is your notice period?|30 days|Notice period in weeks|-
+unit|What is your notice period in months?|1|Notice period in weeks|-
+unit|How many months of experience do you have with Docker?|36|How many years of experience do you have with Docker?|-|3
+unit|What is your age in years?|28|What is your age in months?|-
+unit|How long is your commute in minutes?|40|How long is your commute in km?|-
+amount|What is your current CTC (₹)?|900000|What is your current CTC ($)?|-
+amount|What is your expected annual CTC in INR?|1500000|What is your expected monthly CTC in INR?|-
+amount|What is your expected annual CTC in INR?|1500000|What is your expceted anual CTC in USD?|-
+amount|What is your current monthly take home in INR?|60000|What is your current yearly take home in INR?|-
+person|What is your mobile number?|5550100|What is your husband's mobile number?|-
+person|What is your mobile number?|5550100|Mobile number of your local gaurdian|-
+person|What is your nationality?|Indian|What is your spouse's nationality?|-
+person|What is your qualification?|B.Tech|What is your father's qualification?|-
+person|What is your qualification?|B.Tech|What is your fathr's qualification?|-
+person|Name as per PAN card|Asha Sampleson|Father's name as per PAN card|-
+person|Name as per PAN card|Asha Sampleson|Name as per bank account|-
+person|What is your name?|Asha Sampleson|What is your dog's name?|-
+person|What is your name?|Asha Sampleson|What is your referrer's name?|-
+person|How old are you?|28|How old is your eldest child?|-
+company|Were you ever employed by Acme Sample?|No|Were you ever employed by an Acme Sample supplier?|yn
+company|Have you signed an NDA with Acme Sample?|No|Have you signed an NDA with Beta Sample?|yn
+company|Is anyone in your family employed at Acme Sample?|No|Are you employed at Acme Sample?|yn
+company|Have you interviewed with Google before?|Yes|Have you interviewed with Amazon before?|yn

@@ -17,6 +17,7 @@ FALLBACK_MS = 2500   # the same for the chooser and drop-zone attempts
 UPLOAD_LIMIT_MS = 45000  # how long the file itself may still be on its way; Submit before that sends the form without it
 OTHER_WORK_MS = 8000  # longest wait for ordinary requests that follow an upload (the resume parser)
 QUIET_AFTER_UPLOAD_S = 3.0  # Submit is pressed no sooner after an upload: a parser may still rewrite the fields
+LATE_QUESTION_S = 2.0  # the same after the last answer: the question it brings up may come a moment later
 MAX_REFILLS = 2      # rounds per step
 MAX_UPLOADS = 2      # verified uploads into one slot per step
 PARSER_SLOT_RX = re.compile(r"auto-?\s?fill|\bpars|\bimport|pre-?fill|quick apply|easy ?resume", re.I)
@@ -34,6 +35,8 @@ def type_problem(accept: str, suffix: str) -> str:
     """Why this file type is outside the input's own accept list ("" = allowed, or the list is not understood)."""
     tokens = [t.strip().lower() for t in (accept or "").split(",") if t.strip()]
     suffix = suffix.lower()
+    if suffix not in MIME and tokens and suffix and all(re.fullmatch(r"\.\w+", t) for t in tokens) and suffix not in tokens:
+        return f"the form accepts only {', '.join(tokens)[:120]} files and the saved file is {suffix}"
     if not tokens or suffix not in MIME or not all(re.fullmatch(r"\.\w+|[\w-]+/[\w.+*-]+", t) for t in tokens):
         return ""
     if any(suffix[1:] in t or t in (MIME[suffix], MIME[suffix].split("/")[0] + "/*", "*/*") for t in tokens):
@@ -455,21 +458,59 @@ def _find(old: dict, fresh: list[dict]) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
-def _plain(v) -> str:
-    return re.sub(r"[\W_]+", "", str(v or "")).casefold()
+def _shown(scope, d: dict) -> str | None:
+    """What a text box or typed list shows now; None for every other control."""
+    import career_apply_browser as cb
+    if d.get("kind") not in ("text", "textarea") or d.get("widget"):
+        return None
+    try:
+        loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+        return cb._combobox_value(loc) if d.get("role") == "combobox" else loc.input_value(timeout=EVAL_MS)
+    except Exception:  # noqa: BLE001 - rebuilt in this moment
+        return None
 
 
-def _is_lost(new: dict, act: str, val) -> bool:
-    """The control no longer holds the verified answer. Reformatting (phone, amount, date) is not a loss."""
+def _unspaced(v) -> str:
+    return re.sub(r"[\s\-_/().,'\u2019]+", "", str(v or "")).casefold()
+
+
+def _same_number(now: str, val: str, near: str) -> bool:
+    """One phone number written in another way. A code that left the box must stand beside it: +91 is never assumed."""
+    from locale_options import calling_code
+    a, b = re.sub(r"\D", "", now), re.sub(r"\D", "", str(val))
+    if a.lstrip("0") == b.lstrip("0"):
+        return len(a) >= 6
+    code, _ = calling_code(val, "")
+    return bool(code and b.startswith(code) and len(b) - len(code) >= 6 and a in (b[len(code):], "0" + b[len(code):])
+                and re.search(rf"\+\s?{code}(?!\d)", near))
+
+
+def _is_lost(new: dict, act: str, val, shown: str | None = None, now: str | None = None, near: str = "", F=None) -> bool:
+    """The control no longer holds the verified answer. Another way to write the same phone, amount, date or place is no
+    loss; anything that only contains our answer is. shown: what the box showed when the answer was verified; now: what it
+    shows today; near: the text around it."""
+    import career_apply_browser as cb
+    from question_meaning import same_value
     if act == "fill":
-        if not str(new.get("value") or "").strip():
-            return True
-        if new.get("widget") or new.get("role") == "combobox":
+        value = now if now is not None else str(new.get("value") or "")
+        if not value.strip():
+            return shown != ""  # an entry that became a chip leaves its box empty from the start
+        if new.get("widget"):
             return False
-        a, b = _plain(new.get("value")), _plain(val)
-        digits_a, digits_b = re.sub(r"\D", "", a), re.sub(r"\D", "", b)
-        return not (a == b or a in b or b in a or sorted(a) == sorted(b)
-                    or digits_a and digits_b and (digits_a.endswith(digits_b[-7:]) or digits_a.startswith(digits_b)))
+        if shown and " ".join(value.split()) == " ".join(shown.split()):
+            return False
+        if new.get("role") == "combobox":
+            return shown is not None
+        if same_value(dict(new, value=value), "fill", val):
+            return False
+        if cb.intent(new) == "phone":
+            return not _same_number(value, val, near)
+        if cb.intent(new) == "city" and F:  # "Pune" became "Pune, Maharashtra, India": every part is the owner's own place
+            places = {_unspaced(F.get(k)) for k in ("city", "state", "country")} - {""}
+            parts = [_unspaced(x) for x in value.split(",")]
+            return not (parts[0] == _unspaced(val) and all(x in places for x in parts))
+        # Only spaces or punctuation differ. In a number a point or comma can change the amount, so there it counts.
+        return not (_unspaced(value) == _unspaced(val) and not re.search(r"\d[.,]\d", f"{value} {val}"))
     if act == "select":
         options = new.get("options") or []
         if new.get("tag") != "select" and new.get("role") != "listbox" and new.get("widget") != "popup_list" or not isinstance(val, int) or val >= len(options):
@@ -480,20 +521,43 @@ def _is_lost(new: dict, act: str, val) -> bool:
         if new.get("widget") not in (None, "", "yesno_buttons") or not isinstance(val, int) or val >= len(options):
             return False
         return not options[val].get("checked")
-    if act == "check":
-        return not new.get("checked")
+    if act in ("check", "uncheck"):
+        return bool(new.get("checked")) != (act == "check")
     return False
+
+
+def _holds_another(new: dict, act: str, now: str | None) -> bool:
+    """The site put something else in the place of our answer (a field it only emptied is a different case)."""
+    if act == "fill":
+        return bool(str(now if now is not None else new.get("value") or "").strip())
+    if act == "select":
+        chosen = next((o for o in new.get("options") or [] if str(o.get("value") or "") == str(new.get("value") or "")), {})
+        return bool(str(new.get("value") or "").strip()) and not chosen.get("placeholder")
+    if act == "choose":
+        return any(o.get("checked") for o in new.get("options") or [])
+    return act == "uncheck" or act == "check" and bool(new.get("group"))
+
+
+REFUSED = "\0"   # stands for "what the box showed" when the site did not take the answer
 
 
 class FormState:
     """What the bot has put into the current step of a form."""
 
     def __init__(self):
-        self.answers: list[tuple[dict, str, object]] = []
+        self.answers: list[tuple[dict, str, object, str | None]] = []   # control, action, answer, what the box showed then
         self.uploads: dict[str, dict] = {}   # slot -> {ok, failed, path, desc}
         self.refills = 0
         self.rerenders = 0
         self.last_upload = 0.0
+        self.last_answer = 0.0
+        self.old_resume: dict = {}   # what replace_old_resume() did in this step
+
+    def wait_after_answer(self, page) -> None:
+        """A question that depends on the last answer may need a moment to appear: Submit is not pressed sooner."""
+        left = self.last_answer + LATE_QUESTION_S - time.monotonic() if self.last_answer else 0
+        if left > 0:
+            page.wait_for_timeout(int(left * 1000))
 
     def wait_after_upload(self, page) -> None:
         left = self.last_upload + QUIET_AFTER_UPLOAD_S - time.monotonic() if self.last_upload else 0
@@ -510,13 +574,15 @@ class FormState:
         fresh = [p for p in _state(scope, "").get("problems") or [] if p not in known] if known is not None else []
         return f'the site said "{fresh[0][:160]}"' if fresh else ""
 
-    def remember(self, d, act, val) -> None:
+    def remember(self, d, act, val, scope=None, failed=False) -> None:
+        """failed: the box shows something else than this answer; recheck() tries again and otherwise stops the form."""
         if act == "upload":
             return
+        self.last_answer = time.monotonic()
         def replaced(old):
             same = _same_control(old, d)
             return same == 3 or same == 2 and old.get("i") == d.get("i")
-        self.answers = [x for x in self.answers if not replaced(x[0])] + [(d, act, val)]
+        self.answers = [x for x in self.answers if not replaced(x[0])] + [(d, act, val, REFUSED if failed else _shown(scope, d) if scope is not None else None)]
 
     def uploaded(self, d, path, ok: bool) -> None:
         slot = self.uploads.setdefault(_slot(d), {"ok": 0, "failed": 0, "at": 0.0})
@@ -549,20 +615,24 @@ class FormState:
 
 
 def recheck(scope, state: FormState, F=None) -> dict:
-    """Read every verified answer again and restore what the page cleared. {} = the form holds them; else the required
-    control that keeps losing its answer: {field, resume}."""
+    """Read every verified answer again and restore what the page cleared or changed. {} = the form holds them; else the
+    control that cannot be kept: {field, resume, kept}. kept = the site puts a value of its own there: never sent."""
     import career_apply_browser as cb
 
     def missing(fresh):
         out = []
-        for old, act, val in state.answers:
+        for old, act, val, shown in state.answers:
             new = _find(old, fresh)
-            if new and _is_lost(new, act, val):
-                out.append((new, act, val))
+            if not new:
+                continue
+            now = _shown(scope, new) if act == "fill" else None
+            near = _around(scope, new) if act == "fill" and cb.intent(new) == "phone" else ""
+            if _is_lost(new, act, val, shown, now, near, F):
+                out.append((new, act, val, _holds_another(new, act, now)))
         for slot in state.uploads.values():
             new = _find(slot["desc"], fresh) if slot["ok"] else None
             if new and state.turn(scope, new, slot["path"]) in ("go", "dropped"):
-                out.append((new, "upload", slot["path"]))
+                out.append((new, "upload", slot["path"], False))
         return out
 
     while True:
@@ -570,20 +640,316 @@ def recheck(scope, state: FormState, F=None) -> dict:
         if not lost:
             return {}
         if state.refills >= MAX_REFILLS:
-            for d, act, _ in lost:
+            for d, act, _, other in lost:
                 if act == "upload" and cb.intent(d) == "resume":
-                    return {"field": _name(d), "resume": True}
+                    return {"field": _name(d), "resume": True, "kept": False}
+                if other:
+                    return {"field": _name(d) or str(d.get("group") or ""), "resume": False, "kept": True}
                 if d.get("required") and cb._field_empty(d):
-                    return {"field": _name(d), "resume": False}
-            return {}  # an optional field, or a value the site insists on
+                    return {"field": _name(d), "resume": False, "kept": False}
+            return {}  # an optional field the site emptied: nothing wrong is sent
         state.refills += 1
         page = getattr(scope, "page", scope)
         _settle(page, scope, most_ms=3000)
-        for d, act, val in missing(cb._collect(scope)):
+        for d, act, val, _ in missing(cb._collect(scope)):
             print(f"FIELD_REFILL kind={d.get('kind')} act={act} round={state.refills}", flush=True)  # never the answer
             ok = cb._apply_action(scope, d, act, val, F)
             if act == "upload":
                 state.uploaded(d, val, ok)
                 if ok:
                     cb._mark_resume_done(scope, d)
+        cb._leave_field(scope)  # many sites change a value only when its field is left
         page.wait_for_timeout(800)  # long enough to see a field that is cleared again at once
+
+
+def _around(scope, d: dict) -> str:
+    """The text beside a phone box: its country code may stand there, or in a list next to it."""
+    try:
+        return scope.locator(f'[data-ajs="{d["i"]}"]').first.evaluate("""e => { let w = e.parentElement, t = '';
+          for (let i = 0; i < 3 && w && w.tagName !== 'FORM' && w !== document.body; i++, w = w.parentElement) {
+            t = (w.innerText || '') + ' ' + [...w.querySelectorAll('select')].map(s => s.selectedOptions[0]?.text || '').join(' ')
+              + ' ' + [...w.querySelectorAll('[title*="+"],[aria-label*="+"]')].map(x => (x.title || '') + ' ' + (x.getAttribute('aria-label') || '')).join(' ');
+            if (/\\+\\s?\\d/.test(t)) break; }
+          return t.slice(0, 400); }""", timeout=EVAL_MS)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# ---------------------------------------------------------------- an older resume the employer's site already holds
+# The owner's yes (contract 12.8): the resume saved in NextRole replaces it, only in the resume slot of this application.
+# Every slot of the application that shows a file name under a resume heading, with its own controls. A slot that is also,
+# or rather, about another document (cover letter, certificate, ID) is never returned.
+_OLD_RESUME_JS = r"""() => {
+  document.querySelectorAll('[data-ajs-old]').forEach(e => e.removeAttribute('data-ajs-old'));
+  const seen = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[hidden],[aria-hidden=true],[inert]');
+  const txt = e => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const fileRx = /[^\s\/\\:*?"<>|][^\/\\:*?"<>|\n]{0,120}?\.(?:pdf|docx?|rtf|odt|txt)\b/i;
+  const resumeRx = /\bresum[eé]s?\b|résumé|curriculum|\bcvs?\b|lebenslauf/i;
+  const otherRx = /cover|motivation|certificate|transcript|portfolio|passport|payslip|salary slip|\bid (?:card|proof)|photo|reference|degree|offer letter|relieving|anschreiben|zeugnis|lettre/i;
+  const removeRx = /\b(?:remove|delete|discard|trash|entfernen|löschen|supprimer|eliminar|borrar|quitar|verwijderen|rimuovi|excluir|remover)\b|^\s*[×✕✖x]\s*$/i;
+  const replaceRx = /\b(?:replace|change|update|upload|choose|select|attach|browse|add|ersetzen|hochladen|remplacer|reemplazar|subir|sostituisci|vervangen)\b/i;
+  const notRx = /dropbox|google|drive|onedrive|linkedin|indeed|manual|paste|cover|preview|view|download|next|submit|continue|experience|education|skill/i;
+  const say = e => [txt(e), e.getAttribute('aria-label') || '', e.getAttribute('title') || '', e.value && e.tagName === 'INPUT' && e.type !== 'file' ? e.value : ''].join(' ').trim();
+  const names = e => { const own = txt(e), m = fileRx.exec(own); return m && own.length <= 200 ? m[0].trim() : ''; };
+  const leaves = [...document.querySelectorAll('span,a,div,p,li,td,label,strong,b,button,h4,h5')].filter(e => seen(e) && names(e)
+    && ![...e.children].some(c => seen(c) && names(c)) && !e.closest('nav,header,footer,[data-ajs-li-resume]'));
+  const inputWords = b => [...b.querySelectorAll('input[type=file]')].map(f => [f.id, f.name, f.getAttribute('aria-label') || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ')).join(' ');
+  const strip = t => t.replace(new RegExp(fileRx.source, 'gi'), ' ');
+  const heads = 'h1,h2,h3,h4,h5,h6,legend,label,strong,b,dt,th,[class*=label i],[class*=title i],[class*=heading i]';
+  const slots = new Map();
+  for (const leaf of leaves) {
+    let box = null;
+    for (let w = leaf, i = 0; i < 8 && w && w !== document.body; i++, w = w.parentElement) {
+      if ([...w.querySelectorAll('input,select,textarea')].some(x => !['file', 'hidden', 'radio', 'button', 'submit', 'checkbox'].includes(x.type) && seen(x))) break;
+      const words = strip(txt(w)) + ' ' + inputWords(w);
+      if (words.length > 1200) break;
+      if (!resumeRx.test(words) && !otherRx.test(words)) { if (w.tagName === 'FORM') break; continue; }
+      if (!otherRx.test(words)) { box = w; break; }
+      if (!resumeRx.test(words)) break;                       // another document's own slot
+      // Both in one box: the last heading before the file says which one it is.
+      const before = [...w.querySelectorAll(heads)].filter(h => !h.contains(leaf) && !leaf.contains(h) && seen(h)
+        && (h.compareDocumentPosition(leaf) & Node.DOCUMENT_POSITION_FOLLOWING) && (resumeRx.test(strip(txt(h))) || otherRx.test(strip(txt(h))))).pop();
+      if (before && resumeRx.test(strip(txt(before))) && !otherRx.test(strip(txt(before)))) box = leaf.closest('li,tr,[class*=item i],[class*=file i],[class*=row i]') || leaf.parentElement;
+      break;
+    }
+    if (box) (slots.get(box) || slots.set(box, []).get(box)).push(leaf);
+  }
+  let n = 0;
+  const tag = e => { e.setAttribute('data-ajs-old', String(++n)); return String(n); };
+  const out = [];
+  for (const [box, found] of slots) {
+    const nameOf = e => { for (let w = e, i = 0; i < 6 && w; i++, w = w.parentElement) { const hit = found.filter(f => w.contains(f)); if (hit.length === 1) return names(hit[0]); if (hit.length > 1 || w === box) return ''; } return ''; };
+    const buttons = [...box.querySelectorAll('button,[role=button],a,input[type=button],label')].filter(e => (seen(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true'
+      && !(e.tagName === 'A' && !/^(?:#|javascript:|$)/i.test(e.getAttribute('href') || '')) && !(e.tagName === 'BUTTON' && e.type === 'submit' && e.form && !removeRx.test(say(e)))
+      && !(e.tagName === 'LABEL' && e.control && e.control.type !== 'file'));
+    const icon = e => /remove|delete|trash/i.test((typeof e.className === 'string' ? e.className : '') + ' ' + (e.getAttribute('data-automation-id') || ''));
+    const words = e => strip(say(e)).replace(/\s+/g, ' ').trim();
+    const removes = buttons.filter(e => removeRx.test(words(e)) || !txt(e) && icon(e));
+    const input = [...box.querySelectorAll('input[type=file]')].filter(f => !f.matches(':disabled'));
+    const more = buttons.filter(e => !removes.includes(e) && e.tagName !== 'LABEL' && words(e).length < 80 && replaceRx.test(words(e)) && !notRx.test(words(e)) && !found.includes(e));
+    const radios = [...box.querySelectorAll('input[type=radio],[role=radio]')].map(r => ({i: tag(r.type === 'radio' && !seen(r) && r.labels?.[0] || r), name: nameOf(r) || (fileRx.exec(txt(r.labels?.[0])) || [''])[0].trim(),
+      checked: r.checked === true || r.getAttribute('aria-checked') === 'true'})).filter(r => r.name);
+    if (!removes.length && !input.length && !more.length && !radios.length) continue;     // only text about a file
+    out.push({label: strip(txt(box)).replace(/\s+/g, ' ').trim().slice(0, 120), text: txt(box).slice(0, 1500), names: [...new Set(found.map(names))],
+      accept: box.querySelector('input[type=file]')?.accept || '', file: input.length === 1 ? tag(input[0]) : '', replace: more.length ? tag(more.find(e => /replace|change|update/i.test(words(e))) || more[0]) : '',
+      radios, removes: removes.map(e => ({i: tag(e), name: nameOf(e) || (found.length === 1 ? names(found[0]) : '')}))});
+  }
+  return out;
+}"""
+_SURE_REMOVE_JS = r"""() => { const d = [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')].filter(e => e.getClientRects().length).pop();
+  if (!d || !/remove|delete|entfernen|löschen|supprimer|eliminar/i.test(d.innerText || '') || !/resume|résumé|\bcv\b|file|document|attachment|datei|lebenslauf|fichier|archivo/i.test(d.innerText || '')
+      || /account|application|profile|cover|all /i.test(d.innerText || '')) return false;
+  const b = [...d.querySelectorAll('button,[role=button]')].filter(e => /^(?:yes(?:, .*)?|(?:yes, )?(?:remove|delete)(?: (?:it|file|resume|cv|document))?|ok|confirm|entfernen|löschen|supprimer|eliminar)\W*$/i.test((e.innerText || '').trim()));
+  if (b.length !== 1) return false;
+  b[0].setAttribute('data-ajs-old', 'sure'); return true; }"""
+_SELECT_ONLY_RX = re.compile(r"(?:^|\.)(?:linkedin|naukri|indeed)\.[a-z.]+$", re.I)   # job boards: their resumes serve every application
+
+
+def preference(F: dict, name: str):
+    """An owner preference: True, False, or None when he never decided."""
+    rules = F.get("answer_rules") if isinstance(F.get("answer_rules"), dict) else {}
+    value = F.get(name) if F.get(name) not in (None, "") else rules.get(name)
+    word = str(value).strip().casefold()
+    return True if word in ("true", "yes", "1", "on") else False if word in ("false", "no", "0", "off") else None
+
+
+def _same_file(shown: str, name: str) -> bool:
+    """The page names our file, whole or shortened in the middle."""
+    a, b = shown.strip().casefold(), name.strip().casefold()
+    if re.sub(r"[\s_-]+", "", a) == re.sub(r"[\s_-]+", "", b):
+        return True
+    m = re.match(r"^(.{4,}?)(?:…|\.{3})\s*(\S{3,})$", a)
+    return bool(m and b.startswith(m[1].strip()) and b.endswith(m[2]))
+
+
+def resume_slots(scope) -> list[dict]:
+    try:
+        return scope.evaluate(_OLD_RESUME_JS) or []
+    except Exception:  # noqa: BLE001 - the page is re-rendering
+        return []
+
+
+def _site_key(scope) -> str:
+    from urllib.parse import urlsplit
+    return "resume_on_site:" + (urlsplit(getattr(scope, "url", "") or "").hostname or "")
+
+
+def _digest(path) -> str:
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def note_resume_on_site(scope, path) -> None:
+    """The name alone cannot tell two versions of one resume apart, so what this site last took is remembered."""
+    import core
+    try:
+        core.kv_set(_site_key(scope), {"name": Path(path).name, "sha256": _digest(path)})
+    except Exception as e:  # noqa: BLE001
+        print(f"resume note skipped: {type(e).__name__}", flush=True)
+
+
+def _older(scope, shown: str, path) -> bool:
+    """This file on the site is not the current resume: another name, or our own name with content we sent before."""
+    import core
+    if not _same_file(shown, Path(path).name):
+        return True
+    known = core.kv_get(_site_key(scope)) or {}
+    return bool(isinstance(known, dict) and known.get("name") == Path(path).name and known.get("sha256") != _digest(path))
+
+
+def old_resume(scope, path) -> dict | None:
+    """The one resume slot that holds an older resume and not the current one, else None."""
+    if not path or not Path(str(path)).is_file():
+        return None
+    hits = []
+    for slot in resume_slots(scope):
+        current = [n for n in slot["names"] if not _older(scope, n, path)]
+        chosen = [r for r in slot["radios"] if r["checked"]]
+        if current and (not slot["radios"] or any(r["name"] in current for r in chosen)):
+            continue
+        hits.append(dict(slot, old=[n for n in slot["names"] if n not in current], current=current))
+    return hits[0] if hits else None
+
+
+def is_file_choice(d: dict) -> bool:
+    """A choice between files the site has saved ("asha_2019.pdf / resume.pdf"): no question about the owner."""
+    options = [str(o.get("text") or "") for o in d.get("options") or [] if not o.get("placeholder")]
+    return d.get("kind") in ("radio", "select") and bool(options) and all(re.search(r"\.(?:pdf|docx?|rtf|odt|txt)\b", t, re.I) for t in options)
+
+
+def in_current_slot(scope, d: dict, path) -> bool:
+    """This upload control belongs to the slot that already shows the current resume."""
+    for slot in resume_slots(scope):
+        if any(_same_file(n, Path(str(path)).name) for n in slot["names"]):
+            try:
+                tag = scope.locator(f'[data-ajs="{d["i"]}"]').first.get_attribute("data-ajs-old", timeout=EVAL_MS)
+            except Exception:  # noqa: BLE001
+                return False
+            return bool(tag) and tag in (slot["file"], slot["replace"])
+    return False
+
+
+def replace_old_resume(scope, slot: dict, path, state: FormState, why: dict) -> str:
+    """Put the current resume into this slot. -> "selected", "replaced", "added" or "removed_and_uploaded"; "" = failed and
+    why["reason"] says what happened. Nothing is removed while the site offers any other way, and never before the current
+    file was checked. A slot that lost its old file stays marked (state.old_resume) until the current one is shown."""
+    from urllib.parse import urlsplit
+    page, path, name = getattr(scope, "page", scope), str(path), Path(str(path)).name
+    select_only = bool(_SELECT_ONLY_RX.search(urlsplit(page.url).hostname or ""))
+    at = lambda i: scope.locator(f'[data-ajs-old="{i}"]').first
+
+    def now() -> dict:
+        """The slot as it is now: the one that shows our file or one of the old ones."""
+        known = {n.casefold() for n in slot["names"]}
+        found = [s for s in resume_slots(scope) if any(_same_file(n, name) or n.casefold() in known for n in s["names"])]
+        return next((s for s in found if any(_same_file(n, name) for n in s["names"])), found[0] if found else {})
+
+    def holds_current(s: dict) -> bool:
+        ours = [n for n in s.get("names") or [] if _same_file(n, name)]
+        radios = s.get("radios") or []
+        return bool(ours) and (not radios or any(r["checked"] and _same_file(r["name"], name) for r in radios))
+
+    def pick(s: dict) -> bool:
+        mine = [r for r in s.get("radios") or [] if _same_file(r["name"], name)]
+        if not mine:
+            return False
+        if not mine[-1]["checked"]:
+            at(mine[-1]["i"]).click(timeout=4000)
+            page.wait_for_timeout(300)
+        return holds_current(now())
+
+    def upload(d: dict) -> bool:
+        ok = attach(scope, d, path, why)
+        state.uploaded(d, path, ok)
+        return ok
+
+    def tagged(i: str, chooser: bool) -> dict:
+        at(i).evaluate("(e, v) => e.setAttribute('data-ajs', v)", "old" + i)
+        return {"i": "old" + i, "kind": "file", "label": slot["label"], "chooser": chooser, "accept": slot["accept"], "id": "", "name": ""}
+
+    def gone(old: str) -> bool:
+        end = time.monotonic() + SHOW_MS / 1000
+        while time.monotonic() < end:
+            if scope.evaluate(_SURE_REMOVE_JS):
+                at("sure").click(timeout=3000)
+            if old.casefold() not in {n.casefold() for s in resume_slots(scope) for n in s["names"]}:
+                return True
+            page.wait_for_timeout(200)
+        return False
+
+    def drop_old(s: dict) -> bool:
+        """The current file is attached and stands beside the old one, without a choice between them."""
+        for old in slot["old"]:
+            control = next((r for r in s.get("removes") or [] if r["name"].casefold() == old.casefold() and not _same_file(old, name)), None)
+            if control is None:
+                continue
+            at(control["i"]).click(timeout=4000)
+            if not gone(old):
+                return False
+            s = now()
+        return True
+
+    try:
+        if slot["current"] and slot["radios"] and pick(slot):
+            return "selected"
+        if select_only and not (slot["radios"] and (slot["file"] or slot["replace"])):
+            why["reason"] = "the current resume is not among the saved ones and nothing is deleted on this site"
+            return ""
+        problem = file_problem(path, slot["accept"], slot["text"])
+        if problem:
+            why["reason"] = problem
+            return ""
+        with open(path, "rb") as f:
+            f.read(1)
+        for i, chooser in ((slot["file"], False), (slot["replace"], True)):
+            if not i or not at(i).count():
+                continue
+            if not upload(tagged(i, chooser)):
+                continue
+            s = now()
+            if s.get("radios"):
+                if pick(s):
+                    return "added"
+                why["reason"] = "the new resume was uploaded but could not be selected"
+                return ""
+            if s and not holds_current(s):
+                why["reason"] = "the site still shows the older resume after the upload"
+                continue
+            left = [o for o in slot["old"] if not _same_file(o, name) and o.casefold() in {n.casefold() for n in (s.get("names") or [])}]
+            if left and not select_only and not drop_old(s):
+                why["reason"] = "the older resume could not be taken out of the form"
+                return ""
+            return "added" if left else "replaced"
+        slot_now = now() or slot
+        controls = [r for r in slot_now.get("removes") or [] if r["name"].casefold() in {o.casefold() for o in slot["old"]}]
+        if select_only or not controls:
+            why.setdefault("reason", "the site offers no way to replace the older resume")
+            return ""
+        for r in controls:
+            state.old_resume["removed"] = True
+            at(r["i"]).click(timeout=4000)
+            if not gone(r["name"]):
+                state.old_resume["removed"] = False
+                why["reason"] = "the older resume could not be removed"
+                return ""
+        import career_apply_browser as cb
+        end, d = time.monotonic() + SHOW_MS / 1000, None
+        while d is None and time.monotonic() < end:
+            d = next((x for x in cb._collect(scope) if x.get("kind") == "file" and cb.intent(x) == "resume" and not x.get("disabled")), None)
+            if d is None:
+                page.wait_for_timeout(250)
+        if d is None:
+            why["reason"] = "the older resume was removed and the site then offered no upload"
+            return ""
+        if not upload(d):
+            why["reason"] = "the older resume was removed and the new one did not attach: " + why.get("reason", "")
+            return ""
+        s = now()
+        if s and not holds_current(s):
+            why["reason"] = "the older resume was removed and the page does not show the new one"
+            return ""
+        state.old_resume["removed"] = False
+        return "removed_and_uploaded"
+    except Exception as e:  # noqa: BLE001
+        why.setdefault("reason", f"the resume box did not respond ({type(e).__name__})")
+        return ""

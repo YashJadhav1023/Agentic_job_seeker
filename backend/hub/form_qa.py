@@ -275,7 +275,8 @@ _TELLING = [re.compile(rf"\b(?:{words})\b") for words in (
     r"ist", r"est|edt", r"pst|pdt", r"cet|cest", r"gmt|utc", r"dozens?|hundreds?|thousands?|millions?|billions?", r"only", r"in progress|pursuing|ongoing",
     r"left|remaining|remain", r"already|served", r"shorten\w*|reduc\w*|negotia\w*", r"appl(?:y|ying|ied)",
     r"looking for|seeking|want|wish|would you like|dream", r"account holder|witness|in law", r"loan|debt", r"dropp?(?:ed)? out|discontinu\w*|abandon\w*|quit", r"production|commercial",
-    r"open", r"close", r"second|third", r"will", r"past",  r"eur|euros?", r"gbp", r"inr|rupees?", r"usd|dollars?", r"yen|jpy", r"minimal", r"native|mother tongue", r"limited|restrict\w*", r"hate|dislike|avoid",
+    r"open", r"close", r"second|third", r"will", r"past",  r"eur|euros?", r"gbp", r"inr|rupees?", r"usd|dollars?", r"yen|jpy", r"minimal", r"native|mother tongue", r"limited|restrict\w*", r"hate|dislike|avoid", r"minutes?", r"km|kilomet\w+|miles?", r"bank",
+    r"(?!(?:what|who|where|when|that|it|there|let|bachelor|master|driver) s\b)\w+ s",
     r"jan(?:uary)?", r"feb(?:ruary)?", r"march", r"april", r"june", r"july", r"august", r"sept(?:ember)?", r"october", r"november", r"december",
     r"pilot|motorcycle|truck|heavy|fork ?lift|crane", r"des|der|osoby|kontakt\w*|vaters|mutter")]
 # The words of these two sets must be equal on both sides.
@@ -1126,12 +1127,13 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
     with _db() as c:
         if scopes:
             placeholders = ",".join("?" for _ in scopes)
-            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,question,answer,scope,answered_at FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
         else:
-            rows = c.execute("SELECT question,answer,scope FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,question,answer,scope,answered_at FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              "AND scope='' ORDER BY scope")
-        rows = sorted(rows, key=lambda r: rank.get(r["scope"] or "", 0))
+        # Two rows can hold one question when an older version stored it under another key: the owner's newest answer wins.
+        rows = sorted(rows, key=lambda r: (rank.get(r["scope"] or "", 0), r["answered_at"] or "", r["id"]))
         # A salary amount is reused only for the employer it was given to, never as a global fact.
         return {answer_key(r["question"]): r["answer"] for r in rows
                 if (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)

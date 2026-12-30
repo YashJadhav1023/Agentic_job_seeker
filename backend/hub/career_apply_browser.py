@@ -117,6 +117,18 @@ def _collect(scope) -> list:
         return []
 
 
+def _this_form(scope) -> list:
+    """SEAM to the page reader (contract U12): the controls of the application form only. The reader scores the forms of a
+    page and marks the controls of every other form with chosen=False (search, newsletter, a second enquiry form)."""
+    return [d for d in _collect(scope) if d.get("chosen") is not False]
+
+
+def _several_forms(descs) -> bool:
+    """The reader could not tell which of several forms is the application: it then leaves `chosen` open everywhere."""
+    own = [d for d in descs if d.get("form_id") not in (None, "", "page")]
+    return len({d["form_id"] for d in own}) > 1 and all("chosen" in d and d["chosen"] is None for d in own)
+
+
 def _looks_like_application(descs: list) -> bool:
     fillable = [d for d in descs if d["kind"] != "checkbox" and d.get("widget") != "popup_list"]
     has_file = any(d["kind"] == "file" and not d.get("chooser") and intent(d) == "resume" for d in descs)
@@ -158,7 +170,12 @@ def _blockers(page) -> dict:
 
 def _buttons(scope) -> list:
     try:
-        return scope.evaluate(BUTTONS_JS)
+        found = scope.evaluate(BUTTONS_JS)
+        if sum(b.get("type") == "submit" for b in found) > 1:
+            acts = scope.evaluate(_BUTTON_ACT_JS)
+            for b in found:
+                b["does"] = acts.get(str(b.get("i")), "")
+        return found
     except Exception:  # noqa: BLE001
         return []
 
@@ -235,11 +252,19 @@ def _nav_controls(btns, platform="career", kind=None) -> tuple[list, list]:
             _one_of_copies([b for b, k in found if k == "submit" and _nav_tier(b) == best]))
 
 
+# What a submit button adds to its form. Two buttons with the same words but another value or handler are two actions.
+_BUTTON_ACT_JS = r"""() => Object.fromEntries(((deep) => deep(deep, document))((deep, r) => [...r.querySelectorAll('*')].flatMap(e =>
+  (e.hasAttribute('data-ajsb') ? [e] : []).concat(e.shadowRoot ? deep(deep, e.shadowRoot) : []))).map(e => [e.getAttribute('data-ajsb'),
+  ['name', 'value', 'formaction', 'formmethod', 'formtarget', 'formnovalidate', 'onclick'].map(a => a + '=' + (e.hasAttribute(a) ? e.getAttribute(a) : '-')).join('|')]))"""
+
+
 def _one_of_copies(controls: list) -> list:
-    """The same submit button above and below one form is one action: each copy sends that form. Anything else stays several."""
+    """The same submit button above and below one form is one action: each copy sends that form, so one of them is pressed
+    once. Same form means the same form element of the same document (form_key is counted per document, and controls of
+    another document never come into one list). Other words, value or handler, or no form: they stay several."""
     active = [b for b in controls if not b["disabled"]]
     if len(active) > 1 and all(b.get("type") == "submit" and b.get("owns_fields") and b.get("form_key", -1) >= 0 for b in active) \
-            and len({(b["form_key"], b.get("text"), b.get("aria"), b.get("form_action")) for b in active}) == 1:
+            and len({(b["form_key"], b.get("text"), b.get("aria"), b.get("form_action"), b.get("does")) for b in active}) == 1:
         return active[:1]
     return controls
 
@@ -268,6 +293,15 @@ _COMMIT_FIELDS_JS = r"""() => {
 }"""
 
 
+def _leave_field(scope) -> None:
+    """Leave the field that was filled last, as a person does before looking for Submit: sites react to that (they check
+    the answer, change it or ask the next question), and it must happen before the last look, not with the press."""
+    try:
+        scope.evaluate("() => { const e = document.activeElement; if (e && e !== document.body && e.matches('input,textarea,select')) e.blur(); }")
+    except Exception:  # noqa: BLE001 - the page moved on
+        pass
+
+
 def _commit_fields(scope) -> None:
     """Leave the last field, as a person would: many forms enable Submit only after blur validation."""
     try:
@@ -290,6 +324,69 @@ def _find_again(scope, b, platform, kind, wait_ms: int = 0):
         time.sleep(0.2)
 
 
+# The layer that lies over a control: tag its one way out that agrees to nothing (Reject, Close, No thanks). A layer with
+# answers of the application, or one that asks about the application itself, is left alone.
+_COVER_JS = r"""e => {
+  document.querySelectorAll('[data-ajs-cover]').forEach(x => x.removeAttribute('data-ajs-cover'));
+  e.scrollIntoView({block: 'center'});
+  const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  if (!top || top === e || e.contains(top) || top.contains(e)) return '';
+  let layer = null;
+  for (let w = top; w && w !== document.body && !w.contains(e); w = w.parentElement)
+    if (['fixed', 'absolute', 'sticky'].includes(getComputedStyle(w).position) || w.matches('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) layer = w;
+  if (!layer) return '';
+  const say = b => (b.innerText || b.value || '').replace(/\s+/g, ' ').trim(), name = b => (b.getAttribute('aria-label') || b.title || '').trim();
+  let box = layer, all = [];
+  for (let i = 0; i < 2 && box && box !== document.body && !box.contains(e); i++, box = box.parentElement) {   // a backdrop may lie beside its dialog
+    all = [...box.querySelectorAll('button,[role=button],input[type=button],a')].filter(b => b.getClientRects().length);
+    if (all.length) break;
+  }
+  if (!all.length || box.contains(e) || box.querySelector('input[type=file],input[type=tel],input[type=password],input[type=radio],select,textarea')
+      || /are you sure|unsaved|discard|withdraw|delete|your (?:data|application|answers) (?:will|has)|cancel (?:your|the) application/i.test(box.innerText || '')) return '';
+  const refuse = /^(?:(?:reject|decline|deny|refuse)(?: all)?(?: (?:optional|non-essential|unnecessary|additional))?(?: cookies)?|(?:use |allow |accept )?(?:only |strictly )*(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:alle(?:s)? )?ablehnen|(?:tout )?refuser(?: tout)?|rechazar(?: tod[oa]s?)?|(?:rejeitar|recusar)(?: tudo| todos)?|rifiuta(?: tutt[io])?|(?:alles )?weigeren)$/i;
+  const close = /^(?:close|dismiss|hide|no,? thanks|no thank you|not now|maybe later|skip|later|schlie(?:ß|ss)en|fermer|cerrar|fechar|chiudi|sluiten|[×✕✖x])(?: (?:this |the )?(?:dialog|popup|pop-up|modal|window|banner|message))?$/i;
+  for (const rx of [refuse, close]) {
+    const hits = all.filter(b => (rx.test(say(b)) || rx.test(name(b))) && !(b.tagName === 'A' && !/^(?:#|javascript:|$)/i.test(b.getAttribute('href') || '')));
+    if (hits.length) { hits[0].setAttribute('data-ajs-cover', '1'); return 'found'; }
+  }
+  return ''; }"""
+
+
+def _close_cover(page, scope, selector: str) -> bool:
+    """Close what lies over this control. True when something was closed and the control is free again."""
+    closed = False
+    for _ in range(3):  # a cookie bar over a newsletter window
+        try:
+            if not scope.locator(selector).first.evaluate(_COVER_JS, timeout=3000):
+                break
+            scope.locator('[data-ajs-cover]').first.click(timeout=3000)
+            closed = True
+            page.wait_for_timeout(500)
+        except Exception:  # noqa: BLE001 - the control or the layer is gone
+            break
+    return closed
+
+
+def _close_page_layer(page) -> bool:
+    """The same before a form was found: a newsletter window over the page hides the form and its Apply button."""
+    return any(_close_cover(page, sc, selector) for sc in _scopes(page)
+               for selector in ("form input:not([type=hidden]):not([type=file]):not([role=dialog] input):not([aria-modal=true] input)", "button:has-text('Apply'), a:has-text('Apply')") if _present(sc, selector))
+
+
+def _present(scope, selector: str) -> bool:
+    try:
+        return scope.locator(selector).count() > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _close_layer(page, scope, descs) -> None:
+    """A window that opened over the form while it was filled (newsletter, chat, cookies) hides the form from every reader."""
+    field = next((d for d in descs if d.get("kind") in ("text", "textarea", "select") and not d.get("widget")), None)
+    if field:
+        _close_cover(page, scope, f'[data-ajs="{field["i"]}"]')
+
+
 def _ready_to_click(page, scope, b, platform, kind):
     """The final control, once a trial (no event is sent) shows it can take a click; None when something covers it.
     A failure here proves that nothing was submitted."""
@@ -304,7 +401,8 @@ def _ready_to_click(page, scope, b, platform, kind):
             return False
     if reachable(b):
         return b
-    _dismiss_blocking_modal(page) or _dismiss_cookies(page)
+    if not _close_cover(page, scope, f'[data-ajsb="{b["i"]}"]'):
+        _dismiss_blocking_modal(page)
     again = _find_again(scope, b, platform, kind)
     return again if again is not None and reachable(again) else None
 
@@ -1190,7 +1288,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
             page.remove_listener("request", record_request)
         same_page = (not page.is_closed() and _same_application_origin(before_url, page.url)
                      and page.url.split("#", 1)[0] == before_url.split("#", 1)[0])
-        if dest and same_page and not non_get and after_body.strip() and not submission_evidence(before_body, after_body):
+        if dest and same_page and not non_get and after_body.strip() and not _may_be_sent(before_body, after_body):
             if res is not None:
                 res["submission_attempted"] = prior_attempt
             record("external_source", "popup")
@@ -1686,10 +1784,32 @@ def _fillable_candidate_form(page, blockers) -> bool:
     return not _hard_login_blocker(page, blockers) and _candidate_form_scope(page)[0] is not None
 
 
+# Every visible password box stands in a small form of its own while another form asks for an application (a sign-in line in
+# the page header). Without form tags nothing separates the two, so the box then still means login.
+_LOGIN_BESIDE_JS = r"""() => {
+  const seen = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const typed = f => [...f.elements].filter(x => seen(x) && !['hidden', 'submit', 'button', 'reset', 'image'].includes(x.type) && x.tagName !== 'BUTTON' && x.tagName !== 'FIELDSET');
+  const boxes = [...document.querySelectorAll('input[type=password]')].filter(seen);
+  const small = f => f && typed(f).length <= 3 && !f.querySelector('input[type=file],textarea');
+  if (!boxes.length || !boxes.every(b => small(b.form))) return false;
+  return [...document.forms].some(f => !boxes.some(b => b.form === f) && typed(f).length >= 3
+    && f.querySelector('input[type=file],input[type=email],input[type=tel],input[name*=email i],textarea')); }"""
+
+
+def _login_beside_the_form(page) -> bool:
+    for sc in _scopes(page):
+        try:
+            if sc.evaluate("() => [...document.querySelectorAll('input[type=password]')].some(e => e.getClientRects().length)") and not sc.evaluate(_LOGIN_BESIDE_JS):
+                return False
+        except Exception:  # noqa: BLE001 - unread: a password box keeps its meaning
+            return False
+    return True
+
+
 def _login_required(page, blockers):
     import account_step
     url = urlparse(page.url)
-    if (blockers["password"]
+    if (blockers["password"] and not _login_beside_the_form(page)
             or account_step.in_account_recovery(page.url, blockers["body"])
             or bool(_HARD_LOGIN_WALL_RX.search(blockers["body"]))
             or bool(_LOGIN_PATH_RX.search(url.path))
@@ -1968,6 +2088,11 @@ _CMP_OVERLAY_CHECK_JS = """el => {
 }"""
 
 
+_COOKIE_REFUSE_RX = re.compile(r"^(?:(?:reject|decline|deny|refuse)(?: all)?(?: (?:optional|non-essential|unnecessary|additional))?(?: cookies)?|"
+                               r"(?:use |allow |accept )?(?:only |strictly )*(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:alle )?ablehnen|"
+                               r"(?:tout )?refuser(?: tout)?|rechazar(?: tod[oa]s?)?|(?:rejeitar|recusar)(?: tudo| todos)?|rifiuta(?: tutt[io])?|(?:alles )?weigeren)$", re.I)
+
+
 def _dismiss_cookies(page) -> bool:
     """Dismiss cookie/CMP banners preferring Reject/Decline/Close over accept. Returns True if a control was clicked."""
     try:
@@ -1987,6 +2112,11 @@ def _dismiss_cookies(page) -> bool:
                     return True
             except Exception:  # noqa: BLE001
                 continue
+        for b in buttons:  # refusing comes before agreeing
+            if b.get("cookie") and b["tag"] != "a" and not b.get("form") and _COOKIE_REFUSE_RX.match(b["text"].strip()):
+                _click_button(page, b)
+                page.wait_for_timeout(500)
+                return True
         for b in buttons:
             if b.get("cookie") and COOKIE_RX.match(b["text"]) and b["tag"] != "a":
                 _click_button(page, b)
@@ -2267,8 +2397,31 @@ def _watch_navigations(ctx) -> tuple[list, object]:
     return seen, stop
 
 
-def _open_apply(ctx, page, cands=None):
-    """Follow one unambiguous Apply action; never retry a possibly dispatched click."""
+def _frame_apply(page, job, res) -> tuple:
+    """(frame, its one Apply control) when the page itself has none (contract P3). A frame counts like a page: it belongs to
+    the same site or to a known applicant system, and it (or the page around it) names this job. Several = none."""
+    import ats
+    from ats import portals
+    hits = []
+    for frame in _scopes(page)[1:]:
+        url = frame.url if urlparse(frame.url).scheme in ("http", "https") else page.url  # srcdoc and about:blank belong to the page
+        if not (_same_application_origin(page.url, url) or ats.detect(url) or portals.detect(urlparse(url))):
+            continue
+        try:
+            text = frame.evaluate("() => document.body ? document.body.innerText : ''")
+        except Exception:  # noqa: BLE001 - the frame moved on
+            continue
+        if job.get("title") and not (title_matches(job["title"], text, need=1.0) or title_matches(job["title"], _body_text(page), need=1.0)):
+            continue
+        own: dict = {}
+        cands = [b for b in _apply_candidates(frame, result=own) if _native_apply_target(b, url)]
+        if cands and not own.get("reason_code"):
+            hits.append((frame, _unique_apply(cands)))
+    return hits[0] if len(hits) == 1 and hits[0][1] else (None, [])
+
+
+def _open_apply(ctx, page, cands=None, holder=None):
+    """Follow one unambiguous Apply action; never retry a possibly dispatched click. holder: the frame that shows it."""
     cands = _unique_apply(_apply_candidates(page) if cands is None else cands)
     if cands is None:
         return None
@@ -2276,7 +2429,7 @@ def _open_apply(ctx, page, cands=None):
         before_pages = set(ctx.pages)
         try:
             with ctx.expect_page(timeout=2500) as newp:
-                _click_button(page, b)
+                _click_button(holder or page, b)
             np = newp.value
             np.wait_for_load_state("domcontentloaded", timeout=20000)
             return np
@@ -2660,7 +2813,128 @@ def _open_combobox(scope, loc, selector: str = "[role=option]") -> None:
         pass
 
 
+# A list of suggestions that came up under a text box while its answer was typed. "before" marks the lists already shown.
+_SUGGEST_JS = r"""(e, before) => {
+  const seen = x => x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden' && !x.closest('[hidden],[aria-hidden=true]');
+  const kind = '[role=listbox],[role=option],[class*=suggest i],[class*=autocomplete i],[class*=typeahead i],[class*=results i],[class*=dropdown i],[class*=options i],[class*=menu i],.pac-container';
+  const root = e.getRootNode(), lists = [...root.querySelectorAll(kind)].concat(root === document ? [] : [...document.querySelectorAll(kind)])
+    .filter(x => seen(x) && !x.contains(e) && !x.closest('nav,header,footer'));
+  if (before) { lists.forEach(x => x.setAttribute('data-ajs-old-list', '1')); return []; }
+  root.querySelectorAll('[data-ajs-pick]').forEach(x => x.removeAttribute('data-ajs-pick'));
+  const a = e.getBoundingClientRect(), text = x => (x.innerText || '').replace(/\s+/g, ' ').trim();
+  const fresh = lists.filter(x => !x.hasAttribute('data-ajs-old-list') && !x.closest('[data-ajs-old-list]'));
+  for (const list of fresh) {
+    const b = list.getBoundingClientRect();
+    if (b.right < a.left - 200 || b.left > a.right + 200 || b.top > a.bottom + 120 || b.bottom < a.top - 120) continue;
+    const sure = !!list.closest('.pac-container,[role=listbox],[class*=suggest i],[class*=autocomplete i],[class*=typeahead i]');
+    let items = list.matches('[role=option]') ? fresh.filter(x => x.matches('[role=option]')) : [...list.querySelectorAll('[role=option]')];
+    if (!items.length) items = [...list.querySelectorAll('li,div,a,button')].filter(x => !x.querySelector('li,div,a,button') && (x.tagName !== 'DIV' || sure || getComputedStyle(x).cursor === 'pointer'));
+    items = items.filter(x => seen(x) && text(x) && text(x).length < 200 && !x.querySelector('input,select,textarea') && x.getAttribute('aria-disabled') !== 'true'
+      && (x.getAttribute('role') === 'option' || getComputedStyle(x).cursor === 'pointer' || x.onclick || sure && x.tagName === 'DIV' && !/^(?:no |powered by|loading|searching)/i.test(text(x)) || x.tagName === 'LI' && !/^no (?:results?|matches|options)\b/i.test(text(x))));
+    if (!items.length) continue;
+    items.slice(0, 60).forEach((x, i) => x.setAttribute('data-ajs-pick', String(i)));
+    return items.slice(0, 60).map(text);
+  }
+  return []; }"""
+_TYPEAHEAD_JS = """e => ['list', 'both'].includes(e.getAttribute('aria-autocomplete')) || !!e.getAttribute('aria-haspopup') || e.hasAttribute('aria-expanded')
+  || !!e.getAttribute('aria-controls') || /autocomplete|typeahead|autosuggest|combo|places/i.test(e.className + ' ' + e.id + ' ' + (e.parentElement?.className || ''))"""
+
+
+def _suggestions(loc, before: bool = False) -> list:
+    try:
+        return loc.evaluate(_SUGGEST_JS, before, timeout=2000) or []
+    except Exception:  # noqa: BLE001 - the page redraws this control
+        return []
+
+
+def _choose_suggestion(scope, loc, d, val, F, why) -> bool | None:
+    """Contract U7: a list came up while the answer was typed, so typed text alone is no answer. Exactly one equal entry is
+    clicked and read back; without one the box is emptied and the entries are kept for the question. None = no list."""
+    from career_apply_blanks import traffic_of
+    page = loc.page
+    own = loc.evaluate("e => e.list ? [...e.list.options].map(o => o.value || o.text).filter(Boolean) : []", timeout=2000)
+    if own:  # <datalist>: the browser draws it, no element of the page shows it
+        hits = [t for t in own if norm(t) == norm(str(val))]
+        if len(hits) == 1:
+            if loc.input_value(timeout=2000) != hits[0]:
+                loc.fill(hits[0], timeout=3000)
+            return True
+        if why is not None:
+            why.update(reason="the site accepts only an entry of its own list", options=list(dict.fromkeys(own))[:30])
+        loc.fill("", timeout=3000)
+        return False
+    try:
+        likely = bool(loc.evaluate(_TYPEAHEAD_JS, timeout=2000))
+    except Exception:  # noqa: BLE001
+        return None
+    start, traffic = time.monotonic(), traffic_of(scope)
+    while True:
+        page.wait_for_timeout(120)
+        shown = _suggestions(loc)
+        waited = time.monotonic() - start
+        if shown or waited > 2.5 or waited > (1.2 if likely else 0.25) and not (traffic and traffic.busy()):
+            break
+    if not shown:
+        return None
+    page.wait_for_timeout(200)  # the list may still be the one for the first letters
+    shown = _suggestions(loc) or shown
+    hits = [i for i, t in enumerate(shown) if norm(t) == norm(str(val))]
+    if not hits and intent(d) == "city":
+        from ats import kit
+        for rx in kit.city_patterns(F) if F and F.get("city") else []:
+            hits = [i for i, t in enumerate(shown) if re.search(rx, t, re.I)]
+            if hits:
+                break
+    if len(hits) != 1:
+        if why is not None:
+            why.update(reason="the site accepts only an entry of its own list", options=list(dict.fromkeys(shown))[:30])
+        loc.fill("", timeout=3000)
+        page.keyboard.press("Tab")
+        return False
+    picked = shown[hits[0]]
+    scope.locator(f'[data-ajs-pick="{hits[0]}"]').first.click(timeout=3000)
+    page.wait_for_timeout(250)
+    now = loc.input_value(timeout=2000)
+    if norm(now) in (norm(picked), norm(str(val))):
+        return True
+    # The entry may become a chip beside the emptied box.
+    chip = not now.strip() and loc.evaluate("(e, t) => { let w = e.parentElement; for (let i = 0; i < 3 && w && w.tagName !== 'FORM'; i++, w = w.parentElement)"
+                                            " if ((w.innerText || '').replace(/\\s+/g, ' ').includes(t)) return true; return false; }", picked, timeout=2000)
+    if not chip and why is not None:
+        why["reason"] = "the site did not take the entry chosen from its list"
+    return bool(chip)
+
+
 def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
+    """Fill one control, choose from the list that comes up while typing, and verify it."""
+    typed = act == "fill" and d.get("kind") == "text" and d.get("tag") != "textarea" and not d.get("widget") and intent(d) not in ("phone", "email")
+    if not typed or d.get("role") == "combobox":
+        done = _apply_control(scope, d, act, val, F, why)
+        if typed and not done:  # typed but not chosen is never left behind as an answer
+            try:
+                loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+                shown = _suggestions(loc)
+                if shown and why is not None:
+                    why.setdefault("reason", "the site accepts only an entry of its own list")
+                    why.setdefault("options", list(dict.fromkeys(shown))[:30])
+                if loc.input_value(timeout=2000) and loc.is_editable(timeout=2000):
+                    loc.fill("", timeout=3000)
+            except Exception:  # noqa: BLE001 - the control reports its own failure already
+                pass
+        return done
+    loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
+    _suggestions(loc, before=True)
+    if not _apply_control(scope, d, act, val, F, why):
+        return False
+    try:
+        return _choose_suggestion(scope, loc, d, val, F, why) is not False
+    except Exception as e:  # noqa: BLE001
+        if why is not None:
+            why["error"] = type(e).__name__
+        return False
+
+
+def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
     """Fill one control and verify it. On failure `why` (when given) gets the control kind/role/tag, the action and the
     exception type, never the answer, so a live "could not fill required field" explains itself."""
     if why is not None:
@@ -2978,7 +3252,7 @@ def _blank_fields(scope, platform: str, form_state=None) -> list[dict]:
     out = blanks.gaps(scope, files=platform == "career", uploads=getattr(form_state, "uploads", None))
     known = {norm(re.sub(r"[*:\u2731]", "", blanks.name(d))) for d in out} | {norm(re.sub(r"[*:\u2731]", "", str(d.get("group") or ""))) for d in out}
     try:
-        choices = scope.evaluate(UNANSWERED_REQUIRED_JS) or []
+        choices = _of_this_form(scope, UNANSWERED_REQUIRED_JS)
     except Exception:  # noqa: BLE001
         choices = []
     return out + [{"kind": "radio", "label": label, "required": True, "options": []} for label in choices
@@ -3201,7 +3475,7 @@ def _reset_login_attempt(page, platform: str, res: dict, before_apply: str) -> N
     Clear submission_attempted so apply_one runs account_step instead of reporting form_unconfirmed."""
     if (platform == "career" and res.get("status") == "login"
             and not res.get("filled") and not res.get("steps")
-            and not submission_evidence(before_apply, _body_text(page))):
+            and not _may_be_sent(before_apply, _body_text(page))):
         res["submission_attempted"] = False
 
 
@@ -3210,6 +3484,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
     mark = on_stage or (lambda stage: _report_stage(job, stage))
     mark("form_scan")
+    import career_apply_blanks as blanks
+
+    def confirmed(before: str, form) -> str:
+        """After a press of Apply: the page's own confirmation. form: the application form that is open now, if any."""
+        traffic = blanks.traffic_of(page)
+        return submission_evidence(before, _body_text(page), form_gone=form is None,
+                                   sent=bool(traffic is not None and traffic.accepted()))
     platform = res.get("application_method", "career")
     if _route_changed(job, res, page):
         return page, None, []
@@ -3262,6 +3543,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if why:
             res.update(status="no_form", reason_code="posting_mismatch", reason=why)
             return page, None, []
+    layer_closed = False
     while scope is None and hops < 2:  # a job description page: go through its Apply button
         if hops:
             mark("form_scan")
@@ -3280,6 +3562,13 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                 entry_manual_used = True
             elif len(cands) > 1 and not res.get("ats") and _unique_apply(cands) is None:
                 cands = _matching_listing(page, job, cands) or _page_apply(page, job, cands) or cands
+        holder = None
+        if platform == "career" and not cands and not res["submission_attempted"]:
+            if not layer_closed and _close_page_layer(page):
+                layer_closed = True
+                scope, descs = _find_form(page)
+                continue
+            holder, cands = _frame_apply(page, job, res)
         if platform == "career" and cands:
             import form_layouts
             cur_host = form_layouts.normalize_host(page.url)
@@ -3457,13 +3746,16 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             nxt = page
         else:
             navigations, stop_watching = _watch_navigations(ctx)
+            traffic = blanks.traffic_of(page)
+            if traffic is not None:
+                traffic.start(entry_url)
             try:
-                nxt = _open_apply(ctx, page, cands)
+                nxt = _open_apply(ctx, page, cands, holder)
             finally:
                 stop_watching()
             # The browser only opened (GET) the address the link itself declares, with no field filled: that is reading
             # a page, not sending an application, so a missing form afterwards leaves nothing uncertain.
-            target = "" if res.get("ats") or one_click or nxt is None else _link_target(entry_url, cands[0])
+            target = "" if res.get("ats") or one_click or nxt is None or holder else _link_target(entry_url, cands[0])
             followed = bool(target and all(m == "GET" for m, _ in navigations)
                             and (navigations and navigations[0][1] == target
                                  or not navigations and nxt.url.split("#")[0] == target))
@@ -3476,7 +3768,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         if nxt is not page:
             page = nxt
         settle(page)
-        if followed and not submission_evidence(before_apply, _body_text(page)):
+        if followed and not _may_be_sent(before_apply, _body_text(page)):
             res["submission_attempted"] = False
             entry_click = False
         if direct and not _phenom_form_destination(direct, page.url):
@@ -3517,7 +3809,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             return page, None, []
         scope, descs = _find_form(page, in_progress=True)
         if not one_click and (res["submission_attempted"] or ats_clicked):
-            evidence = submission_evidence(before_apply, _body_text(page))
+            evidence = confirmed(before_apply, scope)
             if evidence:
                 res.update(status="applied", reason="new application confirmation after Apply", submission_confirmed=True,
                            submission_attempted=True, evidence=evidence, confirmation_url=page.url)
@@ -3526,7 +3818,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
             deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
             drawer_done = False
             while True:
-                evidence = submission_evidence(before_apply, _body_text(page))
+                evidence = confirmed(before_apply, scope)
                 if evidence:
                     mark("confirmation")
                     res.update(status="applied", reason="new confirmation after Naukri Apply", submission_confirmed=True,
@@ -3601,7 +3893,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                     if _route_changed(job, res, page, after_click=entry_click):
                         return page, None, []
                 if res["submission_attempted"] or ats_clicked:
-                    evidence = submission_evidence(before_apply, _body_text(page))
+                    evidence = confirmed(before_apply, scope)
                     if evidence:
                         res.update(status="applied", reason="new application confirmation after Apply", submission_confirmed=True,
                                    submission_attempted=True, evidence=evidence, confirmation_url=page.url)
@@ -4385,15 +4677,38 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         f"ACCOUNT_POST_LOGIN {res['post_login_note']}",
                         flush=True,
                     )
+        def needs_agreement(attempted: bool) -> dict:
+            """An agreement page is the owner's to accept (contract P7)."""
+            text = _agreement(page)
+            res.update(status="unresolved", reason_code="consent_required", submission_attempted=attempted,
+                       reason=f'The site asks you to accept "{text}" before the form goes on. The bot does not accept it for you. '
+                              + ("" if attempted else "Nothing was sent. ") + "Open the posting, read it, and apply there or retry.")
+            return res
+        if scope is None and platform == "career" and res["status"] == "no_form" and _agreement(page):
+            return needs_agreement(res["submission_attempted"] and not traffic.nothing_sent())
         if scope is None:
             return res
 
         step = 0
-        replans = 0
+        replans, plans, seen_questions = 0, 0, set()
+        list_answers: dict = {}  # text box -> the entry of the site's own list the owner chose
+
+        def plan_anew(fields: list[dict], when: str) -> bool:
+            """The form changed after it was filled: plan the step again. A new question may come up to MAX_PLANS times; a
+            form that keeps changing without one never comes to rest (then res says so)."""
+            nonlocal replans, plans
+            shown = {_question_key(d) for d in fields}
+            plans += 1
+            replans += 0 if shown - seen_questions else 1
+            seen_questions.update(shown)
+            if replans <= 3 and plans < blanks.MAX_PLANS:
+                return True
+            res.update(status="unresolved", reason_code="unstable_form", reason=f"Form fields kept changing after {when}; manual review required")
+            return False
         resume_states = {}
         import career_apply_upload
         form_states: dict[int, career_apply_upload.FormState] = {}
-        resume_sent, resume_refused = False, ""
+        resume_sent, resume_refused, refused_final = False, "", False
         ats_rounds: dict[tuple, int] = {}
         refusals, blank_rounds, late_rounds = blanks.Refusals(), {}, 0
 
@@ -4514,13 +4829,29 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state, ask_user=ask_user) if platform == "linkedin" else None
             if resume_step is False:
                 return res
-            descs = _collect(scope)
+            blanks.wait_quiet(scope)  # an earlier answer can bring up its question a moment later
+            descs = _this_form(scope)
+            if platform == "career" and _several_forms(descs):
+                res.update(status="unresolved", reason_code="several_forms",
+                           reason="The page shows several forms and it is not clear which one is the application. Nothing was filled or sent.")
+                return res
+            seen_questions.update(_question_key(d) for d in descs)
             if platform == "career":
                 import career_apply_popup
                 career_apply_popup.read_options(scope, descs, lambda d: d.get("required") or intent(d))
             if platform != "career":
                 descs = [d for d in descs if not d.get("chooser")]
             form_state = form_states.setdefault(step, career_apply_upload.FormState())
+            keep_resume = False
+            if platform == "career" and not resume_sent:
+                slot_result = _current_resume_in_slot(page, scope, F, dry, res, form_state, job, ask_user)
+                if slot_result == "stop":
+                    return res
+                if slot_result == "again":
+                    resume_sent = True
+                    page.wait_for_timeout(300)
+                    continue
+                keep_resume = slot_result == "keep"
             if kind == "workday":
                 from ats import workday
                 if not workday.national_phone_fields(scope, descs, F):
@@ -4550,9 +4881,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if ask is not None:
                 _read_foreign_labels(descs, job)
             for d in descs:
+                if platform == "career" and career_apply_upload.is_file_choice(d) and (resume_sent or keep_resume):
+                    continue  # which saved file is sent was settled in the resume slot
                 if resume_step and d.get("linkedin_resume") or platform != "career" and d.get("widget") == "popup_list":
                     continue
                 act, val, note = decide(d, F_plan, job_ctx, ask)
+                if act == "fill" and _question_key(d) in list_answers:
+                    val = list_answers[_question_key(d)]
                 fname = Path(str(val)).name.strip().lower() if val else ""
                 lbl_l = (d.get("label") or "").lower()
                 already_replace = (
@@ -4563,6 +4898,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 )
                 if act == "upload" and intent(d) == "resume" and (d.get("resume_done") or already_replace) and _resume_still_held(scope, d, val):
                     continue  # a dropzone that already holds the resume (or cleared its input after parsing)
+                if (act == "upload" and platform == "career" and intent(d) == "resume"
+                        and (keep_resume or res.get("resume_replaced") and career_apply_upload.in_current_slot(scope, d, val))):
+                    continue  # the slot holds the resume the owner wants there
                 if act == "upload" and platform == "career":
                     turn = form_state.turn(scope, d, val)
                     if turn == "dropped" and d.get("required") and intent(d) == "resume":
@@ -4746,10 +5084,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if resume_slot:
                         uploads_left -= 1
                         resume_sent = resume_sent or done
+                        if done and not dry:
+                            career_apply_upload.note_resume_on_site(scope, val)
                         if not done and not career_apply_upload.PARSER_SLOT_RX.search(d.get("label") or ""):
                             resume_refused = _resume_not_sent(d, why.get("reason", ""))
                 elif platform == "career" and done:
-                    form_state.remember(d, act, val)
+                    form_state.remember(d, act, val, scope)
                 elif (platform == "career" and form_state.rerenders < 3
                       and not scope.locator(f'[data-ajs="{d["i"]}"]').count()):
                     form_state.rerenders += 1  # the page rebuilt this field while the step was being filled
@@ -4774,6 +5114,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["field_failures"].append((d.get("label") or d.get("name") or d["kind"])[:120])
                     why["error"] = why.get("error") or why.get("first_error") or "not_verified"
                     why["required"] = bool(d.get("required"))
+                    if platform == "career" and act == "fill" and (career_apply_upload._shown(scope, d) or "").strip():
+                        if not why.get("error"):  # a slow page is no site that replaces values
+                            why.setdefault("reason", "the site shows another value than your answer")
+                        form_state.remember(d, act, val, failed=True)  # an optional one is tried again, and never sent like this
+                    choices = why.pop("options", None)
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
                     if d.get("required"):
@@ -4790,16 +5135,28 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         res.update(status="unresolved", reason_code="resume_upload_failed",
                                    reason=_resume_not_sent(d, why.get("reason", "")))
                         return res
+                    if choices and d.get("required") and ask_user is not None and _question_key(d) not in list_answers and budget["left"] > 0:
+                        budget["left"] -= 1
+                        entry = _ask_for_entry(d, choices, job, F, ask_user)
+                        if entry:
+                            list_answers[_question_key(d)] = entry
+                            plan_again = True
+                            break
+                    if d.get("required") and choices:
+                        asked = dict(d, options=[{"text": o, "value": o} for o in choices], value="")
+                        return needs_answers([asked], "The site accepts only an entry of its own list here: ")
                     if d.get("required"):
                         res.update(status="unresolved", reason=f"could not fill required field {(d.get('label') or d['kind'])[:300]}"
                                    + (f": {why['reason']}" if why.get("reason") else ""))
                         return res
-                if resume_slot and uploads_left == 0 and form_state.rerenders < 3 and form_state.changed(descs, _collect(scope)):
+                if resume_slot and uploads_left == 0 and form_state.rerenders < 3 and form_state.changed(descs, _this_form(scope)):
                     form_state.rerenders += 1  # the site parsed it: fields were added, filled or rebuilt
                     plan_again = True
                     break
             if plan_again:
                 continue
+            if platform == "career":
+                _leave_field(scope)
             page.wait_for_timeout(step_pause_ms)
             if _blocked(page, res):
                 if res["status"] == "captcha" and hand_over("human_check", res["reason"]):
@@ -4813,6 +5170,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="dry_filled", reason="DRY-RUN: stopped at the required resume upload; "
                            "a live run uploads the current resume here. Not submitted")
                 return res
+            if platform == "career":
+                _close_layer(page, scope, descs)
             if platform == "career" and _answers_lost(scope, form_state, F, res):
                 return res
             again = refusals.unchanged(scope)
@@ -4820,11 +5179,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return needs_answers(again, "The form did not accept these fields: ")
             # Conditional questions and replacement upload controls may appear
             # after filling. Re-plan a bounded number of times before advancing.
-            refreshed = _collect(scope)
+            refreshed = _this_form(scope)
             if _field_structure(refreshed) != _field_structure(descs):
-                replans += 1
-                if replans > 3:
-                    res.update(status="unresolved", reason_code="unstable_form", reason="Form fields kept changing after filling; manual review required")
+                if not plan_anew(refreshed, "filling"):
                     return res
                 continue
             errors = refusals.live(_field_errors(scope))
@@ -4859,11 +5216,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     submit_controls = [submit]
             if platform == "career" and _answers_lost(scope, form_state, F, res):
                 return res
-            refreshed = _collect(scope)
+            refreshed = _this_form(scope)
             if _field_structure(refreshed) != _field_structure(descs):
-                replans += 1
-                if replans > 3:
-                    res.update(status="unresolved", reason_code="unstable_form", reason="Form fields kept changing after validation; manual review required")
+                if not plan_anew(refreshed, "validation"):
                     return res
                 continue
             errors = refusals.live(_field_errors(scope))
@@ -4933,6 +5288,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 continue
             if blank and (final or platform != "career"):  # LinkedIn and Naukri keep a step with an empty field in place anyway
                 return needs_answers(blank, "Required choices are still unanswered before Submit: ")
+            if final:
+                form_state.wait_after_answer(page)
+                blanks.wait_quiet(scope)
+                if platform == "career":
+                    _close_layer(page, scope, descs)
+                late = _this_form(scope)
+                if _field_structure(late) != _field_structure(refreshed):
+                    if not plan_anew(late, "filling"):
+                        return res
+                    continue
             if final and not dry:
                 _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
                 if platform == "career" and resume_refused and not resume_sent:
@@ -4986,13 +5351,25 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                    reason="The Submit button changed or was disabled just before it could be pressed. Nothing was sent.")
                         return res
                 blank = _blank_fields(scope, platform, form_state)  # the page may have changed while the button was awaited
+                if blank and any(_question_key(d) not in seen_questions for d in blank) and plan_anew(blank, "filling"):
+                    continue  # a question that came up at the last moment
                 if blank:
                     return needs_answers(blank, "Required choices are still unanswered before Submit: ")
-                press = blanks.Submission(page, scope, traffic)
+                if refused_final and traffic.sent_later():
+                    res.update(status="unconfirmed", submission_attempted=True, maybe_sent=True,
+                               reason="The site showed an error and then sent the application by itself. Submit was not pressed a second time.")
+                    return res
+                if platform == "linkedin":
+                    still = _untick_follow(scope, F)
+                    if still:
+                        res["note"] = f'"{still[:80]}" could not be unticked'
+                press = pressed = blanks.Submission(page, scope, traffic)
                 before = _body_text(page)
+                native = _watch_native_dialogs(page)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
                 mark("apply_click")
+                held.callback(native.stop)
                 _click_button(nav_scope, submit)
                 mark("confirmation")
                 after = before
@@ -5009,7 +5386,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         if _route_changed(job, res, page, shot_dir=shot_dir):
                             return res
                         after = _body_text(page)
-                        evidence = submission_evidence(before, after)
+                        evidence = submission_evidence(before, after) or _may_be_sent(before, after) and submission_evidence(
+                            before, after, form_gone=pressed.form_gone(), sent=traffic.accepted())
                         if evidence:
                             if platform == "career" and step_hash and filled_items:
                                 form_layouts.record_step(
@@ -5026,6 +5404,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         break
                     res["security_code"] = "entered"
                     press = None  # a first Submit was accepted
+                native.stop()
                 errs = _new_text(before, after)
                 # B45 review 3: an error text alone never proves "not sent". blanks.Submission wants the untouched form,
                 # the page's message on a named field and no request that can have carried the application.
@@ -5036,8 +5415,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["after_submit_screenshot"] = str(after_shot)
                 except Exception:  # noqa: BLE001
                     pass
-                if not _submit_in_progress(nav_scope, submit, platform, kind):  # with STOP on, the loop ends before any second press
+                asks = native.question or _second_confirmation(page, before)
+                if asks:
+                    nothing = press is not None and traffic.nothing_sent()
+                    res.update(status="unresolved" if nothing else "unconfirmed", reason_code="second_confirmation" if nothing else "",
+                               submission_attempted=not nothing,
+                               reason=f'After Submit the site asked "{asks[:160]}". The bot did not confirm it. '
+                                      + ("Nothing was sent. Open the form and send it yourself." if nothing else "Check whether it was sent."))
+                    if not nothing:
+                        res["maybe_sent"] = True
+                    return res
+                if (not _may_be_sent(before, after)
+                        and not _submit_in_progress(nav_scope, submit, platform, kind)):  # with STOP on, the loop ends before any second press
                     verdict = refused_again(press, before)
+                    refused_final = bool(verdict)
                     if verdict == "again":
                         continue
                     if verdict:
@@ -5057,12 +5448,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     reason += "; submit button appeared disabled"
                     res["submit_button_disabled_after"] = True
                 res.update(status="unconfirmed", reason=reason)
-                if press is None or press.maybe_sent():
+                if press is None or press.maybe_sent() or _may_be_sent(before, after):
                     res["maybe_sent"] = True  # selected_apply.likely_not_sent: the word "required" on this page means nothing
                 if (ROOT / "data" / "STOP").exists():
                     res["reason"] = "kill switch requested after Submit; no emailed code was entered"
                 return res
             if nxt is None:
+                if platform == "career" and step_kind(scope, descs, btns, None) == "agreement":
+                    return needs_agreement(res["submission_attempted"])
                 res.update(status="no_form", reason="no Next/Submit button found")
                 return res
             if (ROOT / "data" / "STOP").exists():
@@ -5100,7 +5493,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         return res
                 if wd_step and scope.url == signature[0]:
                     body = _body_text(page)
-                    if workday.validation_blocked(scope, wd_step, body, before_wd_body) and not submission_evidence("", body):
+                    if workday.validation_blocked(scope, wd_step, body, before_wd_body) and not _may_be_sent(before_wd_body, body):
                         rejected = [d for d in blanks.look(scope) if d["invalid"] or d.get("required") and d["held"] is False]
                         if rejected:
                             needs_answers(rejected, "")
@@ -5108,6 +5501,19 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                    reason="Workday rejected one or more answers on this step. Review the highlighted fields.")
                         return res
                 sc2, desc2 = _find_form(page, in_progress=True)
+                if sc2 is None and platform == "career":
+                    sc2, desc2, found = _next_step(page, scope, signature)
+                    receipt = press is not None and _may_be_sent(before, _body_text(page))
+                    if receipt and sc2 is None and press.form_gone() and traffic.accepted():
+                        evidence = submission_evidence(before, _body_text(page), form_gone=True, sent=True)
+                        if evidence:  # this Next was the last step
+                            res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
+                                       submission_attempted=True, evidence=evidence, confirmation_url=page.url)
+                            return res
+                    if receipt:
+                        sc2, desc2 = None, []  # a page that sounds like a receipt is never the next step
+                    elif found == "agreement":
+                        return needs_agreement(prior_attempt)
                 if sc2 is not None:
                     updated = _step_signature(sc2, descs=desc2)
                     if updated != signature:
@@ -5125,7 +5531,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             )
                         res["submission_attempted"] = prior_attempt
                         step += 1
-                        replans = 0
+                        replans, plans = 0, 0
+                        seen_questions.clear()
                         break
                 if time.monotonic() >= deadline and platform == "linkedin" and sc2 is not None and not rechecked:
                     # A slow LinkedIn step: watch once more for it to change. Next is not pressed again.
@@ -5171,6 +5578,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         break
                 if time.monotonic() >= deadline:
                     errors = _field_errors(sc2) if sc2 is not None else []
+                    if press is not None and not _may_be_sent(before, _body_text(page)) and traffic.nothing_sent():
+                        res["submission_attempted"] = prior_attempt  # no request left the browser, so nothing was sent
+                        res["reason_code"] = "step_stuck"
                     if sc2 is not None:
                         stuck = _stuck_diagnostics(sc2)
                         res["step_diagnostics"] = {
@@ -5185,7 +5595,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             "inline_errors": str(stuck.get("inline") or "")[:200],
                         }
                     res.update(status="unresolved", reason="Next/Review did not advance the application"
-                               + (": " + "; ".join(errors)[:250] if errors else ""))
+                               + (": " + "; ".join(errors)[:250] if errors else "" if sc2 is not None or platform != "career"
+                                  else ": the next page shows no Next or Submit button the bot recognises"))
                     return res
                 page.wait_for_timeout(250)
             if correct:
@@ -5207,6 +5618,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         res["model_answered"] = getattr(ask, "answered", False) is True
         res["model_available"] = ask is not None
         res["model_attempted"] = getattr(ask, "attempted", False) is True or res["model_answered"]
+        if res.get("refused_submits") and not res["submission_attempted"] and traffic.sent_later():
+            res.update(submission_attempted=True, maybe_sent=True, reason="The site showed an error and then sent the application by itself; check with the employer.")
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
             res["status"] = "unconfirmed"
         if not res["field_failures"] and not res["submission_confirmed"]:  # never empty while fields stayed blank
@@ -5465,10 +5878,11 @@ _NOT_YET_RX = re.compile(r"\b(?:once|when|whenever|after|until|before|if|whether
                          r"zodra|wanneer|als|nadat|när|når|efter|etter|gdy|jeśli|po)\b", re.I)
 
 
-def _site_confirmation(line: str):
-    """The SITE_SUCCESS_RX match that states a fact, not a condition."""
-    for m in SITE_SUCCESS_RX.finditer(line):
-        if not _NOT_YET_RX.search(re.split(r"[.!?。！]", line[:m.start()])[-1]):
+def _states_a_fact(rx, line: str):
+    """The match that states a fact, not a condition ("Once your application is submitted ...") and not a negative."""
+    for m in rx.finditer(line):
+        start = re.split(r"[.!?。！]", line[:m.start()])[-1]
+        if not _NOT_YET_RX.search(start) and not re.search(r"n['\u2019]t\b", start, re.I):
             return m
     return None
 
@@ -5480,19 +5894,45 @@ def _application_surface(scope) -> dict:
         return {}
 
 
-def submission_evidence(before: str, after: str) -> str:
-    """Require a new, explicit application confirmation. URLs and generic thanks are insufficient."""
+# Any other sentence about this application that sounds like a receipt. The words alone prove nothing (contract P8): the form
+# must be gone and the application's own site must have accepted a write.
+_RECEIPT_RX = re.compile(r"\b(?:received|submitted|completed?|thanks?|thank you)\b", re.I)
+_RECEIPT_ABOUT_RX = re.compile(r"\bapplication\b|\bapplying\b", re.I)
+_NOT_DONE_RX = re.compile(r"\b(?:not|never|no(?!\.? ?\d)|cannot|failed|errors?|problems?|incomplete|unsuccessful\w*|draft|sav(?:ed|ing)|pending|almost|nearly|"
+                          r"remaining|start(?:ed|ing)?|beg[iau]n(?:ning)?|please|percent|steps?|in progress|verif\w+|interest(?:ed)?|"
+                          r"(?:can|could|may|might|should|must|will|would|shall|to|needs?) (?:\w+ )?(?:be |get )?(?:complet|submit|receiv|finish)\w*|"
+                          r"(?:complete|submit|finish|continue) (?:your|the|this|an?|my))\b|n['\u2019]t\b|%|\?", re.I)
+_MORE_TO_DO_RX = re.compile(r"\b(?:verify|confirm|validate) (?:your|the|this) (?:e-?mail|address|account|identity|application|submission)|"
+                            r"\b(?:to|and|then|must|please|before (?:we|you)) (?:complete|finish|finali[sz]e|submit|activate|sign) (?:it|this|your|the)\b|"
+                            r"\b(?:one|a|the) (?:more|last|final|next) step\b|\bis not (?:yet )?(?:complete|submitted|finished)\b", re.I)
+
+
+def submission_evidence(before: str, after: str, *, form_gone: bool = False, sent: bool = False) -> str:
+    """Require a new, explicit application confirmation. URLs and generic thanks are insufficient.
+    form_gone: nothing of the form is left. sent: the application's own site accepted a write (blanks.Traffic.accepted)."""
     previous = {norm(m.group(0)) for rx in (SUCCESS_RX, SITE_SUCCESS_RX) for m in rx.finditer(before)}
-    for line in _new_text(before, after).splitlines():
-        if re.search(r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t|unable|failed|could not|cannot|once|when|after|until|"
-                     r"nicht|n['’]a pas|échoué|non è|niet|inte|ikke)\b", line, re.I) and not SUCCESS_RX.search(line):
+    new = _new_text(before, after)
+    for line in new.splitlines():
+        if re.search(r"\b(?:not|never|hasn['\u2019]t|wasn['\u2019]t|isn['\u2019]t|unable|failed|could not|cannot|once|when|after|until|"
+                     r"nicht|n['\u2019]a pas|échoué|non è|niet|inte|ikke)\b", line, re.I) and not SUCCESS_RX.search(line):
             continue
-        if re.search(r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t|unable|failed|could not|cannot)\b", line, re.I):
+        if re.search(r"\b(?:not|never|hasn['\u2019]t|wasn['\u2019]t|isn['\u2019]t|unable|failed|could not|cannot)\b", line, re.I):
             continue
-        match = SUCCESS_RX.search(line) or _site_confirmation(line)
+        match = _states_a_fact(SUCCESS_RX, line) or _states_a_fact(SITE_SUCCESS_RX, line)
         if match and norm(match.group(0)) not in previous:
             return line[:300]
-    return ""
+    return _receipt(new) if form_gone and sent and not _MORE_TO_DO_RX.search(new) else ""
+
+
+def _receipt(text: str) -> str:
+    return next((sentence.strip()[:300] for sentence in re.split(r"(?<=[.!?])\s+|\n", text)
+                 if _RECEIPT_RX.search(sentence) and _RECEIPT_ABOUT_RX.search(sentence)
+                 and not _NOT_DONE_RX.search(sentence) and not _NOT_YET_RX.search(sentence)), "")
+
+
+def _may_be_sent(before: str, after: str) -> bool:
+    """Is there any text that could be a confirmation? Then nobody may call the application "not sent"."""
+    return bool(submission_evidence(before, after) or _receipt(_new_text(before, after)))
 
 
 def _field_name(d: dict) -> str:
@@ -5521,9 +5961,86 @@ def _answers_lost(scope, state, F, res) -> bool:
     if lost["resume"]:
         res.update(status="unresolved", reason_code="resume_upload_failed",
                    reason=_resume_not_sent({"label": lost["field"]}, "the site removed the file again after the upload"))
+    elif lost["kept"]:
+        res.update(status="unresolved", reason_code="value_replaced",
+                   reason=f"The site keeps replacing your answer in {lost['field'][:300]} with a value of its own. Nothing was sent. "
+                          "Open the form, correct this field and send it yourself.")
     else:
         res.update(status="unresolved", reason=f"could not fill required field {lost['field'][:300]}: the site cleared it again each time it was filled")
     return True
+
+
+OLD_RESUME_QUESTION = "The employer's site still holds an older resume. Replace it with your current NextRole resume?"
+
+
+def _current_resume_in_slot(page, scope, F, dry, res, state, job, ask_user) -> str:
+    """Contract 12.8: the resume saved in NextRole takes the place of an older one in this application's resume slot.
+    "" = nothing to do, "again" = the slot changed, "keep" = the owner wants the old one, "stop" = res says why."""
+    import career_apply_upload as uploads
+    path = F.get("resume_path")
+    slot = uploads.old_resume(scope, path)
+    if not slot:
+        return ""
+    if dry:
+        res["resume_action"] = "would_replace"  # a preview changes nothing on the site
+        return "keep"
+    if not (slot["current"] and slot["radios"]):  # choosing the current one among saved files replaces nothing
+        import form_qa
+        saved = (F.get("qa") or {}).get(form_qa.answer_key(OLD_RESUME_QUESTION))
+        wish = uploads.preference(dict(F, replace_old_resume=saved) if uploads.preference(F, "replace_old_resume") is None else F, "replace_old_resume")
+        if wish is None and ask_user is not None:
+            try:
+                reply = str(ask_user(OLD_RESUME_QUESTION, ["Yes", "No"]) or "").strip()
+            except Exception:  # noqa: BLE001 - nobody answered
+                reply = ""
+            wish = uploads.preference({"replace_old_resume": reply}, "replace_old_resume")
+            if wish is not None:
+                F.setdefault("qa", {})[form_qa.answer_key(OLD_RESUME_QUESTION)] = reply
+                try:
+                    form_qa.remember(OLD_RESUME_QUESTION, reply, job.get("company", ""), location=job.get("location", ""),
+                                     job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""), options=["Yes", "No"])
+                except Exception as e:  # noqa: BLE001 - the answer still counts for this application
+                    print(f"resume wish not saved: {type(e).__name__}", flush=True)
+        if wish is None:
+            _stop_for_answers(res, [{"kind": "radio", "label": OLD_RESUME_QUESTION, "required": True,
+                                     "options": [{"text": "Yes", "value": "Yes"}, {"text": "No", "value": "No"}]}],
+                              job, "Your decision is needed: ", "input_required")
+            return "stop"
+        if not wish:
+            res["resume_action"] = "kept_old"
+            return "keep"
+    why: dict = {}
+    how = uploads.replace_old_resume(scope, slot, path, state, why)
+    if not how:
+        removed = bool(state.old_resume.get("removed"))
+        res.update(status="unresolved", reason_code="resume_upload_failed",
+                   reason="Not sent: your current resume could not take the place of the older one on the site: " + str(why.get("reason") or "no reason shown")[:300]
+                   + (". The older resume is no longer in this form" if removed else "") + ". The bot did not press Submit. Retry, or apply yourself.")
+        return "stop"
+    res["resume_action"], res["resume_replaced"] = how, {"old": slot["old"][:5], "new": Path(str(path)).name}
+    print(f"RESUME_SLOT {how} old={len(slot['old'])}", flush=True)
+    uploads.note_resume_on_site(scope, path)
+    _tag_resume_box(scope)
+    return "again"
+
+
+def _untick_follow(scope, F) -> str:
+    """LinkedIn ticks "Follow <company>" by itself. It is taken out unless the owner asked for it. "" = done or not there."""
+    from career_apply_upload import preference
+    if preference(F, "follow_company"):
+        return ""
+    try:
+        return scope.evaluate(r"""() => { let left = '';
+          for (const e of document.querySelectorAll('input[type=checkbox]')) {
+            const label = [...(e.labels || [])].map(l => l.innerText || '').join(' ').replace(/\s+/g, ' ').trim() || e.getAttribute('aria-label') || '';
+            if (!/follow-?company/i.test(e.id + ' ' + e.name) && !/^follow\b.{1,120}\b(?:page|to stay|company|updates?)\b/i.test(label)) continue;
+            if (e.checked) (e.labels?.[0] || e).click();
+            if (e.checked) e.click();
+            if (e.checked) left = label || 'Follow company'; }
+          return left; }""") or ""
+    except Exception as e:  # noqa: BLE001 - never a reason to lose the application
+        print(f"follow box unread: {type(e).__name__}", flush=True)
+        return ""
 
 
 def _upload_busy(scope) -> str:
@@ -5569,9 +6086,21 @@ def _tag_resume_box(scope) -> None:
     except Exception:  # noqa: BLE001 - the tag only helps the busy check
         pass
 
+def _of_this_form(scope, script: str) -> list:
+    """The result of a page script that skips disabled controls, without the controls of other forms on the page. Those
+    count as disabled for this one synchronous call; nothing in the page changes."""
+    found = scope.evaluate(script) or []
+    others = [d["i"] for d in _collect(scope) if d.get("chosen") is False] if found else []
+    if not others:
+        return found
+    return scope.evaluate("""ids => { const others = ids.map(i => document.querySelector('[data-ajs="' + i + '"]')).filter(Boolean);
+      others.forEach(e => Object.defineProperty(e, 'disabled', {value: true, configurable: true}));
+      try { return (%s)(); } finally { others.forEach(e => { delete e.disabled; }); } }""" % script, others) or []
+
+
 def _field_errors(scope) -> list[str]:
     try:
-        return scope.evaluate(FIELD_ERRORS_JS)
+        return _of_this_form(scope, FIELD_ERRORS_JS)
     except Exception:
         return []
 
@@ -5651,6 +6180,123 @@ def _step_signature(scope, descs=None, buttons=None):
     actions = tuple((norm(b.get("text")), norm(b.get("aria"))) for b in buttons
                     if _button_match(b, NEXT_RX) or _button_match(b, SUBMIT_RX) or _nav_kind(b))
     return (scope.url, surface.get("key"), norm(surface.get("heading")), fields, actions)
+
+
+def _ask_for_entry(d: dict, choices: list, job: dict, F: dict, ask_user) -> str:
+    """The site takes only an entry of its own list and none equals the saved answer: the owner picks one. "" = no answer."""
+    import form_qa
+    label = _field_name(d)
+    try:
+        reply = str(ask_user(label, list(choices)) or "").strip()
+    except Exception:  # noqa: BLE001 - nobody answered
+        return ""
+    entry = next((c for c in choices if norm(c) == norm(reply)), "")
+    if entry:
+        F.setdefault("qa", {})[form_qa.answer_key(label)] = entry
+        try:
+            form_qa.remember(label, entry, job.get("company", ""), location=job.get("location", ""), job_url=job.get("url", ""),
+                             job_id=job.get("id"), job_title=job.get("title", ""), options=list(choices))
+        except Exception as e:  # noqa: BLE001 - it still counts for this application
+            print(f"list answer not saved: {type(e).__name__}", flush=True)
+    return entry
+
+
+def _question_key(d: dict) -> tuple:
+    return d.get("kind"), norm(d.get("label")), norm(d.get("group"))
+
+
+_AGREE_RX = re.compile(r"^(?:(?:yes,? )?i (?:accept|agree|consent|acknowledge)|(?:accept|agree)(?: (?:&|and) (?:continue|proceed))?|i have read .{0,60}|"
+                       r"(?:ich )?(?:akzeptiere[n]?|stimme zu|zustimmen)|j['\u2019]accepte|accepter|acepto|aceptar|aceito|aceitar|accetto|accetta|akkoord|accepteren)\W*$", re.I)
+_AGREE_ABOUT_RX = re.compile(r"agreement|privacy|consent|terms|conditions|declaration|disclaimer|statement|data protection|datenschutz|einwilligung|"
+                             r"confidentialit|privacidad|privacidade|protecci[oó]n de datos|informativa|voorwaarden", re.I)
+
+
+def step_kind(scope, descs, buttons, last_signature) -> str:
+    """What the page in front of us is, inside an application that already runs: "form" (fields and Next/Submit), "review"
+    (Next/Submit alone), "agreement" (the owner must accept something), "unknown" (the same step as before, or none of these)."""
+    if last_signature is not None and _step_signature(scope, descs=descs, buttons=buttons) == last_signature:
+        return "unknown"
+    # A link that leads to an address (similar jobs, home) is no step of this form.
+    moves = [b for b in sum(_nav_controls(buttons), []) if b.get("tag") != "a" or b.get("soft") or re.match(r"^(?:#|javascript:|$)", b.get("href") or "", re.I)]
+    fields = [d for d in descs if d.get("widget") != "popup_list"]
+    if moves:
+        return "form" if fields else "review"
+    surface = _application_surface(scope)
+    if (all(d.get("kind") == "checkbox" for d in fields) and _AGREE_ABOUT_RX.search(f"{surface.get('heading') or ''} {(surface.get('text') or '')[:800]}")
+            and any(not b.get("cookie") and not b.get("aux") and any(_AGREE_RX.match(t) for t in _labels(b)) for b in buttons)):
+        return "agreement"
+    return "unknown"
+
+
+def _agreement(page) -> str:
+    """The heading of an agreement page ("" = this is none)."""
+    for sc in _scopes(page):
+        if step_kind(sc, _collect(sc), _buttons(sc), None) == "agreement":
+            surface = _application_surface(sc)
+            heads = [h.strip() for h in re.split(r"\n|\s{2,}", surface.get("heading") or "") if h.strip()]
+            return next((h for h in heads if _AGREE_ABOUT_RX.search(h)), heads[0] if heads else "an agreement")[:120]
+    return ""
+
+
+def _next_step(page, scope, signature) -> tuple:
+    """(scope, fields, kind) of the step a Next led to, although it does not look like a form of its own: a review page
+    without fields, or questions on a page without a form tag. The caller checked job, login and human check already."""
+    for sc in _scopes(page):
+        if not _same_application_origin(signature[0], sc.url) and sc is not scope:
+            continue
+        descs, buttons = _collect(sc), _buttons(sc)
+        kind = step_kind(sc, descs, buttons, signature)
+        if kind != "unknown":
+            return sc, descs, kind
+    return None, [], "unknown"
+
+
+_SURE_RX = re.compile(r"\b(?:are you sure|do you (?:really |still )?(?:want|wish) to (?:submit|send|apply|continue|proceed)|(?:please )?confirm (?:your |the )?(?:submission|application)|"
+                      r"(?:ready|about) to (?:submit|send)|(?:cannot|can't|won't be able to|not be able to) (?:be )?(?:edit|change)\w* (?:it |your application )?after|"
+                      r"sind sie sicher|möchten sie .{0,40}(?:absenden|senden)|[êe]tes-vous s[ûu]r|est[áa]s? seguro|tem certeza|sei sicuro|weet (?:je|u) (?:het )?zeker)\b", re.I)
+_OPEN_DIALOG_JS = r"""() => [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')]
+  .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && e.querySelector('button,[role=button],input[type=submit],input[type=button],a'))
+  .map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean)"""
+
+
+def _second_confirmation(page, before: str) -> str:
+    """The question of a dialog that opened after Submit ("Are you sure?"). It is reported, never pressed."""
+    known = " ".join(before.split())
+    for sc in _scopes(page):
+        try:
+            texts = sc.evaluate(_OPEN_DIALOG_JS)
+        except Exception:  # noqa: BLE001
+            continue
+        for t in texts:
+            if t not in known and _SURE_RX.search(t):
+                return next((x.strip() for x in re.split(r"(?<=[.?!])\s", t) if _SURE_RX.search(x)), t)[:160]
+    return ""
+
+
+def _watch_native_dialogs(page):
+    """The browser's own confirm() box during Submit: it is answered No (as before) and its question is kept."""
+    from types import SimpleNamespace
+    seen = SimpleNamespace(question="")
+
+    def on_dialog(dialog):
+        try:
+            if dialog.type == "confirm":
+                seen.question = seen.question or dialog.message or "Are you sure?"
+            dialog.accept() if dialog.type in ("alert", "beforeunload") else dialog.dismiss()
+        except Exception:  # noqa: BLE001 - the page is gone
+            pass
+
+    def stop():
+        try:
+            page.remove_listener("dialog", on_dialog)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        page.on("dialog", on_dialog)
+    except Exception:  # noqa: BLE001 - a stand-in page in a test
+        pass
+    seen.stop = stop
+    return seen
 
 
 def _field_structure(descs):

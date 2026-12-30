@@ -133,9 +133,16 @@ class SchemaFormState extends State<SchemaForm> {
   /// Server help text, unless it only repeats the label.
   String? _help(String name, Map<String, dynamic> p) {
     final help = (p['description'] as String?)?.trim();
+    String plain(String s) => s.toLowerCase().replaceAll(RegExp('[^a-z]'), '');
+    // "Email address" under Email, "Job boards" under Platforms.
+    const repeats = {
+      'email': {'emailaddress'},
+      'platforms': {'jobboards'},
+    };
     return help == null ||
             help.isEmpty ||
-            help.toLowerCase() == name.replaceAll('_', ' ').toLowerCase()
+            plain(help) == plain(name) ||
+            (repeats[name]?.contains(plain(help)) ?? false)
         ? null
         : help;
   }
@@ -210,8 +217,9 @@ class SchemaFormState extends State<SchemaForm> {
         children: [
           Text(
             _label(name),
-            style: nrText(context, size: 14, weight: FontWeight.w600),
+            style: nrText(context, size: 16, weight: FontWeight.w700),
           ),
+          const SizedBox(height: 4),
           Wrap(
             spacing: 8,
             children: [

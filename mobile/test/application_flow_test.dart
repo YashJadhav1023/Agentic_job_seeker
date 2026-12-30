@@ -281,7 +281,7 @@ void main() {
   }
 
   testWidgets(
-    'Jobs selection bar stays tappable while Preview started snackbar shows',
+    'Jobs selection bar stays tappable while the practice run snackbar shows',
     (tester) async {
       tester.view.physicalSize = const Size(412, 915);
       tester.view.devicePixelRatio = 1;
@@ -350,7 +350,7 @@ void main() {
       }
       await confirmPreview(tester);
 
-      expect(find.textContaining('Preview started.'), findsOneWidget);
+      expect(find.textContaining('Practice run started.'), findsOneWidget);
       expect(find.text('Review skipped'), findsOneWidget);
       expect(find.text('1 selected'), findsOneWidget);
       expect(find.text('Clear').hitTestable(), findsOneWidget);

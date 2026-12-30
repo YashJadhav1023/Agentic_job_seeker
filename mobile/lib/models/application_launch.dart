@@ -113,7 +113,7 @@ class ApplicationLaunch {
     final start = acceptedIds.isEmpty
         ? 'No application task started.'
         : preview
-        ? 'Preview started. $jobs queued.'
+        ? 'Practice run started. $jobs queued.'
         : 'Application task started. $jobs queued; check Progress for confirmed outcomes.';
     if (skipped.isEmpty) return start;
     final reasons = skipped

@@ -114,7 +114,7 @@ void main() {
     expect(find.text('Sent'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('search-mode:boards')));
     await tester.pumpAndSettle();
-    expect(find.text('What are you looking for?'), findsOneWidget);
+    expect(find.text('Role or keywords'), findsOneWidget);
   });
 
   testWidgets('Jobs pills show server totals and Needs Review opens inline', (

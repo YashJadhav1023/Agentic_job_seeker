@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import 'lucide_icon.dart';
 import 'nextrole.dart';
 
 /// Convert the hub's pause refusal into the name of the switch in the app.
@@ -167,12 +168,12 @@ class ErrorPanel extends ConsumerWidget {
         : 'Check that your server is running and this device can reach it, then try again.';
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const NrIllustration(NrIllustrationKind.disconnected, width: 190),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             Text(
               notConfigured
                   ? 'Connect to your server first'
@@ -219,15 +220,18 @@ class ErrorPanel extends ConsumerWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 8),
-            Text(
-              raw,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.textMutedOf(context),
-                fontSize: 12.5,
+            if (!unreachable) ...[
+              const SizedBox(height: 8),
+              Text(
+                raw,
+                textAlign: TextAlign.center,
+                style: nrText(
+                  context,
+                  size: 13,
+                  color: AppTheme.textMutedOf(context),
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 20),
             if ((unreachable || unauth || notConfigured) && router != null) ...[
               FilledButton.icon(
@@ -235,9 +239,10 @@ class ErrorPanel extends ConsumerWidget {
                 onPressed: () => router.push(
                   '/settings?focus=${unauth ? 'token' : 'server'}',
                 ),
-                icon: Icon(
-                  unauth ? Icons.key_rounded : Icons.dns_rounded,
+                icon: LucideIcon(
+                  unauth ? 'key' : 'server',
                   size: 18,
+                  color: Colors.white,
                 ),
                 label: Text(
                   notConfigured
@@ -250,20 +255,64 @@ class ErrorPanel extends ConsumerWidget {
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: onRetry,
-                icon: const Icon(Icons.refresh, size: 18),
+                icon: LucideIcon(
+                  'refresh-cw',
+                  size: 18,
+                  color: AppTheme.primaryTextOf(context),
+                ),
                 label: const Text('Try again'),
               ),
-            ] else
+              // The technical line helps whoever fixes it, not the owner.
+              if (unreachable) _ErrorDetails(raw),
+            ] else ...[
               FilledButton.icon(
                 onPressed: onRetry,
-                icon: const Icon(Icons.refresh, size: 18),
+                icon: const LucideIcon(
+                  'refresh-cw',
+                  size: 18,
+                  color: Colors.white,
+                ),
                 label: const Text('Try again'),
               ),
+              if (unreachable) _ErrorDetails(raw),
+            ],
           ],
         ),
       ),
     );
   }
+}
+
+/// The technical line of an error, closed until asked for.
+class _ErrorDetails extends StatefulWidget {
+  const _ErrorDetails(this.text);
+  final String text;
+
+  @override
+  State<_ErrorDetails> createState() => _ErrorDetailsState();
+}
+
+class _ErrorDetailsState extends State<_ErrorDetails> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: _open
+        ? SelectableText(
+            widget.text,
+            textAlign: TextAlign.center,
+            style: nrText(
+              context,
+              size: 13,
+              color: AppTheme.textMutedOf(context),
+            ),
+          )
+        : TextButton(
+            onPressed: () => setState(() => _open = true),
+            child: const Text('Technical details'),
+          ),
+  );
 }
 
 /// Modern coloured pill label with indicator dot.
@@ -431,8 +480,8 @@ String statusLabel(String status) => switch (status.toLowerCase()) {
   'archived_group' => 'Skipped',
   'new' => 'Discovered',
   'scored' => 'Ready to review',
-  'applied' => 'Submitted',
-  'already_applied' => 'Already submitted',
+  'applied' => 'Applied',
+  'already_applied' => 'Already applied',
   'reviewed_not_submitted' => 'Verified not submitted',
   'emailed' || 'sent' => 'Email sent',
   'replied' => 'Reply received',

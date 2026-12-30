@@ -167,6 +167,17 @@ String retryBlockedReason(Map<String, dynamic> job) {
   return jobText(job, 'retry_blocked_reason');
 }
 
+/// Questions the form still needed when it stopped before anything was sent.
+List<String> missingAnswers(Map<String, dynamic> job) => [
+  if (job['not_sent'] == true)
+    for (final item in job['missing'] as List? ?? const [])
+      if ('$item'.trim().isNotEmpty) '$item'.trim(),
+];
+
+/// The site a link opens, as the owner knows it.
+String pageHost(String url) =>
+    (Uri.tryParse(url)?.host ?? '').replaceFirst('www.', '');
+
 /// B46: a no-form, account-needed or human-check result repeats the same stop when retried; the owner finishes it
 /// on the site, so it has no Retry.
 bool reviewCanRetry(Map<String, dynamic> job) =>
@@ -175,6 +186,7 @@ bool reviewCanRetry(Map<String, dynamic> job) =>
       'solve_on_site',
     }.contains('${jobDisplay(job)?['action'] ?? ''}') &&
     jobPrimaryAction(job).action != 'open_site' &&
+    otherListing(job) == null &&
     job['manual_employer_link'] != true &&
     retryBlockedReason(job).isEmpty;
 
@@ -188,6 +200,7 @@ bool canRetryCompanySite(Map<String, dynamic> job) =>
     job['need'] != 'check_sent' &&
     job['need'] != 'human_check' &&
     phoneHandoffUrl(job) == null &&
+    otherListing(job) == null &&
     job['manual_employer_link'] != true &&
     retryBlockedReason(job).isEmpty;
 
@@ -503,6 +516,36 @@ class _ReviewWhatsNeededSectionState
     }
   }
 
+  /// Opens the other listing of this vacancy, the one that holds the application.
+  Future<void> _openOtherListing(Map<String, dynamic> other) async {
+    final id = jobId(other);
+    if (_busy || id == null) return;
+    setState(() => _busy = true);
+    var job = <String, dynamic>{
+      'id': id,
+      'title': jobText(other, 'title', 'Job #$id'),
+      'company': jobText(other, 'company'),
+      'reason': jobText(other, 'message'),
+    };
+    try {
+      final res = await ref.read(clientProvider)?.call('list_jobs', {
+        'job_ids': [id],
+      });
+      final result = res?.result;
+      if (res != null && !res.isError && result is Map) {
+        final jobs = (result['jobs'] as List? ?? const [])
+            .whereType<Map>()
+            .map((j) => j.cast<String, dynamic>());
+        job = jobs.where((j) => jobId(j) == id).firstOrNull ?? job;
+      }
+    } catch (_) {
+      // The short version above still says what happened.
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) await showJobDetails(context, job);
+  }
+
   Future<void> _openCompanySite(String url) async {
     if (_busy) return;
     final opened = await openJobPosting(context, url);
@@ -786,12 +829,24 @@ class _ReviewWhatsNeededSectionState
     required bool canRetry,
     required bool hasApplyUrl,
     required String applyUrl,
+    required String employerHost,
     required bool mainTaken,
   }) {
     final skip = TextButton(
       onPressed: _busy ? null : () => _runAction('skip'),
       child: const Text('Skip job'),
     );
+    final other = otherListing(widget.job);
+    if (other != null) {
+      return [
+        FilledButton.icon(
+          onPressed: _busy ? null : () => _openOtherListing(other),
+          icon: const LucideIcon('briefcase'),
+          label: const Text('View the other listing'),
+        ),
+        skip,
+      ];
+    }
     if (isCompanySite) {
       if (_confirmingCompanySite) {
         return [
@@ -828,13 +883,34 @@ class _ReviewWhatsNeededSectionState
                     },
                   ),
             icon: const LucideIcon('square-pen'),
-            label: const Text('Open & Autofill'),
+            label: Text(
+              employerHost.isEmpty
+                  ? 'Open and autofill'
+                  : 'Autofill on $employerHost',
+              textAlign: TextAlign.center,
+            ),
           ),
         OutlinedButton.icon(
           onPressed: _busy ? null : () => _openCompanySite(applyUrl),
           icon: const LucideIcon('external-link'),
-          label: const Text('Open company site'),
+          label: Text(
+            employerHost.isEmpty ? 'Open company site' : 'Open $employerHost',
+            textAlign: TextAlign.center,
+          ),
         ),
+        if (employerHost.isNotEmpty &&
+            jobText(widget.job, 'board_url').isNotEmpty)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () => openJobPosting(
+                    context,
+                    jobText(widget.job, 'board_url'),
+                  ),
+            child: Text(
+              'See the posting on ${pageHost(jobText(widget.job, 'board_url'))}',
+            ),
+          ),
         if (canRetryCompanySite(widget.job))
           OutlinedButton.icon(
             onPressed: _busy ? null : () => _runAction('retry'),
@@ -877,7 +953,7 @@ class _ReviewWhatsNeededSectionState
   @override
   Widget build(BuildContext context) {
     final phoneUrl = phoneHandoffUrl(widget.job);
-    if (phoneUrl != null) {
+    if (phoneUrl != null && otherListing(widget.job) == null) {
       return _phoneActions(context, phoneUrl, phoneHandoffPlatform(widget.job));
     }
     final need = jobText(widget.job, 'need');
@@ -895,15 +971,23 @@ class _ReviewWhatsNeededSectionState
     final canRetry = !manualEmployer && reviewCanRetry(widget.job);
     final screenshot = widget.job['screenshot']?.toString() ?? '';
     final primary = jobPrimaryAction(widget.job);
-    final applyUrl = primary.url.isNotEmpty
+    // The employer page the server found comes before the board posting.
+    final employerUrl = jobText(widget.job, 'employer_url');
+    final applyUrl = employerUrl.isNotEmpty
+        ? employerUrl
+        : primary.url.isNotEmpty
         ? primary.url
         : jobText(widget.job, 'apply_url', jobText(widget.job, 'url'));
+    final duplicate = otherListing(widget.job) != null;
+    final missing = missingAnswers(widget.job);
     final isCompanySite =
         primary.action == 'open_site' ||
         (!canRetry &&
             need != 'check_sent' &&
             !(need == 'answer' && _questions.isNotEmpty));
-    final questions = _questions;
+    final questions = duplicate
+        ? const <Map<String, dynamic>>[]
+        : _questions;
     final location = jobText(widget.job, 'location');
     final parsedApplyUri = Uri.tryParse(applyUrl);
     final hasApplyUrl =
@@ -968,7 +1052,15 @@ class _ReviewWhatsNeededSectionState
             InfoNotice(message: reason, attention: true),
           const SizedBox(height: 16),
         ],
-        if (manualEmployer) ...[
+        if (missing.length > questions.length && !duplicate) ...[
+          for (final question in missing)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text('• $question', style: _body(context)),
+            ),
+          const SizedBox(height: 10),
+        ],
+        if (manualEmployer && !duplicate) ...[
           Text(
             'Check the employer and role on ${() {
               final host = Uri.tryParse(applyUrl)?.host ?? '';
@@ -982,7 +1074,7 @@ class _ReviewWhatsNeededSectionState
           InfoNotice(message: retryBlocked),
           const SizedBox(height: 16),
         ],
-        if (need == 'answer' && questions.isEmpty) ...[
+        if (need == 'answer' && questions.isEmpty && !duplicate) ...[
           if (widget.job['can_reopen_form'] == true &&
               retryBlocked.isEmpty &&
               !manualEmployer) ...[
@@ -998,6 +1090,7 @@ class _ReviewWhatsNeededSectionState
             const SizedBox(height: 12),
           ],
           if (widget.job['can_reopen_form'] != true &&
+              missing.isEmpty &&
               !reason.toLowerCase().contains('waited for your answer')) ...[
             const InfoNotice(
               message: 'No question could be read from this form. Open the company site to finish applying.',
@@ -1115,6 +1208,7 @@ class _ReviewWhatsNeededSectionState
           canRetry: canRetry,
           hasApplyUrl: hasApplyUrl,
           applyUrl: applyUrl,
+          employerHost: employerUrl.isEmpty ? '' : pageHost(employerUrl),
           mainTaken: answering,
         ).indexed) ...[if (i > 0) const SizedBox(height: 8), button],
         if ((detail.isNotEmpty && !(need == 'answer' && questions.isEmpty)) ||

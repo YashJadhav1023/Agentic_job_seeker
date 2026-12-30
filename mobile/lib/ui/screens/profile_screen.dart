@@ -1371,18 +1371,18 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       child: Scaffold(
         appBar: AppBar(
           leading: sub ? BackButton(onPressed: _back) : null,
-          title: Text(_pageTitle(_page)),
+          title: NrPageTitle(_pageTitle(_page)),
           actions: [
             if (_page == _Page.answers && !_loading && !_loadFailed)
-              TextButton.icon(
+              IconButton(
                 key: const ValueKey('add-saved-answer'),
+                tooltip: 'Add an answer',
                 onPressed: _showAddCustomQaModal,
                 icon: LucideIcon(
                   'plus',
-                  size: 18,
-                  color: AppTheme.primaryTextOf(context),
+                  size: 22,
+                  color: AppTheme.textOf(context),
                 ),
-                label: const Text('Add'),
               ),
             const SizedBox(width: 8),
           ],
@@ -1928,7 +1928,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _gap,
     _buildTextField(
       controller: _lastWorkingDayCtrl,
-      label: 'Last working day (if any)',
+      label: 'Last working day',
+      helperText: 'Leave empty if you have not resigned.',
       hint: 'YYYY-MM-DD',
       pickDate: true,
     ),
@@ -3211,19 +3212,47 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            questionLabel(q),
-            style: nrText(
-              context,
-              size: 16,
-              weight: FontWeight.w600,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 2),
-          _quiet(
-            [_scopeLine(q), if (asked.isNotEmpty) asked.toLowerCase()]
-                .join(', '),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        questionLabel(q),
+                        style: nrText(
+                          context,
+                          size: 16,
+                          weight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      _quiet(
+                        [
+                          _scopeLine(q),
+                          if (asked.isNotEmpty) asked.toLowerCase(),
+                        ].join(', '),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete',
+                onPressed: _qaBusy
+                    ? null
+                    : () => _deleteQa(q['id'] as int, questionLabel(q)),
+                icon: LucideIcon(
+                  'trash-2',
+                  size: 19,
+                  color: AppTheme.textMutedOf(context),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Wrap(
@@ -3244,17 +3273,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                   expand: false,
                   onPressed: _qaBusy ? null : () => _editQa(q),
                 ),
-              IconButton(
-                tooltip: 'Delete',
-                onPressed: _qaBusy
-                    ? null
-                    : () => _deleteQa(q['id'] as int, questionLabel(q)),
-                icon: LucideIcon(
-                  'trash-2',
-                  size: 19,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ),
             ],
           ),
         ],

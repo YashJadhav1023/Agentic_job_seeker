@@ -4,7 +4,9 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../theme.dart';
@@ -15,6 +17,23 @@ import 'nextrole.dart' show nrGutter, nrText, NrSwitch;
 // Layout, motion and dates
 
 /// Animation length, zero when the phone asks for reduced motion.
+/// Large system text: lines that are normally cut to one may then wrap.
+bool nrLargeText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 12;
+
+/// A page title that shrinks to fit rather than losing its last word.
+class NrPageTitle extends StatelessWidget {
+  const NrPageTitle(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: AlignmentDirectional.centerStart,
+    child: Text(text, maxLines: 1),
+  );
+}
+
 Duration nrMotion(BuildContext context, [int milliseconds = 200]) =>
     MediaQuery.disableAnimationsOf(context)
     ? Duration.zero
@@ -281,6 +300,8 @@ class NrButton extends StatelessWidget {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
+                            // Keeps the icon beside the words when they wrap.
+                            textWidthBasis: TextWidthBasis.longestLine,
                             style: nrText(
                               context,
                               size: 15,
@@ -619,6 +640,7 @@ class NrListRow extends StatelessWidget {
     this.danger = false,
     this.subtitleMaxLines = 3,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    this.textInset = 0,
   });
 
   final String title;
@@ -637,6 +659,10 @@ class NrListRow extends StatelessWidget {
   final bool danger;
   final int subtitleMaxLines;
   final EdgeInsets padding;
+
+  /// Extra space above and below the text only, for rows whose control is
+  /// taller than one line but shorter than a wrapped explanation.
+  final double textInset;
 
   @override
   Widget build(BuildContext context) {
@@ -661,30 +687,35 @@ class NrListRow extends StatelessWidget {
                 ],
                 Expanded(
                   flex: 3,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        style: nrText(
-                          context,
-                          size: 15,
-                          weight: FontWeight.w600,
-                          height: 1.35,
-                          color: ink,
-                        ),
-                      ),
-                      if (subtitle != null && subtitle!.isNotEmpty) ...[
-                        const SizedBox(height: 2),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: textInset),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          subtitle!,
-                          maxLines: subtitleMaxLines,
-                          overflow: TextOverflow.ellipsis,
-                          style: nrText(context, size: 13, color: muted),
+                          title,
+                          style: nrText(
+                            context,
+                            size: 15,
+                            weight: FontWeight.w600,
+                            height: 1.35,
+                            color: ink,
+                          ),
                         ),
+                        if (subtitle != null && subtitle!.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle!,
+                            maxLines: nrLargeText(context)
+                                ? subtitleMaxLines * 2
+                                : subtitleMaxLines,
+                            overflow: TextOverflow.ellipsis,
+                            style: nrText(context, size: 13, color: muted),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
                 if (value != null) ...[
@@ -743,6 +774,7 @@ class NrSwitchRow extends StatelessWidget {
       icon: icon,
       onTap: onChanged == null ? null : () => onChanged!(!value),
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      textInset: 6,
       trailing: NrSwitch(key: switchKey, value: value, onChanged: onChanged),
     ),
   );
@@ -874,26 +906,47 @@ class _NrChipBarState<T> extends State<NrChipBar<T>> {
   @override
   void didUpdateWidget(NrChipBar<T> old) {
     super.didUpdateWidget(old);
-    if (old.selected != widget.selected) _reveal();
+    if (old.selected != widget.selected) {
+      _reveal();
+    } else if (!listEquals(_counts(old), _counts(widget))) {
+      // Counts that arrive later widen the chips and can push the selected one
+      // over the edge. A chip the owner scrolled away stays away.
+      _reveal(animate: false, onlyIfShowing: true);
+    }
   }
 
-  void _reveal({bool animate = true}) {
+  List<int?> _counts(NrChipBar<T> bar) => [for (final i in bar.items) i.count];
+
+  void _reveal({bool animate = true, bool onlyIfShowing = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _selectedKey.currentContext;
       if (!mounted || target == null) return;
       final position = Scrollable.maybeOf(target)?.position;
       final box = target.findRenderObject();
       if (position == null || box == null) return;
-      // Moves only when the chip is cut off at one of the two edges.
-      for (final edge in const [
-        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-      ]) {
-        position.ensureVisible(
-          box,
-          alignmentPolicy: edge,
-          duration: animate ? nrMotion(context) : Duration.zero,
-        );
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null || !position.hasContentDimensions) return;
+      // Moves only when the chip is cut off at one of the two edges, and then
+      // keeps the page margin beside it.
+      final atStart = viewport.getOffsetToReveal(box, 0).offset;
+      final atEnd = viewport.getOffsetToReveal(box, 1).offset;
+      final now = position.pixels;
+      final width = position.viewportDimension;
+      if (onlyIfShowing && (now >= atStart + width || now <= atEnd - width)) {
+        return;
+      }
+      var to = now;
+      if (to < atEnd + widget.padding.right) to = atEnd + widget.padding.right;
+      if (to > atStart - widget.padding.left) {
+        to = atStart - widget.padding.left;
+      }
+      to = to.clamp(position.minScrollExtent, position.maxScrollExtent);
+      if ((to - now).abs() < .5) return;
+      final motion = nrMotion(context);
+      if (animate && motion > Duration.zero) {
+        position.animateTo(to, duration: motion, curve: Curves.easeOutCubic);
+      } else {
+        position.jumpTo(to);
       }
     });
   }
@@ -1179,6 +1232,7 @@ class NrStatFigure extends StatelessWidget {
     this.color,
     this.labelColor,
     this.onTap,
+    this.opens = false,
   });
 
   final int? value;
@@ -1193,6 +1247,9 @@ class NrStatFigure extends StatelessWidget {
   final Color? color;
   final Color? labelColor;
   final VoidCallback? onTap;
+
+  /// Draws a small chevron after the label, for a figure that opens its list.
+  final bool opens;
 
   @override
   Widget build(BuildContext context) {
@@ -1242,14 +1299,26 @@ class NrStatFigure extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        Text(
-          label,
-          style: nrText(
-            context,
-            size: 14,
-            weight: FontWeight.w500,
-            color: quiet,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                textWidthBasis: TextWidthBasis.longestLine,
+                style: nrText(
+                  context,
+                  size: 14,
+                  weight: FontWeight.w500,
+                  color: quiet,
+                ),
+              ),
+            ),
+            if (opens) ...[
+              const SizedBox(width: 2),
+              LucideIcon('chevron-right', size: 16, color: quiet),
+            ],
+          ],
         ),
       ],
     );
@@ -1400,8 +1469,8 @@ class NrMonogram extends StatelessWidget {
     (Color(0xFFD6EFF0), Color(0xFF0B5054)),
     (Color(0xFFE5E7EB), Color(0xFF353A45)),
     (Color(0xFFEEE5F3), Color(0xFF5A3373)),
-    (Color(0xFF2B4BF2), Color(0xFFFFFFFF)),
-    (Color(0xFF252932), Color(0xFFFFFFFF)),
+    (Color(0xFFC9D3FF), Color(0xFF1C2F9C)),
+    (Color(0xFFD3D9E2), Color(0xFF252B36)),
   ];
   static const _dark = [
     (Color(0xFF232D57), Color(0xFFB9C5FF)),
@@ -1409,8 +1478,8 @@ class NrMonogram extends StatelessWidget {
     (Color(0xFF123B3E), Color(0xFFA0E0E3)),
     (Color(0xFF30343D), Color(0xFFDADDE3)),
     (Color(0xFF3B2A47), Color(0xFFDFC3EF)),
-    (Color(0xFF2B4BF2), Color(0xFFFFFFFF)),
-    (Color(0xFFDADDE3), Color(0xFF15171B)),
+    (Color(0xFF2E3E85), Color(0xFFD5DCFF)),
+    (Color(0xFF434955), Color(0xFFECEEF2)),
   ];
 
   static String initials(String name) {
@@ -1894,6 +1963,9 @@ class NrSearchField extends StatelessWidget {
     this.clearTooltip = 'Clear search',
     this.onCleared,
     this.enabled = true,
+    this.icon = 'search',
+    this.autofocus = false,
+    this.textInputAction = TextInputAction.search,
   });
 
   final TextEditingController controller;
@@ -1908,6 +1980,11 @@ class NrSearchField extends StatelessWidget {
   final String clearTooltip;
   final VoidCallback? onCleared;
   final bool enabled;
+
+  /// Lucide name, for a field that narrows the search, such as a place.
+  final String icon;
+  final bool autofocus;
+  final TextInputAction textInputAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1925,7 +2002,8 @@ class NrSearchField extends StatelessWidget {
         enabled: enabled,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
-        textInputAction: TextInputAction.search,
+        autofocus: autofocus,
+        textInputAction: textInputAction,
         style: nrText(context, size: 16, weight: FontWeight.w500),
         decoration: InputDecoration(
           hintText: hint,
@@ -1938,7 +2016,7 @@ class NrSearchField extends StatelessWidget {
             child: Center(
               widthFactor: 1,
               heightFactor: 1,
-              child: LucideIcon('search', size: 21, color: muted),
+              child: LucideIcon(icon, size: 21, color: muted),
             ),
           ),
           prefixIconConstraints: const BoxConstraints(minHeight: 48),
@@ -2090,9 +2168,21 @@ class NrSheet extends StatelessWidget {
             ),
           ),
           if (footer != null)
-            Padding(
-              padding: EdgeInsets.fromLTRB(nrGutter, 8, nrGutter, 8 + bottom),
-              child: footer,
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: AppTheme.borderOf(context)),
+                ),
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  nrGutter,
+                  12,
+                  nrGutter,
+                  8 + bottom,
+                ),
+                child: footer,
+              ),
             ),
         ],
       ),

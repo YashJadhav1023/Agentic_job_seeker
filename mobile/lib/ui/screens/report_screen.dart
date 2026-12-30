@@ -261,7 +261,7 @@ class ReportScreen extends ConsumerWidget {
     final funnelAsync = ref.watch(funnelProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Progress report'),
+        title: const Text('Reports'),
         actions: [
           IconButton(
             tooltip: 'Refresh tracker report',
@@ -494,7 +494,7 @@ class StatusScreen extends ConsumerWidget {
     final st = ref.watch(statusProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('System status'),
+        title: const Text('Server status'),
         actions: [
           IconButton(
             tooltip: 'Refresh system status',

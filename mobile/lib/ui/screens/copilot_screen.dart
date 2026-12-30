@@ -370,7 +370,8 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: NrActionBar(
+      // With no page there is nothing to check: Try again is the action.
+      bottomNavigationBar: _loadError != null ? null : NrActionBar(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final check = NrButton(
@@ -384,7 +385,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
                   ? 'sparkles'
                   : 'refresh-cw',
               busy: _session.busy,
-              onPressed: idle && !_session.busy && _loadError == null
+              onPressed: idle && !_session.busy
                   ? _session.act
                   : null,
             );

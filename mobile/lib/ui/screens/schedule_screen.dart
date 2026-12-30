@@ -109,13 +109,20 @@ class _ScheduleSummary extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (running) Text('Next run', style: white(14, FontWeight.w600)),
-          Text(
-            headline,
-            style: white(
-              running && next.at != null ? 44 : 24,
-              FontWeight.w800,
-            ).copyWith(height: 1.15),
-          ),
+          if (running && next.at != null)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                headline,
+                style: white(44, FontWeight.w800).copyWith(height: 1.15),
+              ),
+            )
+          else
+            Text(
+              headline,
+              style: white(24, FontWeight.w800).copyWith(height: 1.15),
+            ),
           const SizedBox(height: 4),
           Text(line, style: white(15, FontWeight.w600)),
           if (running) ...[

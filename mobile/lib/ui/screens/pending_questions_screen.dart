@@ -39,6 +39,7 @@ class PendingQuestionsScreen extends ConsumerWidget {
             icon: const LucideIcon('refresh-cw', size: 20),
             onPressed: () => ref.invalidate(pendingQuestionsProvider),
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: ContentFrame(
@@ -322,7 +323,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
                       if (seen > 1)
                         Text(
                           'Asked on $seen applications',
-                          maxLines: 1,
+                          maxLines: nrLargeText(context) ? 2 : 1,
                           overflow: TextOverflow.ellipsis,
                           style: quiet,
                         ),

@@ -10,6 +10,60 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  for (final (result, message) in [
+    (
+      {'closed': false, 'saved_for_next_time': true, 'continues': true},
+      'Saved. The application will continue with it.',
+    ),
+    (
+      {'closed': false, 'saved_for_next_time': false, 'already_answered': true},
+      'This question was already answered. Nothing was changed.',
+    ),
+  ]) {
+    testWidgets('late answer says "$message"', (tester) async {
+      final client = ApiClient(
+        baseUrl: 'https://example.invalid',
+        token: 'fixture',
+        httpClient: MockClient(
+          (request) async => http.Response(
+            jsonEncode({
+              'tool': 'attention_resolve',
+              'is_error': false,
+              'result': result,
+            }),
+            200,
+          ),
+        ),
+      );
+      addTearDown(client.close);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            clientProvider.overrideWithValue(client),
+            attentionProvider.overrideWith(
+              (ref) async => [
+                {
+                  'id': 1,
+                  'kind': 'question',
+                  'site': 'Acme',
+                  'needs_value': true,
+                  'reason': 'Do you hold any other offers?',
+                  'minutes_left': 0,
+                },
+              ],
+            ),
+          ],
+          child: const MaterialApp(home: Scaffold(body: AttentionBanner())),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'No');
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   for (final saved in [true, false]) {
     testWidgets('late attention answer saved=$saved shows matching message', (
       tester,

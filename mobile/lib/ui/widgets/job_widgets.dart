@@ -45,6 +45,14 @@ String jobFitLabel(Map<String, dynamic> job) {
 int? jobId(Map<String, dynamic> job) =>
     int.tryParse('${job['id'] ?? job['job_id'] ?? ''}');
 
+/// The other listing of the same vacancy that already has an application, if any.
+Map<String, dynamic>? otherListing(Map<String, dynamic> job) {
+  final other = job['duplicate_of'];
+  return other is Map && other['job_id'] is num
+      ? other.cast<String, dynamic>()
+      : null;
+}
+
 /// Only hand off the original Naukri listing, with clear evidence that
 /// nothing was sent. Older servers keep pre-submit refusals in Failed.
 String? naukriPhoneUrl(Map<String, dynamic> job) {
@@ -650,6 +658,8 @@ List<Map<String, dynamic>> editableQuestions(Map<String, dynamic> job) =>
         .toList();
 
 String jobNeedMessage(Map<String, dynamic> job) {
+  final elsewhere = jobText(otherListing(job) ?? const {}, 'message');
+  if (elsewhere.isNotEmpty) return elsewhere;
   final phonePlatform = phoneHandoffPlatform(job);
   if (phonePlatform.isNotEmpty) {
     return 'Finish on $phonePlatform from your phone. Nothing was sent. Return here to record the result.';
@@ -883,6 +893,8 @@ String readableReason(String reason) {
 /// Where this job stands, in one or two plain sentences, for the detail sheet.
 String jobStandingMessage(Map<String, dynamic> job) {
   final state = jobState(job);
+  final elsewhere = jobText(otherListing(job) ?? const {}, 'message');
+  if (elsewhere.isNotEmpty) return elsewhere;
   if (jobText(job, 'need').isNotEmpty ||
       jobNeedsReview(job) ||
       phoneHandoffUrl(job) != null) {
@@ -983,8 +995,10 @@ class JobCard extends StatelessWidget {
     final score = job['score'] as num?;
     final canSelect = onSelect != null && canSelectJob(job);
     final status = _rowStatus(context, job);
-    final detail = _rowDetail(job, hasStatus: status != null);
-    final experience = jobExperienceLine(job);
+    final detail = [
+      _rowDetail(job, hasStatus: status != null),
+      jobExperienceLine(job),
+    ].where((s) => s.isNotEmpty).join(' · ');
     final muted = AppTheme.textMutedOf(context);
     final place = [
       company,
@@ -1011,6 +1025,7 @@ class JobCard extends StatelessWidget {
         color: color ?? muted,
       ),
     );
+    final wrap = nrLargeText(context) ? 2 : 1;
     final motion = nrMotion(context, 160);
     return Stack(
       clipBehavior: Clip.none,
@@ -1069,10 +1084,12 @@ class JobCard extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          line(place, color: AppTheme.textSecondaryOf(context)),
-                          if (status != null ||
-                              detail.isNotEmpty ||
-                              experience.isNotEmpty) ...[
+                          line(
+                            place,
+                            color: AppTheme.textSecondaryOf(context),
+                            maxLines: wrap,
+                          ),
+                          if (status != null || detail.isNotEmpty) ...[
                             const SizedBox(height: 2),
                             Wrap(
                               spacing: 7,
@@ -1100,8 +1117,8 @@ class JobCard extends StatelessWidget {
                                       ),
                                     ],
                                   ),
-                                if (detail.isNotEmpty) line(detail),
-                                if (experience.isNotEmpty) line(experience),
+                                if (detail.isNotEmpty)
+                                  line(detail, maxLines: wrap),
                               ],
                             ),
                           ],
@@ -1211,7 +1228,7 @@ class _JobReviewBridge extends ConsumerWidget {
                 },
               ),
               icon: const LucideIcon('square-pen', size: 18),
-              label: const Text('Open & Autofill'),
+              label: const Text('Open and autofill'),
             ),
             const SizedBox(height: 8),
           ],
@@ -1481,7 +1498,7 @@ Future<void> showJobDetails(
             children: [
               StatusChip(effectiveJobState(job)),
               if (source.isNotEmpty) NrStatusPill(source),
-              if (found.isNotEmpty) NrStatusPill('Found $found'),
+              if (found.isNotEmpty) NrStatusPill('Found ${found.toLowerCase()}'),
             ],
           ),
           if (isReviewJob) ...[

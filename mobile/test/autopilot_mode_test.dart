@@ -94,7 +94,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Run live'));
       await tester.pumpAndSettle();
-      final link = find.text('Review profile & enable live actions');
+      final link = find.text('Review profile and enable live actions');
       await tester.ensureVisible(link);
       await tester.tap(link);
       await tester.pumpAndSettle();

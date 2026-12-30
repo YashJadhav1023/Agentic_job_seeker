@@ -95,16 +95,16 @@ void main() {
     final automation = AutomationStatus(status, alarms: [
       {'enabled': true, 'dry_run': true, 'next_at': '1960-01-01'},
     ]);
-    expect(automation.nextForHero, endsWith('Preview'));
+    expect(automation.nextForHero, endsWith('Practice'));
   });
 
-  testWidgets('ATS keyword helper allows two lines on phones', (tester) async {
+  testWidgets('ATS keyword helper can wrap on phones', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(app(const ResumeAtsScreen()));
     await tester.pumpAndSettle();
     final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.decoration!.helperMaxLines, 2);
+    expect(field.decoration!.helperMaxLines, greaterThanOrEqualTo(2));
   });
 
   for (final waited in [true, false]) {

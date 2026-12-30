@@ -372,7 +372,7 @@ void main() {
           find.byKey(const ValueKey('server-url-field')),
           'https://new.example.com',
         );
-        await tester.tap(find.text('Test & Connect'));
+        await tester.tap(find.text('Test and connect'));
         await tester.pumpAndSettle();
 
         expect(find.text('Server address changed'), findsOneWidget);

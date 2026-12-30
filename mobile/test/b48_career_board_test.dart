@@ -228,7 +228,7 @@ void main() {
   ) async {
     await _open(tester, _Server(), mode: 'career');
 
-    expect(find.text('What are you looking for?'), findsOneWidget);
+    expect(find.text('Role or keywords'), findsOneWidget);
     await reveal(tester, _careerChip);
     expect(tester.widget<FilterChip>(_careerChip).selected, isTrue);
     await tester.pumpWidget(const SizedBox());

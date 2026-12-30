@@ -54,7 +54,7 @@ void main() {
 
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
-      expect(find.text('Preview started. 1 selected job queued.'), findsOneWidget);
+      expect(find.text('Practice run started. 1 selected job queued.'), findsOneWidget);
       final snack = tester.widget<SnackBar>(find.byType(SnackBar));
       expect(snack.persist, isFalse);
 

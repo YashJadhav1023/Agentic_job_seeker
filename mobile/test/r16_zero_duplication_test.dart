@@ -75,7 +75,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Plain title and description, no raw tool name or server jargon.
-      expect(find.text('Apply to Jobs'), findsOneWidget);
+      expect(find.text('Apply to jobs'), findsOneWidget);
       expect(find.textContaining('poll run_status'), findsNothing);
       // The board is chosen with chips, not a platform field.
       expect(find.byKey(const ValueKey('apply-board-bar')), findsOneWidget);

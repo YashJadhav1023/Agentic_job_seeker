@@ -187,6 +187,22 @@ class _DirectUpdatePanelState extends ConsumerState<DirectUpdatePanel> {
         'If you closed the installer, tap Install update to try again.',
       _ => null,
     };
+    // Nothing to install: one quiet row in Settings instead of a panel.
+    if (widget.settings &&
+        release == null &&
+        (stage == _Stage.idle || stage == _Stage.current)) {
+      return NrGroup(
+        key: const ValueKey('direct-update'),
+        children: [
+          NrListRow(
+            title: 'Check for updates',
+            subtitle: status.message ?? 'See if a newer NextRole is ready.',
+            icon: 'download',
+            onTap: controller.check,
+          ),
+        ],
+      );
+    }
     return Container(
       key: const ValueKey('direct-update'),
       margin: const EdgeInsets.only(top: 16),

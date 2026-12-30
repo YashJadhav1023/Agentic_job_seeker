@@ -327,9 +327,9 @@ class _TodayBoard extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
         _WeekChart(runs: runs, today: today),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
         if (roomy)
           Row(
             children: [
@@ -372,29 +372,17 @@ class _TodayFigure extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
-          child: Stack(
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: NrStatFigure(
-                  value: v is num ? v.toInt() : null,
-                  label: label,
-                  detail: c is num && c > 0 ? 'of $c' : 'no daily limit',
-                  size: 48,
-                  color: Colors.white,
-                  labelColor: Colors.white,
-                ),
-              ),
-              const Positioned(
-                right: 0,
-                bottom: 1,
-                child: LucideIcon(
-                  'chevron-right',
-                  size: 18,
-                  color: Colors.white,
-                ),
-              ),
-            ],
+          child: SizedBox(
+            width: double.infinity,
+            child: NrStatFigure(
+              value: v is num ? v.toInt() : null,
+              label: label,
+              detail: c is num && c > 0 ? 'of $c' : 'no daily limit',
+              size: 48,
+              color: Colors.white,
+              labelColor: Colors.white,
+              opens: true,
+            ),
           ),
         ),
       ),
@@ -499,7 +487,7 @@ class _WeekChart extends StatelessWidget {
         NrBarChart(
           bars: week.bars,
           semanticLabel: week.emails ? 'Emails per day' : 'Applications per day',
-          height: 88,
+          height: 76,
           onColor: true,
         ),
       ],

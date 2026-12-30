@@ -133,7 +133,7 @@ void main() {
         tester.widget<Text>(find.text(label)).style?.color;
     expect(labelColor('Done'), AppTheme.secondaryLight);
     expect(labelColor('high'), AppTheme.secondaryLight);
-    expect(labelColor('Submitted'), AppTheme.successLight);
+    expect(labelColor('Applied'), AppTheme.successLight);
     expect(labelColor('Failed'), AppTheme.errorLight);
     expect(labelColor('preview'), AppTheme.warningLight);
   });

@@ -433,9 +433,14 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: button(
+          // The second action beside a primary: a cobalt tint, like
+          // NrButtonKind.tonal, so every pill on a screen is one family.
           OutlinedButton.styleFrom(
-            foregroundColor: text,
-            side: BorderSide(color: fieldBorder),
+            backgroundColor: scheme.primaryContainer,
+            foregroundColor: link,
+            disabledBackgroundColor: soft,
+            disabledForegroundColor: muted,
+            side: BorderSide.none,
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           ),
           height: 48,
@@ -471,14 +476,22 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: soft,
-        selectedColor: scheme.primaryContainer,
-        secondarySelectedColor: scheme.primaryContainer,
-        checkmarkColor: link,
-        labelStyle: style(13.5, FontWeight.w600, color: text2, height: 1.3),
+        // Chosen is solid cobalt everywhere, the same as NrChip.
+        selectedColor: primary,
+        secondarySelectedColor: primary,
+        checkmarkColor: Colors.white,
+        labelStyle: style(
+          13.5,
+          FontWeight.w600,
+          color: WidgetStateColor.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? Colors.white : text2,
+          ),
+          height: 1.3,
+        ),
         secondaryLabelStyle: style(
           13.5,
-          FontWeight.w700,
-          color: link,
+          FontWeight.w600,
+          color: Colors.white,
           height: 1.3,
         ),
         labelPadding: const EdgeInsets.symmetric(horizontal: 4),

@@ -154,11 +154,11 @@ void main() {
   });
 
   group('Fix 2: Runs titles, mode chip, and login completion copy', () {
-    test('runTitle maps send HR email variants to Send HR Emails', () {
-      expect(runTitle('task-send_hr_emails'), 'Send HR Emails');
-      expect(runTitle('task_send_hr_emails'), 'Send HR Emails');
-      expect(runTitle('send-hr-emails'), 'Send HR Emails');
-      expect(runTitle('send_hr_emails'), 'Send HR Emails');
+    test('runTitle maps send HR email variants to Send HR emails', () {
+      expect(runTitle('task-send_hr_emails'), 'Send HR emails');
+      expect(runTitle('task_send_hr_emails'), 'Send HR emails');
+      expect(runTitle('send-hr-emails'), 'Send HR emails');
+      expect(runTitle('send_hr_emails'), 'Send HR emails');
     });
 
     testWidgets(
@@ -223,7 +223,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Send HR Emails'), findsOneWidget);
+        expect(find.text('Send HR emails'), findsOneWidget);
         expect(find.text('Sign-in saved on your server.'), findsNWidgets(2));
         // Only the autopilot dry-run keeps the Practice badge and practice copy.
         expect(find.text('Practice'), findsOneWidget);

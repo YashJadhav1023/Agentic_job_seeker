@@ -320,8 +320,8 @@ void main() {
     await tester.tap(gmailRow);
     await tester.pumpAndSettle();
 
-    // Tap Test & Save with empty email -> stays open with inline error
-    await tester.tap(find.text('Test & Save'));
+    // Tap Test and save with empty email -> stays open with inline error
+    await tester.tap(find.text('Test and save'));
     await tester.pumpAndSettle();
     expect(gmailRequests, 0);
     expect(find.text('Link Gmail'), findsOneWidget);

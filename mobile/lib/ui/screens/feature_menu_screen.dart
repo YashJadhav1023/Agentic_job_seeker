@@ -63,7 +63,6 @@ const fullAutopilot = FeatureEntry(
   extra: {'dry_run': true},
   lucide: 'bot',
   keywords: 'run cycle',
-  plainTitle: 'Full autopilot',
 );
 const resumeAndAts = FeatureEntry(
   'Resume ATS score',
@@ -289,7 +288,12 @@ List<TabHome> tabHomesMatching(String query) {
 String tabHomePlace(TabHome home) => switch (home.label) {
   'Runs > Live Timeline' => 'Activity',
   final label =>
-    label.replaceFirst('Runs', 'Activity').replaceAll(' > ', ', '),
+    label
+        .replaceFirst('Runs', 'Activity')
+        .replaceFirst('Hiring Posts', 'Hiring posts')
+        .replaceFirst('HR Emails', 'HR emails')
+        .replaceFirst('Needs Review', 'Needs review')
+        .replaceAll(' > ', ', '),
 };
 
 String _groupTitle(String group) => switch (group) {

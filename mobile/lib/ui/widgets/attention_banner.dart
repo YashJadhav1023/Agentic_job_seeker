@@ -144,6 +144,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
       final closed = res.result is Map && res.result['closed'] == true;
       final savedForNextTime =
           res.result is Map && res.result['saved_for_next_time'] == true;
+      final result = res.result is Map ? res.result as Map : const {};
       ref.invalidate(attentionProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -151,6 +152,12 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
             content: Text(
               closed
                   ? 'Sent. NextRole is carrying on.'
+                  : result['continues'] == true
+                  ? 'Saved. The application will continue with it.'
+                  : result['already_answered'] == true
+                  ? 'This question was already answered. Nothing was changed.'
+                  : result['invalid'] == true
+                  ? 'That answer does not fit this question, so it was not saved. Try another one.'
                   : savedForNextTime
                       ? 'Too late for this form, but your answer was saved for next time.'
                       : 'This request has expired, so NextRole moved on.',

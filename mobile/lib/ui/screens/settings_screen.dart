@@ -174,7 +174,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Send & connect'),
+                child: const Text('Send and connect'),
               ),
             ],
           ),
@@ -1003,7 +1003,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 const SizedBox(height: 16),
                 NrButton(
-                  label: _testing ? 'Connecting…' : 'Test & Connect',
+                  label: _testing ? 'Connecting…' : 'Test and connect',
                   icon: 'link',
                   busy: _testing,
                   onPressed: _saveAndTest,
@@ -1014,8 +1014,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     key: const ValueKey('settings-host-hint'),
                     tone: NrTone.needsYou,
                     tokenRejected
-                        ? '$host did not accept this API token. Enter the current token and tap Test & Connect.'
-                        : 'Could not connect to $host. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
+                        ? '$host did not accept this API token. Enter the current token and tap Test and connect.'
+                        : 'Could not connect to $host. If your server moved, enter the new Server URL and tap Test and connect. Your API token is only sent to a host you confirm.',
                   ),
                 ],
                 if (_testMsg != null) ...[
@@ -1601,7 +1601,7 @@ class _GmailLinkDialogState extends State<_GmailLinkDialog> {
             }
             Navigator.pop(context, (email: trimmedEmail, pass: _pw.text.trim()));
           },
-          child: const Text('Test & Save'),
+          child: const Text('Test and save'),
         ),
       ],
     );

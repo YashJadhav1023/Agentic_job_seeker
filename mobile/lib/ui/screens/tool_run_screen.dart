@@ -234,7 +234,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     }
     final tools = ref.watch(toolsProvider);
     return Scaffold(
-      appBar: AppBar(title: Text(toolTitle(widget.name))),
+      appBar: AppBar(title: NrPageTitle(toolTitle(widget.name))),
       body: ContentFrame(
         maxWidth: 960,
         child: AsyncBody<List<ToolSpec>>(
@@ -300,7 +300,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
               padding: nrPagePadding(context, top: 4),
               children: [
                 Text(
-                  toolSummary(t),
+                  t.plainDescription,
                   style: nrText(
                     context,
                     size: 15,
@@ -509,7 +509,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       if (needsProfile)
         _next(
           NrButton(
-            label: 'Review profile & enable live actions',
+            label: 'Review profile and enable live actions',
             icon: 'user',
             onPressed: () async {
               await context.push('/settings/profile');
@@ -634,12 +634,6 @@ class _ResultBlock extends StatelessWidget {
   }
 }
 
-/// The tool's plain description in the words the switch below it uses.
-String toolSummary(ToolSpec t) => t.plainDescription.replaceAll(
-  'Preview only is on by default',
-  'Practice mode is on by default',
-);
-
 /// Boards offered by the server's apply_jobs schema, in its order.
 List<String> _boardOptions(ToolSpec t) {
   final values = (t.properties['platform']?['enum'] as List?)
@@ -692,10 +686,10 @@ class BoardBar extends StatelessWidget {
       children: [
         const NrSectionTitle('Where to apply', size: 16),
         const SizedBox(height: 4),
-        SingleChildScrollView(
+        KeyedSubtree(
           key: const ValueKey('apply-board-bar'),
-          scrollDirection: Axis.horizontal,
-          child: Row(
+          child: Wrap(
+            spacing: 8,
             children: [
               FilterChip(
                 key: const ValueKey('apply-board:all'),
@@ -703,8 +697,7 @@ class BoardBar extends StatelessWidget {
                 selected: all,
                 onSelected: (on) => onChanged(on ? boards.toSet() : <String>{}),
               ),
-              for (final b in boards) ...[
-                const SizedBox(width: 8),
+              for (final b in boards)
                 FilterChip(
                   key: ValueKey('apply-board:$b'),
                   label: Text(boardLabel(b)),
@@ -715,7 +708,6 @@ class BoardBar extends StatelessWidget {
                     onChanged(next);
                   },
                 ),
-              ],
             ],
           ),
         ),

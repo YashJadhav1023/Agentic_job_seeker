@@ -254,7 +254,10 @@ class _LucidePainter extends CustomPainter {
       return p;
     });
     canvas.save();
-    canvas.scale(size.width / 24, size.height / 24);
+    // A stretching parent, such as a dialog's icon slot, must not distort it.
+    final side = size.shortestSide;
+    canvas.translate((size.width - side) / 2, (size.height - side) / 2);
+    canvas.scale(side / 24);
     if (fill) {
       canvas.drawPath(path, Paint()..color = color);
     }

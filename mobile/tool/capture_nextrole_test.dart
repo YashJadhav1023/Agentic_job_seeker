@@ -32,6 +32,7 @@ import 'dart:ui' as ui;
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/phone_alerts_screen.dart';
+import 'package:agentic_job_seeker/ui/screens/site_logins_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -228,6 +229,64 @@ final _shots = <_Shot>[
   ),
   const _Shot('profile', '/settings/profile'),
   const _Shot('profile-answers', '/settings/profile?section=answers'),
+  _Shot(
+    'profile-master',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Edit or test it'),
+  ),
+  _Shot(
+    'profile-contact',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Contact and location'),
+  ),
+  _Shot(
+    'profile-role',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Role and experience'),
+  ),
+  _Shot(
+    'profile-pay',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Pay and notice period'),
+  ),
+  _Shot(
+    'profile-education',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Education and eligibility'),
+  ),
+  _Shot(
+    'profile-links',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Links and cover note'),
+  ),
+  _Shot(
+    'profile-screening',
+    '/settings/profile',
+    steps: (t) => _tapText(t, 'Screening answers'),
+  ),
+  const _Shot(
+    'profile-incomplete',
+    '/settings/profile',
+    world: _World(newUser: true),
+  ),
+  _Shot(
+    'profile-answer-sheet',
+    '/settings/profile?section=answers',
+    steps: (t) => _tap(t, find.text('Answer')),
+  ),
+  _Shot('site-logins', '/menu', page: () => const SiteLoginsScreen()),
+  _Shot(
+    'site-login-sheet',
+    '/menu',
+    page: () => const SiteLoginsScreen(),
+    steps: (t) => _tapText(t, 'Quillstack'),
+  ),
+  _Shot('menu-search', '/menu', steps: (t) async {
+    await t.enterText(find.byType(TextField).first, 'email');
+    await _settle(t);
+  }),
+  _Shot('menu-advanced', '/menu', steps: (t) => _tapText(t, 'Advanced')),
+  _Shot('resume-report', '/tools/verify_resume_pdf', steps: (t) => _tap(t, _buttons(RegExp('^Check resume')))),
   const _Shot('naukri-alerts', '/naukri-alerts'),
 
   // Pushed screens
@@ -251,6 +310,10 @@ final _shots = <_Shot>[
   const _Shot('tools', '/tools'),
   const _Shot('autopilot', '/tools/autopilot_run'),
   const _Shot('tool-apply', '/tools/apply_jobs'),
+  _Shot('tool-apply-confirm', '/tools/apply_jobs', steps: (t) async {
+    await _tap(t, find.byKey(const ValueKey('field:dry_run')));
+    await _tap(t, _buttons(RegExp('^Start')));
+  }),
   const _Shot('tool-find-emails', '/tools/find_hr_emails'),
   const _Shot('tool-send-emails', '/tools/send_hr_emails'),
   const _Shot('tool-verify-email', '/tools/verify_email'),
@@ -387,8 +450,8 @@ Future<void> _checkForUpdate(WidgetTester tester) async {
   final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
   unawaited(GoRouter.of(navigator.context).push('/settings'));
   await _settle(tester);
-  await _tap(tester, _buttons(RegExp(r'\bupdates?\b', caseSensitive: false)));
-  navigator.pop();
+  await _tap(tester, find.text('Check for updates'));
+  navigator.popUntil((route) => route.isFirst);
   await _settle(tester);
 }
 
@@ -798,6 +861,8 @@ class _FakeNavigation extends PlatformNavigationDelegate {
   @override
   Future<void> setOnPageStarted(PageEventCallback onPageStarted) async {}
   @override
+  Future<void> setOnUrlChange(UrlChangeCallback onUrlChange) async {}
+  @override
   Future<void> setOnNavigationRequest(
     NavigationRequestCallback onNavigationRequest,
   ) async {}
@@ -826,8 +891,22 @@ class _FakeWebController extends PlatformWebViewController {
       jsonEncode({
         'state': 'form',
         'filled': 6,
-        'missing': 2,
+        'missing': 1,
+        'drafted': 1,
         'upload': true,
+        'resume': {'status': 'attached'},
+        'questions': [
+          {
+            'id': 'qnotice1',
+            'label': 'What is your notice period?',
+            'kind': 'select',
+            'options': ['Immediate', '30 days', '60 days'],
+            'required': true,
+          },
+        ],
+        'manual': [
+          {'id': 'qconsent', 'label': 'I agree to the privacy notice', 'reason': 'consent'},
+        ],
       });
 }
 
@@ -1487,7 +1566,17 @@ class _FakeServer {
       '/runs' => {'runs': _empty ? const [] : _runs(world.quiet)},
       '/queue' => _queue(),
       '/review' => _reviewData(),
-      '/profile' => {'profile': _profile(), 'yaml': 'applicant:\n  name: Asha Rao\n', 'autopilot': _profile()['autopilot']},
+      '/profile' => {
+        'profile': world.newUser
+            ? {
+                'applicant': {
+                  'name': 'Asha Rao',
+                  'email': 'asha.rao@example.com',
+                  'resume_path': '/data/resume.pdf',
+                },
+                'safety': {'confirmed_by_user': false},
+              }
+            : _profile(), 'yaml': 'applicant:\n  name: Asha Rao\n', 'autopilot': _profile()['autopilot']},
       '/form-questions' => {'questions': _questions(request.url)},
       '/today' => _todayActivity(),
       '/accounts' => {'platforms': _sessions},
@@ -1540,6 +1629,30 @@ class _FakeServer {
       },
       '/master-prompt/additions' => {'additions': const []},
       '/secrets' => const <String, dynamic>{},
+      '/resume/ats' => {
+        'readable': true,
+        'score': 78,
+        'pages': 2,
+        'words': 612,
+        'chars': 4100,
+        'keyword_coverage_pct': 64,
+        'matched_keywords': ['Kubernetes', 'Terraform', 'AWS'],
+        'missing_keywords': ['Ansible', 'GitOps'],
+        'breakdown': [
+          {'part': 'Contact details', 'points': 7, 'max': 10, 'reason': 'Missing a portfolio link.'},
+          {'part': 'Numbers and results', 'points': 4, 'max': 10, 'reason': 'Found numbers in only 1 line.'},
+        ],
+        'fixes': [
+          'Add numbers or results to at least 3 bullet points.',
+          'Add a portfolio link near the top.',
+        ],
+        'roles': [
+          {'title': 'DevOps Engineer', 'why': 'Matches Docker, Kubernetes and Terraform.'},
+          {'title': 'Cloud Engineer', 'why': 'Matches AWS and Terraform.'},
+        ],
+        'roles_source': 'ollama',
+        'note': 'Read from the text of your PDF.',
+      },
       _ => {'ok': true},
     });
   }

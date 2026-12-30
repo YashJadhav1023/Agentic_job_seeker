@@ -294,6 +294,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      // An unreachable server is explained first; the cause is one tap away.
+      final details = find.text('Technical details');
+      if (details.evaluate().isNotEmpty) {
+        expect(find.text('Server not reachable'), findsOneWidget);
+        await tester.ensureVisible(details);
+        await tester.tap(details);
+        await tester.pump();
+      }
       if (message != null) {
         expect(find.textContaining(message), findsWidgets);
       }

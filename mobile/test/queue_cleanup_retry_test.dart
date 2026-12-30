@@ -130,7 +130,7 @@ void main() {
     expect(find.textContaining('coditude.keka.com'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(find.textContaining('cooldown'), findsNothing);
-    expect(find.widgetWithText(FilledButton, 'Open & Autofill'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Open and autofill'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, 'Open company site'), findsOneWidget);
     expect(canRetryReviewSelection([job]), isFalse);
   });

@@ -496,11 +496,11 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
           minLines: 1,
           maxLines: widget.showDetails ? 3 : 2,
           decoration: const InputDecoration(
-            labelText: 'Add job keywords (optional)',
+            labelText: 'Job keywords',
             hintText: 'Python, AWS, Docker, Terraform',
-            helperMaxLines: 2,
+            helperMaxLines: 5,
             helperText:
-                'Copy a few from a job posting to see how well you match it.',
+                'Optional. Copy a few from a job posting to see how well you match it.',
             alignLabelWithHint: true,
           ),
           onChanged: (_) {

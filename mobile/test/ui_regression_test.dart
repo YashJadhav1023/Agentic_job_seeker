@@ -8,6 +8,7 @@ import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/common.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/schema_form.dart';
 import 'package:flutter/material.dart';
@@ -221,7 +222,7 @@ void main() {
         'dry_run': true,
       });
       expect(find.text('Session needs reconnecting'), findsOneWidget);
-      expect(find.textContaining('Preview started.'), findsNothing);
+      expect(find.textContaining('Practice run started.'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -289,7 +290,21 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Application task started.'), findsOneWidget);
-      expect(find.text('Submitted'), findsNothing);
+      // Starting the task is not proof that the job was applied to.
+      expect(
+        find.descendant(
+          of: find.byType(JobCard),
+          matching: find.text('Applied'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(StatusChip),
+          matching: find.text('Applied'),
+        ),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

@@ -47,7 +47,7 @@ String runTitle(String kind) => switch (kind) {
   'task-send_hr_emails' ||
   'task_send_hr_emails' ||
   'send-hr-emails' ||
-  'send_hr_emails' => 'Send HR Emails',
+  'send_hr_emails' => 'Send HR emails',
   'career-apply' => 'Company applications',
   'career' => 'Company job discovery',
   'autopilot' => 'Full Autopilot',

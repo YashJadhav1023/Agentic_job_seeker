@@ -663,6 +663,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     child: LucideIcon(icon, size: 19, color: AppTheme.textMutedOf(context)),
   );
 
+  /// Chips then outgrow the space a tap target leaves between two lines.
+  bool get _bigText => nrLargeText(context);
+
   static const _iconBox = BoxConstraints(minWidth: 45, minHeight: 24);
 
   /// Role names from the profile. Tapping the chosen one clears the field, so
@@ -720,7 +723,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       _pad(
         NrSearchField(
           controller: _query,
-          hint: 'What are you looking for?',
+          hint: 'Role or keywords',
           clearTooltip: 'Clear role',
           onSubmitted: (_) => _search(),
         ),
@@ -744,31 +747,29 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               if (_cities.isNotEmpty)
                 Wrap(
                   spacing: 8,
+                  runSpacing: _bigText ? 8 : 0,
                   children: [for (final city in _cities) _placeChip(city)],
                 ),
               if (showPlaceField) ...[
                 if (_cities.isNotEmpty) const SizedBox(height: 8),
-                TextField(
-                  key: const ValueKey('search-place-field'),
+                NrSearchField(
+                  fieldKey: const ValueKey('search-place-field'),
                   controller: _location,
+                  icon: 'map-pin',
+                  hint: _bigText ? 'City or Remote' : 'City, country or Remote',
+                  clearTooltip: 'Clear place',
                   autofocus: _addingPlace,
-                  style: nrText(context, size: 15),
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _addCities(),
-                  decoration: nrInputDecoration(
-                    context,
-                    hintText: 'City, country or Remote',
-                    prefixIcon: _fieldIcon('map-pin'),
-                    suffixIcon: IconButton(
-                      tooltip: 'Add location',
-                      onPressed: _addCities,
-                      icon: LucideIcon(
-                        'plus',
-                        size: 20,
-                        color: AppTheme.primaryOf(context),
-                      ),
+                  trailing: IconButton(
+                    tooltip: 'Add location',
+                    onPressed: _addCities,
+                    icon: LucideIcon(
+                      'plus',
+                      size: 20,
+                      color: AppTheme.primaryOf(context),
                     ),
-                  ).copyWith(prefixIconConstraints: _iconBox),
+                  ),
                 ),
                 _helper('Separate several places with commas.'),
               ],
@@ -857,6 +858,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
   List<Widget> _boardOptions() => [
     Wrap(
       spacing: 8,
+      runSpacing: _bigText ? 8 : 0,
       children: [for (final (id, name) in _boards) _boardChip(id, name)],
     ),
     _helper(
@@ -940,15 +942,12 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     ),
     const SizedBox(height: 16),
     _pad(
-      TextField(
+      NrSearchField(
         controller: _postLocations,
-        style: nrText(context, size: 15),
+        icon: 'map-pin',
+        hint: _bigText ? 'City or Remote' : 'City, region or Remote',
+        clearTooltip: 'Clear place',
         textInputAction: TextInputAction.done,
-        decoration: nrInputDecoration(
-          context,
-          hintText: 'City, region or Remote',
-          prefixIcon: _fieldIcon('map-pin'),
-        ).copyWith(prefixIconConstraints: _iconBox),
       ),
     ),
     const SizedBox(height: 20),

@@ -132,36 +132,31 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 JobFilter(status: status, runId: _runId, sort: _sort),
               ),
     };
-    // The bar scrolls to the selected chip when it is first built, so build it
-    // again once the counts have given the chips their final width.
-    return KeyedSubtree(
-      key: ValueKey('jobs-stages-counted:${!counts.values.contains(null)}'),
-      child: NrChipBar<String>(
-        key: const ValueKey('jobs-pipeline-pills'),
-        items: [
-          for (final (key, label, _) in stages)
-            NrChipItem(
-              key,
-              label,
-              count: counts[key],
-              needsYou: key == 'review',
-              key: ValueKey('jobs-stage:$key'),
-            ),
-        ],
-        selected: _reviewStage
-            ? 'review'
-            : stages
-                  .where((s) => s.$1 != 'review' && s.$3 == _status)
-                  .firstOrNull
-                  ?.$1,
-        onSelected: (picked) {
-          if (_busy) return;
-          _filterChanged(() {
-            _reviewStage = picked == 'review';
-            _status = stages.firstWhere((s) => s.$1 == picked).$3;
-          });
-        },
-      ),
+    return NrChipBar<String>(
+      key: const ValueKey('jobs-pipeline-pills'),
+      items: [
+        for (final (key, label, _) in stages)
+          NrChipItem(
+            key,
+            label,
+            count: counts[key],
+            needsYou: key == 'review',
+            key: ValueKey('jobs-stage:$key'),
+          ),
+      ],
+      selected: _reviewStage
+          ? 'review'
+          : stages
+                .where((s) => s.$1 != 'review' && s.$3 == _status)
+                .firstOrNull
+                ?.$1,
+      onSelected: (picked) {
+        if (_busy) return;
+        _filterChanged(() {
+          _reviewStage = picked == 'review';
+          _status = stages.firstWhere((s) => s.$1 == picked).$3;
+        });
+      },
     );
   }
 

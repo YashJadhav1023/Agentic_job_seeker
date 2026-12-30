@@ -8,7 +8,6 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
-import 'tool_run_screen.dart' show toolSummary;
 
 /// Every hub tool, grouped by category, with search and a mark on the ones
 /// that can act on the owner's accounts.
@@ -170,7 +169,7 @@ class _ToolRow extends StatelessWidget {
       ),
     ),
     title: t.title,
-    subtitle: toolSummary(t),
+    subtitle: t.plainDescription,
     subtitleMaxLines: 2,
     onTap: () => context.push('/tools/${t.name}'),
     trailing: t.destructive

@@ -53,7 +53,7 @@ void main() {
       },
       'annotations': {'readOnlyHint': false, 'destructiveHint': true},
     });
-    expect(t.title, 'Send Individual Email');
+    expect(t.title, 'Send one email');
     expect(t.required, ['to']);
     expect(t.destructive, isTrue);
     expect(t.category, 'Outreach');

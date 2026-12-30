@@ -80,7 +80,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Resume ATS score'), findsOneWidget);
-      expect(find.text('Add job keywords (optional)'), findsOneWidget);
+      expect(find.text('Job keywords'), findsOneWidget);
+      expect(find.textContaining('Optional.'), findsOneWidget);
       expect(
         find.text("This is not an employer's ATS score or hiring decision."),
         findsOneWidget,

@@ -79,6 +79,76 @@ def test_unsupported_salary_availability_and_phone_type_are_not_inferred():
     assert "passport" not in out["master_prompt"]
 
 
+def test_draft_protects_contact_dates_and_travel_from_invented_values():
+    p = {"applicant": {"name": "Sam", "email": "sam@example.com"},
+         "screening": {"earliest_start_date": "2030-02-14", "willing_to_travel_percent": 0}}
+    model = ("Name: Someone Else\nEmail: wrong@example.org\nPhone: 1234567890\n"
+             "Earliest start date: 2030-01-01\nLast working day: 2029-12-31\n"
+             "Willing to travel: 90%\nLinkedIn: https://linkedin.com/in/unknown")
+    out = reconcile({"master_prompt": model, "missing_items": []}, p, "", "", "", [])
+    fields, _ = parse_master_facts(out["master_prompt"])
+    assert fields == {"name": "Sam", "earliest_start_date": "2030-02-14", "willing_to_travel_percent": 0}
+    assert "wrong@example.org" not in out["master_prompt"]
+
+
+def test_draft_strips_contact_from_multifield_line_and_rejects_bad_dates():
+    p = {"applicant": {"name": "Sam", "email": "sam@example.com"},
+         "screening": {"earliest_start_date": "20300205", "last_working_day": "2030-02-30"}}
+    for model in (
+        "Phone: 1234567890; Current city: Pune; Notice period: 30 days; Docker: 2 years",
+        "Current city: Pune; Phone: 1234567890; Notice period: 30 days; Docker: 2 years",
+    ):
+        out = reconcile({"master_prompt": model, "missing_items": []}, p, "", "", "", [])
+        assert "1234567890" not in out["master_prompt"]
+        assert "Confirm current city." in out["missing_items"]
+        assert "Confirm notice period." in out["missing_items"]
+        assert "Confirm experience with docker in years or months." in out["missing_items"]
+        fields, _ = parse_master_facts(out["master_prompt"])
+        assert "earliest_start_date" not in fields and "last_working_day" not in fields
+
+
+def test_verified_master_does_not_infer_foreign_work_rights_or_sponsorship():
+    from career_apply_decide import _target_countries, decide_question
+    f = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"},
+                                "work_authorization": "Yes", "requires_sponsorship": "No"}})
+    opts = ["Yes", "No"]
+    assert decide_question("Authorized to work in India?", opts, f) == "Yes"
+    assert decide_question("Authorized to work in Canada?", opts, f) is None
+    assert decide_question("Will you require sponsorship?", opts, f, {"location": "Pune, India"}) == "No"
+    for loc in ("Toronto, Canada", "London", "Toronto", "Estonia"):
+        assert decide_question("Will you require sponsorship?", opts, f, {"location": loc}) is None, loc
+    assert decide_question("Will you require sponsorship in Estonia?", opts, f) is None
+    # "New Mexico" must not be misread as Mexico.
+    assert _target_countries("Will you require sponsorship?", {"location": "Albuquerque, New Mexico"}, {"mexico"}, True) == (set(), "")
+    assert _target_countries("Will you require sponsorship?", {"location": "New Mexico"}, {"mexico"}, True) == (set(), "")
+    # Empty F["country"] must stay unresolved for foreign/residence sponsorship and work authorization.
+    no_country = qa.facts({"applicant": {"master_prompt": "Current city: Pune",
+                                         "work_authorization": "Yes", "requires_sponsorship": "No"}})
+    assert decide_question("Authorized to work in India?", opts, no_country) is None
+    assert decide_question("Will you require sponsorship?", opts, no_country, {"location": "Pune, India"}) is None
+    assert decide_question("Will you require sponsorship?", opts, no_country, {"location": "Toronto, Canada"}) is None
+    assert decide_question("Will you require sponsorship in the country where this job is located?", opts, no_country) is None
+    f["work_auth"] = {"India": "Yes", "Canada": "No"}
+    assert decide_question("Authorized to work in Canada?", opts, f) == "No"
+    assert decide_question("Authorized to work in Japan?", opts, f) is None
+    f["qa"] = {"will you require sponsorship": "Yes"}
+    assert decide_question("Will you require sponsorship?", opts, f, {"location": "Toronto, Canada"}) == "Yes"
+
+
+def test_employer_scoped_answer_stays_on_that_employer_only(tmp_path, monkeypatch):
+    import form_qa
+    from career_apply_decide import decide_question
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "scoped.db")
+    q = "What is your desired start date?"
+    form_qa.remember(q, "2030-02-02", company="Acme Corp", location="Pune, India")
+    f_acme = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"}}})
+    f_acme["qa"] = form_qa.answers("Acme Corp", location="Pune, India")
+    f_beta = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"}}})
+    f_beta["qa"] = form_qa.answers("Beta Labs", location="Pune, India")
+    assert decide_question(q, [], f_acme, {"company": "Acme Corp"}) == "2030-02-02"
+    assert decide_question(q, [], f_beta, {"company": "Beta Labs"}) is None
+
+
 @pytest.mark.parametrize("method", ["put", "patch"])
 def test_profile_coalesces_equal_aliases_but_rejects_conflicts(tmp_path, monkeypatch, method):
     import api

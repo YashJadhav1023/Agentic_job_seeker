@@ -4433,6 +4433,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             advanced.add(signature)
             prior_attempt = res["submission_attempted"]
+            wd_step = ""
+            before_wd_body = ""
+            if kind == "workday" and _button_match(nxt, re.compile(r"^save and continue$", re.I)):
+                wd_step = workday.pending_step(scope)
+                if wd_step:
+                    before_wd_body = _body_text(page)
             if not dry:
                 res["submission_attempted"] = True  # uncertain until a distinct next form is observed
             _click_button(scope, nxt)
@@ -4449,6 +4455,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             return res
                         res.update(status="error", reason="", reason_code="")
                     else:
+                        return res
+                if wd_step and scope.url == signature[0]:
+                    body = _body_text(page)
+                    if workday.validation_blocked(scope, wd_step, body, before_wd_body) and not submission_evidence("", body):
+                        res.update(status="unresolved", reason_code="input_required", submission_attempted=prior_attempt,
+                                   reason="Workday rejected one or more answers on this step. Review the highlighted fields.")
                         return res
                 sc2, desc2 = _find_form(page, in_progress=True)
                 if sc2 is not None:

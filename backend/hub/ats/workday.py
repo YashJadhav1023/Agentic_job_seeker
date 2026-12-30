@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from career_apply_fields import DECLINE_RX, intent, norm
@@ -65,6 +65,29 @@ def _selected(loc) -> str:
         return loc.evaluate(SELECTED_NEAR_JS)
     except Exception:  # noqa: BLE001
         return ""
+
+
+def pending_step(scope) -> str:
+    """Only an explicitly numbered, non-final Workday step can reject a Next click."""
+    active = _step(scope).partition(" :: ")[0].strip()
+    match = re.match(r"current step (\d+) of (\d+)\b", active, re.I)
+    return active if match and 0 < int(match[1]) < int(match[2]) else ""
+
+
+def _error_lines(body: str) -> set[str]:
+    return {" ".join(line.split()).casefold() for line in (body or "").splitlines()
+            if re.match(r"^\s*Error\s*[-:]\s*\S", line, re.I)}
+
+
+def validation_blocked(scope, previous_step: str, body: str, before_body: str = "") -> bool:
+    if not previous_step or not re.search(r"(?im)^\s*Errors Found\s*$", body):
+        return False
+    errors = _error_lines(body)
+    if not errors or pending_step(scope) != previous_step:
+        return False
+    if before_body and re.search(r"(?im)^\s*Errors Found\s*$", before_body):
+        return bool(errors - _error_lines(before_body))
+    return True
 
 
 def _align_phone_code(scope, w, facts):
@@ -294,20 +317,91 @@ def _source_prompt(scope, loc, w, F, job, missing_options):
     return False
 
 
+def _saved_start_date(answer):
+    """Reuse an exact answer only if it has one unambiguous calendar interpretation."""
+    raw = str(answer or "").strip()
+    parts = kit.iso_date_parts(raw)
+    if not parts:
+        match = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})", raw)
+        if not match:
+            return None
+        a, b, year = map(int, match.groups())
+        if len(match[3]) == 2:
+            year += 2000
+        candidates = {kit.iso_date_parts(f"{year:04d}-{m:02d}-{d:02d}") for m, d in ((a, b), (b, a))}
+        candidates.discard(None)
+        if len(candidates) != 1:
+            return None
+        parts = candidates.pop()
+    return parts if date.fromisoformat("-".join(parts)) >= date.today() else None
+
+
+def _date_part(w: dict) -> str:
+    section = re.search(r"dateSection(Month|Day|Year)", w.get("section") or w["id"])
+    return section[1] if section else ""
+
+
+def _is_signature_date(w: dict) -> bool:
+    b = w["id"] + " " + w["label"]
+    return bool(re.search(r"dateSignedOn|signature date|today.?s date|^date\b", b, re.I)
+                and not re.search(r"birth|start|end|attended", b, re.I))
+
+
+def _same_date_part(actual: str, expected: str) -> bool:
+    a, b = str(actual or "").strip(), str(expected or "").strip()
+    if a.isdigit() and b.isdigit():
+        return int(a) == int(b)
+    return a == b
+
+
 def _date_value(w: dict, F: dict) -> str:
     """Value for one date-section input (Month / Day / Year), or "" when the profile does not know it."""
     b = w["id"] + " " + w["label"]
-    part = "Month" if re.search(r"Month", w["id"]) else "Day" if re.search(r"Day", w["id"]) else "Year" if re.search(r"Year", w["id"]) else ""
+    part = _date_part(w)
     if re.search(r"(?:start|joining|available).{0,20}date|date.{0,20}(?:start|join|available)|earliestStart|availableFrom", b, re.I) \
             and not re.search(r"birth|end|attended|workExperience|education|school|employ|previous|prior", b, re.I):
-        parts = kit.iso_date_parts(F.get("earliest_start_date"))
+        import form_qa
+        saved = (F.get("qa") or {}).get(form_qa.answer_key(w["label"]))
+        parts = _saved_start_date(saved) if saved else kit.iso_date_parts(F.get("earliest_start_date"))
         return dict(zip(("Year", "Month", "Day"), parts)).get(part, "") if parts else ""
     today = date.today()
-    if re.search(r"dateSignedOn|signature date|today.?s date|^date\b", b, re.I) and not re.search(r"birth|start|end|attended", b, re.I):
+    if _is_signature_date(w):
         return {"Month": f"{today.month:02d}", "Day": f"{today.day:02d}", "Year": str(today.year)}.get(part, "")
     if re.search(r"lastYearAttended|graduat", b, re.I) and part == "Year":
         return str(F.get("grad_year") or "")
     return ""
+
+
+def _prefilled_signature_ok(sig_parts: dict, today: date) -> bool:
+    """Accept a prefilled signature date within +/-1 day of today (UTC vs local timezone)."""
+    window = {today - timedelta(days=1), today, today + timedelta(days=1)}
+    year, month, day = sig_parts.get("Year", ""), sig_parts.get("Month", ""), sig_parts.get("Day", "")
+    if year and month and day:
+        if not (year.isdigit() and month.isdigit() and day.isdigit()):
+            return False
+        try:
+            return date(int(year), int(month), int(day)) in window
+        except ValueError:
+            return False
+    return all(
+        any(_same_date_part(val, {"Year": str(d.year), "Month": f"{d.month:02d}", "Day": f"{d.day:02d}"}[p]) for d in window)
+        for p, val in sig_parts.items() if val
+    )
+
+
+def _fill_date_section(scope, loc, value):
+    # Some Workday spinbuttons are less than one pixel wide. Clicking can
+    # miss or focus a sibling. Type only with verified focus, then read back.
+    try:
+        loc.focus(timeout=2000)
+        if not loc.evaluate("e => e === document.activeElement && !e.readOnly && !e.disabled && !e.value"):
+            return False
+        kit.keyboard(scope).type(value, delay=125)
+        kit.pause(scope, 300)
+        actual = loc.input_value(timeout=1500) or loc.get_attribute("aria-valuenow", timeout=1500)
+        return bool(actual) and int(actual) == int(value)
+    except Exception:  # noqa: BLE001 - a rejected component must not be treated as filled
+        return False
 
 
 def _upload_resume(scope, F: dict) -> None:
@@ -413,15 +507,44 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         else:
             kit.mark(loc)
 
-    # date sections (Month / Day / Year typed key by key)
-    for w in kit.widgets(scope, 'input[data-automation-id^=dateSection], input[id*="-dateSection"]'):
+    # Leave blank required sections discoverable on the next pass after
+    # the owner replies. Marking them too early hides them from kit.widgets.
+    date_widgets = kit.widgets(scope, 'input[data-automation-id^=dateSection], input[id*="-dateSection"]')
+    sig_groups: dict[str, dict[str, str]] = {}
+    ready_dates = []
+    for w in date_widgets:
         loc = kit.at(scope, w)
-        value = "" if w["value"] else _date_value(w, F)
-        if value:
-            kit.type_into(scope, loc, value)
-        kit.mark(loc)
-        if not w["value"] and not value and w["required"]:
+        if "dateSection" not in w["id"]:
+            try:
+                w["section"] = loc.get_attribute("data-automation-id", timeout=1500)
+            except Exception:  # noqa: BLE001 - dynamic rerender must remain retryable
+                missing.append(w["label"] or "date")
+                continue
+        if _is_signature_date(w):
+            part = _date_part(w)
+            if part and w["value"]:
+                sig_groups.setdefault(norm(w["label"] or "date"), {})[part] = str(w["value"]).strip()
+        ready_dates.append((w, loc))
+    today = date.today()
+    for w, loc in ready_dates:
+        value = _date_value(w, F)
+        if w["value"]:
+            if _is_signature_date(w):
+                sig_parts = sig_groups.get(norm(w["label"] or "date"), {})
+                if not _prefilled_signature_ok(sig_parts, today):
+                    missing.append(w["label"] or "date")
+                    continue
+            elif value and not _same_date_part(w["value"], value):
+                missing.append(w["label"] or "date")
+                continue
+        elif value:
+            if not _fill_date_section(scope, loc, value):
+                missing.append(w["label"] or "date")
+                continue
+        elif w["required"]:
             missing.append(w["label"] or "date")
+            continue
+        kit.mark(loc)
 
     # My Experience: resume and the company of an already open work-experience block
     if re.search(r"experience", step, re.I):

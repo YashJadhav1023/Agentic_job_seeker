@@ -16,6 +16,7 @@ _BLOCK_RX = re.compile(
     r"\b(?:403|429|forbidden|blocked|access\s+denied|rate[- ]?limit(?:ed)?|captcha|cloudflare)\b",
     re.IGNORECASE,
 )
+PER_SEARCH = 100  # results requested from one keyword/place search, so an unlimited run still ends
 _COUNTRY_ALIASES = {
     "united states": "usa",
     "united states of america": "usa",
@@ -89,7 +90,8 @@ def run(
             emit(f"ERROR: {msg}")
             return {"status": "failed", "found": 0, "saved_direct": 0, "saved_phone": 0, "skipped": 0, "errors": 1}
 
-    limit = max(1, min(int(limit), 100))
+    limit = max(1, int(limit))  # no cap on handoffs; one search asks for at most PER_SEARCH results
+    cfg = autopilot.cfg(p)
     country = _country_indeed(p)
     pairs = search_pairs(p)
     if not pairs:
@@ -116,7 +118,7 @@ def run(
             "site_name": ["indeed"],
             "search_term": kw,
             "location": loc,
-            "results_wanted": remaining,
+            "results_wanted": min(remaining, PER_SEARCH),
             "hours_old": int(hours_old),
         }
         if country:
@@ -135,7 +137,7 @@ def run(
             errors += 1
             if _BLOCK_RX.search(msg):
                 blocked_msg = f"Indeed blocked search ({msg})"
-                autopilot.block_platform("indeed_search", 6, blocked_msg)
+                autopilot.block_platform("indeed_search", cfg["platform_cooldown_hours"], blocked_msg)
                 emit(f"BLOCKED: {blocked_msg}")
                 break
             emit(f"ERROR: Indeed search failed for '{kw}' in {loc}: {msg}")

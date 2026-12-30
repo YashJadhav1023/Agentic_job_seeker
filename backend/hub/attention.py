@@ -9,7 +9,8 @@ The bot never tries to get past such a check itself. Instead it:
 Form questions asked through ask_value are shown one at a time across all processes (FIFO queue in the same DB).
 
 Settings (profile.yaml):
-  human_help: {enabled: true, wait_minutes: 15, question_grace_seconds: 3, question_queue_seconds: 600}
+  human_help: {enabled: true, wait_minutes: 15, question_grace_seconds: 3, question_queue_seconds: 600,
+               repeat_question_minutes: 60}
   notifications: {ntfy_topic: "<long random topic>", ntfy_server: "https://ntfy.sh", telegram_chat_id: ...}
 """
 from __future__ import annotations
@@ -34,6 +35,13 @@ _PURPOSE_KINDS = {"answer": VALUE_KINDS, "browser": BROWSER_KINDS}
 _SIG_RX = re.compile(r"[0-9a-f]{64}")
 # The canonical question key and expected answer of the form question being asked right now (set by _ask_missing).
 _QUESTION_META = contextvars.ContextVar("attention_question_meta", default=None)
+
+
+class _Released(str):
+    """ask_value's result when the caller's own check says that a saved answer fills the field now."""
+
+
+RELEASED = _Released("answered elsewhere")
 # The queue ticket of the caller whose turn it is (set by _question_turn, read by request).
 _TICKET = contextvars.ContextVar("attention_queue_ticket", default=None)
 QUESTION_GRACE_SEC = 3.0  # pause between a displayed question closing and the next one opening
@@ -293,6 +301,23 @@ def _display_reason(row):
     return row["reason"]
 
 
+def _suggestion(row) -> dict:
+    """The saved answer this question offers for confirmation ({} for an ordinary question)."""
+    try:
+        found = json.loads(row.get("expect") or "{}").get("suggest")
+    except (ValueError, AttributeError, TypeError):
+        found = None
+    return found if isinstance(found, dict) else {}
+
+
+def _alert_question(row) -> str:
+    """The question for a phone alert. A saved answer is shown in the app only, never sent to an alert service."""
+    asked = _suggestion(row).get("asked")
+    if not asked:
+        return _display_reason(row)
+    return asked + " (you answered a similar question before; confirm it in the app)"
+
+
 def history(hours: float = 24) -> dict:
     """Counts of requests created in the last `hours`, by status, kind and site. Read-only: an open request past its
     deadline counts as expired even when nothing has swept it yet."""
@@ -315,9 +340,25 @@ def resolve(rid: int, status: str = "done") -> bool:
     with _db() as c:
         n = c.execute("UPDATE attention SET status=?, resolved_at=? WHERE id=? AND status='open'",
                       (status, core.now_iso(), rid)).rowcount
+        row = c.execute("SELECT kind, site FROM attention WHERE id=?", (rid,)).fetchone() if n else None
     if n:
         delete_image(rid)
+        if status == "done":
+            _resume_platform(row)
     return bool(n)
+
+
+def _resume_platform(row) -> None:
+    """The owner finished a sign-in or human check: a pause that site put on us for it ends now."""
+    site = str(row["site"] or "").strip().lower() if row and row["kind"] in ("login", "captcha", "human_check") else ""
+    if site not in ("linkedin", "naukri", "indeed"):
+        return
+    try:
+        import autopilot
+        for name in (site, site + "_search"):
+            autopilot.clear_pause(name)
+    except Exception:  # noqa: BLE001 - the request is closed either way; the pause then ends by itself
+        pass
 
 
 MAX_ANSWER = 1000  # the page, the API and this module all use the same length: nothing is cut silently
@@ -329,12 +370,94 @@ def answer(rid: int, value: str) -> bool:
     value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return False
+    kept = _keep_answer(rid, value)
     with _db() as c:
         n = c.execute("UPDATE attention SET status='done', value=?, resolved_at=? WHERE id=? AND status='open' AND expires>=?",
                       (value, core.now_iso(), rid, time.time())).rowcount
     if n:
         delete_image(rid)
-    return bool(n)
+    return bool(n) or kept
+
+
+def row_company(r) -> str:
+    """The employer of a question request. make_user_asker uses "title @ company" as the job label."""
+    _, separator, job_company = (r["job"] or "").rpartition(" @ ")
+    company = (job_company.strip() if separator else "") or (r["site"] or "").strip()
+    return "" if company == "A company" else company
+
+
+def _keep_answer(rid: int, value: str) -> bool:
+    """Save an answer to an open form question before the request closes, so every other job that waits for the same
+    question sees it before its own turn, and it survives a worker that stops. -> True when it was saved. The waiting
+    bot still checks and saves the answer itself; nothing here can hold back its delivery."""
+    r = get(rid)
+    if (not r or r["kind"] != "question" or not (r.get("qkey") or "").strip() or r["status"] != "open"
+            or r["expires"] < time.time() or (r.get("qtype") or "") == "captcha"):
+        return False
+    try:
+        checked = _checked_answer(r, value)
+        if not checked or checked == "invalid":
+            return False
+        return _remember_answer(r, *checked)
+    except Exception:  # noqa: BLE001 - the bot gets the answer in any case
+        return False
+
+
+def _checked_answer(r: dict, value: str):
+    """(question, value, expect) of an answer that fits the stored request, "invalid", or None without a question."""
+    import form_qa
+    # The canonical question and expected answer were stored when the request was made. Older rows: make_user_asker
+    # appends the choices to the reason for display; store only the original question.
+    question = (r.get("qkey") or "").strip() or (r["reason"] or "").partition(" Options: ")[0].strip()
+    try:
+        expect = json.loads(r.get("expect") or "{}")
+    except ValueError:
+        expect = {}
+    if "max" in expect:
+        from screening_answers import number
+        if number(value, float(expect["max"])) is None:
+            return "invalid"
+    # A confirmation takes Yes, No, or the owner's own answer typed instead.
+    if expect.get("choices") and not (expect.get("suggest") and expect["choices"] == ["Yes", "No"]):
+        if expect.get("multi"):
+            chosen_list = parse_multi_choices(value, expect["choices"])
+            if not chosen_list:
+                return "invalid"
+            value = json.dumps(chosen_list)
+        else:
+            chosen = [c for c in expect["choices"] if str(c).strip().casefold() == value.casefold()]
+            if not chosen:
+                return "invalid"
+            value = str(chosen[0])
+    if len(form_qa.key(question)) < 3:
+        return None
+    return question, value, expect
+
+
+def _remember_answer(r: dict, question: str, value: str, expect: dict) -> bool:
+    import form_qa
+    company = row_company(r)
+    location = r.get("location") or ""
+    if expect.get("suggest"):
+        import question_guard
+        own = [] if expect.get("choices") == ["Yes", "No"] else expect.get("choices")
+        scoped = form_qa.canonical_company(company, r.get("url") or "")
+        question_guard.prepare(question, scoped)
+        with form_qa._db() as c:
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+            said, value = question_guard.reply_to(c, expect["suggest"], question, scoped, value, own,
+                                                  form_qa._storage_key(question, scoped, location)[0])
+        if said == "refused":
+            return True  # remembered as a different question; there is no answer to save
+    form_qa.remember(question, value, company, location=location, group=str(expect.get("group") or ""), job_url=r.get("url") or "")
+    try:
+        import question_guard
+        scoped = form_qa.canonical_company(company, r.get("url") or "")
+        question_guard.release_waiting(qkey=form_qa._storage_key(question, scoped, location)[0])
+    except Exception:  # noqa: BLE001 - the answer is saved; the holds end by themselves in the next run
+        pass
+    return True
 
 
 def answer_or_remember(rid: int, value: str) -> dict:
@@ -364,35 +487,10 @@ def answer_or_remember(rid: int, value: str) -> dict:
 
     if time.time() - float(r["expires"] or 0) > LATE_ANSWER_GRACE_SEC:
         return result  # too late: the link no longer changes saved answers
-    import form_qa
-    # The canonical question and expected answer were stored when the request was made. Older rows: make_user_asker
-    # appends the choices to the reason for display; store only the original question.
-    question = (r.get("qkey") or "").strip() or (r["reason"] or "").partition(" Options: ")[0].strip()
-    try:
-        expect = json.loads(r.get("expect") or "{}")
-    except ValueError:
-        expect = {}
-    if "max" in expect:
-        from screening_answers import number
-        if number(value, float(expect["max"])) is None:
-            return dict(result, invalid=True)
-    if expect.get("choices"):
-        if expect.get("multi"):
-            chosen_list = parse_multi_choices(value, expect["choices"])
-            if not chosen_list:
-                return dict(result, invalid=True)
-            value = json.dumps(chosen_list)
-        else:
-            chosen = [c for c in expect["choices"] if str(c).strip().casefold() == value.casefold()]
-            if not chosen:
-                return dict(result, invalid=True)
-            value = str(chosen[0])
-    # make_user_asker uses "title @ company" as the job label.
-    _, separator, job_company = (r["job"] or "").rpartition(" @ ")
-    company = (job_company.strip() if separator else "") or (r["site"] or "").strip()
-    if company == "A company":
-        company = ""
-    if len(form_qa.key(question)) < 3:
+    checked = _checked_answer(r, value)
+    if checked == "invalid":
+        return dict(result, invalid=True)
+    if not checked:
         return result
     with _db() as c:  # one late answer per request: the first claim wins, the same link cannot rewrite it later
         claimed = c.execute("UPDATE attention SET late_answered=1 WHERE id=? AND status='expired' AND COALESCE(late_answered,0)=0",
@@ -400,7 +498,7 @@ def answer_or_remember(rid: int, value: str) -> dict:
     if not claimed:
         return result
     try:
-        form_qa.remember(question, value, company, location=r.get("location") or "", job_url=r.get("url") or "")
+        _remember_answer(r, *checked)
     except ValueError:  # e.g. a skill question that needs a number: give the claim back so the owner can retry
         with _db() as c:
             c.execute("UPDATE attention SET late_answered=0 WHERE id=?", (rid,))
@@ -424,10 +522,16 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
     expect = {k: meta[k] for k in ("max", "choices") if meta.get(k) not in (None, [], ())}
     if meta.get("multi"):
         expect["multi"] = True
+    if meta.get("group"):
+        expect["group"] = str(meta["group"])[:300]
+    if meta.get("suggest"):
+        expect["suggest"] = meta["suggest"]
     if kind == "question" and not effective_image and effective_qtype != "captcha":
         import question_english
         original = reason.partition(" Options: ")[0]
-        english = question_english.english(original, allow_model=bool(meta.get("key") or _TICKET.get()))
+        # Only the question itself is translated: a confirmation also shows a saved answer.
+        asked = str(meta["suggest"].get("asked") or "") if meta.get("suggest") else original
+        english = question_english.english(asked, allow_model=bool(meta.get("key") or _TICKET.get()))
         if english:
             expect["english"] = english
             if len(original) > 300:
@@ -462,12 +566,17 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
 
 @contextlib.contextmanager
 def question_meta(key: str, max_value: float | None = None, choices: list | None = None,
-                  qtype: str = "", multi: bool = False, image: bytes | None = None):
+                  qtype: str = "", multi: bool = False, image: bytes | None = None, group: str = "",
+                  suggest: dict | None = None, covered=None, where: dict | None = None):
     """Inside this block a "question" request also stores its canonical question key and expected answer (a number
-    0..max_value, or one/more of choices), plus optional qtype/multi/image for captchas and checkbox groups."""
+    0..max_value, or one/more of choices), plus optional qtype/multi/image for captchas and checkbox groups.
+    group: the prompt a field belongs to. suggest: a saved answer offered for confirmation (question_guard.suggest).
+    covered(force) -> True: a saved answer fills the field now, so ask_value returns RELEASED instead of asking on.
+    where: company, location and url of the job, to recognise the same question from another job."""
     token = _QUESTION_META.set({
         "key": key, "max": max_value, "choices": list(choices or []),
         "qtype": str(qtype or ""), "multi": bool(multi), "image": image,
+        "group": group, "suggest": suggest, "covered": covered, "where": where or {},
     })
     try:
         yield
@@ -497,11 +606,11 @@ def _notify(rid: int, profile: dict | None = None, now=time.time) -> bool:
     p = profile if profile is not None else core.load_profile()
     minutes = max(1, int((r["expires"] - t) // 60))
     what = {"login": f"Sign in to {r['site']}", "human_check": f"{r['site']} wants to check you are human",
-            "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {_display_reason(r)}"}.get(
+            "otp": f"Enter the code {r['site']} sent you", "question": f"{r['site']} asks: {_alert_question(r)}"}.get(
         r["kind"], f"{r['site']} needs you")
     if r["kind"] in VALUE_KINDS:
         link = answer_link(rid)
-        text = (f"{r['reason']}" + (f" ({r['job']})" if r["job"] else "") +
+        text = (f"{_alert_question(r) if _suggestion(r) else r['reason']}" + (f" ({r['job']})" if r["job"] else "") +
                 (". Tap Answer now to reply from your phone" if link else "") +
                 f". Type it in the app; the bot waits {minutes} min.")
     else:
@@ -559,10 +668,12 @@ def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, 
     """Block until `cleared()` is True (-> True, request done) or the request expires / is skipped (-> False).
     stop() -> True (the STOP switch) ends the wait within one poll (-> False).
     wait_hook(rid) is an optional context manager yielding a `tick() -> bool` callable; when tick() returns True
-    (an interactive viewer is active), polling speeds up to keep the view responsive."""
+    (an interactive viewer is active), polling speeds up to keep the view responsive. A tick with its own `nap(seconds)`
+    replaces `sleep`: it keeps serving the viewer while it waits."""
     try:
         _bind_run(rid)
         with (wait_hook(rid) if wait_hook is not None else contextlib.nullcontext(None)) as tick:
+            nap = getattr(tick, "nap", None)
             while True:
                 if _stopped(rid, stop):
                     return False
@@ -594,7 +705,10 @@ def wait(rid: int, cleared, poll: float = 5.0, sleep=time.sleep, now=time.time, 
                 if now() >= r["expires"]:
                     resolve(rid, "expired")
                     return False
-                sleep(min(poll, 0.35) if active else poll)
+                if nap is not None:
+                    nap(min(poll, 0.7) if active else poll)
+                else:
+                    sleep(min(poll, 0.35) if active else poll)
     except BaseException:  # job time limit, cancel, error: nobody waits any more, so the link must stop working
         _abandon(rid)
         raise
@@ -641,8 +755,16 @@ def expire_run_requests(run_id: str) -> int:
     return int(n or 0)
 
 
-def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None) -> str | None:
+def _is_covered(covered, force: bool = False) -> bool:
+    try:
+        return bool(covered and covered(force))
+    except Exception:  # noqa: BLE001 - a failed look at the saved answers means: keep asking
+        return False
+
+
+def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, stop=None, covered=None) -> str | None:
     """Block until the user answers in the app (-> the value) or skips / the request expires (-> None).
+    covered() -> True (the same question was answered elsewhere, e.g. in the pending list) closes it (-> RELEASED).
     stop() -> True (the STOP switch) ends the wait within one poll (-> None)."""
     try:
         _bind_run(rid)
@@ -661,6 +783,8 @@ def wait_value(rid: int, poll: float = 5.0, sleep=time.sleep, now=time.time, sto
                     with _db() as c:
                         c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
                 return v
+            if _is_covered(covered) and resolve(rid, "done"):
+                return RELEASED  # resolve() is False when the owner's own answer arrived just now: read it next
             if now() >= r["expires"]:
                 _abandon(rid)  # an answer that landed at the deadline is not kept either
                 return None
@@ -732,10 +856,20 @@ def _leave_queue(tid: int) -> None:
         pass
 
 
+def _asked_before(asked) -> bool:
+    try:
+        return bool(asked())
+    except Exception:  # noqa: BLE001 - without the check the question is shown
+        return False
+
+
 @contextlib.contextmanager
-def _question_turn(profile: dict | None, run_id: str, sleep, stop):
+def _question_turn(profile: dict | None, run_id: str, sleep, stop, covered=None, asked=None):
     """Wait in the cross-process FIFO. Yields the sleep function to use while the question is shown, or None to give
-    up (STOP, queue timeout, ticket removed). The ticket is released on every exit."""
+    up (STOP, queue timeout, ticket removed). The ticket is released on every exit.
+    Yields RELEASED as soon as covered() says that another job's answer fills this field too, and None when asked()
+    says that another job just showed this question and got no answer. Both are checked again when the turn comes:
+    from then on no other question can open, and an answer is saved before its question gives up the turn."""
     if _stop_on(stop):
         yield None
         return
@@ -756,6 +890,9 @@ def _question_turn(profile: dict | None, run_id: str, sleep, stop):
             if _stop_on(stop):
                 yield None
                 return
+            if _is_covered(covered):
+                yield RELEASED
+                return
             try:
                 turn = _poll_turn(tid, grace)
             except sqlite3.OperationalError as e:
@@ -763,6 +900,12 @@ def _question_turn(profile: dict | None, run_id: str, sleep, stop):
                     raise
                 turn = "wait"
             if turn == "go":
+                if _is_covered(covered, True):
+                    yield RELEASED
+                    return
+                if asked is not None and _asked_before(asked):
+                    yield None
+                    return
                 break
             left = give_up - time.monotonic()
             if turn == "lost" or left <= 0:
@@ -787,12 +930,20 @@ def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profil
     if not cfg(profile).get("enabled"):
         return None
     rid_run = os.environ.get("JOBHUB_RUN_ID", "") if run_id is None else run_id
+    meta = (_QUESTION_META.get() or {}) if kind == "question" else {}
+    covered = meta.get("covered")
+
+    def asked():
+        import question_guard
+        minutes = _seconds(cfg(profile), "repeat_question_minutes", question_guard.REPEAT_MINUTES, 24 * 60)
+        return question_guard.asked_unanswered(meta.get("key") or "", {"url": url, "location": location, "company": site,
+                                                                       **(meta.get("where") or {})}, minutes)
 
     def show(nap):
         rid = request(kind, site, url, reason, job, profile, run_id=rid_run, location=location, image=image,
                       qtype=qtype)
         try:
-            return wait_value(rid, sleep=nap, stop=stop)
+            return wait_value(rid, sleep=nap, stop=stop, covered=covered)
         except BaseException:
             _abandon(rid)
             raise
@@ -800,7 +951,9 @@ def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profil
     if kind != "question" or (qtype or (_QUESTION_META.get() or {}).get("qtype")) == "captcha":
         return show(sleep)
     try:
-        with _question_turn(profile, rid_run, sleep, stop) as turn_sleep:
+        with _question_turn(profile, rid_run, sleep, stop, covered, asked) as turn_sleep:
+            if turn_sleep is RELEASED:
+                return RELEASED
             return show(turn_sleep) if turn_sleep else None
     except _TurnLost:
         return None
@@ -825,7 +978,8 @@ def ask_and_wait(kind: str, site: str, url: str, reason: str, cleared, job: str 
 
 
 def pause_platform(site: str, reason: str, hours: float | None = None, profile: dict | None = None) -> bool:
-    """Pause a platform on cooldown (default: autopilot.platform_cooldown_hours or 24h)."""
+    """Pause a platform on cooldown. `hours` (default: autopilot.platform_cooldown_hours or 24h) is the longest pause;
+    autopilot.block_platform shortens it to fit the reason and never pauses for a plain timeout."""
     try:
         import autopilot
         p = profile if profile is not None else core.load_profile()

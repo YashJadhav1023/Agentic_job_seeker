@@ -242,7 +242,7 @@ def test_naukri_transport_failure_stops_batch_and_preserves_phone_handoffs(candi
                              execute=execute, emit=lambda *a, **k: None)
 
     assert calls == [("naukri", POST), ("career", ATS)]
-    assert bool(autopilot.platform_blocked("naukri")) is (not dry)
+    assert not autopilot.platform_blocked("naukri")  # a network failure is not a refusal: the next run tries again
     assert out["applied"] == out["cancelled"] == 0
     items = {r["job_id"]: r for r in review_inbox.items()}
     for jid in ids[:2]:
@@ -337,7 +337,7 @@ def test_discovery_stops_at_first_network_failure_without_followup_probes(incide
         assert "access denied" not in output and "403" not in output
 
 
-def test_discovery_passes_display_and_pauses_only_search_on_timeout(candidate, monkeypatch):
+def test_discovery_passes_display_and_never_pauses_on_timeout(candidate, monkeypatch):
     import subprocess
 
     monkeypatch.setenv("DISPLAY", ":99")
@@ -351,8 +351,8 @@ def test_discovery_passes_display_and_pauses_only_search_on_timeout(candidate, m
     monkeypatch.setattr(autopilot.subprocess, "run", timeout)
     for _ in range(2):
         assert not autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2)
-    assert calls == [":99"]
-    assert "timed out" in autopilot.platform_blocked("naukri_search")
+    assert calls == [":99", ":99"]  # the next run searches again
+    assert not autopilot.platform_blocked("naukri_search")
     assert not autopilot.platform_blocked("naukri")
 
 
@@ -420,7 +420,7 @@ def test_discovery_transport_failure_stops_the_batch_without_retry(candidate, mo
     assert ctx.close.call_count == 1
 
 
-def test_discovery_subprocess_timeout_preserves_partial_handoffs_and_cools_down(candidate, monkeypatch):
+def test_discovery_subprocess_timeout_preserves_partial_handoffs_without_a_pause(candidate, monkeypatch):
     import subprocess
     import browser_runtime
 
@@ -435,7 +435,7 @@ def test_discovery_subprocess_timeout_preserves_partial_handoffs_and_cools_down(
     monkeypatch.setattr(autopilot.subprocess, "run", timeout)
     assert autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2) == 1
     assert review_inbox.items()[0]["handoff_url"] == POST
-    assert "timed out" in autopilot.platform_blocked("naukri_search").lower()
+    assert not autopilot.platform_blocked("naukri_search")
 
 
 def test_preverified_link_gets_its_full_employer_timeout_even_after_queue(candidate, monkeypatch):
@@ -606,7 +606,10 @@ def test_discovery_timeout_preserves_specific_blocked_reason_and_reports_timed_o
     autopilot.discover_naukri(candidate, autopilot.cfg(candidate), 2)
     assert "access denied" in autopilot.platform_blocked("naukri_search").lower()
 
+    with core.db() as db:
+        db.execute("DELETE FROM platform_state")
     autopilot.block_platform("naukri_search", 6, "BLOCKED naukri navigation timeout")
+    assert not autopilot.platform_blocked("naukri_search")  # reported in the run, but not a pause
     monkeypatch.setattr(core, "load_profile", lambda: candidate)
     monkeypatch.setattr(autopilot, "discover_naukri", lambda *a: 0)
     monkeypatch.setattr(autopilot, "score_new", lambda *a: {"scored": 0, "skipped": 0})

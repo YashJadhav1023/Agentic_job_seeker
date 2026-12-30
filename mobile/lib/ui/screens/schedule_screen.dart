@@ -40,7 +40,7 @@ class _ScheduleSummary extends ConsumerWidget {
           for (final interval in summary.intervals) Text(interval),
           if (caps.isNotEmpty) ...[
             const Divider(height: 20),
-            Text('Today · ${today['applications'] ?? '–'}/${caps['applications'] ?? '–'} applications'
+            Text('Today · ${today['applications'] ?? '–'}${caps['applications'] == null ? '' : '/${caps['applications']}'} applications'
                 ' · ${today['emails_sent'] ?? '–'}/${caps['emails'] ?? '–'} emails'),
           ],
         ],

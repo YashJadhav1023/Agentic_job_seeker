@@ -122,7 +122,7 @@ from test_build42_safety import _add_job, _tasks, safety_env  # noqa: E402,F401 
 
 def test_naukri_page_that_never_opens_hands_this_and_the_rest_to_the_phone_at_once(safety_env, monkeypatch):  # noqa: F811
     """PDF pages 5-6: Naukri never opened the posting for the server (150 s stall). Do not keep retrying the board:
-    show 'Apply on your phone' with the link now, and pause Naukri server applies for the cooldown."""
+    show 'Apply on your phone' with the link now, without a pause: a stall is not a refusal."""
     import autopilot
     import json as _json
     n1 = _add_job("https://www.naukri.com/job-listings-sre-acme-801", source="naukri", company="NaukriCo1")
@@ -144,7 +144,7 @@ def test_naukri_page_that_never_opens_hands_this_and_the_rest_to_the_phone_at_on
     assert _tasks(n1)[-1]["state"] != "retryable"
     second = _json.loads(_tasks(n2)[-1]["result"])
     assert second["reason_code"] == "apply_yourself", second
-    assert autopilot.platform_blocked("naukri")
+    assert not autopilot.platform_blocked("naukri")
 
 def test_owner_who_never_answers_still_ends_the_job_after_the_owner_budget(monkeypatch):
     monkeypatch.setattr(selected_apply, "OWNER_WAIT_BUDGET_SEC", 0.5)

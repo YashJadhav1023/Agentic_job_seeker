@@ -73,8 +73,9 @@ search:
   skills: []                      # filled from your resume; used to score jobs for any profession
 
 limits:
-  max_applies_per_run_per_platform: 15
-  max_applies_per_day_total: 25
+  # null = no limit, 0 = none, or a whole number. A missing max_applies_per_day_total blocks real applications.
+  max_applies_per_run_per_platform: 100   # one selection holds at most 100 jobs
+  max_applies_per_day_total: null
   delay_between_jobs_sec: 8
   delay_between_searches_sec: 5
 
@@ -113,13 +114,14 @@ autopilot:
                                   # Workable), web search, then the careers page via Firecrawl. Not found -> email.
   career_resolve_max_per_run: 15
   career_resolve_firecrawl: true  # uses Firecrawl credits; false = free sources only
-  career_apply_max_per_run: 10    # forms per autopilot run
-  career_apply_max_per_day: 40    # forms per day (also counts toward limits.max_applies_per_day_total)
+  career_apply_max_per_run: 10    # forms per autopilot run (null = no limit)
+  career_apply_max_per_day: 40    # forms per day, null = no limit (also counts toward limits.max_applies_per_day_total)
   career_apply_company_days: 30   # at most one form per company within this many days
   career_apply_retry_days: 3      # wait before retrying a form that could not be completed
   career_apply_max_attempts: 2    # give up on a job after this many failed attempts (it then falls back to email)
-  apply_limits: {naukri: 10, linkedin: 5}
-  platform_cooldown_hours: 24
+  apply_limits: {naukri: null, linkedin: null}  # board applications per run: null = no limit, 0 = none
+  platform_apply_minutes: 20      # time one board gets per run; jobs that were not started continue next run
+  platform_cooldown_hours: 24     # longest pause after a site refuses or challenges the bot; most pauses are shorter
   company_blocklist: [jobgether]
   polish_model: ""
 

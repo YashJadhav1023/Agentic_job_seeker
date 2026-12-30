@@ -69,7 +69,8 @@ def _visit(page, url, settle_ms):
             if response.status == 403:
                 return "access denied"
             if response.status == 429:
-                return "rate limited"
+                wait = str((getattr(response, "headers", None) or {}).get("retry-after") or "").strip()
+                return "rate limited" + (f" (retry-after {wait})" if wait.isdigit() else "")
             if response.status >= 500:
                 return "service unavailable"
         remaining = NAVIGATION_TIMEOUT_MS - int((time.monotonic() - start) * 1000)
@@ -131,6 +132,8 @@ def main(params):
     import browser_runtime
     import obscura_client
     with sync_playwright() as p:
+        import login_helper
+        login_helper.keep_session("naukri")
         ctx = obscura_client.sync_obscura_context(p, platform="naukri")
         if not ctx:
             ctx = p.chromium.launch_persistent_context(

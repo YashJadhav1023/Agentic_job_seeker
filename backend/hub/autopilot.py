@@ -35,19 +35,27 @@ RESTRICT_RX = re.compile(r"restrict|unusual activity|security verification|captc
                          r"too many requests|\b429\b|daily limit|easy apply limit|access denied|account.{0,20}(?:suspend|limit)|"
                          r"session (?:has )?expired|log ?in required|please log ?in", re.I)
 DEFAULTS = {"min_score": 45, "max_discover": 30, "per_query": 8, "max_emails_per_run": 8, "send_window": None, "send_days": None,
-            "apply_limits": {"naukri": 10, "linkedin": 5}, "platform_cooldown_hours": 24, "job_age_days": 1, "alert_score": 85,
+            "apply_limits": {"naukri": None, "linkedin": None}, "platform_apply_minutes": 20, "platform_cooldown_hours": 24, "job_age_days": 1, "alert_score": 85,
             "max_search_queries": 6, "career_apply": True, "career_apply_max_per_day": 40, "career_apply_max_per_run": 10,
             "career_apply_company_days": 30, "career_apply_retry_days": 3, "career_apply_max_attempts": 2,
             "scan_posts": False, "use_jobspy": False, "jobspy_sites": [], "schedule_every_hours": 0,
             "company_blocklist": ["jobgether"], "max_years_tolerance": 1, "polish_model": "", "max_lookups": 15,
             "career_resolve": True, "career_resolve_max_per_run": 15, "career_resolve_firecrawl": True}
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-FORM_TIMEOUT_SEC = 25 * 60  # the launcher kills the whole run at 2700 s; leave time for the email phase after forms
+APPLY_BATCH = 5  # board jobs per application run; the time budget, STOP and pauses are checked between batches
+RUN_TIMEOUT_SEC = 3 * 3600  # launcher backstop for a whole run; each phase keeps its own, much shorter, time budget
+FORM_TIMEOUT_SEC = 25 * 60  # well below RUN_TIMEOUT_SEC: leave time for the email phase after forms
 
 
 def cfg(profile: dict) -> dict:
+    """Autopilot settings with defaults. A limit saved as null means no limit and is returned as core.UNLIMITED."""
     c = dict(DEFAULTS)
     c.update(profile.get("autopilot") or {})
+    for key in ("max_discover", "career_apply_max_per_run", "career_apply_max_per_day"):
+        if c[key] is None:
+            c[key] = core.UNLIMITED
+    saved = c["apply_limits"] if isinstance(c["apply_limits"], dict) else {}
+    c["apply_limits"] = {k: core.run_limit(v) for k, v in {**DEFAULTS["apply_limits"], **saved}.items()}
     return c
 
 
@@ -68,12 +76,103 @@ def platform_blocked(name: str) -> str:
     return ""
 
 
+# What a site's refusal means for the pause. Order matters: a "captcha ... timed out" is a human check, and
+# naukri_routes.LOGIN_BLOCKED (the edge drops every sign-in load) is a refusal, not an expired login.
+_PAUSE_KINDS = (
+    ("daily_limit", re.compile(r"easy apply limit|daily (?:easy )?(?:apply|application|submission)?\s*limit|"
+                               r"limit (?:for|of) (?:today|the day)|apply (?:again )?tomorrow", re.I)),
+    ("human_check", re.compile(r"captcha|human|verify (?:it'?s )?you|verification|are you a robot|unusual activity|"
+                               r"security check|checkpoint", re.I)),
+    ("rate_limit", re.compile(r"\b429\b|too many requests|rate[- ]?limit", re.I)),
+    ("denied", re.compile(r"\b403\b|access denied|denied access|forbidden|is blocking the server|cloudflare|"
+                          r"\bblocked search\b", re.I)),
+    ("login", re.compile(r"log[- ]?in\b|sign[- ]?in\b|session (?:has )?expired|needs an account", re.I)),
+    ("network", re.compile(r"time(?:d )?[- ]?out|could not open|transport failure|connection failure|navigation failed|"
+                           r"service unavailable|\berr_[a-z0-9_]+", re.I)),
+)
+_FIRST_PAUSE_HOURS = {"rate_limit": .25, "human_check": 2.0, "denied": 2.0}  # doubled on each repeat, up to `hours`
+_REPEAT_SEC = 24 * 3600  # a pause of the same kind within this time after the last one counts as a repeat
+_RETRY_AFTER_RX = re.compile(r"retry[- ]after\D{0,3}(\d{1,6})\s*(min|hour|h\b)?", re.I)
+_NETWORK_ISSUES: dict = {}  # platform -> last failure of this process that did not pause it (run report only)
+
+
+def pause_kind(reason: str) -> str:
+    return next((kind for kind, rx in _PAUSE_KINDS if rx.search(reason or "")), "other")
+
+
+def _pause_hours(name: str, kind: str, hours: float, reason: str) -> float:
+    """How long the site's own refusal is respected. `hours` (platform_cooldown_hours) is the longest pause; a
+    Retry-After sent by the site is always waited out in full."""
+    if kind in ("other", "login"):
+        return hours  # a login pause ends as soon as the owner signs in again (clear_pause)
+    now = time.time()
+    key = f"platform_pause:{name}:{kind}"
+    last = core.kv_get(key)
+    repeats = (int(last.get("n") or 0) if isinstance(last, dict)
+               and now - float(last.get("until") or 0) < _REPEAT_SEC else 0)
+    if kind == "daily_limit":
+        # The site's daily allowance: next day. If it is still used up then (a rolling day), look again in 4 h.
+        midnight = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=10, second=0, microsecond=0)
+        out = 4.0 if repeats else (midnight - datetime.now()).total_seconds() / 3600
+    else:
+        out = min(hours, _FIRST_PAUSE_HOURS[kind] * 2 ** min(repeats, 10))
+        if m := _RETRY_AFTER_RX.search(reason):
+            unit = (m.group(2) or "").lower()
+            out = max(int(m.group(1)) / (60 if unit == "min" else 1 if unit else 3600), 1 / 60)
+    core.kv_set(key, {"n": repeats + 1, "until": now + out * 3600})
+    return out
+
+
 def block_platform(name: str, hours: float, reason: str) -> None:
-    until = (datetime.now() + timedelta(hours=hours)).isoformat()
+    """Pause a platform because the site itself refused or challenged us. `hours` is the longest pause; the kind of
+    refusal decides the real one. A timeout or network error is not a refusal and never pauses."""
+    kind = pause_kind(reason)
+    if kind == "network":
+        _NETWORK_ISSUES[name] = reason[:200]
+        log(f"platform '{name}' not paused, network problem: {reason[:100]}")
+        return
+    with core.db() as c:
+        row = c.execute("SELECT blocked_until, reason FROM platform_state WHERE platform=?", (name,)).fetchone()
+    if (row and (row["blocked_until"] or "") > datetime.now().isoformat() and pause_kind(row["reason"]) == kind
+            and not _RETRY_AFTER_RX.search(reason)):
+        return  # the same incident seen by another job or phase must not lengthen the pause
+    until = (datetime.now() + timedelta(hours=_pause_hours(name, kind, float(hours), reason))).isoformat()
+    if row and (row["blocked_until"] or "") >= until:
+        return  # a shorter pause never replaces a longer one that is still running (e.g. until tomorrow)
     with core.db() as c:
         c.execute("INSERT OR REPLACE INTO platform_state(platform,blocked_until,reason,at) VALUES(?,?,?,?)",
                   (name, until, reason[:200], core.now_iso()))
+        if kind == "login":  # a sign-in checked before this expiry says nothing about now
+            c.execute("DELETE FROM kv WHERE key=?", (f"session_check:{name}",))
     log(f"platform '{name}' on cooldown until {until[:16]}: {reason[:100]}")
+
+
+def clear_pause(name: str, kinds=("login", "human_check")) -> bool:
+    """End a pause the owner has dealt with (signed in again, completed the check). Other kinds stay."""
+    with core.db() as c:
+        row = c.execute("SELECT reason FROM platform_state WHERE platform=?", (name,)).fetchone()
+        if not row or pause_kind(row["reason"]) not in kinds:
+            return False
+        c.execute("DELETE FROM platform_state WHERE platform=?", (name,))
+    log(f"platform '{name}' resumed: the owner completed the sign-in or check")
+    return True
+
+
+def _signed_in_again(platform: str, profile: dict, reason: str) -> bool:
+    """A login pause ends once the saved session works again, whichever way the owner signed in."""
+    if pause_kind(reason) != "login":
+        return False
+    import session_check
+    try:
+        with core.profile_lock(core.ROOT / ".profiles" / platform):
+            state = session_check.check(platform, profile)["state"]
+            if state != "ok":
+                if state != "unknown":
+                    session_check.ensure(platform, profile)  # cached state: only reminds the owner to sign in
+                return False
+    except Exception:  # noqa: BLE001 - an unreadable session keeps the pause
+        return False
+    return clear_pause(platform, ("login",))
 
 
 def restriction_in(text: str) -> str:
@@ -196,7 +295,9 @@ def discover_linkedin(profile: dict, c: dict, budget: int) -> int:
                                    "--format", "json"])).get("results", [])
         except Exception as e:  # noqa: BLE001
             if restriction_in(str(e)):
-                block_platform("linkedin_search", 1, str(e))
+                # The public search has no sign-in to renew: a refusal of unknown kind rests it for an hour only.
+                hours = 1 if pause_kind(str(e)) in ("login", "other") else c["platform_cooldown_hours"]
+                block_platform("linkedin_search", hours, str(e))
                 return new
             log(f"linkedin search failed ({kw}/{loc}): {str(e)[:100]}")
             continue
@@ -259,6 +360,7 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
     if hold := naukri_search_hold():
         log(hold)
         return 0
+    _NETWORK_ISSUES.pop("naukri_search", None)
     s = profile["search"]
     queries = [[kw, loc or preferred_country(profile).lower()] for kw, loc in search_pairs(profile, c, "naukri_pairs")]
     resume_txt = ""
@@ -292,7 +394,7 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
         partial = exc.stdout if exc.stdout is not None else exc.output
         if isinstance(partial, bytes):
             partial = partial.decode("utf-8", errors="replace")
-        new, blocked = _record_naukri_output(partial or "", profile, budget)
+        new, blocked = _record_naukri_output(partial or "", profile, budget)  # a timeout alone never pauses
         reason = blocked or "Naukri discovery timed out; stopped without retrying"
         if not blocked:
             block_platform("naukri_search", 6, reason)
@@ -772,16 +874,19 @@ def high_match_alert(profile: dict, j: dict, sc: float, matched: list) -> bool:
 # ---------------------------------------------------------------- ranked platform apply + restriction detection
 def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=None) -> dict:
     blocked = platform_blocked(platform)
+    if blocked and not dry and _signed_in_again(platform, profile, blocked):
+        blocked = ""
     if blocked and platform != "naukri":
         return {"platform": platform, "skipped": f"cooldown: {blocked}"}
     import session_check
-    naukri_preview = platform == "naukri" and dry
     # The selected worker checks the Naukri session only for jobs using the board.
     # Public employer links require no board login and keep working during a cooldown.
     if platform != "naukri":
         with core.profile_lock(core.ROOT / ".profiles" / platform):
             gate_ok = session_check.gate(platform, profile)  # expired / missing sign-in: asked once
         if not gate_ok:
+            if not dry:
+                session_check.work_waits(platform)  # continued right after the owner signs in again
             return {"platform": platform, "skipped": "login expired"}
     import selected_apply
     with core.db() as db:
@@ -790,7 +895,7 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=No
         candidates = _queue_order(candidates, queue)
     ids = []
     held = []
-    limit = max(0, min(100, int(c["apply_limits"].get(platform, 5))))
+    limit = core.run_limit(c["apply_limits"].get(platform))
     with core.db() as db:
         for job in candidates:
             if len(ids) >= limit:
@@ -829,6 +934,64 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=No
         if held:
             out["held_jobs"] = held
         return out
+    # No limit on the number of jobs, but a time budget: small batches, so the other platforms and phases get their
+    # turn and jobs that were not started simply stay ready for the next run.
+    budget = max(0.0, float(c.get("platform_apply_minutes") or DEFAULTS["platform_apply_minutes"])) * 60
+    began = time.monotonic()
+    delay = max(0.0, min(300.0, float((profile.get("limits") or {}).get("delay_between_jobs_sec") or 0)))
+    # After a recent run in which the site did not open, one job tests it first: each posting that does not open is
+    # handed to the owner, so a dead connection must not use up a whole batch in every run.
+    issue_key = f"platform_unreachable:{platform}"
+    size = 1 if time.time() - float(core.kv_get(issue_key) or 0) < _REPEAT_SEC else APPLY_BATCH
+    out, outcomes, refused, done = {}, [], {}, 0
+    while done < len(ids):
+        if done and (stopped() or (platform_blocked(platform) and not blocked) or time.monotonic() - began >= budget):
+            break
+        if outcomes and delay:
+            time.sleep(delay)  # the same wait between jobs as inside one application run
+        batch = ids[done:done + size]
+        done += len(batch)
+        part = _apply_batch(profile, c, platform, dry, batch, queue=queue)
+        if "run_id" not in part:  # nothing of this batch could start
+            refused = part
+            if part.get("notice") or stopped():
+                break
+            continue
+        outcomes += part.get("application_outcomes") or []
+        out = {**out, **part, "application_outcomes": outcomes, "jobs": out.get("jobs", 0) + part.get("jobs", 0),
+               "restriction": part.get("restriction") or out.get("restriction", "")}
+        if part.get("state") == "cancelled" or part.get("state") == "needs_review" and "restriction" not in part:
+            break  # stopped by the owner (STOP, or this run was cancelled), or the batch did not end in time
+        unreachable = _unreachable(part)
+        if not dry and (unreachable or part.get("application_outcomes")):
+            core.kv_set(issue_key, time.time() if unreachable else 0)
+        if part.get("restriction") or part.get("notice") or unreachable:
+            break
+        size = APPLY_BATCH
+    if not out:
+        out = refused
+    elif refused.get("notice") and not out.get("notice"):
+        out["notice"] = refused["notice"]
+    if done < len(ids):
+        out["left_for_next_run"] = len(ids) - done
+        log(f"{platform}: {len(ids) - done} ready jobs left for the next run")
+    if held:
+        out["held_jobs"] = held
+    return out
+
+
+def _unreachable(part: dict) -> bool:
+    """The site did not open for this batch: no pause, but do not try more of its pages in this run."""
+    import naukri_routes
+    return any(o.get("reason") == naukri_routes.NETWORK_FAILURE
+               or o.get("reason_code") in ("navigation_stalled", "navigation_failed")
+               for o in part.get("application_outcomes") or [])
+
+
+def _apply_batch(profile: dict, c: dict, platform: str, dry: bool, ids: list, *, queue=None) -> dict:
+    """One application run for `ids`, waited for. The result has a run_id only when the run was started."""
+    import selected_apply
+    naukri_preview = platform == "naukri" and dry
     r = selected_apply.enqueue(profile, ids, dry)
     if "error" in r:
         out = {"platform": platform, "error": r["error"]}
@@ -874,8 +1037,6 @@ def apply_platform(profile: dict, c: dict, platform: str, dry: bool, *, queue=No
             notice = core.notify_daily_cap_if_reached(profile)
         if notice:
             out["notice"] = notice
-    if held:
-        out["held_jobs"] = held
     return out
 
 
@@ -1072,9 +1233,10 @@ def fresh_valid_contact(email: str, source: str = "", company: str = "") -> bool
             employer = (employer or "").strip().lower()
             if contacts.company_owns_domain(employer, domain):
                 return None
-            if kind == "hr_inbox" and contacts.is_same_or_subdomain(domain, stored_domain):
+            if kind in ("hr_inbox", "hr_person") and contacts.is_same_or_subdomain(domain, stored_domain):
                 return None
-            cached = db.execute("SELECT domain FROM domains WHERE company=? AND source='search'", (employer,)).fetchone()
+            cached = db.execute("SELECT domain FROM domains WHERE company=? AND source IN (?,?)",
+                                (employer, *contacts.TRUSTED_DOMAIN_SOURCES)).fetchone()
             if cached and contacts.is_same_or_subdomain(domain, cached["domain"]):
                 return None
             return False
@@ -1102,8 +1264,12 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict 
     if not needs_contact_lookup(job, restricted):
         why.update(reason="no_lookup_for_route", candidates=0)
         return {}
-    found = contacts.find_contacts(job["company"], job.get("description", ""), job.get("company_site", ""),
+    jd_text = job.get("description") or ""
+    saved = [e for e in json.loads(job.get("jd_emails") or "[]") if e.lower() not in jd_text.lower()]
+    contacts.last_lookup.clear()
+    found = contacts.find_contacts(job["company"], "\n".join([jd_text, *saved]), contacts.site_hint(job),
                                    profile["hr_outreach"]["gmail_user"], probe=needs_lookup)
+    gap = contacts.lookup_gap()
     rejected = set()
     for ct in found:
         bad = set()  # every rule a candidate fails, so a low-confidence 'unknown' inbox also names the verification
@@ -1117,12 +1283,115 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict 
         if bad:
             rejected |= bad
             continue
+        if ct.get("source") in ("site", "jd"):  # an address stored earlier as a guess is now seen published
+            with core.db() as db:
+                contacts.record_publication(db, ct["email"], job["company"], ct["source"], "published by the employer")
         if not fresh_valid_contact(ct["email"], ct.get("source", ""), job["company"]):
-            rejected.add("verification_stale_or_suppressed")
+            rejected.add("employer_not_confirmed" if ct.get("verify") in contacts.UNDECIDED_CHECKS
+                         and not contacts.is_suppressed(ct["email"]) else "verification_stale_or_suppressed")
             continue
         return ct
-    why.update(reason=",".join(sorted(rejected)) or "no_candidates", candidates=len(found))
+    why.update(reason=",".join(sorted(rejected)) or gap or "no_candidates", candidates=len(found), gap=gap)
     return {}
+
+
+# ---- which jobs get a lookup slot
+LOOKUP_RETRY_HOURS = (24, 72)   # after the first / every later fruitless lookup of the same employer
+LOOKUP_TRANSIENT_HOURS = 3      # the search or the site did not answer: that says nothing about the employer
+_TRANSIENT_GAPS = ("search_unavailable", "site_unreachable")
+
+
+def _lookup_evidence(job: dict) -> str:
+    """What this job itself adds to a lookup: its employer site and the addresses printed in it."""
+    hosts = {contacts.employer_host(job.get(k) or "") for k in ("company_site", "apply_url")}
+    return "|".join(sorted((hosts | {e.lower() for e in json.loads(job.get("jd_emails") or "[]")}) - {""}))
+
+
+def _lookup_state(job: dict) -> tuple[str, dict]:
+    key = contacts.company_key(job.get("company") or "")
+    if not key:
+        return "", {}
+    state = core.kv_get("lookup_miss_company:" + key)
+    return "lookup_miss_company:" + key, state if isinstance(state, dict) else {}
+
+
+def lookup_cooling(job: dict) -> bool:
+    """True while a repeat lookup would only repeat the last answer: this job, or another job of the same employer
+    without new evidence, was looked up recently."""
+    _, state = _lookup_state(job)
+    now, wait = time.time(), float(state.get("hours") or LOOKUP_RETRY_HOURS[0]) * 3600
+    evidence = _lookup_evidence(job)
+    if (now - float(core.kv_get(f"lookup_miss:{job['id']}") or 0) < wait
+            and core.kv_get(f"lookup_evidence:{job['id']}", evidence) == evidence):
+        return True
+    return now - float(state.get("at") or 0) < wait and (not evidence or evidence in (state.get("seen") or []))
+
+
+def note_lookup_miss(job: dict, gap: str = "") -> None:
+    now = time.time()
+    core.kv_set(f"lookup_miss:{job['id']}", str(now))
+    key, state = _lookup_state(job)
+    evidence, seen = _lookup_evidence(job), list(state.get("seen") or [])
+    core.kv_set(f"lookup_evidence:{job['id']}", evidence)
+    if not key:
+        return
+    misses = int(state.get("misses") or 0) + 1
+    hours = LOOKUP_TRANSIENT_HOURS if gap in _TRANSIENT_GAPS and misses <= 3 else \
+        LOOKUP_RETRY_HOURS[0] if misses == 1 else LOOKUP_RETRY_HOURS[1]
+    if evidence and evidence not in seen:
+        seen, hours = [*seen, evidence][-20:], min(hours, LOOKUP_RETRY_HOURS[0])
+    core.kv_set(key, {"at": now, "misses": misses, "hours": hours, "seen": seen})
+
+
+def saved_contacts_by_company(profile: dict) -> dict:
+    """Usable hr_contacts rows per employer, so HR discovery results serve matching jobs without a new lookup."""
+    minrank, out = core.CONF_RANK[profile["hr_outreach"].get("min_confidence", "medium")], {}
+    with core.db() as db:
+        rows = db.execute("SELECT email, company, confidence, kind, note FROM hr_contacts WHERE COALESCE(company,'')<>''"
+                          " AND email IS NOT NULL ORDER BY id DESC").fetchall()
+    for r in rows:
+        if (core.CONF_RANK.get(r["confidence"], -1) >= minrank and not contacts.is_personal(r["email"])
+                and not contacts.is_junk_email(r["email"]) and contacts.is_published_contact(r["kind"], r["note"])
+                and (key := contacts.company_key(r["company"]))):
+            out.setdefault(key, []).append(dict(r))
+    return out
+
+
+def saved_company_contact(profile: dict, job: dict, saved: dict) -> dict:
+    """A saved published contact of this employer. An address printed in the job itself always comes first: another
+    one is used only after the job's own address was looked up and failed."""
+    rows = saved.get(contacts.company_key(job.get("company") or ""), [])
+    own = {e.lower() for e in json.loads(job.get("jd_emails") or "[]")}
+    if own:
+        rows = ([r for r in rows if r["email"].lower() in own]
+                + [r for r in rows if r["email"].lower() not in own and lookup_cooling(job)])
+    for r in rows[:2]:
+        email = r["email"].lower()
+        contacts.verify_email(email, profile["hr_outreach"].get("gmail_user", ""))  # refreshes the evidence the gate reads
+        if fresh_valid_contact(email):
+            return {"email": email, "confidence": r["confidence"],
+                    "source": "jd" if email in own else "site" if r["kind"] == "jd" else r["kind"]}
+    return {}
+
+
+def employer_recently_emailed(days: int) -> set:
+    """Employers already written to inside the duplicate window: no lookup is needed to know they must wait."""
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+    with core.db() as db:
+        return {contacts.company_key(r[0]) for r in db.execute(
+            "SELECT DISTINCT h.company FROM emails_sent e JOIN hr_contacts h ON lower(h.email)=lower(e.to_email)"
+            " WHERE e.result='sent' AND e.sent_at>=? AND COALESCE(h.company,'')<>''", (cutoff,))} - {""}
+
+
+def lookup_summary(reasons: dict) -> list:
+    """Plain lines saying why jobs got no email this run, most frequent first."""
+    text = {**_CONTACT_REASON_TEXT, "lookup_cap": "waiting for a free lookup slot in the next run",
+            "recently_emailed": "employer already emailed recently"}
+    lines = []
+    for key, n in sorted(reasons.items(), key=lambda kv: -kv[1]):
+        codes = key.partition(":")[2].split(",")
+        lines.append(f"{n} x " + "; ".join(text.get(code, code.replace("_", " ")) for code in codes))
+    return lines
 
 
 def known_contact(job: dict) -> dict:
@@ -1149,9 +1418,14 @@ _CONTACT_REASON_TEXT = {
     "verification_no_mx": "domain has no mail server",
     "verification_unchecked": "mailbox has not been verified yet",
     "verification_stale_or_suppressed": "verification expired or address is suppressed",
+    "employer_not_confirmed": "an address was found, but nothing shows it belongs to this employer",
     "no_candidates": "no candidate addresses were found",
     "no_lookup_for_route": "no contact lookup is needed for this route",
     "lookup_cooldown": "contact lookup checked recently; rotating to other jobs first",
+    "no_company_website": "the employer's website was not found",
+    "search_unavailable": "web search did not answer; it is tried again in a few hours",
+    "site_unreachable": "the employer's website did not answer",
+    "no_published_address": "the employer's website shows no recruiting address",
 }
 
 
@@ -1195,6 +1469,10 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         else:
             jobs = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status IN ('scored','queued') ORDER BY score DESC")]
     lookup_cap = max(c["max_lookups"], len(job_ids)) if job_ids else c["max_lookups"]
+    slots_used = 0  # lookups that count against max_lookups; an address printed in the job is checked outside it
+    saved, emailed_companies = saved_contacts_by_company(profile), employer_recently_emailed(h.get("one_email_per_company_days", 60))
+    if not job_ids:  # employers never looked up come before repeats, in score order within each group
+        jobs.sort(key=lambda j: bool(core.kv_get(f"lookup_miss:{j['id']}")))
     for j in jobs:
         if out["emailed"] + len(out["dry_drafts"]) >= budget or stopped():
             break
@@ -1210,26 +1488,30 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         if ct and (core.CONF_RANK.get(ct["confidence"], -1) < core.CONF_RANK[h["min_confidence"]]
                    or (contacts.is_personal(ct["email"]) and ct["source"] != "jd")):
             ct = {}
+        if not ct and not job_ids and contacts.company_key(j.get("company") or "") in emailed_companies:
+            note(j, "skipped", "recently_emailed")
+            continue
         why = {}
+        if not ct and needs_contact_lookup(j, restricted):
+            ct = saved_company_contact(profile, j, saved)
         if not ct:
             has_jd_mail = bool(json.loads(j.get("jd_emails") or "[]"))
-            miss_key = f"lookup_miss:{j['id']}"
-            miss_at = float(core.kv_get(miss_key) or 0) if (not job_ids and not has_jd_mail) else 0.0
             if not needs_contact_lookup(j, restricted):
                 why = {"reason": "no_lookup_for_route", "candidates": 0}  # nothing to look up: keep the lookup budget
-            elif miss_at and (time.time() - miss_at) < 24 * 3600:
+            elif not job_ids and lookup_cooling(j):
                 out["deferred"] += 1  # avoid starving lower-ranked jobs behind repeated failed lookups
                 note(j, "deferred", "lookup_cooldown")
                 continue
-            elif out["lookups"] >= lookup_cap and not has_jd_mail:
+            elif slots_used >= lookup_cap and not has_jd_mail:
                 out["deferred"] += 1  # contact lookup (web search + SMTP probes) is slow; continue next run
                 note(j, "deferred", "lookup_cap")
                 continue
             else:
                 out["lookups"] += 1
+                slots_used += not has_jd_mail
                 ct = pick_contact(profile, c, j, restricted, why)
-                if not ct and not job_ids and not has_jd_mail:
-                    core.kv_set(miss_key, str(time.time()))
+                if not ct and not job_ids:
+                    note_lookup_miss(j, why.get("gap", ""))
         if not ct:
             # No verified recipient is an outreach outcome, not proof of a
             # usable portal route. Retain the existing application type.
@@ -1307,6 +1589,8 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
         log(f"{res}: {j['title']} @ {j['company']} -> {ct['email']} ({ct['source']})")
         if res == "sent":
             out["emailed"] += 1
+            if key := contacts.company_key(j.get("company") or ""):
+                emailed_companies.add(key)  # its other jobs in this run need no lookup
             out["sent_emails"].append({"job_id": j["id"], "company": j.get("company", ""), "title": j.get("title", ""),
                                        "to_email": ct["email"], "subject": mail["subject"]})
             time.sleep(random.uniform(*h["send_delay_sec"]))
@@ -1314,6 +1598,10 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             out["error"] = res
             break
     out["smtp_port_25"] = contacts.smtp_port_status()
+    out["reasons"] = dict(sorted(out["reasons"].items(), key=lambda kv: -kv[1]))  # run details keep only the first ones
+    out["why_no_email"] = lookup_summary(out["reasons"])
+    if out["why_no_email"]:
+        log(f"email: {out['emailed']} sent, {out['lookups']} lookups. No email for: " + " | ".join(out["why_no_email"][:8]))
     return out
 
 
@@ -1520,7 +1808,7 @@ def discover_indeed(profile: dict, c: dict, budget: int, dry: bool) -> int:
     try:
         res = indeed_runner.run(
             profile=profile,
-            limit=min(budget, 100),
+            limit=budget,
             dry_run=dry,
             hours_old=24 * int(c["job_age_days"]),
             emit=log,
@@ -1572,14 +1860,15 @@ def run(opts: dict) -> dict:
                 found["naukri"] = summary["naukri_alerts"]["saved"]
             else:
                 found["naukri"] = discover_naukri(p, c, budget)
-                pause = platform_blocked("naukri_search")
+                pause = platform_blocked("naukri_search") or _NETWORK_ISSUES.get("naukri_search", "")
                 if pause:
                     summary["naukri_search_paused"] = ("access denied" if "access denied" in pause.lower() else
                                                        "rate limited" if "rate limited" in pause.lower() else
                                                        "timed out" if ("timed out" in pause.lower() or "timeout" in pause.lower())
                                                        else "unavailable")
         if "indeed" in platforms and not stopped():
-            found["indeed"] = discover_indeed(p, c, budget, dry)
+            # Indeed cards come from the search result itself (no page per job), so handoffs are not limited.
+            found["indeed"] = discover_indeed(p, c, opts.get("max_discover", core.UNLIMITED), dry)
         if c.get("use_jobspy") and not stopped():
             found["jobspy"] = discover_jobspy(p, c, budget)
         summary["discovered"] = found
@@ -1719,7 +2008,7 @@ def _phase_notes(summary: dict, dry: bool) -> list:
             notes.append(f"Discovery: {_plural(n, 'new job')} added.")
             notes.append(f"Scoring: {scored} scored, {skipped} skipped.")
     if summary.get("naukri_search_paused"):
-        notes.append(f"Naukri search paused ({summary['naukri_search_paused']}). "
+        notes.append(f"Naukri search stopped ({summary['naukri_search_paused']}). "
                      "Open Naukri alerts in Menu to review direct links.")
     alerts = summary.get("naukri_alerts")
     if isinstance(alerts, dict):
@@ -1738,6 +2027,8 @@ def _phase_notes(summary: dict, dry: bool) -> list:
         elif ph.get("error"):
             notes.append(f"{name}: {str(ph['error']).rstrip('.')}{tail}.")
         else:
+            left = int(ph.get("left_for_next_run") or 0)
+            tail += f", {left} left for the next run" if left else ""
             notes.append(f"{name}: {_plural(len(ph.get('application_outcomes') or []), 'application')} processed{tail}.")
     cr = summary.get("cleanup_retry")
     if isinstance(cr, dict):

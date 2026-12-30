@@ -13,11 +13,11 @@ from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SALARY_INTENTS, 
 from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
                                  has_calling_code_autocomplete)
 from locale_options import _NAMES, calling_code
-from screening_answers import (NEGATION_RX, month_skill, number, skill_question, skill_threshold,
+from screening_answers import (NEGATION_RX, experience_skills, month_skill, number, skill_key, skill_presence, skill_question, skill_threshold,
                                total_threshold, verified_skill_years, verified_skills)
 
 
-MAX_LLM_QUESTIONS = 8
+MAX_LLM_QUESTIONS = 16
 
 _DATA_CONSENT_WORDING_RX = re.compile(
     r"\b(?:privacy (?:policy|notice)|data protection notice|terms (?:and conditions|of use)|gdpr|"
@@ -147,6 +147,10 @@ def match_option(options: list, answer: str):
         return hits[0] if len(hits) == 1 else None
     if not answer:
         return None
+    word = norm(answer).rstrip(".")
+    if word in ("yes", "no") and all(norm(options[i].get("text", "")).rstrip(".") != word for i in ok) and sum(
+            bool(re.match(word + r"\b", norm(options[i].get("text", "")))) for i in ok) > 1:
+        return None  # "Yes, 1-2 years" and "Yes, 3-5 years": the saved Yes does not say which
     i = pick_option(options, [answer])
     if i is not None:
         return i
@@ -324,6 +328,9 @@ _EMPLOYMENT_TYPE_RX = re.compile(r"\b(?:" + _EMPLOYMENT_TYPES + r")\b")
 
 def _employment_target(label, job, current=False):
     wording = r"\bcurrent(?:ly)?\s+(?:an?\s+)?(?:employee|employed|working)" if current else r"\b(?:worked|employed)"
+    former = re.search(r"\bex[- ](.+?) employee\b", label)
+    if former and not current:
+        return fold(former.group(1))
     named = re.search(wording + r" (?:for|at|with|by|of) (?:an? |the )?(.+?)"
                       rf"(?=\s+(?:previously|before|in the past|as (?:an?|{_EMPLOYMENT_TYPES}))\b|[?*]|$)", label)
     if named:
@@ -361,11 +368,72 @@ def _decision_intent(d: dict) -> str | None:
         norm((d.get("label") or "").split("|")[0]),
     ):
         return "serving_notice"
+    if d.get("kind") not in ("file", "checkbox") and it in (None, "city", "state", "country"):
+        from form_qa import based_in_place
+        if based_in_place(d.get("label", "")):
+            return "based_in"
     if d.get("kind") not in ("file", "checkbox") and it in (None, "skills", "language_skill"):
         from profile_promote import language_name
         if language_name(d.get("label", "")):
             return "language_skill"
     return it
+
+
+def _lives_in(place: str, F: dict):
+    """True / False for a yes/no about where the candidate lives, None when the profile cannot settle it."""
+    import form_qa
+    city = form_qa._CITY_NAMES.get(fold(F.get("city")), fold(F.get("city")))
+    home = _authorization_countries(F.get("country"), profile=True)
+    countries = _authorization_countries(place, profile=True)
+    if countries:
+        return countries <= home if home else None
+    if place in {city, fold(F.get("state"))} - {""}:
+        return True
+    known = {form_qa._CITY_NAMES.get(c, c) for c in (*_AUTH_CITY_COUNTRY, *form_qa._CITY_COUNTRY)}
+    # "No" only between two recognised cities; "Mumbai" and "Navi Mumbai" are too close to call.
+    if city in known and place in known and not set(city.split()) & set(place.split()):
+        return False
+    return None
+
+
+def _yes_no_choices(opts: list) -> bool:
+    """Plain Yes and No. "Yes, 1-2 years" / "Yes, 3+ years" also ask how much, which a yes/no fact cannot answer."""
+    texts = [norm(o.get("text")).rstrip(".") for o in opts if not o.get("placeholder")]
+    return texts.count("yes") == texts.count("no") == 1
+
+
+def _presence_answer(label: str, opts: list, F: dict):
+    """Yes/No to "experience with A and B" from recorded durations of every named skill; None when one is unknown."""
+    asked = skill_presence(label)
+    if not asked or asked["strong"] or not (_yes_no_choices(opts) if opts else asked["asks"]):
+        return None  # a duration proves experience, not its strength
+    years = [verified_skill_years(F, skill) for skill in asked["skills"]]
+    listed = {skill_key(s) for s in verified_skills(F)}
+    has = [(True if s in listed else None) if y is None else y > 0 for s, y in zip(asked["skills"], years)]
+    if asked["any_of"]:
+        return True if True in has else None if None in has else False
+    return False if False in has else None if None in has else True
+
+
+def _equivalent(d: dict, F: dict, job: dict, it):
+    """The owner's saved answer to the same question in other words -> (action, value, note), else None."""
+    import form_qa
+    label, opts = d.get("label", ""), d.get("options") or []
+    choose = "select" if d["kind"] == "select" else "choose"
+    found = form_qa.equivalent_answer(label, job.get("company", ""), opts, d["kind"])
+    if not found:
+        return None
+    answer, source = found
+    note = f"saved answer (from: {source})"
+    if d["kind"] == "checkbox":
+        return ("check" if explicit_bool(answer) else "uncheck", None, note)
+    if opts:
+        skills = experience_skills(label)
+        i = containing_range(opts, float(answer)) if skills else match_option(opts, answer)
+        return (choose, i, note) if i is not None else None
+    if d.get("maxlength") and len(answer) > d["maxlength"]:
+        return None
+    return "fill", answer, note
 
 
 def _checkbox_option_text(d: dict) -> str:
@@ -455,6 +523,73 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
 
 
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
+    """decide_as_written(), then the same rules on the question in clean English: a typo, an abbreviation or another
+    language must not hide a stored fact. Only a certain reading is used; consent is never read through a translation."""
+    out = decide_as_written(d, F, job, ask)
+    if out[0] == "unresolved" and d.get("kind") in ("text", "textarea", "radio", "select", "tel"):
+        english = _in_english(d, job, allow_model=ask is not None)
+        if english:
+            again = decide_as_written(english, F, job, ask)
+            foreign = again[0] == "fill" and english["_language"] not in ("en", "hi-Latn", "")
+            if foreign and again[1] in ("Yes", "No"):
+                word = _yes_no_word(again[1], english["_language"])  # an English Yes is no answer in a Polish text field
+                again = ("fill", word, again[2]) if word else ("unresolved", None, "yes/no in another language")
+            elif foreign and len(str(again[1]).split()) > 4 and re.search(r"[a-z]{3} [a-z]{2}", str(again[1])):
+                again = ("unresolved", None, "a written answer in the language of the form is needed")
+            if again[0] != "unresolved":
+                out = again
+    return (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out
+
+
+def _yes_no_word(answer: str, language: str) -> str:
+    try:
+        from question_canonical_data import OPTIONS, YES_NO
+        if language in YES_NO:
+            word = YES_NO[language][answer == "No"]
+        else:
+            word = next((w for w, m in OPTIONS.get(language, {}).items() if m == answer), "")
+    except Exception:  # noqa: BLE001
+        return ""
+    return word[:1].upper() + word[1:]
+
+
+def _in_english(d: dict, job: dict, allow_model: bool = False) -> dict | None:
+    import form_qa
+    label = str(d.get("label") or "")
+    options = [str(o.get("text") or "") for o in d.get("options") or []]
+    try:
+        from question_canonical import canonical
+        read = canonical(label, options, {"company": job.get("company", ""), "allow_model": allow_model})
+    except Exception:  # noqa: BLE001 - optional: the question is asked as written
+        return None
+    meanings = list(read.options)
+    meanings = [m or o for m, o in zip(meanings, options)] if len(meanings) == len(options) else options
+    if len({norm(m) for m in meanings}) != len(meanings):
+        meanings = options
+    if not read.usable or (form_qa._full_norm(read.text) == form_qa._full_norm(label) and meanings == options):
+        return None
+    return dict(d, label=read.text, _language=read.language,
+                options=[dict(o, text=m) for o, m in zip(d.get("options") or [], meanings)])
+
+
+_DATE_HINT_RX = re.compile(r"\b(dd|tt|gg|jj|mm)([./-])(mm|dd)\2(yyyy|jjjj|aaaa|rrrr)\b", re.I)
+
+
+def _dated(label: str, value):
+    """An ISO date in the order the label asks for: 'Start date (MM/DD/YYYY)'."""
+    hint = _DATE_HINT_RX.search(str(label))
+    if not hint or hint[1].lower() == hint[3].lower():
+        return value
+    from form_qa import _parse_date
+    found = _parse_date(value)
+    if not found:
+        return value
+    year, month, day = found.strftime("%Y %m %d").split()
+    first, second = (month, day) if hint[1].lower() == "mm" else (day, month)
+    return hint[2].join((first, second, year))
+
+
+def decide_as_written(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
     Saved answers can fill gaps in the profile except for salary, which needs a validated profile amount.
@@ -516,6 +651,10 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                     pass
             elif chosen is not None:
                 return ("check", None, "saved group answer")
+        if not grp_saved and not _group_salary_intent(grp) and it not in ("marketing", "consent"):
+            chosen = form_qa.equivalent_group(grp, opt_text, job.get("company", ""))
+            if chosen is not None:
+                return ("check" if chosen else "uncheck", None, "saved group answer")
         # Pre-Build-46 per-option saved answers (keyed by option text + company/scope).
         # Skip ambiguous/shared labels so two groups with e.g. "Other" never share an answer.
         shared_opts = F.get("_shared_group_options") or _AMBIGUOUS_OPTION_KEYS
@@ -554,6 +693,31 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     # A saved amount cannot supply missing profile facts or override money's unit and currency checks.
     if d["kind"] == "file" or it in ("marketing", "f2f_interview") or out[2] == "prefilled":
         return out
+    if (out[0] == "unresolved" and not _device_type_choice(d)
+            and not (F.get("qa") or {}).get(_answer_key(d.get("label", "")))):
+        same = _equivalent(d, F, job, it)
+        if same:
+            return same
+    if it == "earliest_start_date" and not d.get("options"):
+        import form_qa
+        saved = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", "")))
+        recorded = out[1] if out[0] == "fill" else saved if out[0] == "unresolved" else None
+        if (out[0] in ("fill", "unresolved") and (not recorded or form_qa.is_past_date(recorded))
+                and form_qa.canonical_question(d.get("label", "")) == ("start_date",)):  # never a bare "Start date" of a past job
+            # A start date that has passed is no longer an answer. The notice period gives the first possible day.
+            day = _notice_start(F)
+            return ("fill", day, "notice period") if day else ("unresolved", None, "start date unknown or already past")
+    if it == "based_in":
+        import form_qa
+        if out[0] == "unresolved" and not (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", ""))):
+            lives = _lives_in(form_qa.based_in_place(d.get("label", "")), F)
+            if lives is None:
+                return out
+            opts = d.get("options") or []
+            if not opts:
+                return "fill", "Yes" if lives else "No", "current location"
+            i = yesno(opts, lives)
+            return ("select" if d["kind"] == "select" else "choose", i, "current location") if i is not None else out
     if it == "skill_years" and skill_question(d.get("label", "")):
         # Profile, saved numeric facts and explicit resume lines are resolved in _decide.
         # Keep the owner callback available when evidence is missing.
@@ -604,7 +768,7 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if not ans:
         if skill_threshold(label) or total_threshold(label):
             return out  # Numeric cutoffs require specific facts, never an inferred yes/no.
-        matched = None if semantic_done else _semantic(d, job, it)
+        matched = None if semantic_done else _semantic(d, job, it, allow_model=ask is not None)
         if matched:
             ans, matched_q = matched
             note = f"saved answer (from: {matched_q})"
@@ -627,13 +791,19 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, note)
 
 
-def _semantic(d: dict, job: dict, it):
+def _answer_key(label: str) -> str:
+    import form_qa
+    return form_qa.answer_key(label)
+
+
+def _semantic(d: dict, job: dict, it, allow_model: bool = False):
     import form_qa
     label = d.get("label", "")
     if skill_threshold(label) or total_threshold(label) or not form_qa.is_semantic_eligible(label, it):
         return None
     return form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
-                                  kind=d["kind"], intent_name=it, location=job.get("location", ""))
+                                  kind=d["kind"], intent_name=it, location=job.get("location", ""),
+                                  **({"allow_model": True} if allow_model else {}))
 
 
 MAX_USER_QUESTIONS = 3  # per job: the user answers in the app while the form waits
@@ -649,6 +819,21 @@ def _group_checkbox_members(descs: list) -> dict[str, list[dict]]:
     return {g: ms for g, ms in buckets.items() if len(ms) >= 2}
 
 
+def _saved_meanwhile(d: dict, F: dict, job: dict, all_descs: list) -> bool:
+    """Do saved answers fill this field now? Another job, or the owner in the app, may have answered while this one
+    waited. The form's own rules decide, without the model; the found answers are put into F for the next plan."""
+    import form_qa
+    aliases = form_qa.greenhouse_company_aliases(job)
+    where = {"aliases": aliases, "location": job.get("location", "")}
+    fresh = dict(F, qa={**(F.get("qa") or {}), **form_qa.answers(job.get("company", ""), **where)},
+                 qa_context={**(F.get("qa_context") or {}), **form_qa.answer_contexts(job.get("company", ""), **where)})
+    if decide(dict(d, required=True), _with_group_saved_yes(fresh, all_descs), job)[0] in ("unresolved", "skip"):
+        return False
+    F.setdefault("qa", {}).update(fresh["qa"])
+    F.setdefault("qa_context", {}).update(fresh["qa_context"])
+    return True
+
+
 def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=None, all_descs: list | None = None) -> int:
     """Required fields the profile, saved answers and the LLM cannot fill: ask the user (app), remember the answers
     (form_qa) and put them into F["qa"] so the next plan fills them. -> how many were answered.
@@ -657,6 +842,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
     Captcha fields are NEVER asked or saved here (apply_one handles them with a cropped image and no persistence)."""
     import attention
     import form_qa
+    import question_guard
     all_groups = _group_checkbox_members(all_descs if all_descs is not None else descs)
     F_plan = _with_group_saved_yes(F, all_descs if all_descs is not None else descs)
     asked_groups: set[str] = set()
@@ -682,8 +868,12 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             if len(opts) < 2:
                 continue
             budget["left"] -= 1
-            with attention.question_meta(key=group, choices=opts, multi=True, qtype="checkbox_group"):
-                raw_reply = ask_user(group, opts)
+            raw_reply = question_guard.ask(
+                ask_user, group, opts, meta={"key": group, "choices": opts, "multi": True, "qtype": "checkbox_group"}, job=job,
+                resolved=lambda d=d: _saved_meanwhile(d, F, job, all_descs if all_descs is not None else descs))
+            if raw_reply is attention.RELEASED:
+                n += 1
+                continue
             chosen = attention.parse_multi_choices(raw_reply if raw_reply is not None else "", opts)
             if not chosen:
                 continue
@@ -693,7 +883,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 opt_text = _checkbox_option_text(m)
                 ga[(group, opt_text)] = "Yes" if opt_text.casefold() in chosen_cf else "No"
             form_qa.remember(group, json.dumps(chosen), job.get("company", ""), location=job.get("location", ""),
-                             job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
+                             job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""), options=opts)
             F.setdefault("qa", {})[form_qa.answer_key(group)] = json.dumps(chosen)
             n += 1
             continue
@@ -706,8 +896,10 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
         skill = skill_question(label)
         if skill:
-            if not form_qa.claim_skill_question(label):
-                # Already asked (possibly by another concurrent application).
+            if form_qa.claim_skill_question(label):
+                question_guard.claimed(label, job)
+            elif not question_guard.being_asked(label, job):
+                # Already asked before; it waits in the app's question list.
                 F.setdefault("qa", {}).update(form_qa.answers(
                     job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job),
                     location=job.get("location", "")))
@@ -724,8 +916,12 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 {"key": label, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else [],
                  "multi": is_chip_list,
                  "qtype": "chip_list" if is_chip_list else ("radio" if d["kind"] == "radio" else "")})
-        with attention.question_meta(**meta):
-            raw_reply = ask_user(label_for_user, opts)
+        raw_reply = question_guard.ask(
+            ask_user, label_for_user, opts, meta=meta, job=job, label=label, kind=d["kind"], group=group,
+            resolved=lambda d=d: _saved_meanwhile(d, F, job, all_descs if all_descs is not None else descs))
+        if raw_reply is attention.RELEASED:
+            n += 1  # answered for another job, or in the app: the next plan fills it
+            continue
         reply = str(raw_reply if raw_reply is not None else "").strip()
         option_match = _device_option if _device_type_choice(d) else match_option
         if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and option_match(d["options"], reply) is None):
@@ -734,7 +930,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             continue
         form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group,
                          job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
-                         multi=is_chip_list)
+                         multi=is_chip_list, options=opts if d.get("options") else None)
         F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
         n += 1
     return n
@@ -783,6 +979,15 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return unresolved("choose the phone device type in the app")
     if kind == "checkbox" and d.get("checked"):
         return ("skip", None, "prefilled")
+
+    if kind in ("radio", "select", "text", "textarea"):
+        has = _presence_answer(label, opts, F)
+        if has is not None:
+            if opts:
+                return ("select" if kind == "select" else "choose", yesno(opts, has), "skill experience")
+            return "fill", "Yes" if has else "No", "skill experience"
+        if it == "based_in":
+            return unresolved("current location does not settle this")
 
     threshold = skill_threshold(label) if kind in ("radio", "select", "text", "textarea") else None
     total = total_threshold(label) if it == "years" else None
@@ -945,6 +1150,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             else:
                 i = nearest_numeric(opts, float(days), parse_days)
             return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
+        if re.search(r"\bweeks?\b", norm(label)) and not re.search(r"\bdays?\b", norm(label)):
+            if float(days) % 7:
+                return unresolved("the notice period is not a whole number of weeks")
+            days = float(days) / 7
         value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
     elif it == "skill_years" and (skill := month_skill(label)):
         duration = verified_skill_years(F, skill)
@@ -956,7 +1165,15 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("select" if kind == "select" else "choose", i, "skill_months") if i is not None else unresolved("no containing month range")
         value = format(months, "g")
     elif it == "skill_years" and not skill_question(label):
-        # A compound requirement has no shared skill key. Keep it exact or ask the owner.
+        # Several skills in one question: every one needs its own recorded duration, and the lowest is the answer.
+        listed = experience_skills(label)
+        durations = [verified_skill_years(F, skill) for skill in listed or ()]
+        if durations and None not in durations:
+            if opts:
+                i = containing_range(opts, min(durations))
+                return ("select" if kind == "select" else "choose", i, "skill_years") if i is not None else unresolved("no containing experience range")
+            return "fill", format(min(durations), "g"), "skill_years"
+        # Otherwise a compound requirement has no shared skill key. Keep it exact or ask the owner.
         role_years = _own_role_years(label, F)
         if role_years is not None:
             if opts:
@@ -1014,6 +1231,12 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         wants = {"linkedin": ["linkedin"], "naukri": ["naukri"], "career": ["company website", "career", "website"]}.get(source, [raw_source])
         if opts:
             i = pick_option(opts, wants)
+            boards = ("linkedin", "naukri", "indeed", "glassdoor", "monster", "instahyre", "shine", "foundit")
+            board = next((b for b in boards if b in raw_source), "")
+            if i is None and board:  # the exact site is not listed: "Job Board" is still the true source
+                i = pick_option(opts, [board, "job board", "online job board", "job boards", "job portal", "job site"])
+            elif i is None and source == "career":
+                i = pick_option(opts, ["corporate website", "careers page", "career site"])
             return ("select" if kind == "select" else "choose", i, "source") if i is not None else unresolved("source options")
         value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else raw_source)
     elif it in ("nationality", "earliest_start_date", "last_working_day", "work_mode", "reason_for_change"):
@@ -1061,6 +1284,10 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if it == "can_join_immediately" and want_yes is None and F.get("notice_days") not in (None, ""):
             want_yes = number(F["notice_days"], 180) == 0
     elif it in ("work_auth", "sponsorship", "adult"):
+        asked = norm(label)
+        if (re.search(r"\b(?:spouse|partner|wife|husband|child|children|dependents?|dependants?|parents?|father|mother)\b", asked)
+                or it == "work_auth" and re.search(r"\b(?:lack\w*|unable|ineligible|unauthori[sz]ed|barred|prohibited)\b", asked)):
+            return unresolved("asks about someone else, or the other way round")
         want_yes = explicit_bool(F.get(it))
         residence = _authorization_countries(F.get("country"), profile=True)
         if it == "work_auth":
@@ -1132,7 +1359,8 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
     elif it == "prev_employee":
         employment_label = norm(label)
-        if _EMPLOYMENT_TYPE_RX.search(employment_label):
+        types = set(_EMPLOYMENT_TYPE_RX.findall(employment_label))
+        if types and len(types) < 3 and "including" not in employment_label:  # "in any capacity" needs no type
             return unresolved("employment type is not in the profile")
         asks_current = bool(CURRENT_EMPLOYMENT_RX.search(employment_label))
         company = _employment_target(employment_label, job, current=asks_current)
@@ -1163,6 +1391,9 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                 want_yes = False
             elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:
                 want_yes = False
+        if (want_yes is False and not opts and kind in ("text", "textarea")
+                and re.search(r"\bif no\b\W*(?:please )?(?:mention|enter|write|type|put|say|state)\W*n\W?a\b", employment_label)):
+            return "fill", "NA", "yes/no"
     if want_yes is not None:
         if opts:
             i = yesno(opts, want_yes)
@@ -1191,8 +1422,20 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             if opts:
                 i = pick_option(opts, [ans])
                 return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("llm answer not an option")
-            return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, "llm")
+            if d.get("maxlength"):
+                from master_profile_qa import _fit
+                ans = _fit(ans, d["maxlength"])  # whole sentences, never cut in the middle of a word
+            return ("fill", ans, "llm") if ans else unresolved("the drafted answer is longer than the field")
     return unresolved("cannot answer from the profile")
+
+
+def _notice_start(F: dict) -> str:
+    """Today plus the recorded notice period (YYYY-MM-DD): the first day the candidate can start. '' when unknown."""
+    from datetime import date, timedelta
+    days = number(F.get("notice_days"), 180)
+    if days is None or explicit_bool(F.get("serving_notice")) is True:
+        return ""
+    return (date.today() + timedelta(days=int(days))).isoformat()
 
 
 def containing_range(options: list, value: float):

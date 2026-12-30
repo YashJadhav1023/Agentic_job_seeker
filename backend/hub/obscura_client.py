@@ -32,6 +32,9 @@ OBSCURA_PORT = int(os.environ.get("JOBHUB_OBSCURA_PORT", "9222"))
 OBSCURA_BIN = os.environ.get("JOBHUB_OBSCURA_BIN", "obscura")
 OBSCURA_URL = f"http://{OBSCURA_HOST}:{OBSCURA_PORT}"
 MAX_FETCH_BYTES = 2_000_000
+# The owner's own sign-ins live in one Chromium profile each. A second browser with an exported copy of the cookies
+# works with an old session, renews it behind the profile's back, and makes the site end it: always use the profile.
+OWNER_SIGN_INS = frozenset({"linkedin", "naukri", "indeed"})
 
 
 def is_obscura_available() -> bool:
@@ -139,7 +142,7 @@ def _context_opts(platform: str | None, kwargs: dict) -> dict:
 
 def sync_obscura_context(p, platform: str | None = None, **kwargs):
     """Create a Playwright sync context connected to Obscura over CDP, or None if unavailable."""
-    if not is_obscura_available():
+    if platform in OWNER_SIGN_INS or not is_obscura_available():
         return None
     try:
         browser = p.chromium.connect_over_cdp(OBSCURA_URL)
@@ -153,7 +156,7 @@ def sync_obscura_context(p, platform: str | None = None, **kwargs):
 
 async def async_obscura_context(pw, platform: str | None = None, **kwargs):
     """Create a Playwright async context connected to Obscura over CDP, or None if unavailable."""
-    if not is_obscura_available():
+    if platform in OWNER_SIGN_INS or not is_obscura_available():
         return None
     try:
         browser = await pw.chromium.connect_over_cdp(OBSCURA_URL)

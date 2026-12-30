@@ -251,7 +251,7 @@ NO_LLM = {"captcha", "first", "last", "name", "middle", "email", "phone", "linke
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "serving_notice", "last_working_day", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill", "f2f_interview"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill", "f2f_interview", "based_in"}
 
 SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
               r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
@@ -279,7 +279,7 @@ SCREENING_RULES = [
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
     ("last_working_day", re.compile(r"^(?:(?:what is|what was|when is|when was) (?:your )?)?last working (?:day|date)[? :*]*$")),
     ("can_join_immediately", re.compile(r"(?:can|could|able to|available to|ready to|willing to|i can) .{0,15}(?:join|start)(?: work)? (?:immediately|right away)|immediate joiner")),
-    ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),
+    ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential|desired) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),
     ("work_mode", re.compile(r"(?:prefer(?:red)?|desired|what).{0,20}(?:work mode|work arrangement|working model|work setup|work location type)|\bwork mode\b")),
     ("willing_to_travel_percent", re.compile(r"(?:percent(?:age)?|%|how much).{0,45}travel|travel.{0,45}(?:percent(?:age)?|%)")),
     ("night_shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}night shifts?")),
@@ -291,7 +291,7 @@ SCREENING_RULES = [
 ]
 
 
-DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|race|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
+DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|\brace\b|racial|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
                             r"date of birth|\bdob\b|\bage\b|nationality|citizenship status|transgender", re.I)
 DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|want) to|rather not|choose not|not to (say|answer|disclose|identify)|"
                         r"no response|not specified|undisclosed", re.I)
@@ -341,9 +341,10 @@ RULES = [
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),
     ("relocate", RELOCATE_RX),
-    ("adult", re.compile(r"(at least|over|above) 18|18 years|legal age")),
-    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee")),
-    ("hear", re.compile(r"how did you (hear|find|learn)|where did you (hear|find)|source of|referr?ed by|referral")),
+    ("adult", re.compile(r"(at least|over|above) (the age of )?18|18 years|legal age|\b18 ?(\+|(or|and) (older|over|above)\b)")),
+    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee|"
+                                r"\bhave you (been )?(worked|employed) (for|at|by) .{1,80}\b(in the past|before|previously)\b|\bex[- ][\w&. -]{2,40} employee\b")),
+    ("hear", re.compile(r"how did you (first )?(hear|find|learn|discover|come (across|to know)|get to know)|(application|referral|job) source\b|where did you (hear|find)|source of|referr?ed by|referral")),
     ("degree_level", re.compile(r"highest (level of )?(education|qualification|degree)|education level|qualification")),
     ("branch", re.compile(r"\bbranch\b|speciali[sz]ation|\bstream\b|\bmajor\b|field of study|discipline")),
     ("degree", re.compile(r"degree|course")),
@@ -414,7 +415,10 @@ def intent(d: dict) -> str | None:
         # be attached to a cover letter, identity document or unrelated attachment slot.
         raw = " ".join(str(d.get(k) or "") for k in ("label", "name", "id"))
         b = norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", raw).replace("_", " ").replace("-", " "))
-        if re.search(r"cover\s*letter", b):
+        if re.search(r"(?:resume|résumé|\bcv\b|curriculum(?: vitae)?)\s*(?:\(.{0,20}\)\s*)?(?:and|&|\+|,|/)\s*(?:an? |your )?cover\s*letter", b):
+            return "resume"  # one slot for both documents
+        if re.search(r"cover\s*letter|motivation(?:al)? letter|motivationsschreiben|anschreiben|lettre de motivation|"
+                     r"carta de (?:presentaci[oó]n|motivaci[oó]n)", b):
             return "cover_file"
         if re.search(r"\b(passport|identity|certificate|transcript|photograph|photo|portfolio)\b", b):
             return None
@@ -454,8 +458,8 @@ def intent(d: dict) -> str | None:
     if re.fullmatch(r"zip\s*[:*]?", label):
         return "postal_code"
     # A request for an example is a writing task, even if it says "experience with AWS".
-    if (re.match(r"^(?:please )?(?:briefly )?(?:describe|explain|summari[sz]e|tell us about) your "
-                 r"(?:(?:work |professional |hands.on )?experience (?:with|in|on|using) |current (?:role|job|position)\b)", label)
+    if (re.match(r"^(?:please )?(?:briefly )?(?:describe|explain|outline|summari[sz]e|tell us about) your (?:own )?"
+                 r"(?:(?:(?:work|professional|hands.on|practical|relevant) )*(?:experience|knowledge) (?:with|in|on|using|of) |current (?:role|job|position)\b)", label)
             and not re.search(r"\b(?:years?|yrs?|months?|duration|how long)\b", label)):
         return None
     if total_threshold(label) or re.fullmatch(r"(?:what is your )?(?:total|overall)(?: work| professional)? experience \(?(?:in )?months?\)?[?* ]*", label):
@@ -466,6 +470,16 @@ def intent(d: dict) -> str | None:
         return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
+    adult = next(rx for name, rx in RULES if name == "adult")
+    if adult.search(label) and re.search(r"^(?:are you|i am|i confirm|you are|do you confirm)\b", label) and not re.search(
+            r"\b(?:gender|race|disabilit\w*|veteran|nationality|consent|agree)\b", label):
+        return "adult"  # "18 years of age" is not a question about the exact age
+    if re.search(r"\b(?:require|need)\b.{0,40}\bsponsor\w* to work in\b", label):
+        return "sponsorship"
+    if (re.search(r"\bstart date\b", label) and re.search(r"\b(?:previous|last|recent|current) (?:job|role|position|employe\w*|company)\b|"
+                                                          r"\b(?:employment|education|school|degree|university|college|course)\b", label)
+            and not re.search(r"\b(?:earliest|available|preferred|expected|desired)\b", label)):
+        return None  # a date from the work or study history, not when the candidate can start
     screening = _screening_intent(label)
     if screening is not None:
         return screening
@@ -493,7 +507,9 @@ def parse_days(text: str):
     m = re.search(r"(\d+(?:\.\d+)?)\s*(day|week|month|mo\b|yr|year)", t)
     if not m:
         m2 = re.fullmatch(r"\D*(\d+)\D*", t)
-        return int(m2.group(1)) if m2 else None
+        # "3 Monate": a unit this table does not know is not a number of days.
+        known = r"(?:notice|period|official|serving|within|less|fewer|more|than|up|to|over|under|above|below|or|and|max|maximum|about|approx)"
+        return int(m2.group(1)) if m2 and not re.search(r"[^\W\d_]", re.sub(rf"\b{known}\b", "", t)) else None
     n, unit = float(m.group(1)), m.group(2)
     return n * {"day": 1, "week": 7, "month": 30, "mo": 30, "yr": 365, "year": 365}[unit]
 

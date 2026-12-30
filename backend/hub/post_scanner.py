@@ -254,7 +254,12 @@ SCROLL_JS = """() => { const hs = [...document.querySelectorAll('h2')].filter(h 
 async def _collect(page, url: str, scrolls: int, label: str, max_posts: int = 80) -> list:
     await page.goto(url, wait_until="domcontentloaded", timeout=60000)
     await page.wait_for_timeout(7000)
-    if any(x in page.url for x in ("login", "authwall", "checkpoint")):
+    import session_check
+    state = session_check.classify("linkedin", {"url": page.url})[0]  # the path only: a search for "login" is no sign-in page
+    if state == "challenge":
+        raise PermissionError("LinkedIn wants to check that it is you - open its sign-in from the app and finish the check")
+    if state == "expired":
+        session_check.doubt("linkedin")
         raise PermissionError("LinkedIn session expired - run login_platform('linkedin')")
     last, stale = 0, 0
     for _ in range(max(1, scrolls)):
@@ -285,7 +290,9 @@ async def scan(queries, sc: dict | None = None):
     p = core.load_profile()
     sc = sc or scan_cfg(p)
     raw, seen_now = [], set()
+    import login_helper
     import obscura_client
+    login_helper.keep_session("linkedin", core.ROOT / ".profiles" / "linkedin")
     async with async_playwright() as pw:
         ctx = await obscura_client.async_obscura_context(pw, platform="linkedin", user_agent=UA, viewport={"width": 1366, "height": 900})
         if not ctx:
@@ -315,6 +322,9 @@ async def scan(queries, sc: dict | None = None):
                 post["fp"] = fp
                 raw.append(post)
                 new += 1
+            if posts:
+                import session_check
+                session_check.record_use("linkedin")  # posts are shown only to a signed-in member
             SCAN_STATS["queries"] += 1
             SCAN_STATS["posts"] += len(posts)
             SCAN_STATS["new"] += new

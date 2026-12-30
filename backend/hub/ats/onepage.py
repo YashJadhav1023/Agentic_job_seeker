@@ -229,13 +229,13 @@ def _ashby_comboboxes(scope, F: dict, job: dict, ask) -> list:
 
 
 def _ashby_dates(F: dict, scope) -> list:
-    """Only a strict YYYY-MM-DD earliest_start_date fact fills a start date; otherwise optional pickers stay empty and a
-    required one goes to the user."""
+    """Only a recorded YYYY-MM-DD start date (or, when required, the notice period) fills a start date; otherwise optional
+    pickers stay empty and a required one goes to the user."""
     missing = []
-    parts = kit.iso_date_parts(F.get("earliest_start_date"))
     for w in kit.widgets(scope, 'input[placeholder="Pick date..."]'):
         loc = kit.at(scope, w)
         kit.mark(loc)
+        parts = kit.start_date_parts(F, bool(w["required"]))
         if not w["value"] and parts and re.search(START_DATE_RX, w["label"], re.I) and not re.search(r"birth|end|attended", w["label"], re.I):
             kit.type_into(scope, loc, "-".join(parts))
             try:

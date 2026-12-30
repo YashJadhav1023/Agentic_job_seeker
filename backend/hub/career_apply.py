@@ -273,6 +273,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         tid = task_ids.get(j["id"])
         if tid:
             r.update(selected_apply.normalize_outcome(r, dry))
+            selected_apply.stamp_answers(j, r, dry, profile)
             r.update(state=selected_apply.result_state(r), application_method="career", dry_run=dry)
         if on_result is not None:
             on_result(j, r)

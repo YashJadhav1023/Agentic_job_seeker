@@ -55,7 +55,10 @@ def form_answer(a):
             rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
             comp = rows[0].get("company", "") if rows else ""
             scope = rows[0].get("scope", "") if rows else ""
-            selected_apply.release_qa_holds(company=comp, scope=scope)
+            if not rows or str(rows[0].get("answer") or "").strip():  # a "No" to a confirmation answers nothing yet
+                import question_guard
+                selected_apply.release_qa_holds(company=comp, scope=scope)
+                question_guard.release_waiting(qid)
         return {"saved": saved}
     except ValueError as e:
         return {"error": str(e)}

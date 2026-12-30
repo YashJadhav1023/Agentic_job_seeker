@@ -230,7 +230,8 @@ def test_generate_master_prompt_draft_only_and_uses_primary_only(tmp_path, monke
         prof, brief="3 yrs AWS/EKS", resume_text="Migrated 4 services to EKS with Terraform", cfg=prof["llm"]
     )
     assert out["saved"] is False
-    assert out["missing_items"] == ["Expected CTC unit"]
+    assert "Expected CTC unit" in out["missing_items"]
+    assert out["missing_items"][0] == "What is your current annual CTC, with currency?"
     assert calls[0]["primary_only"] is True
     assert calls[0]["retries"] == 0
     assert "DATA — USER BRIEF" in calls[0]["prompt"]
@@ -456,7 +457,7 @@ def test_salary_requires_explicit_unambiguous_unit_and_preserves_employer_checks
     ("Notice period: 30 days", "What is your notice period in days?", "30"),
     ("Serving notice: No\nNotice period: 30 days", "Are you serving notice?", "No"),
     ("Last working day: 2026-09-14", "When is your last working day?", "2026-09-14"),
-    ("Earliest start date: 2026-09-15", "Earliest start date", "2026-09-15"),
+    ("Earliest start date: 2035-09-15", "Earliest start date", "2035-09-15"),
     ("Can join immediately: No", "Can you join immediately?", "No"),
     ("Work mode: Hybrid", "What is your preferred work mode?", "Hybrid"),
     ("Willing to relocate: Yes", "Are you willing to relocate?", "Yes"),
@@ -484,6 +485,6 @@ def test_dont_fill_the_wrong_kind_of_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("must not call AI"))
     questions = [{"question": "Phone type"}, {"question": "Device type"},
                  {"question": "Total years of experience", "options": ["3-4", "5+"]},
-                 {"question": "How many years of experience do you have with Docker and Kubernetes?"}]
+                 {"question": "How many years of experience do you have with Docker and Pulumi?"}]
     assert all(r["status"] == "needs_user" for r in mpq.answer_questions(questions, profile=prof))
     assert form_qa.answer_key("Months of experience with Docker") != form_qa.answer_key("Years of experience with Docker")

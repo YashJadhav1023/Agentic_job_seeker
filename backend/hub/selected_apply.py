@@ -235,7 +235,7 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
             import logging
             logging.getLogger(__name__).warning("Could not record timed-out form question: %s", type(exc).__name__)
         out = {"status": "unresolved", "reason_code": "answer_pending", "submission_attempted": False,
-               "submission_confirmed": False,
+               "submission_confirmed": False, "missing_fields": [{"label": waiting[:300], "kind": "text", "options": []}],
                "reason": f'The form waited for your answer to "{waiting[:160]}" past the {limit:g} s job limit. '
                          "Answer it in the app, then retry this posting."}
         if last_stage:
@@ -452,7 +452,10 @@ def _active_hold(db, method: str, target: str, dry: bool, *, profile: dict | Non
     company = (job or {}).get("company") or hold.get("company") or ""
     if profile is not None and hold.get("profile_fp") and _profile_fingerprint(profile) != hold["profile_fp"]:
         return None
-    if hold.get("qa_fp") and _qa_fingerprint(company, db=db) != hold["qa_fp"]:
+    # The same location as when the hold was written: without it an employer's country answers looked like a change
+    # and released the hold at once.
+    location = hold["location"] if "location" in hold else (job or {}).get("location") or ""
+    if hold.get("qa_fp") and _qa_fingerprint(company, db=db, location=location) != hold["qa_fp"]:
         return None
     try:
         until = _utc_time(hold["until"])
@@ -675,6 +678,7 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
             "job_id": job_id,
             "title": title,
             "company": company,
+            "location": location,
             "held_at": now.isoformat(),
             "until": (now + hold_delta).isoformat(),
             "profile_fp": profile_fp,
@@ -683,8 +687,150 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
         })
 
 
+# Stops that only wait for answers. Everything else (a refused site, a missing upload, a stuck step) is not one.
+_ANSWER_STOP_CODES = ("ats_unanswered", "input_required", "answer_pending", "submit_disabled")
+ANSWERS_READY = "answers_ready"  # reason_code of a stopped task that was reopened because its answers now exist
+_SWEEP_KEY = "answers_ready_sweep"
+_SWEEP_LIMIT = 200
+
+
+def _stopped_fields(result: dict, saved: dict | None = None) -> list[dict]:
+    """The questions a stopped task waited for; [] when they are not known exactly."""
+    fields = result.get("missing_fields")
+    if isinstance(fields, list):
+        return [f for f in fields if isinstance(f, dict) and str(f.get("label") or "").strip()]
+    # Tasks stopped before missing_fields existed kept the ATS labels or the one question they waited for.
+    labels = [str(q) for q in result.get("missing_questions") or [] if str(q).strip()]
+    if not labels and result.get("reason_code") == "answer_pending":
+        found = re.search(r'waited for your answer to "(.+)" past the ', str(result.get("reason") or ""))
+        labels = [found[1]] if found and len(found[1]) < 160 else []
+    options = saved or {}
+    return [{"label": label, "options": options.get(label) or [], "kind": "select" if options.get(label) else "text"}
+            for label in labels]
+
+
+def _answers_signature(job: dict, result: dict, profile: dict, saved_options: dict | None = None) -> str:
+    """Fingerprint of the answers that now cover every question this task stopped on, or "" while one is missing.
+    The form filler's own rules decide (no model): sensitive questions still need the owner's explicit answer."""
+    import career_apply
+    import form_qa
+    fields = _stopped_fields(result, saved_options)
+    if not fields:
+        return ""
+    facts = career_apply.facts(profile, "")
+    aliases = form_qa.greenhouse_company_aliases(job, http=lambda *a, **k: None)
+    where = {"company": job.get("company") or "", "aliases": aliases, "location": job.get("location") or ""}
+    facts["qa"] = form_qa.answers(**where)
+    facts["qa_context"] = form_qa.answer_contexts(**where)
+    out = []
+    for f in fields:
+        options = [{"text": str(o), "value": str(o)} for o in f.get("options") or []]
+        desc = {"kind": f.get("kind") or ("select" if options else "text"), "label": f["label"], "group": f.get("group") or "",
+                "name": "", "required": True, "options": options}
+        action, value, note = career_apply.decide(desc, facts, job)
+        if action in ("unresolved", "skip"):
+            return ""
+        if note == "notice period":  # today plus the notice period: another date every day, still the same answer
+            value = f"notice {facts.get('notice_days')}"
+        out.append([f["label"], action, str(value)])
+    return hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()
+
+
+def stamp_answers(job: dict | None, result: dict, dry: bool, profile: dict | None = None) -> None:
+    """Record which answers a stopped task already had, so only a later change in them can reopen it."""
+    if dry or not job or result.get("submission_attempted") is not False or result.get("status") not in ("unresolved", "requires_input"):
+        return
+    if result.get("reason_code") == "answer_pending":
+        return  # the form timed out while waiting; an answer saved in that moment was never used by it
+    try:
+        result["answers_sig"] = _answers_signature(job, result, profile if profile is not None else core.load_profile())
+    except Exception as exc:  # noqa: BLE001 - without the stamp the task may be reopened once too often, never sent twice
+        print(f"answers stamp skipped: {type(exc).__name__}", flush=True)
+
+
+def requeue_answered_jobs(profile: dict | None = None) -> list[int]:
+    """Reopen jobs that stopped only for answers which now all exist: requires_input -> retryable, holds removed.
+    The next normal run retries them within its own caps and guards. Once per change in a job's answers: the retry's
+    own stop records the answers it had (answers_sig). Never when anything may have been submitted."""
+    profile = core.load_profile() if profile is None else profile
+    with core.db() as db:
+        rows = [dict(r) for r in db.execute(
+            "SELECT t.id AS task_id,t.method,t.target_url,t.result,t.updated_at,j.* FROM application_tasks t "
+            "JOIN jobs j ON j.id=t.job_id WHERE t.state='requires_input' AND t.dry_run=0 "
+            "AND j.status IN ('scored','no_contact') "
+            "AND t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=t.job_id AND state<>'cancelled') "
+            "ORDER BY t.id DESC LIMIT ?", (_SWEEP_LIMIT,))]
+        saved_options, answered = {}, []
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='form_qa'").fetchone():
+            for q in db.execute("SELECT question,options,answer,scope FROM form_qa"):
+                try:
+                    saved_options[q["question"]] = json.loads(q["options"] or "[]")
+                except (ValueError, TypeError):
+                    pass
+                answered.append([q["question"], q["scope"], q["answer"] or ""])
+    # Nothing to decide again until a fact, an answer or the set of stopped tasks changes.
+    sweep = hashlib.sha256(json.dumps([_profile_fingerprint(profile), sorted(answered), [r["task_id"] for r in rows]],
+                                      default=str).encode()).hexdigest()
+    if not rows or core.kv_get(_SWEEP_KEY) == sweep:
+        return []
+    reopened = []
+    for row in rows:
+        result = _parse_task_result(row["result"])
+        if (result.get("reason_code") not in _ANSWER_STOP_CODES or result.get("submission_attempted") is not False
+                or result.get("submission_confirmed") is True or result.get("status") not in ("unresolved", "requires_input")):
+            continue
+        job = {k: v for k, v in row.items() if k not in ("task_id", "method", "target_url", "result")}
+        try:
+            signature = _answers_signature(job, result, profile, saved_options)
+        except Exception as exc:  # noqa: BLE001 - one unreadable question must not hold back the other jobs
+            print(f"answered-job check skipped job {row['id']}: {type(exc).__name__}", flush=True)
+            continue
+        if not signature:
+            continue
+        with core.db() as db:
+            used = {past.get(k) for r in db.execute("SELECT result FROM application_tasks WHERE job_id=? AND dry_run=0", (row["id"],))
+                    if (past := _parse_task_result(r["result"])) for k in ("answers_sig", "reopened_sig")}
+        if signature in used:  # an attempt already had these answers, however it ended
+            continue
+        new = {k: v for k, v in result.items() if k not in ("missing_questions",)}
+        new.update(reason_code=ANSWERS_READY, stopped_code=result.get("reason_code"), state="retryable",
+                   reopened_sig=signature,
+                   reason="Your saved answers now cover every question this form asked. It will be retried in the next run.")
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if _submission_guard(db, job, row["target_url"]):
+                continue
+            new["attempts_before"] = db.execute("SELECT COUNT(*) FROM form_attempts WHERE dry=0 AND job_id=?", (row["id"],)).fetchone()[0]
+            changed = db.execute("UPDATE application_tasks SET state='retryable',result=?,updated_at=? "
+                                 "WHERE id=? AND state='requires_input' AND result=?",
+                                 (json.dumps(new), core.now_iso(), row["task_id"], row["result"])).rowcount
+            if not changed:
+                continue
+            targets = {row["target_url"], row["url"] or "", row["apply_url"] or ""} - {""}
+            db.executemany("DELETE FROM kv WHERE key=?", [(_hold_key(row["method"], t, False),) for t in targets])
+        reopened.append(row["id"])
+    core.kv_set(_SWEEP_KEY, sweep)
+    return reopened
+
+
+def answers_reopened(db) -> dict[int, int]:
+    """{job id: how many live attempts it had when new answers last reopened it}. Those lacked the answers, so they do
+    not count against the job's attempt limit or its pause between attempts; later ones do."""
+    out = {}
+    for row in db.execute("SELECT job_id,result FROM application_tasks WHERE dry_run=0 AND result LIKE '%\"attempts_before\"%' ORDER BY id"):
+        result = _parse_task_result(row["result"])
+        if result.get("reason_code") == ANSWERS_READY and isinstance(result.get("attempts_before"), int):
+            out[row["job_id"]] = result["attempts_before"]
+    return out
+
+
 def sync_closed_jobs() -> int:
-    """Archive jobs whose latest application attempt is closed (never touches applied/emailed/unconfirmed)."""
+    """Queue upkeep before a live run plans its retries: archive jobs whose latest application attempt is closed (never
+    touches applied/emailed/unconfirmed) and reopen the ones that only waited for answers that now exist."""
+    try:
+        requeue_answered_jobs()
+    except Exception as exc:  # noqa: BLE001 - upkeep must not stop the run; the jobs stay held
+        print(f"answered-job check skipped: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
     now = core.now_iso()
     with core.db() as db:
         cur = db.execute(
@@ -832,6 +978,7 @@ def review_reason(result, method, url):
             "no_signin_button": "The Sign In control was unavailable on this page.",
             "no_signup_link": "This page requires an existing account. Sign in to continue.",
             "password_recovery": "Finish resetting your password and sign in with the existing account.",
+            "owner_account": "You use your own account there and its saved sign-in ended. Only you can sign in again.",
         }.get(result.get("account_issue"), "Open the site on your phone to finish signing in.")
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": f"Automatic sign-up/sign-in could not finish on {site_label}. {detail} {url}"}
@@ -1320,7 +1467,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         with core.db() as db:
             used = _used_today(db)
         remaining = max(0, core.apply_limits(profile)[0] - used)
-    per_platform = max(0, int(limits.get("max_applies_per_run_per_platform", 5)))
+    per_platform = core.run_limit(limits.get("max_applies_per_run_per_platform", 5), 5)  # null = no limit
     method_limits = {"career": max(0, int(config.get("career_apply_max_per_run", 3))),
                      "linkedin": per_platform, "naukri": per_platform}
     routes, skipped, counts = [], [], Counter()
@@ -1687,10 +1834,17 @@ class BrowserExecutor:
                     cookies = self.context.cookies([f"https://www.{method}.com/"])
                     signed_in = any(c.get("name") in login_helper.SIGNED_IN[method] and c.get("value") and
                                     (c.get("expires", -1) <= 0 or c["expires"] > time.time()) for c in cookies)
-                except Exception:
-                    signed_in = False
+                except Exception:  # the browser died, which says nothing about the sign-in: start a fresh one below
+                    try:
+                        self.close()
+                    except Exception:  # noqa: BLE001 - it was already gone
+                        self.context = self.playwright = None
+                    self.method = None
+                    signed_in = True
             else:
-                signed_in = login_helper.has_cookie(core.ROOT / ".profiles" / method, login_helper.SIGNED_IN[method])
+                store = core.ROOT / ".profiles" / method
+                signed_in = (login_helper.has_cookie(store, login_helper.SIGNED_IN[method])
+                             or login_helper.cookie_state(store, login_helper.SIGNED_IN[method]) == "unreadable")
             if not signed_in:
                 return {"status": "login", "reason": f"Link or refresh your {method.title()} account, then retry this posting.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
@@ -1718,6 +1872,7 @@ class BrowserExecutor:
                 # Keep dispatcher and scheduler sweeps out until Chromium owns the profile.
                 with core.profile_lock(profile_dir.resolve()):
                     core.clear_stale_browser_locks(profile_dir)
+                    login_helper.keep_session(method, profile_dir)
                     try:
                         self.context = _launch_persistent()
                     except Exception:
@@ -1757,6 +1912,9 @@ class BrowserExecutor:
         if method == "career" and not dry:
             try:
                 import career_sessions
+                import site_accounts
+                if result.get("submission_confirmed") is True:
+                    site_accounts.note_application(result.get("verified_url") or result.get("url") or job.get("url") or "")
                 career_sessions.save_from(
                     self.context,
                     result.get("verified_url") or result.get("url") or job.get("url") or "",
@@ -2014,6 +2172,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                         result = _within(ends, execute, job, task["method"], dry)
                     if not isinstance(result, dict) or not result.get("status"):
                         raise ValueError("The form runner returned an invalid result")
+                    if executor is not None and task["method"] in ("linkedin", "naukri") and result.get("submission_confirmed") is True:
+                        import session_check
+                        session_check.record_use(task["method"])
                     # Same test as before this round: a captcha, restriction, rate limit, refusal or expired sign-in pauses
                     # the platform. LinkedIn behaves exactly as before.
                     _blocked = (result.get("status") in ("captcha", "restricted", "login")
@@ -2220,6 +2381,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
             result = review_reason(normalize_outcome(result, dry), task["method"], task["target_url"])
             result["elapsed_sec"] = round(max(0.0, time.monotonic() - task_started), 3)
             result.update(job_id=task["job_id"], application_method=task["method"], dry_run=dry)
+            stamp_answers(job, result, dry, profile)
             state = result_state(result)
             result["state"] = state
             if job:

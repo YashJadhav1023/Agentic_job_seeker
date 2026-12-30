@@ -88,7 +88,7 @@ def test_autopilot_run_discovers_indeed_and_skips_indeed_apply(monkeypatch):
 
     assert len(seen_indeed) == 1
     assert seen_indeed[0]["profile"] is profile
-    assert seen_indeed[0]["limit"] == 100  # capped at min(budget, 100)
+    assert seen_indeed[0]["limit"] == 120  # Indeed handoffs have no cap of their own
     assert seen_indeed[0]["dry_run"] is True
     assert seen_indeed[0]["hours_old"] == 72  # 24 * 3
     assert seen_indeed[0]["emit"] is autopilot.log

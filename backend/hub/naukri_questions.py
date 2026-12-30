@@ -174,9 +174,9 @@ def _descriptor(st: dict) -> dict:
 
 def _skill_years(label: str) -> str:
     """'How many years of experience do you have in Kubernetes?' -> 'Kubernetes' ('' when not a skill-specific ask)."""
-    from screening_answers import skill_threshold
-    if skill_threshold(label):
-        return ""  # Yes/no cutoffs are not requests for a number.
+    from screening_answers import month_skill, skill_threshold
+    if skill_threshold(label) or month_skill(label):
+        return ""  # Yes/no cutoffs are not requests for a number, and months are never answered with years.
     for rx in SKILL_YEARS_RX:
         m = rx.search(label or "")
         if m:
@@ -228,8 +228,24 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
     # decide() then picks the range option that contains it.
     numeric = bool(skill_question(store))
     opts = [] if numeric else [o["text"] for o in d["options"]]
+    meta = {"key": store, "max_value": 50} if numeric else {"key": store, "choices": opts}
+
+    def resolved():
+        # Another job, or the owner in the app, may have answered while this one waited for its turn.
+        where = {"location": job.get("location", "")}
+        fresh = dict(F, qa={**(F.get("qa") or {}), **form_qa.answers(job.get("company", ""), **where)})
+        if _decide(d, fresh, job, None) is None:
+            return False
+        F.setdefault("qa", {}).update(fresh["qa"])
+        return True
+
     try:
-        reply = str(ask_user(label, opts) or "").strip()
+        import attention
+        import question_guard
+        raw = question_guard.ask(ask_user, label, opts, meta=meta, job=job, resolved=resolved, label=store)
+        if raw is attention.RELEASED:
+            return raw
+        reply = str(raw or "").strip()
     except Exception:  # noqa: BLE001 - a broken question channel is the same as no answer
         return None
     if not reply or (opts and match_option(d["options"], reply) is None):

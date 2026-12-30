@@ -14,6 +14,12 @@ import form_layouts
 
 # Per application, including concurrent accounts that use the same portal.
 _actions = ContextVar("account_layout_actions", default=None)
+# What this run really did to get in (password accepted, account made, code or link used); empty = nothing proven.
+_proof = ContextVar("account_sign_in_proof", default=None)
+WRONG_PASSWORD_RX = re.compile(
+    r"\b(?:wrong|incorrect|invalid)\b[^.\n]{0,40}\b(?:password|credentials)\b|"
+    r"\b(?:password|credentials)\b[^.\n]{0,40}\b(?:(?:is|are|was|were) (?:wrong|incorrect|invalid|not (?:correct|valid|recogni[sz]ed)))",
+    re.I)
 
 FIELDS_JS = r"""
 () => {
@@ -441,6 +447,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         _settle(page)
         b = _blockers(page)
     if b["password"] and EXISTS_RX.search(b["body"]):
+        site_accounts.reject_password(host, pw)  # this password was never set there
         log(f"  account step: sign-up stopped on {host} (account_exists)")
         return "failed"  # an account we do not know the password of: the user signs in
     if b["password"] and PW_RULE_RX.search(b["body"]):
@@ -454,6 +461,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         return "failed"  # still the sign-up form (a field the site rejected): no account was made
     if site_accounts.confirm(host):
         log(f"  🔑 created an account on {host}")
+        _proven()
     else:  # N12: another lane's claim replaced this one meanwhile; its saved password is left as it is
         log(f"  account step: the saved sign-up for {host} belongs to another application; not confirming it")
     return "ok"
@@ -467,7 +475,8 @@ def _wait_leave_password(page, timeout_s: float = 4.0) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         b = _blockers(page)
-        if not b.get("password") or b.get("challenge") or VERIFY_TEXT_RX.search(b.get("body", "")):
+        body = b.get("body", "")
+        if not b.get("password") or b.get("challenge") or VERIFY_TEXT_RX.search(body) or WRONG_PASSWORD_RX.search(body):
             return
         wait(400)
 
@@ -489,8 +498,84 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
             log(f"  account step: sign-in stopped on {host} (no_signin_button)")
         return "failed"
     _settle(page)
-    _wait_leave_password(page)
+    # An unproven password gets one try only, so a slow site must not look like a refusal.
+    _wait_leave_password(page, 15.0 if acct.get("password_unproven") else 4.0)
+    after = _blockers(page) if host else {}
+    if host and not after.get("password") and not after.get("challenge"):
+        _proven()
+        site_accounts.prove_password(host, acct["password"])
+    elif host and after.get("password") and not after.get("challenge") and (
+            acct.get("password_unproven") or WRONG_PASSWORD_RX.search(after.get("body", ""))):
+        site_accounts.reject_password(host, acct["password"])  # one try only: never lock the owner's account
     return "ok"
+
+
+def _proven() -> None:
+    if _proof.get() is not None:
+        _proof.get().append(True)
+
+
+# The whole document: the page header, where most portals keep this control, is outside the form surface.
+SIGN_IN_OFFERED_JS = r"""() => {
+  const all = (root, out) => { for (const e of root.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
+  return all(document, []).some(e => e.matches('button,a,[role=button],input[type=submit],input[type=button]')
+    && !e.disabled && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+    && /^\s*(?:sign|log)[ -]?in\s*$/i.test(e.innerText || e.value || e.getAttribute('aria-label') || ''));
+}"""
+
+
+def _sign_in_offered(page) -> bool:
+    """A plain "Sign in" control is still on the page, so nobody is signed in (a guest form, a finished sign-up)."""
+    import career_apply as ca
+    return any(sc.evaluate(SIGN_IN_OFFERED_JS) for sc in ca._scopes(page) if sc is page or _same_site(page.url, sc.url))
+
+
+def _wall_gone(page) -> bool:
+    b = _blockers(page)
+    body = b.get("body") or ""
+    return bool(body.strip()) and not (
+        b.get("password") or b.get("challenge") or b.get("denied") or VERIFY_TEXT_RX.search(body)
+        or in_account_recovery(page.url, body) or _scope(page, "code")[0] is not None
+        or _email_only_scope(page)[0] is not None or _sign_in_offered(page))
+
+
+def _remember(page, wall_url: str, by_owner: bool, company: str = "") -> bool:
+    """Record a sign-in the program just saw, and save its session at once (the run may still be stopped)."""
+    import career_sessions
+    key = site_accounts.record_sign_in(page.url, wall_url, by_owner=by_owner, company=company)
+    if key:
+        career_sessions.save_from(page.context, page.url)
+        print(f"  account step: signed in on {key.partition('/')[0]}; saved for later applications", flush=True)
+    return bool(key)
+
+
+def note_hand_sign_in(page, wall_url: str, cleared, company: str = "", wait_s: int = 10) -> bool:
+    """The owner's sign-in request ended. A tap on Done is not proof: record it only once cleared() says the wall is
+    gone and the page no longer offers a sign-in. Never raises."""
+    try:
+        for left in range(wait_s, -1, -1):
+            if cleared():
+                return False if _sign_in_offered(page) else _remember(page, wall_url, True, company)
+            if left:
+                page.wait_for_timeout(1000)
+    except Exception as exc:  # noqa: BLE001 - bookkeeping must never stop the application
+        print(f"  account step: sign-in not recorded ({type(exc).__name__})", flush=True)
+    return False
+
+
+def _after_run(page, wall_url: str, result: str, proven: bool) -> None:
+    """Keep what the app shows in step with what this run met on the site. Never raises."""
+    try:
+        if result == "ok":
+            if proven and _wall_gone(page):
+                _remember(page, wall_url, False)
+        elif result in ("failed", "captcha") and not _stopped() and (
+                _blockers(page).get("password") or _email_only_scope(page)[0] is not None):
+            import career_sessions
+            site_accounts.mark_needs_sign_in(wall_url)
+            career_sessions.forget_session(wall_url)
+    except Exception as exc:  # noqa: BLE001 - bookkeeping must never stop the application
+        print(f"  account step: site state not recorded ({type(exc).__name__})", flush=True)
 
 
 def _stopped() -> bool:
@@ -521,6 +606,7 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
             return "failed"
         _settle(page)
+        _proven()
         return "ok"
     mail = wait_mail(host, since) or {}
     if _stopped():  # N1: STOP turned on during the mail wait (up to 180 s): no link is followed, no code typed
@@ -530,6 +616,7 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         _settle(page)
         sc, fields = _scope(page, "code")
         if sc is None:
+            _proven()
             return "ok"
     if sc is None:
         if log:
@@ -548,6 +635,7 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
     if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
         return "failed"
     _settle(page)
+    _proven()
     return "ok"
 
 
@@ -634,8 +722,9 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
 
 def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
     """Remember only account controls that completed a verified same-site transition."""
-    actions = []
-    token = _actions.set(actions)
+    actions, proof = [], []
+    wall_url = getattr(page, "url", "") or ""
+    token, proof_token = _actions.set(actions), _proof.set(proof)
     try:
         result = _run(page, F, host, dry, ask_value, wait_mail, log)
         if actions and not dry:
@@ -646,9 +735,12 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
                                 or _scope(page, "code")[0] is not None or _email_only_scope(page)[0] is not None)
             for plan in set(actions):
                 form_layouts.record_account_action(plan, verified)
+        if not dry and wall_url:
+            _after_run(page, wall_url, result, bool(proof))
         return result
     finally:
         _actions.reset(token)
+        _proof.reset(proof_token)
 
 
 def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
@@ -677,11 +769,13 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
     acct = site_accounts.get(host)
     # A previous manual handoff may already have created the employer account.
     # Do not rotate a pending password, treat it as verified, or start a duplicate signup.
-    if (not acct and site_accounts.pending(host) and _account_origin(page, host)
+    # The same holds where the owner has an own account: only the owner can sign in, a second account is never made.
+    unconfirmed = not acct and site_accounts.pending(host)
+    if (not acct and _account_origin(page, host) and (unconfirmed or site_accounts.owner_managed(page.url))
             and (k is not None or _email_only_scope(page)[0] is None)):
         if k != "login":
             _follow_link(page, SIGNIN_LINK_RX)
-        log(f"  account step: sign-in needed on {host} (unconfirmed_registration)")
+        log(f"  account step: sign-in needed on {host} ({'unconfirmed_registration' if unconfirmed else 'owner_account'})")
         return "failed"
     ask = ask_value or (lambda *a, **k: None)
     mail = wait_mail or (lambda *a, **k: {})

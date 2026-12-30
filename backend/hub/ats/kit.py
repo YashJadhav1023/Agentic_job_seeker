@@ -230,6 +230,18 @@ def city_patterns(F: dict) -> list:
     return pats if city else []
 
 
+def start_date_parts(F: dict, required: bool):
+    """(year, month, day) the candidate can start: the recorded date, else for a required field what decide()
+    derives from the notice period (an optional one stays empty).
+    A page filler must know the same date as decide(), or a field counted as answerable is left empty."""
+    import form_qa
+    from career_apply_decide import _notice_start
+    recorded = F.get("earliest_start_date")
+    if recorded and not form_qa.is_past_date(str(recorded)):
+        return iso_date_parts(recorded)
+    return iso_date_parts(_notice_start(F)) if required else None
+
+
 def iso_date_parts(val) -> tuple[str, str, str] | None:
     """(year, month, day) of a strict YYYY-MM-DD profile date; anything vague or invalid is None (never guessed)."""
     s = val.strip() if isinstance(val, str) else ""

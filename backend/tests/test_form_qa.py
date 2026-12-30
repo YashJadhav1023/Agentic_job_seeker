@@ -44,14 +44,19 @@ def test_passport_possession_is_reusable_but_country_eligibility_is_not():
 
 
 def test_unanswered_questions_and_answers_keep_company_context():
-    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Acme")
-    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Beta")
+    form_qa.record_unanswered("Would you work nights for our company?", ["Yes", "No"], "Acme")
+    form_qa.record_unanswered("Would you work nights for our company?", ["Yes", "No"], "Beta")
     rows = form_qa.pending()
     assert {r["company"] for r in rows} == {"Acme", "Beta"}
     acme = next(r for r in rows if r["company"] == "Acme")
     assert form_qa.save_answer(acme["id"], "No")
     assert form_qa.answers("Acme")[form_qa.key(acme["question"])] == "No"
     assert form_qa.answers("Beta") == {}
+    # A question about the candidate alone is one pending question, whoever asks it (question_guard).
+    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Acme")
+    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Beta")
+    [shared] = [r for r in form_qa.pending() if r["question"] == "Would you work nights?"]
+    assert shared["company"] == "Acme" and shared["also_for"] == ["beta"]
 
 
 def test_legacy_table_migration_preserves_answer_ids_and_adds_context():

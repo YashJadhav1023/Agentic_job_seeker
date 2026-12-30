@@ -10,6 +10,7 @@ import 'tool_run_screen.dart' show requireClientFrom;
 typedef _FormDraft = ({
   bool liveConfirmed,
   bool autopilotSends,
+  bool noApplyLimits,
   String servingNotice,
   String willingToRelocate,
   String workAuth,
@@ -78,6 +79,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   bool _liveConfirmed = false;
   // ON means safety.dry_run_default is false: the scheduled autopilot sends.
   bool _autopilotSends = false;
+  bool _noApplyLimits = false;
+  bool _loadedNoApplyLimits = false;
   String? _msg;
   bool _isError = false;
 
@@ -286,6 +289,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   _FormDraft _captureFormDraft() => (
     liveConfirmed: _liveConfirmed,
     autopilotSends: _autopilotSends,
+    noApplyLimits: _noApplyLimits,
     servingNotice: _servingNotice,
     willingToRelocate: _willingToRelocate,
     workAuth: _workAuth,
@@ -324,6 +328,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       _autopilotSends = draft.autopilotSends;
     }
     if (!_liveConfirmed) _autopilotSends = false;
+    if (draft.noApplyLimits != baseline.noApplyLimits) {
+      _noApplyLimits = draft.noApplyLimits;
+    }
     if (draft.servingNotice != baseline.servingNotice) {
       _servingNotice = draft.servingNotice;
     }
@@ -411,6 +418,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         _safeMap(_profile['safety'])['confirmed_by_user'] == true;
     _autopilotSends =
         _safeMap(_profile['safety'])['dry_run_default'] == false;
+    // In the profile, null means no limit; a missing daily limit blocks live runs.
+    final limits = _safeMap(_profile['limits']);
+    final perRun = _safeMap(_safeMap(_profile['autopilot'])['apply_limits']);
+    _noApplyLimits = _loadedNoApplyLimits =
+        limits.containsKey('max_applies_per_day_total') &&
+        limits['max_applies_per_day_total'] == null &&
+        perRun['linkedin'] == null &&
+        perRun['naukri'] == null;
 
     // Populate form controllers from profile dictionary safely
     final applicant = _safeMap(_profile['applicant']);
@@ -979,7 +994,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       final every = hours is num && hours > 0
           ? 'every ${hours == hours.roundToDouble() ? hours.toInt() : hours} hours'
           : 'on its schedule';
-      final limit = cap is num
+      final limit = _noApplyLimits
+          ? 'with no daily limit'
+          : cap is num
           ? 'up to your daily limit of ${cap.toInt()}'
           : 'up to your daily limit';
       final confirmed = await showDialog<bool>(
@@ -1040,6 +1057,29 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         _initialFormProfile,
         _buildProfileJson(),
       );
+      if (_noApplyLimits != _loadedNoApplyLimits) {
+        // Explicit nulls: comparing with a missing value would drop them.
+        patch['limits'] = {
+          ..._safeMap(patch['limits']),
+          'max_applies_per_day_total': _noApplyLimits ? null : 100,
+        };
+        if (_noApplyLimits) {
+          patch['autopilot'] = {
+            ..._safeMap(patch['autopilot']),
+            'apply_limits': {'linkedin': null, 'naukri': null},
+            // LinkedIn jobs that lead to a company form count here too.
+            'career_apply_max_per_day': null,
+          };
+        } else if (_safeMap(_profile['autopilot'])
+                .containsKey('career_apply_max_per_day') &&
+            _safeMap(_profile['autopilot'])['career_apply_max_per_day'] ==
+                null) {
+          patch['autopilot'] = {
+            ..._safeMap(patch['autopilot']),
+            'career_apply_max_per_day': 40,
+          };
+        }
+      }
       if (_jobYearsMode == 'auto' && _initialJobYearsMode == 'legacy') {
         final sp = _safeMap(patch['search']);
         sp['min_job_years'] = null;
@@ -1301,6 +1341,18 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                       onChanged: _saving || !_liveConfirmed
                           ? null
                           : _changeAutopilotSends,
+                    ),
+                    const Divider(height: 1, indent: 16, endIndent: 16),
+                    SwitchListTile(
+                      title: const Text('No limit on applications'),
+                      subtitle: const Text(
+                        'On: every ready LinkedIn and Naukri job is tried, with a short wait between jobs. '
+                        'The sites can still set their own limits. Off: at most 100 applications a day.',
+                      ),
+                      value: _noApplyLimits,
+                      onChanged: _saving
+                          ? null
+                          : (on) => setState(() => _noApplyLimits = on),
                     ),
                     ]),
                   ),

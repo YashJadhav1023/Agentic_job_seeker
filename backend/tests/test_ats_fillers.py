@@ -544,6 +544,7 @@ def test_workday_date_reply_reopens_unanswered_sections_and_fills_tiny_inputs(br
     from datetime import date
     import form_qa
     label = "What is your desired start date?*"
+    F["notice_days"] = None  # with a notice period the start date is derived and nobody is asked
     page = browser.new_page()
     try:
         fields = "".join(f'<input role="spinbutton" required data-automation-id="dateSection{part}-input" '
@@ -626,6 +627,7 @@ def test_workday_full_journey_reply_validation_and_single_submit(browser, F, tmp
     from datetime import date
     year = date.today().year + 1
     asked = []
+    F["notice_days"] = None  # with a notice period the start date is derived and nobody is asked
 
     def ask_user(question, options):
         asked.append((question, options))

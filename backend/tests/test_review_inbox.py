@@ -504,7 +504,7 @@ def test_timeout_answer_pending_saves_question_and_links_in_review_inbox():
     by_job = {i["job_id"]: i for i in review_inbox.items()}
     qs = by_job[jid]["questions"]
     assert len(qs) == 1
-    assert "software as a service" in qs[0]["question"].lower()
+    assert qs[0]["question"] == "Skill experience years: saas"  # one shared row for every SaaS wording
     assert by_job[jid]["display"]["state"] == "requires_input"
 
 

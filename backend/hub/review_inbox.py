@@ -172,7 +172,7 @@ def _question_dict(q: dict) -> dict:
 
 def _scope_matches(q: dict, company_key: str, location: str = "") -> bool:
     scope = q.get("scope") or ""
-    if not scope:
+    if not scope or company_key in (q.get("also_for") or ()):
         return True
     if "@" in scope:
         return _location_scope_matches(scope, company_key, location)
@@ -245,7 +245,8 @@ def _matched_questions(
         elif scope:
             if form_qa.is_location_dependent(q.get("question") or ""):
                 continue  # legacy bare-company location-dependent row; never leak across countries
-            if not company_key or (scope != company_key and form_qa.key(q.get("company") or "") != company_key):
+            if not company_key or (scope != company_key and form_qa.key(q.get("company") or "") != company_key
+                                   and company_key not in (q.get("also_for") or ())):
                 continue
         else:
             q_key = form_qa.key(q.get("question") or "")

@@ -99,14 +99,15 @@ class Searcher:
         self.region, self.delay, self.log = region, delay, log
         self._last = 0.0
 
-    def text(self, query, max_results=20):
+    def text(self, query, max_results=20, page=1):
         for attempt in range(3):
             wait = self.delay - (time.time() - self._last)
             if wait > 0:
                 time.sleep(wait)
             self._last = time.time()
             try:
-                return DDGS().text(query, region=self.region, max_results=max_results) or []
+                return DDGS().text(query, region=self.region, max_results=max_results,
+                                   **({"page": page} if page > 1 else {})) or []
             except Exception as e:  # ddgs raises on rate limit / no results
                 if "No results" in str(e):
                     return []
@@ -154,8 +155,9 @@ def location_str(country, state, city):
     return " ".join(p for p in (city, state, country) if p)
 
 
-def discover_companies(s, industry, country, state, city, size_keys, limit, log):
-    """Returns dict domain -> company info."""
+def discover_companies(s, industry, country, state, city, size_keys, limit, log, skip=(), page=1):
+    """Returns dict domain -> company info. Domains in skip were processed lately: they take no place in the limit."""
+    paging = {"page": page} if page > 1 else {}
     industry = industry.strip()
     if industry.casefold() in ("all", "all industries", "any", "any industry"):
         industry = ""
@@ -163,7 +165,7 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
     companies = {}
 
     def add(domain, name, size=None, source="", snippet=""):
-        if not domain or is_skipped(domain) or domain in companies:
+        if not domain or is_skipped(domain) or domain in skip or domain in companies:
             if domain in companies and size and not companies[domain]["size"]:
                 companies[domain]["size"] = size
             return
@@ -181,7 +183,7 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
         term = f'"{industry}" ' if industry else ""
         q = f'site:linkedin.com/company {term}{loc} {st}'.strip()
         log(f"searching: {q}")
-        li_hits += s.text(q, max_results=30)
+        li_hits += s.text(q, max_results=30, **paging)
     for h in li_hits:
         if len(companies) >= limit * 2:
             break
@@ -212,7 +214,7 @@ def discover_companies(s, industry, country, state, city, size_keys, limit, log)
         if len(companies) >= limit * 2:
             break
         log(f"searching: {q}")
-        for h in s.text(q, max_results=25):
+        for h in s.text(q, max_results=25, **paging):
             add(root_domain(h.get("href", "")), h.get("title", ""), parse_size(h.get("body", "")),
                 "web", h.get("body", ""))
     return companies
@@ -562,7 +564,8 @@ def run_search(params, emit, log, should_stop):
     skip = set(params.get("skip_domains", []))
 
     s = Searcher(region=params.get("region", "wt-wt"), log=log)
-    companies = discover_companies(s, industry, country, state, city, size_keys, limit, log)
+    companies = discover_companies(s, industry, country, state, city, size_keys, limit, log,
+                                   skip, int(params.get("page") or 1))
     log(f"found {len(companies)} candidate companies, checking each…")
 
     done = 0
@@ -636,7 +639,7 @@ def run_search(params, emit, log, should_stop):
                           "kind": "hr" if hr_re.search(role) else "decision"})
 
         emit({
-            "company": c["name"], "domain": domain, "size": size_label(c["size"]),
+            "company": c["name"], "domain": domain, "found_domain": c["domain"], "size": size_label(c["size"]),
             "location": location_str(country, state, city), "industry": industry or "All Industries",
             "generic_emails": ", ".join(generic[:3]),
             "hr_emails": ", ".join(hr_inbox[:3]),

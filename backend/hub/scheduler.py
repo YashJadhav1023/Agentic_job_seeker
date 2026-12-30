@@ -112,6 +112,15 @@ def tick(now: datetime | None = None) -> dict:
         if res.get("checked") or res.get("error"):
             out["apply_confirm"] = res
 
+    # Look at a saved LinkedIn / Naukri / Indeed sign-in that no run used for most of a day (one browser at a time)
+    try:
+        import session_check
+        checked = session_check.refresh_due()
+        if checked:
+            out["sign_in_check"] = checked
+    except Exception as e:  # noqa: BLE001 - a sign-in check must not stop the scheduler
+        out["sign_in_check"] = {"error": type(e).__name__}
+
     backup_at = now.replace(hour=BACKUP_TIME[0], minute=BACKUP_TIME[1], second=0, microsecond=0)
     if (backup_at <= now <= backup_at + timedelta(minutes=CATCH_UP_MIN)
             and core.kv_get("scheduler:backup:last") != now.date().isoformat()):
@@ -425,6 +434,11 @@ def _queue_loop() -> None:
             attention.notify_pending()  # "needs you" requests from bots that cannot send notifications themselves
         except Exception as e:  # noqa: BLE001
             print(f"attention notify failed: {type(e).__name__}: {e}", flush=True)
+        try:
+            import session_check
+            session_check.resume_pending()  # applications that waited for a sign-in the owner just finished
+        except Exception as e:  # noqa: BLE001
+            print(f"resume after sign-in failed: {type(e).__name__}: {e}", flush=True)
         _queue_heartbeat = time.monotonic()
         try:
             watchdog()

@@ -99,7 +99,7 @@ NAUKRI = {{"email": {_s(a.get("email"))!r}, "password": ""}}
 GLASSDOOR = {{"email": {_s(a.get("email"))!r}, "password": ""}}
 FOUNDIT = {{"email": {_s(a.get("email"))!r}, "password": ""}}
 SEARCH = {{"keywords": {s["keywords"][:6]!r}, "location": {(autopilot.preferred_country(p) or loc["country"] or loc["display"] or "Worldwide")!r}, "remote_only": False, "easy_apply_only": True,
-  "max_applications": {limit or p["limits"]["max_applies_per_run_per_platform"]}, "experience_level": {levels!r},
+  "max_applications": {limit or core.run_limit(p["limits"].get("max_applies_per_run_per_platform"))}, "experience_level": {levels!r},
   "date_posted": "past week"}}
 COMPANY_BLOCKLIST = {p.get("autopilot", {}).get("company_blocklist", [])!r}
 CONCURRENT_TABS = False
@@ -172,7 +172,8 @@ def autopilot_run(a):
     opts["origin"] = scheduler.run_origin.get()
     import browser_runtime
     env = {"PYTHONUNBUFFERED": "1", "DISPLAY": os.environ.get("DISPLAY", ":0"),
-           "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}
+           "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT),
+           "JOBHUB_RUN_TIMEOUT": str(autopilot.RUN_TIMEOUT_SEC)}
     kind = "autopilot"
     if not opts.get("discover", True) and not opts.get("apply", True) and opts.get("email", True):
         kind = "autopilot-email"

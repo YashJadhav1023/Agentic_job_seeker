@@ -3,10 +3,28 @@
 Serves a safe, authenticated autofill payload for the owner's own phone session:
   * uses profile facts + company/country-matching saved answers from form_qa;
   * lists ONLY auto-tier uploaded Document Vault items (never ask-tier HR docs or blocked KYC docs);
-  * builds a self-contained Shadow DOM / ARIA / React event filler JS snippet that:
-      - NEVER clicks Submit / Apply / Next / Delete or any button;
-      - NEVER fills password, hidden, file, OTP, CAPTCHA, or KYC fields;
-      - highlights remaining unfilled required fields in amber so the owner can finish quickly.
+  * builds self-contained page scripts (copilot_js.py) that:
+      - run only on the posting, or on this job in an applicant system named in the server-made allow list;
+      - NEVER press Submit / Apply / Next / Save / Delete, NEVER tick a consent box, NEVER overwrite a typed value;
+      - NEVER fill password, OTP, CAPTCHA or KYC fields;
+      - highlight remaining unfilled required fields in amber so the owner can finish quickly.
+
+What the app does with the payload (older versions use only url, probe_js and js):
+  allowed_origins  origins on which probe_js may run. probe_js still decides: anything but this job is foreign/other_job.
+                   state "embedded" can now carry `next`, the same job's own form page.
+  js               returns {state, filled, missing, missingLabels, filledLabels, drafted, manual, questions, resume, pending}
+                   at once, then keeps filling custom dropdowns and late fields for at most 20 s.
+  status_js        the current result of js (and of resume_js). Poll about every 500 ms while `pending`.
+  questions        unanswered fields: POST them unchanged to /copilot/draft-answers. Its `js` fills the grounded answers.
+  window.__nrCopilot.show(id)   scrolls to a listed question, a `manual` field or 'resume'.
+  window.__nrCopilot.peek()     {fresh, left, resume}: fresh > 0 means fields appeared after js stopped (the next step of the
+                   same page), so offer autofill again; left = listed ids that are still empty.
+  /copilot/answer  the owner's own answer to one of `questions`; optionally saved. Its `js` fills it.
+  resume           {available, name, type, bytes, url, max_bytes, reason}; GET url returns the PDF.
+  resume_js        after the owner's tap run `(<resume_js>)("<base64 of the PDF>")` when resume.status is "needed" or the
+                   page state is "upload". Then poll status_js: resume = {status, reason, message?, pending}, status is
+                   attaching | attached | uploaded | already_attached | failed | no_field | unclear | blocked | unconfirmed.
+
 Records owner-confirmed manual submissions as `form_unconfirmed` so the existing 30-min Gmail
 receipt sweep (`apply_confirm.reconcile`) promotes them to `applied` automatically on confirmation.
 """
@@ -14,15 +32,22 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import uuid
-from urllib.parse import urlsplit
+from datetime import date
+from urllib.parse import parse_qs, urlsplit
 
 import career_apply
 import career_apply_fields
+import copilot_js
 import core
 import documents
 import form_qa
+import resume
 import review_inbox
+
+RESUME_MAX_BYTES = 5 * 1024 * 1024  # the same limit as the resume upload
+MAX_OPTIONS = 400
 
 
 def safe_url(raw: str) -> str:
@@ -46,20 +71,30 @@ def safe_url(raw: str) -> str:
         return url if "." in host else ""
 
 
-def _company_answers(company: str, location: str) -> list[dict]:
-    ck = form_qa.key(company)
+def _company_answers(company: str, location: str, url: str = "") -> list[dict]:
+    # A Greenhouse employer's answers can be saved under its board name. Only names already looked up: no request here.
+    aliases = form_qa.greenhouse_company_aliases({"url": url, "company": company}, http=lambda *a, **k: None)
+    keys = {form_qa.key(name) for name in (company, *aliases)}
     out = []
     for q in form_qa.all_questions():
         ans = str(q.get("answer") or "").strip()
         if not ans or q.get("requires_country"):
             continue
-        if review_inbox._scope_matches(q, ck, location):
+        if any(review_inbox._scope_matches(q, ck, location) for ck in keys):
             out.append({
                 "key": form_qa.key(q.get("question") or ""),
                 "question": str(q.get("question") or "")[:200],
                 "answer": ans[:1000],
             })
     return out
+
+
+def _future_date(value) -> str:
+    try:
+        day = date.fromisoformat(str(value or ""))
+    except ValueError:
+        return ""
+    return day.isoformat() if day >= date.today() else ""
 
 
 def _safe_fields(profile: dict) -> dict:
@@ -92,257 +127,184 @@ def _safe_fields(profile: dict) -> dict:
         "gpa": str(f.get("gpa") or ""),
         "cover_note": str(f.get("cover_note") or ""),
         "headline": str(f.get("headline") or ""),
+        "field_of_study": str(f.get("branch") or ""),
+        "earliest_start_date": _future_date(f.get("earliest_start_date")),
     }
     return {k: v for k, v in out.items() if v and v != "None"}
 
 
-def _surface_js(posting: str) -> str:
+# Applicant systems that many employers share: the employer and the vacancy are in the path, never in the host.
+# Each pattern gives (employer, vacancy); it is used here on the stored links and in the page on the current address.
+_SHARED = {
+    "greenhouse": [r"^/embed/job_app/?\?(?!.*[?&]for=.*&for=)(?!.*[?&]token=.*&token=)(?=(?:.*&)?for=([\w-]+))(?=(?:.*&)?token=(\d+))",
+                   r"^/(?!embed/)([\w-]+)/jobs/(\d+)"],
+    "lever": [r"^/([\w.-]+)/([0-9a-f]{8}-[0-9a-f-]{27})"],
+    "ashby": [r"^/([\w.%-]+)/([0-9a-f]{8}-[0-9a-f-]{27})"],
+    "workable": [r"^/([\w-]+)/j/([\w-]+)"],
+    "smartrecruiters": [r"^/oneclick-ui/company/([\w-]+)/publication/([\w-]+)", r"^/(?!oneclick-ui/)([\w-]+)/(\d+)"],
+    "jobvite": [r"^/([\w-]+)/job/([\w-]+)"],
+    "rippling": [r"^/(?:[a-z]{2}-[a-z]{2}/)?([\w-]+)/jobs/([\w-]+)"],
+    "gem": [r"^/([\w-]+)/([\w-]{4,})"],
+}
+# Job boards: only used to keep the owner's saved details off a different vacancy on the same board.
+_BOARDS = [
+    (re.compile(r"(?:^|\.)naukri\.com$"), r"^/job-listings-()(?:.*-)?(\d{8,})"),
+    (re.compile(r"(?:^|\.)linkedin\.com$"), r"^/jobs/view/()(?:[^/]*-)?(\d{6,})"),
+    (re.compile(r"(?:^|\.)indeed\.com$"), r"^/viewjob/?\?(?:.*&)?()jk=([0-9a-f]+)"),
+]
+_WORKDAY_REQ = re.compile(r"_([\w-]*\d[\w-]*)(?:/apply(?:/.*)?)?/?$", re.I)
+
+
+def _site(url: str, *, posting: bool = False) -> list[dict]:
+    """Where one server-known job link may be filled. [] when it does not name a job."""
+    import ats
+    from ats import portals
+    url = safe_url(url)
+    if not url.startswith("https://"):
+        return []
+    u = urlsplit(url)
+    origin = f"https://{u.netloc.lower()}"
+    where = u.path + (f"?{u.query}" if u.query else "")
+    kind = ats.detect(url)
+    if kind in _SHARED:
+        for rx in _SHARED[kind]:
+            if m := re.search(rx, where, re.I):
+                origins = [origin]
+                if kind == "greenhouse":  # both hosts serve the same boards and redirect to each other
+                    eu = ".eu" if ".eu." in u.netloc else ""
+                    origins = [f"https://{h}{eu}.greenhouse.io" for h in ("boards", "job-boards")]
+                return [{"origin": o, "rx": _SHARED[kind], "tenant": m[1].lower(), "job": m[2].lower()} for o in origins]
+        return []
+    if kind:
+        ident = portals.identity(kind, url) if kind != "workday" else None
+        req = _WORKDAY_REQ.search(u.path) if kind == "workday" else None
+        job = ident[1] if ident else req[1].lower() if req else ""
+        return [{"origin": origin, "job": job}] if job else []
+    if posting:
+        return [{"origin": origin, "rx": [rx], "tenant": "", "job": m[2].lower()}
+                for host, rx in _BOARDS if host.search(u.hostname or "") and (m := re.search(rx, where, re.I))]
+    from career_apply_select import is_company_page
+    path = u.path.rstrip("/")
+    return [{"origin": origin, "path": path}] if path and is_company_page(url) else []
+
+
+def _employer_boards(company: str, urls: list[str]) -> list[dict]:
+    """The employer's own applicant system from the bundled directory. The page must also show this job's title or number."""
+    import ats
+    import ats_directory
+    numbers = {n for u in urls for n in parse_qs(urlsplit(u).query).get("gh_jid", []) if n.isdigit()}
+    out = []
+    for name, board in ats_directory.lookup(company)[:6] if ats_directory.norm(company) else []:
+        board = safe_url(board).replace("https://careers.smartrecruiters.com/", "https://jobs.smartrecruiters.com/")
+        kind = ats.detect(board)
+        if kind != name:
+            continue
+        u = urlsplit(board)
+        if kind in _SHARED:
+            tenant = u.path.strip("/").split("/")[0].lower()
+            job = next(iter(numbers)) if kind == "greenhouse" and len(numbers) == 1 else ""
+            origins = [f"https://{u.netloc.lower()}"]
+            if kind == "greenhouse":
+                eu = ".eu" if ".eu." in u.netloc else ""
+                origins = [f"https://{h}{eu}.greenhouse.io" for h in ("boards", "job-boards")]
+            if tenant:
+                out += [{"origin": o, "rx": _SHARED[kind], "tenant": tenant, "job": job} for o in origins]
+        else:
+            out.append({"origin": f"https://{u.netloc.lower()}", "job": ""})
+    return out
+
+
+def _job_sites(job: dict, posting: str, target_url: str = "") -> list[dict]:
+    """Strict allow list for this job: its posting, its resolved apply link and the employer's known applicant system."""
+    links = [target_url or "", job.get("apply_url") or ""]
+    out = _site(posting, posting=True)
+    for link in links:
+        if link != posting and _posting_url(link):
+            out += _site(link)
+    if (url := job.get("url") or "") != posting:  # the first listing counts only when it is itself an applicant system
+        out += [s for s in _site(url) if "path" not in s]
+    out += _employer_boards(job.get("company") or "", [safe_url(x) for x in (*links, url) if safe_url(x)])
+    seen: list[dict] = []
+    for site in out:
+        if site not in seen:
+            seen.append(site)
+    return seen[:12]
+
+
+class _Raw(str):
+    """A script that is already rendered."""
+
+
+def _render(script: str, **values) -> str:
+    """Insert each value once, as JSON, or as it is when it is a finished script."""
+    def put(m):
+        value = values[m[1]]
+        return str(value) if isinstance(value, _Raw) else json.dumps(value)
+    return re.sub(r"__(" + "|".join(values) + r")__", put, script)
+
+
+def _surface_js(posting: str, sites: list[dict] | None = None, title: str = "") -> str:
     """A read-only probe, also run synchronously inside the filler to guard page changes."""
-    return r"""(() => {
-  const stop = state => ({state});
-  let job;
-  try { job = new URL(__POSTING__); } catch (_) { return stop('foreign'); }
-  const here = new URL(location.href);
-  if (job.protocol !== 'https:' || here.origin !== job.origin || here.username || here.password)
-    return stop('foreign');
-  const avature = job.hostname.endsWith('.avature.net');
-  const jobId = u => u.searchParams.get('jobId') ||
-      u.pathname.match(/\/(?:JobDetail|ApplicationMethods)\/(?:[^/]+\/)?(\d+)\/?$/i)?.[1];
-  const id = avature && jobId(job);
-  const site = u => u.pathname.replace(/^\/[a-z]{2}[_-][a-z]{2}\//i, '/').split('/')[1]?.toLowerCase();
-  if (avature && (!id || id !== jobId(here) || site(job) !== site(here) ||
-      here.searchParams.getAll('jobId').length > 1)) return stop('other_job');
-  if (job.hostname.endsWith('.myworkdayjobs.com')) {
-    const req = u => u.pathname.match(/_([\w-]*\d[\w-]*)(?:\/apply(?:\/.*)?)?\/?$/i)?.[1];
-    if (req(job) && req(here) && req(job) !== req(here)) return stop('other_job');
-  }
-  const text = (document.body?.innerText || '').trim();
-  const title = document.title.trim();
-  if (/^(?:429\b|too many requests\b)/i.test(text) || /^(?:429\b|too many requests\b)/i.test(title))
-    return stop('rate_limited');
-  if (/^(?:403\b|access denied\b|request blocked\b|forbidden\b)/i.test(text)) return stop('denied');
-  const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
-    !el.closest('[hidden],[inert],[aria-hidden=true]');
-  const all = [];
-  const scan = (node, depth) => {
-    for (const el of node.querySelectorAll('*')) {
-      if (el.shadowRoot && depth < 8) scan(el.shadowRoot, depth + 1);
-      if (el.matches('a,button,[role=button],input,textarea,select,iframe') && visible(el)) all.push(el);
-    }
-  };
-  scan(document, 0);
-  if (/^security check$/i.test(title) || /^security check\s+support id:/i.test(text) ||
-      /^(?:verify (?:that )?you are human|complete the security check)\b/i.test(text) ||
-      all.some(el => el.matches('iframe[src*="captcha-delivery.com/captcha"],input[autocomplete="one-time-code"]')))
-    return stop('verification');
-  // Avature's first-time path can be a hidden file input next to an unrelated returning-user login.
-  if (id && jobId(here) === id && /\/ApplicationMethods\/?$/i.test(here.pathname) &&
-      document.querySelectorAll('form#manualRegisterMethodsForm input#resumeFile[type=file]:enabled').length === 1 &&
-      all.some(el => el.matches('.uploadResumeTriggerFile,#methodButton--file'))) return stop('upload');
-  if (/\/(?:login|signin|sign-in|auth|register|signup)(?:[/.]|$)/i.test(here.pathname) ||
-      all.some(el => el.matches('input[type=password]'))) return stop('login');
-  if (/^(?:thank you for applying|your application (?:was submitted|has been (?:received|submitted))|application submitted successfully)\b/im.test(text))
-    return stop('receipt');
-  const controls = all.filter(el => el.matches('input,textarea,select') &&
-    !['hidden','button','image','submit','reset','search'].includes(el.type) &&
-    !el.closest('header,footer,nav,[role=search],[role=searchbox]') && !el.disabled && !el.readOnly);
-  const candidate = controls.filter(el => /first.?name|last.?name|given.?name|family.?name|full.?name|phone|linkedin|cover.?letter|mobile/i.test(
-    [el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label'),el.labels?.[0]?.innerText].join(' ')));
-  const buttons = all.filter(el => el.matches('a,button,[role=button],input[type=submit],input[type=button]') &&
-    !el.disabled && el.getAttribute('aria-disabled') !== 'true');
-  const label = el => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
-  const apply = buttons.filter(el => /^(?:apply(?: now| manually| for this (?:job|position))?|start application)$/i.test(label(el)));
-  const application = buttons.some(el => /^(?:submit|send|complete) application$/i.test(label(el)));
-  const upload = controls.some(el => el.type === 'file');
-  if (upload && controls.every(el => el.type === 'file')) return stop('upload');
-  if (!upload && !application && /^(?:sign in|log in|create (?:an? )?account) to (?:apply|continue)/im.test(text))
-    return stop('login');
-  if (candidate.length || application && controls.length || upload && controls.length > 1 ||
-      (controls.length && /\/(?:apply|applicationform|applymanually)(?:[/.]|$)/i.test(here.pathname) &&
-       !apply.length && !buttons.some(el => /^(?:sign in|log in|create account)$/i.test(label(el)) && !el.closest('header,nav'))))
-    return {state:'form', upload};
-  if (apply.length) {
-    // Related jobs load after the listing. Count only verified destinations for this requisition.
-    const targets = new Set();
-    if (id && /\/JobDetail(?:\/|$)/i.test(here.pathname)) {
-      for (const el of apply) {
-        if (el.tagName !== 'A' || !el.href) continue;
-        let link;
-        try { link = new URL(el.href, here); } catch (_) { continue; }
-        if (link.origin === job.origin && site(link) === site(job) && !link.username && !link.password &&
-            jobId(link) === id && /\/(?:Login|ApplicationMethods)(?:\/\d+)?\/?$/i.test(link.pathname) &&
-            [...link.searchParams.keys()].every(k => k === 'jobId') &&
-            link.searchParams.getAll('jobId').length <= 1 && !link.hash) targets.add(link.href);
-      }
-      if (targets.size === 1) return {state:'listing', next:[...targets][0]};
-    }
-    return stop('listing');
-  }
-  if (buttons.some(el => /^(?:sign in|log in|create account)$/i.test(label(el)) &&
-      !el.matches('[data-automation-id=utilityButtonSignIn]') && !el.closest('header,nav'))) return stop('login');
-  if (all.some(el => el.matches('iframe') && el.clientHeight > 180)) return stop('embedded');
-  return stop('empty');
-})()""".replace("__POSTING__", json.dumps(posting))
+    if sites is None:
+        sites = _site(posting, posting=True)
+    return _Raw(_render(copilot_js.SURFACE, POSTING=posting, SITES=sites, TITLE=title))
 
 
-def _build_autofill_js(fields: dict, saved_answers: list[dict], *, posting: str | None = None) -> str:
-    data_json = json.dumps({"fields": fields, "answers": saved_answers}, ensure_ascii=False)
-    guard = _surface_js(posting) if posting is not None else "{state:'form'}"
-    # Self-contained ES6 filler: walks open Shadow DOM, fires React/Angular/Vue events,
-    # NEVER clicks any button/link, NEVER touches passwords/files/OTP/CAPTCHA/KYC,
-    # and highlights remaining empty required inputs in amber.
-    return f"""(() => {{
-  const surface = {guard};
-  if (surface.state !== 'form') return JSON.stringify({{...surface,filled:0,missing:0}});
-  const DATA = {data_json};
-  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const skipRx = /\\b(password|passcode|otp|one.?time|verification code|captcha|recaptcha|pan\\b|aadhaar|aadhar|passport|form ?16|uan|bank account|ifsc|cvv|card number|ssn|social security)\\b/i;
-  const vis = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)
-    && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden');
-
-  const queryDeep = (root, sel) => {{
-    const out = [];
-    const seen = new Set();
-    const walk = (node, depth) => {{
-      if (!node || depth > 8 || seen.has(node)) return;
-      seen.add(node);
-      try {{
-        node.querySelectorAll(sel).forEach(el => out.push(el));
-        node.querySelectorAll('*').forEach(el => {{ if (el.shadowRoot) walk(el.shadowRoot, depth + 1); }});
-      }} catch (_) {{}}
-    }};
-    walk(root, 0);
-    return out;
-  }};
-
-  const labelFor = el => {{
-    const parts = [];
-    if (el.getAttribute('aria-label')) parts.push(el.getAttribute('aria-label'));
-    const lb = el.getAttribute('aria-labelledby');
-    if (lb) lb.split(/\\s+/).forEach(id => {{
-      const node = (el.getRootNode() || document).getElementById?.(id) || document.getElementById(id);
-      if (node) parts.push(node.innerText || node.textContent || '');
-    }});
-    if (el.id) {{
-      const root = el.getRootNode() || document;
-      const lbl = root.querySelector?.('label[for="' + CSS.escape(el.id) + '"]') || document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      if (lbl) parts.push(lbl.innerText || lbl.textContent || '');
-    }}
-    const wrap = el.closest?.('label');
-    if (wrap) parts.push(wrap.innerText || wrap.textContent || '');
-    if (el.placeholder) parts.push(el.placeholder);
-    if (el.name) parts.push(el.name.replace(/[_\\-.]+/g, ' '));
-    if (el.id) parts.push(el.id.replace(/[_\\-.]+/g, ' '));
-    if (el.autocomplete) parts.push(el.autocomplete);
-    return parts.join(' ').trim();
-  }};
-
-  const rules = [
-    ['first_name', /\\b(first|given|fname)\\s*name\\b|^first$/],
-    ['last_name', /\\b(last|family|sur|lname)\\s*name\\b|^last$/],
-    ['full_name', /\\b(full\\s*name|your\\s*name|candidate\\s*name|^name$)\\b/],
-    ['email', /\\be[- ]?mail\\b/],
-    ['phone', /\\b(phone|mobile|telephone|contact\\s*number|cell|whatsapp)\\b/],
-    ['linkedin', /\\blinkedin\\b/],
-    ['github', /\\bgithub\\b/],
-    ['portfolio', /\\b(portfolio|website|personal\\s*site|blog)\\b/],
-    ['postal_code', /\\b(postal|zip|pin\\s*code|pincode)\\b/],
-    ['city', /\\b(city|town|current\\s*location|location)\\b/],
-    ['state', /\\b(state|province|region)\\b/],
-    ['country', /\\bcountry\\b/],
-    ['current_company', /\\b(current|present|latest)\\s*(company|employer|organization)\\b/],
-    ['current_title', /\\b(current|present|latest)\\s*(title|role|designation|position)\\b/],
-    ['notice_period_days', /\\bnotice\\s*period\\b/],
-    ['expected_ctc_inr', /\\bexpected\\s*(ctc|salary|compensation)\\b/],
-    ['current_ctc_inr', /\\bcurrent\\s*(ctc|salary|compensation)\\b/],
-    ['experience_years', /\\b(total|years?\\s+of)\\s+experience\\b|\\bexperience\\s*\\(?years?\\)?\\b/],
-    ['university', /\\b(university|college|school|institution)\\b/],
-    ['graduation_year', /\\b(graduation|passing)\\s*year\\b/],
-    ['degree', /\\b(degree|qualification|major)\\b/],
-    ['gpa', /\\b(gpa|cgpa|percentage|grade)\\b/],
-    ['cover_note', /\\b(cover\\s*letter|cover\\s*note|why\\s*(us|this\\s*role|join))\\b/],
-    ['headline', /\\b(headline|summary|bio)\\b/],
-  ];
-
-  const pickValue = (rawLabel, el) => {{
-    const nl = norm(rawLabel);
-    if (!nl || skipRx.test(rawLabel)) return null;
-    const label = norm(el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.placeholder);
-    const answers = new Set(DATA.answers.filter(a => a.key && (nl === a.key || label === a.key)).map(a => a.answer));
-    if (answers.size) return answers.size === 1 ? [...answers][0] : null;
-    for (const [k, rx] of rules) {{
-      if (DATA.fields[k] && rx.test(rawLabel.toLowerCase())) return DATA.fields[k];
-    }}
-    return null;
-  }};
-
-  const setVal = (el, val) => {{
-    if (el.tagName === 'SELECT') {{
-      const want = norm(val);
-      const opts = [...el.options];
-      const matches = opts.filter(o => want && o.value && !o.disabled &&
-        (norm(o.text) === want || norm(o.value) === want));
-      if (matches.length !== 1) return false;
-      const hit = matches[0];
-      el.value = hit.value;
-      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-      el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-      return el.value === hit.value;
-    }}
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    el.focus?.();
-    if (setter) setter.call(el, String(val)); else el.value = String(val);
-    el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-    el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
-    return el.value === String(val);
-  }};
-
-  let filled = 0;
-  let missing = 0;
-  let firstMissing = null;
-  const missingLabels = [];
-  const controls = queryDeep(document, 'input,textarea,select');
-  for (const el of controls) {{
-    if (!vis(el) || el.disabled || el.readOnly) continue;
-    const t = (el.type || '').toLowerCase();
-    if (['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'search'].includes(t)) continue;
-    if (el.closest('header,footer,nav,[role=search],[role=searchbox]')) continue;
-    const rawLabel = labelFor(el);
-    if (skipRx.test(rawLabel) || /\\b(search|newsletter|subscribe|job alerts?|referral|referrer|emergency|reference|phone type|country code)\\b/i.test(rawLabel)) continue;
-    const req = el.required || el.getAttribute('aria-required') === 'true' || /\\*/.test(rawLabel);
-    const cur = String(el.value || '').trim();
-    if (!cur) {{
-      const val = pickValue(rawLabel, el);
-      if (val !== null && setVal(el, val)) {{
-        filled += 1;
-        el.style.outline = '2px solid #16a34a';
-        el.style.outlineOffset = '1px';
-        continue;
-      }}
-      if (req) {{
-        missing += 1;
-        el.style.outline = '2px solid #f59e0b';
-        el.style.outlineOffset = '2px';
-        if (!firstMissing) firstMissing = el;
-        if (missingLabels.length < 8) missingLabels.push(rawLabel.slice(0, 60));
-      }}
-    }}
-  }}
-  if (firstMissing) firstMissing.scrollIntoView?.({{ behavior: 'smooth', block: 'center' }});
-  return JSON.stringify({{ ...surface, filled, missing, missingLabels }});
-}})();"""
+def _place_and_phone(fields: dict) -> tuple[dict, dict]:
+    """The owner's country as forms may name it, and the phone number with and without its calling code."""
+    import locale_options as lo
+    country, phone = str(fields.get("country") or ""), str(fields.get("phone") or "").strip()
+    iso = lo._country(country)
+    dial = lo.calling_code(phone, country) or ""
+    names = {lo._fold(n) for n, codes in lo._ALIASES.items() if iso and codes == {iso}} | ({lo._fold(country)} if country else set())
+    digits = re.sub(r"\D", "", phone)
+    national = digits[len(dial):] if dial and phone.startswith("+") and digits.startswith(dial) else digits
+    return (
+        {"names": sorted(names), "iso": sorted(k.lower() for k, v in lo._ISO.items() if iso and v == iso), "dial": dial},
+        {"full": phone, "national": national if len(national) >= 6 else "", "dial": dial},
+    )
 
 
-def payload(job_id: int, profile: dict | None = None) -> dict:
-    """Build the safe autofill payload for one job (authenticated owner only)."""
-    if type(job_id) is not int or job_id <= 0:
-        raise ValueError("Invalid job_id")
-    prof = profile if profile is not None else core.load_profile()
+def _build_autofill_js(fields: dict, saved_answers: list[dict], *, posting: str | None = None,
+                       sites: list[dict] | None = None, title: str = "", drafts: dict | None = None) -> str:
+    guard = _surface_js(posting, sites, title) if posting is not None else _Raw("{state:'form'}")
+    country, phone = _place_and_phone(fields)
+    data = {"fields": fields, "answers": saved_answers, "drafts": drafts or {}, "country": country, "phone": phone}
+    return _render(copilot_js.FILL, GUARD=guard, DATA=data, SITES=sites or [], TITLE=title)
+
+
+def _build_resume_js(name: str, *, posting: str, sites: list[dict] | None = None, title: str = "") -> str:
+    """A function expression. The app calls it once with the base64 bytes: `(<resume_js>)("<base64>")`."""
+    return _render(copilot_js.RESUME, GUARD=_surface_js(posting, sites, title), NAME=name, TYPE="application/pdf",
+                   LIMIT=RESUME_MAX_BYTES, SITES=sites or [], TITLE=title)
+
+
+def _resume_meta(profile: dict) -> dict:
+    """The saved resume the app may attach. The bytes come from the existing authenticated GET /api/v1/resume/file."""
+    out = {"available": False, "url": "/api/v1/resume/file", "max_bytes": RESUME_MAX_BYTES}
+    try:
+        path = resume.safe_resume_path((profile.get("applicant") or {}).get("resume_path"), allow_empty=True)
+        size = path.stat().st_size if path and path.is_file() else 0
+    except (OSError, ValueError):
+        size = 0
+    if not size:
+        return {**out, "reason": "Upload your resume in Settings first."}
+    if size > RESUME_MAX_BYTES:
+        return {**out, "reason": "Your saved resume is larger than 5 MB."}
+    return {**out, "available": True, "name": resume.attachment_name(profile), "type": "application/pdf", "bytes": size}
+
+
+def _context(job: dict, task) -> dict:
+    """What every page script for this job is built from."""
+    posting = _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
+    return {"posting": posting, "title": str(job["title"] or "")[:200],
+            "sites": _job_sites(dict(job), posting, task["target_url"] if task else "") if posting else []}
+
+
+def _job_and_task(job_id: int):
     with core.db() as db:
         job = db.execute(
-            "SELECT id, title, company, location, url, apply_url FROM jobs WHERE id=?",
+            "SELECT id, title, company, location, url, apply_url, description FROM jobs WHERE id=?",
             (job_id,),
         ).fetchone()
         task = db.execute(
@@ -351,9 +313,26 @@ def payload(job_id: int, profile: dict | None = None) -> dict:
         ).fetchone()
     if not job:
         raise LookupError("Job not found")
-    url = _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
+    return job, task
+
+
+def _origins(page: dict) -> list[str]:
+    if not page["posting"]:
+        return []
+    own = urlsplit(page["posting"])
+    return list(dict.fromkeys([f"{own.scheme}://{own.netloc.lower()}", *(s["origin"] for s in page["sites"])]))
+
+
+def payload(job_id: int, profile: dict | None = None) -> dict:
+    """Build the safe autofill payload for one job (authenticated owner only)."""
+    if type(job_id) is not int or job_id <= 0:
+        raise ValueError("Invalid job_id")
+    prof = profile if profile is not None else core.load_profile()
+    job, task = _job_and_task(job_id)
+    page = _context(job, task)
+    url = page["posting"]
     fields = _safe_fields(prof)
-    saved = _company_answers(job["company"] or "", job["location"] or "")
+    saved = _company_answers(job["company"] or "", job["location"] or "", job["url"] or "")
     all_docs = documents.list_all().get("documents") or []
     auto_docs = [
         {"doc_type": d["doc_type"], "label": d["label"], "filename": d.get("filename") or ""}
@@ -369,8 +348,14 @@ def payload(job_id: int, profile: dict | None = None) -> dict:
         "fields": fields,
         "saved_answers": saved,
         "auto_docs": auto_docs,
-        "probe_js": f"JSON.stringify({_surface_js(url)})",
-        "js": _build_autofill_js(fields, saved, posting=url),
+        "probe_js": f"JSON.stringify({_surface_js(url, page['sites'], page['title'])})",
+        "js": _build_autofill_js(fields, saved, **page),
+        # Read by app versions that know them; older versions ignore the keys below.
+        "allowed_origins": _origins(page),
+        "status_js": copilot_js.STATUS,
+        "resume": (meta := _resume_meta(prof)),
+        "resume_js": _build_resume_js(meta["name"], **page) if meta["available"] else "",
+        "features": ["late_fields", "questions", "resume_attach", "ats_origins", "embedded_next"],
     }
 
 
@@ -389,21 +374,93 @@ def draft_answers(job_id: int, questions: list[dict], profile: dict | None = Non
             raise ValueError("Each question needs a unique field ID")
         ids.add(qid)
     prof = profile if profile is not None else core.load_profile()
-    with core.db() as db:
-        job = db.execute(
-            "SELECT id, title, company, location, description FROM jobs WHERE id=?",
-            (job_id,),
-        ).fetchone()
-    if not job:
-        raise LookupError("Job not found")
+    job, task = _job_and_task(job_id)
     import master_profile_qa
+    asked = []
+    for item in questions:
+        options = item.get("options") or []
+        if len(options) > MAX_OPTIONS:
+            raise ValueError(f"A question can have at most {MAX_OPTIONS} choices")
+        q = {**item, "options": [str(o)[:200] for o in options]}
+        label = str(q.get("question") or q.get("label") or "")[:400]
+        q["question"] = label
+        # One tick box that states a fact ("I am willing to relocate") is a yes/no question. Consent stays gated.
+        if (str(q.get("kind") or "").lower() == "checkbox" and not options
+                and not master_profile_qa.is_hard_gated(label, "checkbox") and not career_apply_fields.CONSENT_RX.search(label)):
+            q.update(kind="radio", options=["Yes", "No"], multi=False)
+        asked.append(q)
     answers = master_profile_qa.answer_questions(
-        questions,
+        asked,
         profile=prof,
-        job=dict(job),
+        job={k: job[k] for k in ("id", "title", "company", "location", "description")},
         retries=0,
     )
-    return {"job_id": job["id"], "answers": answers}
+    # A question left to the owner names the similar one he answered before, so he does not have to write it again.
+    import question_guard
+    asked = {str(q.get("id") if q.get("id") not in ("", None) else i): q for i, q in enumerate(questions)}
+    for a in answers:
+        q = asked.get(str(a.get("id")))
+        if a.get("status") == "needs_user" and not a.get("blocked") and q:
+            similar = question_guard.suggest(str(q.get("question") or q.get("label") or ""), q.get("options"), job["company"] or "",
+                                             job["location"] or "", kind=str(q.get("kind") or "text"), multi=bool(q.get("multi")))
+            if similar:
+                a["suggestion"] = {"question": similar["question"], "answer": similar["answer"]}
+    # The same page script again, with the grounded answers added. It finds each field by the id the page gave it.
+    ready = {a["id"]: a["answer"] for a in answers
+             if a.get("status") == "answered" and a.get("answer") and re.fullmatch(r"q[0-9a-z]{4,20}", str(a["id"]))}
+    page = _context(job, task)
+    js = (_build_autofill_js(_safe_fields(prof), _company_answers(job["company"] or "", job["location"] or "", job["url"] or ""),
+                             drafts=ready, **page)
+          if ready and page["posting"] else "")
+    return {"job_id": job["id"], "answers": answers, "js": js}
+
+
+def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> dict:
+    """The page script with the owner's own answer to one of the listed `questions`; optionally kept for next time.
+
+    The script itself still refuses password, OTP, KYC and consent fields."""
+    if type(job_id) is not int or job_id <= 0:
+        raise ValueError("Invalid job_id")
+    qid, label = str(question.get("id") or ""), " ".join(str(question.get("label") or "").split())[:400]
+    options = question.get("options") or []
+    if not re.fullmatch(r"q[0-9a-z]{4,20}", qid) or not label:
+        raise ValueError("Invalid question")
+    if not isinstance(options, list) or len(options) > MAX_OPTIONS:
+        raise ValueError(f"A question can have at most {MAX_OPTIONS} choices")
+    options = [str(o)[:200] for o in options]
+    multi = question.get("multi") is True and isinstance(answer, list)
+    picked = answer if multi else [answer]
+    if not picked or len(picked) > MAX_OPTIONS or not all(isinstance(a, str) and a.strip() for a in picked):
+        raise ValueError("Enter an answer")
+    picked = [a.strip() for a in picked]
+    if any(len(a) > 5000 for a in picked):
+        raise ValueError("The answer is too long")
+    if options and not set(picked) <= {o.strip() for o in options}:
+        raise ValueError("Choose one of the listed answers")
+    job, task = _job_and_task(job_id)
+    saved, note = False, ""
+    if save:
+        import master_profile_qa
+        value = json.dumps(picked, ensure_ascii=False) if multi else picked[0]
+        if master_profile_qa._HARD_BLOCK_RX.search(label) or career_apply_fields.CONSENT_RX.search(label) \
+                or career_apply_fields.is_captcha_text(label):
+            note = "This kind of answer is never saved. Fill it in each time."
+        elif len(form_qa.key(label)) < 3 or form_qa.is_raw_field_key(label):
+            note = "The page gives this field no clear question, so it cannot be saved."
+        elif len(value) > 1000:
+            note = "Only answers of up to 1000 characters can be saved."
+        else:
+            try:
+                form_qa.remember(label, value, job["company"] or "", location=job["location"] or "", job_url=job["url"] or "",
+                                 job_id=job["id"], job_title=job["title"] or "", multi=multi, options=options)
+                saved = True
+            except ValueError as exc:
+                note = str(exc)
+    page = _context(job, task)
+    js = (_build_autofill_js(_safe_fields(core.load_profile()),
+                             _company_answers(job["company"] or "", job["location"] or "", job["url"] or ""),
+                             drafts={qid: picked if multi else picked[0]}, **page) if page["posting"] else "")
+    return {"job_id": job["id"], "saved": saved, "note": note, "js": js}
 
 
 def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) -> dict:

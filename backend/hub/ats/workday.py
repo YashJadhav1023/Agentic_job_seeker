@@ -362,7 +362,7 @@ def _date_value(w: dict, F: dict) -> str:
             and not re.search(r"birth|end|attended|workExperience|education|school|employ|previous|prior", b, re.I):
         import form_qa
         saved = (F.get("qa") or {}).get(form_qa.answer_key(w["label"]))
-        parts = _saved_start_date(saved) if saved else kit.iso_date_parts(F.get("earliest_start_date"))
+        parts = _saved_start_date(saved) if saved else kit.start_date_parts(F, bool(w.get("required")))
         return dict(zip(("Year", "Month", "Day"), parts)).get(part, "") if parts else ""
     today = date.today()
     if _is_signature_date(w):
@@ -420,7 +420,9 @@ def _upload_resume(scope, F: dict) -> None:
         loc = kit.at(scope, w)
         try:
             near = loc.evaluate(r"""e => { let n = e; for (let k = 0; k < 6 && n; k++) { n = n.parentElement;
-              const t = (n && n.innerText || ''); if (/resume|\bcv\b|curriculum/i.test(t)) return true; } return false; }""")
+              if (n && n.querySelectorAll('input[type=file]').length > 1) return false;
+              const t = (n && n.innerText || ''); if (/cover[ _-]?letter/i.test(t)) return false;
+              if (/resume|\bcv\b|curriculum/i.test(t)) return true; } return false; }""")
         except Exception:  # noqa: BLE001
             near = False
         if near and target is None:
@@ -433,6 +435,8 @@ def _upload_resume(scope, F: dict) -> None:
             end = time.monotonic() + UPLOAD_WAIT_MS / 1000
             while time.monotonic() < end and name not in scope.evaluate("() => document.body.innerText"):
                 kit.pause(scope, 300)
+            if name not in scope.evaluate("() => document.body.innerText"):
+                return  # not taken: leave the slot to the generic filler, which uploads, verifies and gives the reason
         except Exception:  # noqa: BLE001 - the generic check of required fields reports it
             return
     kit.mark(target)

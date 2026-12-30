@@ -63,14 +63,10 @@ def tool_list():
 
 # ---------------------------------------------------------------- tools
 def _has_session(pl):
-    """True when the saved browser profile holds a signed-in session. An empty profile (Chrome opened, nobody signed in)
-    also has a Cookies file, so LinkedIn and Naukri are judged by their sign-in cookie."""
-    import login_helper
-    d = core.ROOT / ".profiles" / pl
-    if not d.exists():
-        return False
-    name = login_helper.SIGNED_IN.get(pl)
-    return login_helper.has_cookie(d, name) if name else any(d.rglob("Cookies"))
+    """True when the saved browser profile holds a signed-in session that the site has not ended. An empty profile
+    (Chrome opened, nobody signed in) also has a Cookies file, so the platforms are judged by their sign-in cookie."""
+    import session_check
+    return session_check.has_session(pl)
 
 
 _LOGIN_LOCK = threading.Lock()
@@ -218,7 +214,7 @@ def hub_status(_):
                       if (b := autopilot.platform_blocked(k))},
                       "reacher_configured": bool(contacts._reacher_url())},
         "today": {"applications": core.applied_today(), "emails_sent": core.sent_today(),
-                  "caps": {"applications": p["limits"]["max_applies_per_day_total"],
+                  "caps": {"applications": p["limits"].get("max_applies_per_day_total"),  # null = no limit
                            "emails": p["hr_outreach"]["max_emails_per_day"]}},
         "commit": (os.environ.get("JOBHUB_GIT_SHA") or "").strip()[:12] or "unknown",
     }
@@ -274,6 +270,10 @@ def _write_job_automation_config(p, limit):
 
 def apply_jobs(a):
     p = core.load_profile()
+    run_cap = core.run_limit((p.get("limits") or {}).get("max_applies_per_run_per_platform"))
+    if run_cap <= 0:
+        return {"error": "limits.max_applies_per_run_per_platform is 0, so no applications are started. "
+                         "Set a number, or null for no limit."}
     platform = a["platform"]
     import autopilot
     import selected_apply
@@ -286,7 +286,7 @@ def apply_jobs(a):
         # The legacy board scanner requires a Naukri session. Exact employer
         # applications use the guarded selected-job worker independently.
         import naukri_routes
-        limit = min(a.get("limit", 100), p["limits"]["max_applies_per_run_per_platform"])
+        limit = min(a.get("limit", 100), run_cap)
         ids = naukri_routes.employer_jobs(p, autopilot.cfg(p), dry, limit)
         if ids:
             return selected_apply.enqueue(p, ids, dry)
@@ -299,8 +299,7 @@ def apply_jobs(a):
                     "hint": "pass ignore_cooldown=true to override"}
         if autopilot.stopped():
             return {"error": "Applications are paused. Resume them before starting another run."}
-        limit = max(1, min(int(a.get("limit", p["limits"]["max_applies_per_run_per_platform"])),
-                           p["limits"]["max_applies_per_run_per_platform"], 100))
+        limit = max(1, min(int(a.get("limit", run_cap)), run_cap))
         env = {"JOBHUB_HUB_DIR": str(core.ROOT / "hub"), "PYTHONUNBUFFERED": "1",
                "JOBHUB_DRY_RUN": "1" if dry else "0", "JOBHUB_LIMIT": str(limit),
                "JOBHUB_STOP_FILE": str(autopilot.STOP_FILE)}
@@ -329,8 +328,7 @@ def apply_jobs(a):
             remaining = cap - selected_apply._used_today(db)
         if remaining <= 0:
             return {"error": "daily application cap reached", "notice": core.notify_daily_cap(p)}
-    limit = max(1, min(a.get("limit", p["limits"]["max_applies_per_run_per_platform"]),
-                       p["limits"]["max_applies_per_run_per_platform"], remaining if not dry else 100))
+    limit = max(1, min(a.get("limit", run_cap), run_cap, remaining if not dry else 100))
     headless = bool(a.get("headless", (p.get("browser") or {}).get("headless", True)))
     import attention
     if platform == "naukri" and "headless" not in a and (attention.available(p) or bool(os.environ.get("DISPLAY"))):
@@ -362,7 +360,8 @@ def apply_jobs(a):
         return r
     r["note"] = (("Runs hidden in the background; if the saved session has expired the run stops - call login_platform. "
                   if headless else "A visible Chrome window opens (captchas/OTP: complete them yourself). ")
-                 + ("DRY-RUN: nothing is submitted." if dry else f"LIVE: up to {limit} applications."))
+                 + ("DRY-RUN: nothing is submitted." if dry else "LIVE: no limit on applications." if limit >= core.UNLIMITED // 2
+                    else f"LIVE: up to {limit} applications."))
     return r
 
 
@@ -463,10 +462,13 @@ def unlink_platform(a):
     pl = a["platform"]
     if pl not in ("linkedin", "naukri", "indeed"):
         return {"error": "platform must be linkedin, naukri or indeed"}
-    if core.running_conflict("apply-" + pl):
+    if core.running_conflict("apply-" + pl) or core.running_conflict("login-" + pl):
         return {"error": f"a {pl} run is active; cancel it first"}
+    import session_check
     d = core.ROOT / ".profiles" / pl
     shutil.rmtree(d, ignore_errors=True)
+    d.with_name(f"{pl}_state.json").unlink(missing_ok=True)  # cookies exported by older versions
+    session_check.forget(pl)
     return {"unlinked": pl, "session_saved": _has_session(pl)}
 
 

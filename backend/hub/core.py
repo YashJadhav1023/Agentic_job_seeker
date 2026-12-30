@@ -138,11 +138,39 @@ def _positive_whole(value):
     return int(number) if type(value) is not bool and number.is_integer() and number > 0 else None
 
 
+# "No limit" is one explicit value everywhere: null in profile.yaml. Internally it is this very large whole number, so
+# every `used < cap`, min() and int() keeps working. 0 still means none, and a missing daily cap still blocks live runs.
+UNLIMITED = 10 ** 9
+
+
+def run_limit(value, default: int = UNLIMITED) -> int:
+    """One per-run limit from the profile: null = UNLIMITED, a whole number >= 0 as saved, anything else `default`."""
+    if value is None:
+        return UNLIMITED
+    if type(value) is not bool:
+        try:
+            number = float(value)
+            if number.is_integer() and number >= 0:
+                return int(number)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return default
+
+
+def _daily_cap(section, key: str):
+    """A daily cap: explicit null = UNLIMITED, a positive whole number as saved, None when missing or invalid."""
+    section = section if isinstance(section, dict) else {}
+    if key in section and section[key] is None:
+        return UNLIMITED
+    return _positive_whole(section.get(key))
+
+
 def apply_limits(p: dict):
-    """(applications per day, career forms per day) set by the owner in the profile, or None when either is not a
-    positive whole number. Daily caps come only from the profile, never from a code default."""
-    total = _positive_whole((p.get("limits") or {}).get("max_applies_per_day_total"))
-    career = _positive_whole((p.get("autopilot") or {}).get("career_apply_max_per_day"))
+    """(applications per day, career forms per day) set by the owner in the profile, or None when either is missing or
+    not valid. An explicit null means no limit and is returned as UNLIMITED, so both parts are always whole numbers.
+    Daily caps come only from the profile, never from a code default."""
+    total = _daily_cap(p.get("limits"), "max_applies_per_day_total")
+    career = _daily_cap(p.get("autopilot"), "career_apply_max_per_day")
     return (total, career) if total and career else None
 
 
@@ -168,7 +196,7 @@ def notify_daily_cap(profile: dict | None = None) -> str:
     """Send the daily cap phone alert at most once per local day and return the notice text."""
     p = profile if profile is not None else load_profile()
     caps = apply_limits(p)
-    if not caps:
+    if not caps or caps[0] >= UNLIMITED:
         return ""
     msg = daily_cap_message(caps[0])
     today = start_of_today_iso()[:10]
@@ -196,7 +224,7 @@ def notify_daily_cap_if_reached(profile: dict | None = None) -> str:
     """Notify once today and return the notice text only when today's used slots reached the profile's daily cap."""
     p = profile if profile is not None else load_profile()
     caps = apply_limits(p)
-    if not caps:
+    if not caps or caps[0] >= UNLIMITED:
         return ""
     import selected_apply
     with db() as c:
@@ -216,15 +244,16 @@ def real_actions_allowed(p: dict) -> tuple:
 
 
 def live_apply_allowed(p: dict) -> tuple:
-    """Real applications also need both daily application caps set by the owner (emails have their own caps)."""
+    """Real applications also need both daily application caps set by the owner: a positive whole number, or null for
+    no limit (emails have their own caps)."""
     ok, why = real_actions_allowed(p)
     if not ok:
         return ok, why
     bad = [f"{section}.{key}" for section, key in (("limits", "max_applies_per_day_total"),
                                                    ("autopilot", "career_apply_max_per_day"))
-           if not _positive_whole((p.get(section) or {}).get(key))]
+           if not _daily_cap(p.get(section), key)]
     if bad:
-        return False, "profile.yaml needs a positive whole number for: " + ", ".join(bad)
+        return False, "profile.yaml needs a positive whole number (or null for no limit) for: " + ", ".join(bad)
     return True, ""
 
 
@@ -731,6 +760,9 @@ def clear_stale_browser_locks(profile_dir: Path | str | None = None) -> list:
 def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool, args: dict) -> dict:
     """Start the process for a run right now (capacity and conflicts were checked by the caller)."""
     clear_stale_browser_locks()
+    for site in _profile_groups(kind, args) & {"linkedin", "naukri", "indeed"}:  # no other run uses these profiles now
+        import login_helper
+        login_helper.keep_session(site, ROOT / ".profiles" / site)
     log = RUNS / f"{rid}.log"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY",
                                                          "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "TZ", "SYSTEMROOT", "WINDIR",

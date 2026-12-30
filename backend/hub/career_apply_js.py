@@ -166,10 +166,11 @@ COLLECT_JS = r"""() => {
     if (el.type === 'file' && !/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(p.join(' '))) {
       // Custom upload widgets often put "Curriculum" in a sibling heading or
       // text node instead of a real label. Inspect only the nearby widget.
+      // Hidden inputs of the widget (tokens, file ids) are not other fields; a second file input always is.
       let w = el.parentElement;
-      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
+      for (let i = 0; i < 5 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
         const t = txt(w);
-        if (w.querySelectorAll('input,select,textarea').length !== 1 || t.length > 250) break;
+        if ([...w.querySelectorAll('input,select,textarea')].some(x => x !== el && (x.type === 'file' || shown(x))) || t.length > 250) break;
         if (/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(t)) { p.push(t); break; }
       }
     }
@@ -235,6 +236,17 @@ COLLECT_JS = r"""() => {
     const hasAlertBtn = btns.some(b => /\b(?:add job alert|create (?:a )?job alert|sign up for (?:job )?alerts?|subscribe|join (?:our )?talent (?:community|network))\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
     return hasAlertBtn && !!form.querySelector('input[name*="interestPicker" i],input[id*="jobalert" i],[class*="interest-picker" i],[class*="job-alert" i]');
   };
+  // The upload widget around a hidden file input: this input alone, no other visible field, and a visible control or
+  // drop zone that says so. Without one a hidden file input stays a honeypot.
+  const uploadRx = /\b(?:upload|attach|browse|choose|select|add|drag|drop|hochladen|auswählen|datei|parcourir|joindre|adjuntar|subir)\b/i;
+  const says = b => { const t = txt(b) || b.getAttribute('aria-label') || ''; return t.length < 200 && uploadRx.test(t); };
+  const uploadBox = el => {
+    for (let w = el.parentElement, i = 0; i < 5 && w && w !== root && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+      if (w.querySelectorAll('input[type=file]').length !== 1 || [...w.querySelectorAll('input,select,textarea')].some(x => x !== el && shown(x))) return null;
+      if (vis(w) && [w, ...w.querySelectorAll('button,[role=button],label,a,[class*=drop i],[class*=upload i]')].some(b => vis(b) && says(b))) return w;
+    }
+    return null;
+  };
   for (const el of queryDeep(root, 'input,textarea,select')) {
     if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
     if (el.closest('[data-ajs-skip]') || unrelated(el)) continue;
@@ -253,9 +265,10 @@ COLLECT_JS = r"""() => {
     const labelledControl = ['radio','checkbox'].includes(type) && [...(el.labels || [])].some(vis);
     const fileLabel = type === 'file' ? labelOf(el) : '';
     const fileHint = /resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|attachment|upload/i.test([fileLabel,el.name,el.id].join(' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' '));
-    const labelledFile = type === 'file' && fileHint && (vis(el.parentElement) || [...(el.labels || [])].some(vis));
+    const inUploadBox = type === 'file' && !visible && !!uploadBox(el);
+    const labelledFile = type === 'file' && (fileHint && (vis(el.parentElement) || [...(el.labels || [])].some(vis)) || inUploadBox);
     if (!visible && !labelledFile && !labelledControl) continue;   // hidden text inputs and unlabelled file inputs are honeypots
-    if (el.parentElement?.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    if (!inUploadBox && el.parentElement?.closest('[hidden],[aria-hidden=true],[inert]')) continue;
     if (type !== 'file' && (el.closest('[hidden],[aria-hidden=true],[inert]') || el.tabIndex === -1 && type !== 'radio' && type !== 'checkbox')) continue;
     if (el.readOnly) continue;
     const d = {tag: el.tagName.toLowerCase(), type, name: el.name || '', id: el.id || '', required: false, value: el.value || '',
@@ -446,6 +459,37 @@ COLLECT_JS = r"""() => {
       required: (entry && entry.getAttribute('aria-required') === 'true') || /[*\u2731]|required/i.test(label) || (lab ? isReqEl(lab) : false),
       value:'', name:(entry && entry.id) || ''});
   }
+  // A resume widget without a file input: its button opens a file chooser, or it only takes a dropped file. Reported only
+  // beside real applicant fields, and never when pressing it would submit the form.
+  const resumeRx = /resume|résumé|curriculum|\bcv\b|lebenslauf/i;
+  const named = d => [d.label, d.name, d.id].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+  if (!out.some(d => d.kind === 'file' && resumeRx.test(named(d))) && !root.querySelector('[data-ajs-li-resume]')
+      && out.filter(d => ['text','select','textarea','radio'].includes(d.kind)).length >= 2 && out.some(d => /e-?mail|name/i.test(named(d)))) {
+    const widget = e => {
+      let best = null;
+      for (let w = e, i = 0; i < 5 && w && w !== root && w !== document.body && w.tagName !== 'FORM'; i++, w = w.parentElement) {
+        if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type === 'file' || shown(x)) || txt(w).length > 250) break;
+        best = w;
+      }
+      return best;
+    };
+    const hits = queryDeep(root, 'button,[role=button],label,a,[class*=dropzone i],[class*=drop-zone i],[class*=drop_zone i],[class*=file-drop i]').filter(e => {
+      if (!vis(e) || unrelated(e) || e.disabled || e.getAttribute('aria-disabled') === 'true' || e.closest('[data-ajs-skip],nav,header,footer')) return false;
+      if (e.tagName === 'BUTTON' && e.type === 'submit' && e.form || e.tagName === 'LABEL' && e.control
+          || e.tagName === 'A' && !/^(?:#|javascript:|$)/i.test(e.getAttribute('href') || '')) return false;
+      const t = txt(e) || e.getAttribute('aria-label') || '', w = widget(e);
+      return !!w && t.length < 120 && says(e) && resumeRx.test(t + ' ' + txt(w)) && !/cover[ _-]?letter/i.test(t + ' ' + txt(w))
+        && !/dropbox|google|drive|onedrive|linkedin|indeed|manual|paste|\btype\b|auto-?\s?fill|\bpars|remove|delete|build|create|template/i.test(t);
+    });
+    const e = hits.find(x => !hits.some(y => y !== x && x.contains(y)));
+    if (e && new Set(hits.map(widget)).size === 1) {
+      const w = widget(e), all = txt(w);
+      e.setAttribute('data-ajs', 'e' + (++n));
+      out.push({kind:'file', type:'file', chooser:true, tag:e.tagName.toLowerCase(), i:e.getAttribute('data-ajs'), label:all || txt(e), name:'', id:e.id || '',
+        required:/[*\u2731]|\brequired\b/i.test(all) || w.getAttribute('aria-required') === 'true', value:'', checked:false, options:[], accept:'',
+        uploaded:/\.(?:pdf|docx?|rtf|txt)\b/i.test(all) && /remove|delete|replace|change|[×✕]/i.test(all), resume_done:e.hasAttribute('data-ajs-resume-done')});
+    }
+  }
   return out;
 }
 """
@@ -540,7 +584,7 @@ BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   queryDeep(document, '[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  const btnSel = 'button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';
+  const btnSel = 'button,input[type=submit],input[type=button],input[type=image],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';
   const candidates = [...root.querySelectorAll(btnSel)];
   const seenEls = new Set(candidates);
   const shadowHosts = new Set();
@@ -566,21 +610,81 @@ BUTTONS_JS = r"""() => {
   if (root !== document) {
     for (const el of queryDeep(document, btnSel)) if (!seenEls.has(el) && inCookie(el)) candidates.push(el);
   }
+  // Tier 2b: clickable div/span/anchor controls without button semantics. Only short action wording counts, and
+  // never a wrapper around a real control.
+  const action = /\b(?:apply|submit|send|next|continue|proceed|finish|complete)\b|bewerb|absenden|einreichen|weiter|postul|envoyer|soumettre|suivant|enviar|solicit|candidat|aplic|siguiente|seguinte|próximo|invia|avanti|sollicit|verstu|verzend|volgende|ansök|skicka|ansøg|søk|aplikuj|wyślij|応募|送信|次へ|申请|提交|지원|제출/i;
+  const softEls = new Set();
+  for (const el of queryDeep(root, '[onclick],[tabindex],[class*=btn i],[class*=button i],a:not([href])')) {
+    if (seenEls.has(el) || !/^(?:DIV|SPAN|A|LI)$/.test(el.tagName) || el.closest(btnSel) || el.querySelector(btnSel + ',input,select,textarea')) continue;
+    const t = txt(el);
+    if (!t || t.length > 60 || !action.test(t) || getComputedStyle(el).cursor !== 'pointer') continue;
+    if ([...softEls].some(x => x.contains(el) || el.contains(x))) continue;
+    softEls.add(el); seenEls.add(el); candidates.push(el);
+  }
+  // A form's action bar may sit outside the recognised application box (a sticky footer beside it). Those controls are
+  // reported as `outside` and used only by the final-control detector, never as an ordinary button.
+  const outside = new Set();
+  if (root !== document && !root.matches(dialogSel)) {
+    const pager = '[class*=carousel i],[class*=slider i],[class*=slick i],[class*=swiper i],[class*=pagination i],[aria-roledescription=carousel]';
+    for (const el of queryDeep(document, btnSel)) {
+      if (seenEls.has(el) || inCookie(el) || el.closest(pager)) continue;
+      outside.add(el); seenEls.add(el); candidates.push(el);
+    }
+  }
+  // header/footer inside article, main or section belongs to that content; only the page's own ones are site chrome.
+  const siteChrome = el => {
+    let c = el.closest('header,footer');
+    while (c && c.parentElement?.closest('article,main,section,aside,[role=main]')) c = c.parentElement.closest('header,footer');
+    return c;
+  };
+  const formOf = el => el.form || el.closest('form');
+  const typed = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,select';
+  // A form of another purpose (search, newsletter, job alert, sign-in): its button is never the application's Submit.
+  const auxCache = new WeakMap();
+  const auxiliary = f => {
+    if (!f) return false;
+    if (!auxCache.has(f)) {
+      const fields = [...f.querySelectorAll(typed)].filter(vis);
+      const what = [f.id, f.getAttribute('name'), f.getAttribute('class'), f.getAttribute('action'), f.getAttribute('aria-label')].join(' ');
+      auxCache.set(f, !f.querySelector('input[type=file],textarea') && (f.matches('[role=search]')
+        || fields.length <= 4 && fields.some(x => x.type === 'search' || x.type === 'password')
+        || fields.length > 0 && fields.length <= 2 && /newsletter|subscri|job-?alert|talent-?(?:community|network)|search|log-?in|sign-?in/i.test(what)));
+    }
+    return auxCache.get(f);
+  };
+  // Which form holds the fields the last field scan found. Another form with fields of its own (contact, feedback) is a
+  // rival; a control in no form while all those fields are in one form is only `beside` it.
+  const owners = queryDeep(document, 'input[data-ajs],textarea[data-ajs],select[data-ajs]').map(formOf);
+  const held = f => owners.filter(o => o === f).length;
+  const most = Math.max(0, ...[...new Set(owners)].filter(Boolean).map(held));
+  const oneOwner = owners.length > 0 && !!owners[0] && owners.every(o => o === owners[0]);
   for (const el of candidates) {
     // Phenom renders steps (including Review) as clickable carousel items.
     // They jump between steps and are not the form's Next/Submit action.
     if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el)) continue;
     const cookie = el.matches(cookieNamed) || inCookie(el);
-    const inPageChrome = el.closest('header,footer');
+    const inPageChrome = siteChrome(el);
     const inFormChrome = !!(inPageChrome && inPageChrome.closest('form'));
-    if (!vis(el) || el.getAttribute('aria-hidden') === 'true'
-        || !cookie && (el.closest('nav,[role=search]') || (root === document && inPageChrome && !inFormChrome))) continue;
+    if (!vis(el) || el.getAttribute('aria-hidden') === 'true' || !cookie && el.closest('nav,[role=search]')) continue;
+    const barred = !cookie && !inFormChrome && !!inPageChrome && (root === document || outside.has(el));
+    if (barred) {
+      // Site chrome stays out, except a header that is the posting's own (it holds the page's h1) and a bottom
+      // action bar, which only the final-control detector may use.
+      const own = root === document && inPageChrome.tagName === 'HEADER' && !!inPageChrome.querySelector('h1');
+      const bar = inPageChrome.tagName === 'FOOTER' && [...inPageChrome.querySelectorAll('a[href]')].filter(vis).length < 4;
+      if (!own && !bar) continue;
+      if (!own && !action.test([txt(el), el.value, el.getAttribute('aria-label')].join(' '))) continue;
+      if (!own) outside.add(el);
+    }
     if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
     const shadowCtrl = el.shadowRoot ? el.shadowRoot.querySelector('button,[role=button],a[href]') : null;
     const isShadow = !!(el.tagName.includes('-') && shadowCtrl);
     const aria = (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/)
-      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label') || '').trim().slice(0,250);
-    const t = ((el.innerText || el.value || (isShadow ? el.textContent : '') || aria) + '').replace(/\s+/g, ' ').trim();
+      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label')
+      || el.getAttribute('alt') || el.querySelector('img[alt]')?.getAttribute('alt') || el.querySelector('svg title')?.textContent || '').trim().slice(0,250);
+    // The browser itself labels a submit input that has no value attribute.
+    const t = ((el.innerText || (el.type === 'image' ? '' : el.value) || (isShadow ? el.textContent : '') || aria
+      || (el.tagName === 'INPUT' && el.type === 'submit' ? 'Submit' : '')) + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
       const card = el.closest('article,li,[data-job-id],[itemtype$="/JobPosting"],.job-card,.job-listing');
@@ -604,6 +708,11 @@ BUTTONS_JS = r"""() => {
         card_company: single('[itemprop="hiringOrganization"],[data-company-name],.company-name,.job-company'),
         card_location: single('[itemprop="jobLocation"],[data-job-location],.job-location'),
       type: el.type || (isShadow ? (shadowCtrl.type || 'button') : ''), form: !!el.form, id:el.id || '',
+      soft: softEls.has(el), outside: outside.has(el), aux: auxiliary(formOf(el)),
+      form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1,
+      form_fields: formOf(el) ? [...formOf(el).querySelectorAll(typed)].filter(vis).length : 0,
+      owns_fields: !!formOf(el)?.querySelector('[data-ajs]'), beside: oneOwner && !formOf(el),
+      rival: !!formOf(el) && held(formOf(el)) < most && [...formOf(el).querySelectorAll(typed)].some(vis),
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
         .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
@@ -697,7 +806,7 @@ UPLOAD_BUSY_JS = r"""() => {
   const rx = /^(?:analy[sz]ing|uploading|parsing|processing|reading|scanning)\b[^.!?…]{0,40}?(?:\.{3}|…|(?<!\d)(\d{1,3})\s*%)$/i;
   const resumeInput = f => /resume|résumé|\bcv\b|curriculum/i.test([f.id, f.name, f.getAttribute('aria-label'),
     ...[...(f.labels || [])].map(txt)].join(' '));
-  const boxes = [...document.querySelectorAll('[data-ajs-resumebox]')];
+  const boxes = [...document.querySelectorAll('[data-ajs-resumebox],[data-ajs-ctrlbox]')];
   for (const f of document.querySelectorAll('input[type=file]')) {
     if (!resumeInput(f)) continue;
     let box = null;
@@ -712,8 +821,10 @@ UPLOAD_BUSY_JS = r"""() => {
       if (e.children.length > 3 || !vis(e)) continue;
       const t = txt(e), m = t.length <= 60 && rx.exec(t);
       if (m && !(m[1] && Number(m[1]) >= 100)) return t;
+      // "Uploading", "Upload in progress", "Uploading resume.pdf": the same status without dots.
+      if (t.length <= 80 && /^(?:(?:uploading|parsing|processing|analy[sz]ing|scanning)(?: (?:your |the )?(?:file|resume|cv|document)| \S+\.(?:pdf|docx?))?|upload in progress|please wait)$/i.test(t)) return t;
     }
-    if ((box.getAttribute('aria-busy') === 'true' && vis(box)) || [...box.querySelectorAll('[aria-busy=true]')].some(vis))
+    if ((box.getAttribute('aria-busy') === 'true' && vis(box)) || [...box.querySelectorAll('[aria-busy=true],[role=progressbar]:not([aria-valuenow])')].some(vis))
       return 'busy';
   }
   return '';

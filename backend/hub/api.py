@@ -22,6 +22,7 @@ token of at least 32 characters. Repeated bad tokens from one IP are locked out 
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hmac
 import json
@@ -67,9 +68,36 @@ SECRET_TO_KEY = {v[1]: k for k, v in keys.KNOWN.items()}   # secret file name ->
 EMAIL_RX = __import__("re").compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 PROFILE_REQUIRED = ("applicant", "compensation", "search", "limits", "hr_outreach", "safety")
 PROFILE_EDIT_LOCK = threading.RLock()
+MAX_VIEW_WAITERS = 16  # held live-window requests; further ones are answered at once
 
 
 _RESUME_UNCHECKED = object()
+
+
+def _validate_autopilot_limits(auto) -> None:
+    """null = no limit, 0 = none, a whole number = that many. The time budget and longest pause stay real numbers."""
+    if auto is None:
+        return
+    if not isinstance(auto, dict):
+        raise HTTPException(422, "autopilot must be an object")
+
+    def number(value):
+        try:
+            return float(value) if type(value) is not bool and math.isfinite(float(value)) else -1
+        except (TypeError, ValueError, OverflowError):
+            return -1
+
+    per_platform = auto.get("apply_limits")
+    if per_platform is not None and not isinstance(per_platform, dict):
+        raise HTTPException(422, "autopilot.apply_limits must be an object such as {linkedin: null, naukri: null}")
+    limits = {f"apply_limits.{k}": v for k, v in (per_platform or {}).items()}
+    limits.update({k: auto[k] for k in ("career_apply_max_per_run", "career_apply_max_per_day", "max_discover") if k in auto})
+    for name, value in limits.items():
+        if value is not None and (number(value) < 0 or not number(value).is_integer()):
+            raise HTTPException(422, f"autopilot.{name} must be a whole number, or null for no limit")
+    for name, top in (("platform_apply_minutes", 120), ("platform_cooldown_hours", 168)):
+        if auto.get(name) is not None and not 0 < number(auto[name]) <= top:
+            raise HTTPException(422, f"autopilot.{name} must be a number above 0 and at most {top}")
 
 
 def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
@@ -97,7 +125,9 @@ def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
             valid = False
         if not valid:
             suffix = "whole number" if integer else "number"
-            raise HTTPException(422, f"{section}.{name} must be a finite non-negative {suffix}, or null if unknown")
+            raise HTTPException(422, f"{section}.{name} must be a finite non-negative {suffix}, or null "
+                                     + ("for no limit" if name.startswith("max_applies") else "if unknown"))
+    _validate_autopilot_limits(data.get("autopilot"))
     parsed_job_years = {}
     for name in ("min_job_years", "max_job_years"):
         if name not in data["search"]:
@@ -481,18 +511,50 @@ def create_app() -> FastAPI:
                         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                                  "X-Content-Type-Options": "nosniff"})
 
+    view_waiters: set = set()  # frame requests being held right now
+
     @app.get("/api/v1/attention/{rid}/view/frame", dependencies=auth)
-    async def attention_view_frame(rid: int, req: Request):
+    async def attention_view_frame(rid: int, req: Request, wait_ms: int = 0, q: str = "", w: int = 0):
+        """Latest JPEG frame. With wait_ms the answer is held until there is a newer frame than If-None-Match (304 at
+        the deadline). The wait runs on the event loop: no worker thread is occupied."""
         import remote_view
         await run_in_threadpool(_open_browser_attention, rid)
         if_none_match = req.headers.get("if-none-match", "")
+        prefs = remote_view.view_prefs(q, w)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        wait = min(max(wait_ms, 0), remote_view.MAX_WAIT_MS) / 1000
+        if wait and len(view_waiters) >= MAX_VIEW_WAITERS:
+            wait = 0
+        ticket = object()
+        if wait:
+            view_waiters.add(ticket)
         try:
-            frame = await run_in_threadpool(remote_view.read_frame, rid, if_none_match=if_none_match)
+            while True:
+                seen = remote_view.frame_signature(rid)  # before reading: a frame written meanwhile ends the wait
+                frame = await run_in_threadpool(remote_view.read_frame, rid, if_none_match=if_none_match, prefs=prefs)
+                if frame is not None and not frame["unchanged"]:
+                    break
+                if frame is None:
+                    if if_none_match:
+                        break  # the page the viewer shows is gone: say so now
+                    wait = min(wait, 1.5)  # nothing to show yet: a short wait, so the app can report the state
+                left = started + wait - loop.time()
+                if left <= 0:
+                    break
+                recheck = loop.time() + min(left, 1.0)
+                while loop.time() < recheck and remote_view.frame_signature(rid) == seen:
+                    await asyncio.sleep(0.025)
+                if await req.is_disconnected():
+                    break
+                await run_in_threadpool(_open_browser_attention, rid)  # finished or skipped meanwhile
         except TimeoutError as exc:
             raise HTTPException(429, "browser view is busy; try again shortly") from exc
+        finally:
+            view_waiters.discard(ticket)
         if frame is None:
             st = await run_in_threadpool(remote_view.session_state, rid)
-            headers = {"Cache-Control": "no-store", "X-Session-State": st["state"]}
+            headers = {**remote_view.feature_headers(), "X-Session-State": st["state"]}
             if st["capture_error"]:
                 headers["X-Capture-Error"] = st["capture_error"]
             return Response(status_code=204, headers=headers)
@@ -502,18 +564,26 @@ def create_app() -> FastAPI:
         return Response(content=frame["jpeg"], media_type="image/jpeg", headers=headers)
 
     @app.post("/api/v1/attention/{rid}/view/input", dependencies=auth)
-    async def attention_view_input(rid: int, body: dict = Body(...)):
+    async def attention_view_input(rid: int, response: Response, body: dict = Body(...)):
+        """One command, or {"commands": [...up to 20], "seq": n}. A retry must resend the same body: the same seq with
+        the same commands is acknowledged without being applied again."""
         import remote_view
         await run_in_threadpool(_open_browser_attention, rid)
+        batch = body.get("commands") if "commands" in body else [body]
+        seq = body.get("seq")
         try:
-            cmd = await run_in_threadpool(remote_view.enqueue_command, rid, body)
+            queued = await run_in_threadpool(remote_view.enqueue_batch, rid, batch, seq)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except (RuntimeError, TimeoutError) as exc:
             raise HTTPException(429, str(exc)) from exc
-        return {"queued": True, "type": cmd["type"]}
+        response.headers.update(remote_view.feature_headers())
+        out = {"ok": True, "seq": seq, "queued": True}
+        if "commands" not in body:
+            out["type"] = queued["commands"][0]["type"]  # what older apps were sent
+        return out
 
     @app.get("/api/v1/naukri-alerts", dependencies=auth)
     def naukri_alert_status():
@@ -745,8 +815,9 @@ def create_app() -> FastAPI:
 
     @app.get("/api/v1/site-accounts", dependencies=auth)
     def get_site_accounts():
+        import session_check
         import site_accounts
-        return {"accounts": site_accounts.status_list()}
+        return {"accounts": session_check.board_accounts() + site_accounts.employer_overview()}
 
     @app.get("/api/v1/conversion", dependencies=auth)
     def get_conversion():
@@ -780,6 +851,22 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "questions must be a list of 1-25 fields")
         try:
             return await run_in_threadpool(copilot.draft_answers, job_id, questions)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/v1/copilot/answer", dependencies=auth)
+    def post_copilot_answer(body: dict = Body(...)):
+        """The owner's own answer to one field the phone autofill could not fill."""
+        import copilot
+        job_id, question = body.get("job_id"), body.get("question")
+        if type(job_id) is not int or not 0 < job_id < 2**63:
+            raise HTTPException(422, "Invalid job_id")
+        if not isinstance(question, dict):
+            raise HTTPException(422, "Invalid question")
+        try:
+            return copilot.owner_answer(job_id, question, body.get("answer"), save=body.get("save") is True)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
@@ -847,7 +934,10 @@ def create_app() -> FastAPI:
                 rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
                 comp = rows[0].get("company", "") if rows else ""
                 scope = rows[0].get("scope", "") if rows else ""
-                selected_apply.release_qa_holds(company=comp, scope=scope)
+                if not rows or str(rows[0].get("answer") or "").strip():  # a "No" to a confirmation answers nothing yet
+                    import question_guard
+                    selected_apply.release_qa_holds(company=comp, scope=scope)
+                    question_guard.release_waiting(qid)
             return {"saved": saved}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -882,7 +972,8 @@ def create_app() -> FastAPI:
             raise HTTPException(422, str(exc)) from exc
         if f is None or not f.exists():
             raise HTTPException(404, "no resume uploaded")
-        return FileResponse(f, media_type="application/pdf", filename=resume.attachment_name(p))
+        return FileResponse(f, media_type="application/pdf", filename=resume.attachment_name(p),
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/api/v1/resume/ats", dependencies=auth)
     async def check_resume_ats(keywords: str = Form("", max_length=12000),

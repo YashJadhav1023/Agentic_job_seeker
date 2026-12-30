@@ -67,6 +67,51 @@ def _selected(loc) -> str:
         return ""
 
 
+def national_phone_fields(scope, descs, facts):
+    """Workday renders a separate calling-code picker but omits tel-national."""
+    from locale_options import calling_code
+    raw = str(facts.get("phone") or "").strip()
+    if not raw.startswith(("+", "00")):
+        return True
+    full = "+" + raw[2:] if raw.startswith("00") else raw
+    prefix = calling_code(full)
+    for d in descs:
+        field_id = d.get("id") or ""
+        if d.get("kind") != "text" or not d.get("i"):
+            continue
+        if not re.search(r"(?:^|--)phoneNumber$", field_id, re.I) and not re.fullmatch(
+                r"(?:mobile )?phone number", norm(d.get("label", "").split("|")[0]).strip(" *:"), re.I):
+            continue
+        # Use the selected value paired with this exact number, never country
+        # names elsewhere in the form or a code in an open list of options.
+        selected = scope.evaluate(r"""key => {
+          const number = document.querySelector('[data-ajs="' + CSS.escape(key) + '"]');
+          if (!number) return '';
+          const code = /phoneNumber$/i.test(number.id)
+            ? document.getElementById(number.id.replace(/phoneNumber$/i, 'countryPhoneCode')) : null;
+          const root = number.form || document;
+          const fields = [...root.querySelectorAll('[data-automation-id="formField-countryPhoneCode"]')]
+            .filter(e => e.getClientRects().length);
+          const field = code?.closest('[data-automation-id^="formField-"]')
+            || (fields.length === 1 ? fields[0] : null);
+          if (code?.tagName === 'SELECT') return code.selectedOptions[0]?.innerText || '';
+          const chip = field?.querySelector('[data-automation-id="selectedItem"],[data-automation-id="selectedItemList"]');
+          return chip?.innerText || chip?.getAttribute('aria-label') || field?.querySelector('button[aria-haspopup="listbox"]')?.innerText
+            || code?.value || '';
+        }""", d["i"])
+        codes = set(re.findall(r"\+\s*(\d{1,3})(?!\d)", selected))
+        if not codes:
+            continue
+        if not prefix or codes != {prefix}:
+            return False
+        # Reuse the ordinary national-number decision, including length checks.
+        # Only correct a prefill that exactly matches our international number.
+        if d.get("value") and re.sub(r"\D", "", d["value"]) == re.sub(r"\D", "", raw):
+            d["value"] = ""
+        d["autocomplete"] = "tel-national"
+    return True
+
+
 def _fill_if_empty(scope, element_id: str, value) -> None:
     """log-apply fillIf: a known Workday id the generic labels miss (postal code)."""
     loc = scope.locator(f'[id="{element_id}"]')

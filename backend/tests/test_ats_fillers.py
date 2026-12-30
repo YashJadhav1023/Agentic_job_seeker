@@ -552,6 +552,43 @@ def test_workday_apply_that_shows_a_confirmation_is_applied(browser, F, tmp_path
     assert res["status"] == "applied" and res["submission_confirmed"] is True and res["submission_attempted"] is True, res
 
 
+@pytest.mark.parametrize("raw,code,expected", [
+    ("+91 98765 43210", "India (+91)", "9876543210"),
+    ("+44 7700 900123", "United Kingdom (+44)", "7700900123"),
+    ("00919876543210", "India (+91)", "9876543210"),
+    ("9876543210", "India (+91)", "9876543210"),
+    ("+919876543210", "", "+919876543210"),
+    ("+919876543210", "United States (+1)", None),
+])
+def test_workday_separate_country_phone_code(browser, F, raw, code, expected):
+    from ats import workday
+    page = browser.new_page()
+    try:
+        page.set_content(f"""<form>
+          <div data-automation-id="formField-countryPhoneCode">
+            <div data-automation-id="selectedItem">{code}</div>
+            <input id="phoneNumber--countryPhoneCode" placeholder="Search">
+            <div role="option">Australia (+61)</div>
+          </div>
+          <label for="phoneNumber--phoneNumber">Phone Number*</label>
+          <input type="tel" id="phoneNumber--phoneNumber" required>
+          <input id="phoneNumber--phoneExtension" value="42"></form>""")
+        facts = dict(F, phone=raw)
+        descs = cb._collect(page)
+        ok = workday.national_phone_fields(page, descs, facts)
+        assert ok == (expected is not None)
+        if ok:
+            d = next(d for d in descs if d["id"] == "phoneNumber--phoneNumber")
+            action, value, _ = cb.decide(d, facts, {})
+            assert (action, value) == ("fill", expected)
+            assert cb._apply_action(page, d, action, value, facts)
+            assert page.locator("#phoneNumber--phoneNumber").input_value() == expected
+        assert facts["phone"] == raw
+        assert page.locator("#phoneNumber--phoneExtension").input_value() == "42"
+    finally:
+        page.close()
+
+
 def test_source_category_asks_for_a_child_and_replays_both_levels(browser, F, monkeypatch):
     import form_qa
     from ats import workday

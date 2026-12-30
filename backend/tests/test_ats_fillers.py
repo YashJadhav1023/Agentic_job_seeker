@@ -552,6 +552,52 @@ def test_workday_apply_that_shows_a_confirmation_is_applied(browser, F, tmp_path
     assert res["status"] == "applied" and res["submission_confirmed"] is True and res["submission_attempted"] is True, res
 
 
+def test_source_category_asks_for_a_child_and_replays_both_levels(browser, F, monkeypatch):
+    import form_qa
+    from ats import workday
+    page = browser.new_page()
+    try:
+        page.set_content("""<div><label for=source--source>How Did You Hear About Us?*</label>
+          <div data-automation-id=multiselectInputContainer><input id=source--source placeholder=Search required
+          onclick="show(['Campus Campaign','Corporate Website','Employee Referral','Job Board','Social Referral'])"></div>
+          <div id=selection></div><div id=choices></div></div>
+          <script>
+          window.clicks=[];
+          function show(items) {
+            choices.innerHTML='';
+            for (const t of items) {
+              const el=document.createElement('div');el.setAttribute('role','option');el.innerText=t;
+              el.onclick=()=>{
+                clicks.push(t);
+                if(t==='Job Board'){setTimeout(()=>show(['Back','LinkedIn','Indeed','Other']),260);return}
+                selection.innerHTML='<div data-automation-id=selectedItem>'+t+'</div>';choices.innerHTML='';
+              };
+              choices.append(el);
+            }
+          }
+          document.onkeydown=e=>{if(e.key==='Escape')choices.innerHTML='';if(e.key==='Enter')clicks.push('Enter')}
+          </script>""")
+        root = form_qa.answer_key("How Did You Hear About Us?*")
+        facts = {**F, "qa": {root: "Job Board"}}
+        job = {"company": "Acme", "source": "career-freehire"}
+        question = "Which application source under Job Board?"
+        assert workday.prepare("workday", page, facts, job) == [question]
+        assert not page.locator("#selection").inner_text()
+        opts = job["_missing_options"][question]
+        assert opts == ["LinkedIn", "Indeed", "Other"]
+        assert form_qa.scope_for(question, "Acme") == "acme"
+        monkeypatch.setattr(form_qa, "remember", lambda *args, **kwargs: None)
+        field = {"kind": "select", "label": question, "name": question, "required": True,
+                 "options": [{"text": opt, "value": opt} for opt in opts]}
+        assert cb._ask_missing([field], facts, job, lambda *_: "Other", {"left": 1}) == 1
+        assert facts["qa"][root] == "Job Board"
+        assert workday.prepare("workday", page, facts, job) == []
+        assert page.locator("#selection").inner_text() == "Other"
+        assert page.evaluate("clicks") == ["Job Board", "Job Board", "Other"]
+    finally:
+        page.close()
+
+
 def test_source_search_reaches_leaf_and_does_not_overwrite_phone_type(browser, F):
     from ats import workday
     page = browser.new_page()

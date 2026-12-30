@@ -350,8 +350,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               '${details.isEmpty ? '' : ' $details'}',
         if (refusalMessage == null &&
             autoRunIds.isEmpty &&
-            const {'no_eligible_matches', 'unverified_career_links'}
-                .contains(automatic?['reason_code']) &&
+            const {
+              'no_eligible_matches',
+              'unverified_career_links',
+            }.contains(automatic?['reason_code']) &&
             automatic?['note'] is String)
           automatic!['note'] as String,
       ];
@@ -504,8 +506,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                     _header(),
                     const SizedBox(height: nrBlockGap),
                     const NotConnectedCard(
-                      message:
-                          'Connect your server to search job boards, career sites, hiring posts, and HR emails.',
+                      message: 'Connect your server to search job boards, career sites, hiring posts, and HR emails.',
                     ),
                   ],
                 )
@@ -554,73 +555,53 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       (_SearchMode.posts, 'Hiring Posts', 'newspaper'),
       (_SearchMode.hr, 'HR Emails', 'user-search'),
     ];
-    return Container(
+    return DecoratedBox(
       key: const ValueKey('search-mode-bar'),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppTheme.softOf(context),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Wrap(
-        spacing: 4,
-        runSpacing: 4,
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Builder(
-              builder: (context) {
-                final (mode, label, icon) = items[i];
-                final on = _mode == mode;
-                final fg = on
-                    ? AppTheme.textOf(context)
-                    : AppTheme.textMutedOf(context);
-                return Semantics(
-                  selected: on,
+      decoration: AppTheme.cardDecoration(context, radius: 17),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          children: [
+            for (final (mode, label, icon) in items)
+              Expanded(
+                child: Semantics(
+                  selected: _mode == mode,
                   button: true,
                   child: Material(
                     key: ValueKey('search-mode:${mode.name}'),
-                    color: on
-                        ? AppTheme.surfaceOf(context)
+                    color: _mode == mode
+                        ? AppTheme.nextRoleBlue
                         : Colors.transparent,
-                    elevation: 0,
-                    shadowColor: Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(13),
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(13),
                       onTap: () => setState(() => _mode = mode),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 36),
+                      child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
+                          horizontal: 3,
                           vertical: 8,
                         ),
-                        decoration: on
-                            ? BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x0D0F172A),
-                                    blurRadius: 2,
-                                    offset: Offset(0, 1),
-                                  ),
-                                ],
-                              )
-                            : null,
-                        child: Row(
+                        child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            LucideIcon(icon, size: 13.5, color: fg),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: nrText(
-                                  context,
-                                  size: 12,
-                                  weight: FontWeight.w700,
-                                  color: fg,
-                                ),
+                            LucideIcon(
+                              icon,
+                              size: 18,
+                              color: _mode == mode
+                                  ? Colors.white
+                                  : AppTheme.textMutedOf(context),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              style: nrText(
+                                context,
+                                size: 11.5,
+                                weight: FontWeight.w700,
+                                color: _mode == mode
+                                    ? Colors.white
+                                    : AppTheme.textSecondaryOf(context),
                               ),
                             ),
                           ],
@@ -628,10 +609,10 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                       ),
                     ),
                   ),
-                );
-              },
-            ),
-        ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -645,7 +626,12 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       _modeBar(),
       const SizedBox(height: 14),
       ...switch (_mode) {
-        _SearchMode.boards => _jobsForm(),
+        _SearchMode.boards => [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _jobsForm(),
+          ),
+        ],
         _SearchMode.posts => _postsView(),
         _SearchMode.hr => _hrView(),
       },
@@ -656,7 +642,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     padding: const EdgeInsets.only(left: 4, top: 4),
     child: Text(
       text,
-      style: nrText(context, size: 10.5, color: AppTheme.textMutedOf(context)),
+      style: nrText(context, size: 11.5, color: AppTheme.textMutedOf(context)),
     ),
   );
 
@@ -766,7 +752,14 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 ],
               ),
             ],
-            const SizedBox(height: 18),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      NrCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
               'Search these boards',
               style: nrText(context, size: 12.5, weight: FontWeight.w800),
@@ -780,7 +773,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
               ],
             ),
             const SizedBox(height: 6),
-            _helper('Free Feeds need no key. Google Jobs & Glassdoor use OpenWeb Ninja with SerpApi fallback.'),
+            _helper(
+              'Free Feeds need no key. Google Jobs & Glassdoor use OpenWeb Ninja with SerpApi fallback.',
+            ),
             if (_sites.contains('career')) ...[
               const SizedBox(height: 14),
               Text(
@@ -834,11 +829,8 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     ];
   }
 
-  List<String> _splitCsv(String raw) => raw
-      .split(',')
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty)
-      .toList();
+  List<String> _splitCsv(String raw) =>
+      raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
 
   List<Widget> _postsView() {
     final fieldStyle = nrText(context, size: 13);
@@ -886,7 +878,9 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
                 prefixIcon: _fieldIcon('briefcase'),
               ).copyWith(prefixIconConstraints: _iconBox),
             ),
-            _helper('Separate with commas, or leave empty to use your profile.'),
+            _helper(
+              'Separate with commas, or leave empty to use your profile.',
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _postLocations,
@@ -1167,8 +1161,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final evoConfigured = data?['configured'] == true;
     final linked = evoConfigured && data?['linked'] == true;
     final hasGatewayError =
-        evoConfigured &&
-        '${data?['gateway_error'] ?? ''}'.trim().isNotEmpty;
+        evoConfigured && '${data?['gateway_error'] ?? ''}'.trim().isNotEmpty;
     final isLoading = whatsapp.isLoading && !whatsapp.hasValue;
     final isError = whatsapp.hasError && !whatsapp.hasValue;
 

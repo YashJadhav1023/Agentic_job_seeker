@@ -326,11 +326,18 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
           if (_page != null)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              color: AppTheme.primaryOf(context).withValues(alpha: 0.08),
-              child: Text(
-                _page!.guidance,
-                style: TextStyle(fontSize: 12, color: AppTheme.textOf(context)),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              color: AppTheme.primarySoftOf(context),
+              child: Semantics(
+                liveRegion: true,
+                child: Row(children: [
+                  Icon(Icons.info_outline_rounded, size: 18, color: AppTheme.primaryTextOf(context)),
+                  const SizedBox(width: 9),
+                  Expanded(child: Text(
+                    _page!.guidance,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textOf(context)),
+                  )),
+                ]),
               ),
             ),
           Expanded(

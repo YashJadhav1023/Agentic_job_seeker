@@ -58,7 +58,7 @@ class _NaukriAlertsScreenState extends State<NaukriAlertsScreen> {
           padding: nrScreenPadding,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
-            OutlinedButton.icon(
+            FilledButton.tonalIcon(
               icon: const Icon(Icons.mark_email_read_outlined),
               label: const Text('Automatic alerts'),
               onPressed: () => showModalBottomSheet<void>(
@@ -70,8 +70,11 @@ class _NaukriAlertsScreenState extends State<NaukriAlertsScreen> {
               ),
             ),
             const SizedBox(height: nrBlockGap),
-            const Text(
-              'Or paste direct links from a Naukri alert below. Pasted text stays on this device. You decide where to apply.',
+            const NrContextPanel(
+              icon: Icons.content_paste_rounded,
+              children: [
+                Text('Or paste direct links from a Naukri alert below. Pasted text stays on this device. You decide where to apply.'),
+              ],
             ),
             const SizedBox(height: nrBlockGap),
             TextField(

@@ -638,11 +638,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           children: [
           if (!widget.resumeOnly) ...[
-            // Connection Status Card
+            // Connection status is distinct from the credential controls below.
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(16),
+                color: verified ? AppTheme.successSoftOf(context) : AppTheme.surfaceOf(context),
+                borderRadius: BorderRadius.circular(20),
                 border: Border.all(
                   color: verified
                       ? AppTheme.successOf(context).withValues(alpha: 0.35)
@@ -1814,6 +1814,10 @@ class _SettingsTile extends StatelessWidget {
     type: MaterialType.transparency,
     child: ListTile(
       enabled: enabled,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      titleTextStyle: Theme.of(context).textTheme.titleSmall?.copyWith(
+        fontWeight: FontWeight.w700, color: enabled ? AppTheme.textOf(context) : AppTheme.textMutedOf(context)),
+      subtitleTextStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppTheme.textMutedOf(context)),
       isThreeLine: isThreeLine,
       leading: leading,
       title: title,

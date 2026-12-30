@@ -315,7 +315,11 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      LinearProgressIndicator(value: ratio),
+                      LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 7,
+                  borderRadius: BorderRadius.circular(8),
+                ),
                       if ((item['reason'] ?? '').toString().trim().isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 3),
@@ -355,17 +359,22 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          widget.showDetails ? 'Check your whole resume' : 'Resume ATS score',
-          style: widget.showDetails
-              ? Theme.of(context).textTheme.headlineSmall
-              : Theme.of(context).textTheme.titleMedium,
+        NrContextPanel(
+          icon: Icons.fact_check_outlined,
+          children: [
+            Text(
+              widget.showDetails ? 'Check your whole resume' : 'Resume ATS score',
+              style: widget.showDetails
+                  ? Theme.of(context).textTheme.headlineSmall
+                  : Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Get a full ATS score, quick fixes, and job roles that fit your resume.',
+            ),
+            const Text("This is not an employer's ATS score or hiring decision."),
+          ],
         ),
-        const SizedBox(height: 8),
-        const Text(
-          'Get a full ATS score, quick fixes, and job roles that fit your resume.',
-        ),
-        const Text("This is not an employer's ATS score or hiring decision."),
         const SizedBox(height: 20),
         Text('Resume source', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),

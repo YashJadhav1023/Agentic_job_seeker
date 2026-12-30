@@ -38,13 +38,7 @@ class FeatureEntry {
       '$title $subtitle $keywords'.toLowerCase().contains(query);
 
   void open(BuildContext context) {
-    if (const {
-      '/',
-      '/search',
-      '/jobs',
-      '/runs',
-      '/menu',
-    }.contains(route)) {
+    if (const {'/', '/search', '/jobs', '/runs', '/menu'}.contains(route)) {
       context.go(route);
     } else {
       context.push(route, extra: extra.isEmpty ? null : extra);
@@ -140,8 +134,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       'Upload safe docs once; HR docs always ask first; KYC stays manual.',
       Icons.folder_shared_outlined,
       '/documents',
-      keywords:
-          'documents vault cover letter certifications degree photo portfolio payslips offer relieving attachments',
+      keywords: 'documents vault cover letter certifications degree photo portfolio payslips offer relieving attachments',
       lucide: 'shield',
     ),
     FeatureEntry(
@@ -149,8 +142,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       'Job preferences, experience, screening questions and saved form answers.',
       Icons.badge_outlined,
       '/settings/profile',
-      keywords:
-          'safety enable live applications salary notice period saved form answers questions memory vault screening',
+      keywords: 'safety enable live applications salary notice period saved form answers questions memory vault screening',
       lucide: 'id-card',
     ),
     FeatureEntry(
@@ -184,15 +176,19 @@ const featureGroups = <String, List<FeatureEntry>>{
       'Server connection, LinkedIn, Naukri, Indeed, Gmail, WhatsApp, Telegram and phone alerts.',
       Icons.settings_outlined,
       '/settings',
-      keywords:
-          'linkedin naukri indeed gmail whatsapp telegram link accounts phone alerts notifications api token server address ai',
+      keywords: 'linkedin naukri indeed gmail whatsapp telegram link accounts phone alerts notifications api token server address ai',
       lucide: 'settings',
     ),
   ],
 };
 
 /// Where a feature that owns (or lives inside) a bottom tab can be found.
-typedef TabHome = ({String feature, String label, String route, String keywords});
+typedef TabHome = ({
+  String feature,
+  String label,
+  String route,
+  String keywords,
+});
 
 const tabHomes = <TabHome>[
   (
@@ -315,8 +311,10 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
             )
             .toList(),
     };
-    final showResults = configured &&
-        'application results conversion rates job sources naukri phone apply'.contains(_query);
+    final showResults =
+        configured &&
+        'application results conversion rates job sources naukri phone apply'
+            .contains(_query);
     final showAdvanced =
         _query.isEmpty ||
         'advanced developer tools'.contains(_query) ||
@@ -333,35 +331,7 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 title: 'Menu & Memory',
                 subtitle: 'Resume, saved form answers & safety guardrails',
               ),
-              const SizedBox(height: nrBlockGap),
-              if (configured) ...[
-                const _VaultCard(),
-                const SizedBox(height: nrBlockGap),
-                const _ResumeCard(),
-                const SizedBox(height: nrBlockGap),
-                const _GuardrailsCard(),
-                const SizedBox(height: nrBlockGap),
-                const _LayoutMemoryCard(),
-                const SizedBox(height: nrBlockGap),
-                const _SiteAccountsCard(),
-                const SizedBox(height: nrBlockGap),
-              ] else ...[
-                const NotConnectedCard(
-                  message:
-                      'Connect your server to view your saved form answers, resume, and safety guardrails.',
-                ),
-                const SizedBox(height: nrBlockGap),
-              ],
-              NrSectionTitle(
-                'Features',
-                trailing: NrBadge(
-                  '$featureCount Features',
-                  fontSize: 10.5,
-                  background: AppTheme.primarySoftOf(context),
-                  foreground: AppTheme.primaryTextOf(context),
-                ),
-              ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               TextField(
                 controller: _search,
                 style: nrText(context, size: 13),
@@ -382,6 +352,35 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
                 ),
                 onChanged: (value) =>
                     setState(() => _query = value.trim().toLowerCase()),
+              ),
+              const SizedBox(height: 12),
+              if (_query.isEmpty) ...[
+                if (configured) ...[
+                  const _ResumeCard(),
+                  const SizedBox(height: 12),
+                  const _VaultCard(),
+                  const SizedBox(height: 12),
+                  const _GuardrailsCard(),
+                  const SizedBox(height: 12),
+                  const _LayoutMemoryCard(),
+                  const SizedBox(height: 12),
+                  const _SiteAccountsCard(),
+                  const SizedBox(height: 12),
+                ] else ...[
+                  const NotConnectedCard(
+                    message: 'Connect your server to view your saved form answers, resume, and safety guardrails.',
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+              NrSectionTitle(
+                'Features',
+                trailing: NrBadge(
+                  '$featureCount Features',
+                  fontSize: 10.5,
+                  background: AppTheme.primarySoftOf(context),
+                  foreground: AppTheme.primaryTextOf(context),
+                ),
               ),
               // Features that live in a bottom tab are not repeated as
               // tiles; searching for one shows where it is instead.
@@ -755,7 +754,11 @@ class _LayoutMemoryCard extends ConsumerWidget {
                   children: [
                     Text(
                       'Saved layouts',
-                      style: nrText(context, size: 13.5, weight: FontWeight.w800),
+                      style: nrText(
+                        context,
+                        size: 13.5,
+                        weight: FontWeight.w800,
+                      ),
                     ),
                     Text(
                       'Reused across companies on the same ATS · no answers stored',
@@ -821,7 +824,11 @@ class _LayoutMemoryCard extends ConsumerWidget {
                       '${(item['ats'] ?? '').toString().isNotEmpty ? item['ats'] : (item['host'] ?? 'site')} · ${item['step_kind'] ?? 'form'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: nrText(context, size: 12.5, weight: FontWeight.w700),
+                      style: nrText(
+                        context,
+                        size: 12.5,
+                        weight: FontWeight.w700,
+                      ),
                     ),
                     Text(
                       '${item['last_status'] ?? 'verified'}',
@@ -866,7 +873,11 @@ class _SiteAccountsCard extends ConsumerWidget {
                   children: [
                     Text(
                       'Saved site logins',
-                      style: nrText(context, size: 13.5, weight: FontWeight.w800),
+                      style: nrText(
+                        context,
+                        size: 13.5,
+                        weight: FontWeight.w800,
+                      ),
                     ),
                     Text(
                       'Status only · passwords stay in server secrets',

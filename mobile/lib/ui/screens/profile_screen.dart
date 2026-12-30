@@ -1277,7 +1277,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                     ),
 
                   Card(
-                    child: SwitchListTile(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(children: [
+                    SwitchListTile(
                       title: const Text('Enable live emails and applications'),
                       subtitle: const Text(
                         'Review your details, confirm, then tap Save Profile.',
@@ -1285,10 +1287,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                       value: _liveConfirmed,
                       onChanged: _saving ? null : _changeLivePermission,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: SwitchListTile(
+                    const Divider(height: 1, indent: 16, endIndent: 16),
+                    SwitchListTile(
                       title: const Text(
                         'Scheduled autopilot sends real applications',
                       ),
@@ -1302,6 +1302,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                           ? null
                           : _changeAutopilotSends,
                     ),
+                    ]),
                   ),
                   const SizedBox(height: 12),
                   _buildAccordion(
@@ -2207,29 +2208,30 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       key: key,
       color: AppTheme.surfaceOf(context),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: AppTheme.borderOf(context)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          backgroundColor: AppTheme.primarySoftOf(context).withValues(alpha: .26),
           initiallyExpanded: initiallyExpanded,
           onExpansionChanged: onExpansionChanged,
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           leading: Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(10),
+              color: iconColor.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(13),
             ),
             child: Icon(icon, color: iconColor, size: 20),
           ),
           title: Text(
             title,
             style: TextStyle(
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
               fontSize: 15,
               color: AppTheme.textOf(context),
             ),

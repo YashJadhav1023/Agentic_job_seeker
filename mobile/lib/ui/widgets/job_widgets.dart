@@ -149,7 +149,9 @@ String jobState(Map<String, dynamic> job) {
   final status = jobText(job, 'status');
   final state = jobText(job, 'application_state');
   if (status == 'applied') return status;
-  if (status == 'skip' && (state.isEmpty || state == 'cancelled')) return status;
+  if (status == 'skip' && (state.isEmpty || state == 'cancelled')) {
+    return status;
+  }
   if (const {'already_applied', 'reviewed_not_submitted'}.contains(state)) {
     return state;
   }
@@ -244,7 +246,11 @@ JobAction jobPrimaryAction(Map<String, dynamic> job) {
       'sign_in' => (label: 'Sign in', action: 'details', url: none),
       'confirm_sent' => (label: 'Check if sent', action: 'details', url: none),
       'retry' => (label: 'Retry', action: 'details', url: none),
-      'view_progress' => (label: 'View progress', action: 'progress', url: none),
+      'view_progress' => (
+        label: 'View progress',
+        action: 'progress',
+        url: none,
+      ),
       'apply' => (label: 'Review application', action: 'review', url: none),
       _ => (label: 'View details', action: 'details', url: none),
     };
@@ -609,7 +615,9 @@ String jobUsefulReason(Map<String, dynamic> job, {bool detailFirst = false}) {
   final second = readableReason(
     jobText(job, detailFirst ? 'reason' : 'detail'),
   );
-  if (second.isNotEmpty && !_isFormOnlyContactReason(job, second)) return second;
+  if (second.isNotEmpty && !_isFormOnlyContactReason(job, second)) {
+    return second;
+  }
   return '';
 }
 
@@ -761,9 +769,9 @@ String readableReason(String reason) {
   final shown = hasDisplay
       ? effective
       : (effective == 'company_site' &&
-                (need == 'answer' || state == 'requires_input'))
-            ? 'company_site'
-            : '';
+            (need == 'answer' || state == 'requires_input'))
+      ? 'company_site'
+      : '';
   if (shown == 'skipped') {
     return (
       applicationLabel(job),
@@ -1087,6 +1095,7 @@ class _JobCardState extends State<JobCard> {
     ].where((s) => s.isNotEmpty).join(' · ');
     return NrCard(
       onTap: details,
+      color: selected ? AppTheme.primarySoftOf(context) : null,
       borderColor: selected ? AppTheme.primaryOf(context) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1102,14 +1111,15 @@ class _JobCardState extends State<JobCard> {
                       badge,
                       background: badgeBg,
                       foreground: badgeFg,
-                      fontSize: 10,
+                      fontSize: 11,
+                      radius: 8,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 7),
                     Text(
                       title,
                       style: nrText(
                         context,
-                        size: 14.5,
+                        size: 16,
                         weight: FontWeight.w800,
                         height: 1.375,
                       ),
@@ -1255,9 +1265,7 @@ class _JobReviewBridge extends ConsumerWidget {
           InfoNotice(message: jobText(job, 'reason'), attention: true),
           const SizedBox(height: 12),
         ] else if (!reviewAsync.isLoading && !reviewAsync.hasError) ...[
-          const InfoNotice(
-            message: 'No pending review action right now.',
-          ),
+          const InfoNotice(message: 'No pending review action right now.'),
           const SizedBox(height: 12),
         ],
         if (reviewAsync.hasError) ...[
@@ -1516,7 +1524,9 @@ Future<void> showJobDetails(
                 label: const Text('Open company site'),
               ),
               const SizedBox(height: 10),
-            ] else if (!isReviewJob && !jobNeedsReview(job) && onReview != null) ...[
+            ] else if (!isReviewJob &&
+                !jobNeedsReview(job) &&
+                onReview != null) ...[
               FilledButton.icon(
                 onPressed: () {
                   Navigator.pop(sheetContext);

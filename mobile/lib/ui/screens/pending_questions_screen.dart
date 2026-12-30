@@ -89,23 +89,28 @@ class PendingQuestionsScreen extends ConsumerWidget {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: nrScreenPadding,
                     children: [
-                      Text(
-                        '${items.length} pending question${items.length == 1 ? '' : 's'}',
-                        key: const ValueKey('questions-count'),
-                        style: nrText(
-                          context,
-                          size: 15,
-                          weight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Answer once. Saved only for the matching company, country, or general field.',
-                        style: nrText(
-                          context,
-                          size: 12,
-                          color: AppTheme.textMutedOf(context),
-                        ),
+                      NrContextPanel(
+                        icon: Icons.question_answer_outlined,
+                        children: [
+                          Text(
+                            '${items.length} pending question${items.length == 1 ? '' : 's'}',
+                            key: const ValueKey('questions-count'),
+                            style: nrText(
+                              context,
+                              size: 15,
+                              weight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Answer once. Saved only for the matching company, country, or general field.',
+                            style: nrText(
+                              context,
+                              size: 12,
+                              color: AppTheme.textMutedOf(context),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       for (final q in items)

@@ -48,7 +48,7 @@ class NextRoleNavBar extends StatelessWidget {
         height: height + bottom,
         padding: EdgeInsets.fromLTRB(8, 8, 8, 14 + bottom),
         decoration: BoxDecoration(
-          color: AppTheme.navBgOf(context),
+          color: AppTheme.surfaceOf(context),
           border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
         ),
         child: Material(
@@ -118,19 +118,21 @@ class _NavButton extends StatelessWidget {
                 width: 44,
                 height: 28,
                 decoration: BoxDecoration(
-                  color: selected
-                      ? AppTheme.primarySoftOf(context)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
+                  color: selected ? AppTheme.nextRoleBlue : Colors.transparent,
+                  borderRadius: BorderRadius.circular(11),
                 ),
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    LucideIcon(item.icon, size: 18, color: color),
+                    LucideIcon(
+                      item.icon,
+                      size: 19,
+                      color: selected ? Colors.white : color,
+                    ),
                     if (badge)
                       Positioned(
-                        top: 4,
-                        right: 10,
+                        top: 3,
+                        right: 6,
                         child: Container(
                           width: 8,
                           height: 8,

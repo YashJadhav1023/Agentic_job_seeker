@@ -279,12 +279,20 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
             padding: const EdgeInsets.all(16),
             children: [
               Card(
+                color: linked ? AppTheme.primarySoftOf(context) : AppTheme.surfaceOf(context),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      Icon(linked ? Icons.check_circle_rounded : Icons.link_off_rounded,
-                          color: linked ? AppTheme.successOf(context) : AppTheme.textMutedOf(context)),
+                      CircleAvatar(
+                        radius: 15,
+                        backgroundColor: AppTheme.surfaceOf(context),
+                        child: Icon(
+                          linked ? Icons.check_circle_rounded : Icons.link_off_rounded,
+                          size: 19,
+                          color: linked ? AppTheme.successOf(context) : AppTheme.textMutedOf(context),
+                        ),
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(

@@ -285,13 +285,13 @@ class ReportScreen extends ConsumerWidget {
               children: [
                 if (funnelAsync.hasValue)
                   FunnelCard(funnelAsync.value!),
-                _card(Row(children: [
+                _card(_StatGrid(children: [
                   _Stat('Emails sent', _n(totals['emails_sent']), AppTheme.textSecondaryOf(context)),
                   _Stat('Applications', _n(totals['applications']), AppTheme.successOf(context)),
                   _Stat('Jobs found', _n(totals['jobs_found']), AppTheme.primaryOf(context)),
                   _Stat('HR contacts', _n(totals['hr_contacts']), AppTheme.warnOf(context)),
                 ])),
-                _card(Row(children: [
+                _card(_StatGrid(children: [
                   _Stat('Emails today', _n(r['emails_sent_today']), AppTheme.textSecondaryOf(context)),
                   _Stat('Applied today', _n(r['applications_today']), AppTheme.successOf(context)),
                   _Stat('Send failures', _n(totals['emails_failed']), AppTheme.errorOf(context)),
@@ -413,6 +413,29 @@ class ReportScreen extends ConsumerWidget {
   }
 }
 
+/// Reflow totals on small screens instead of squeezing four large values into a row.
+class _StatGrid extends StatelessWidget {
+  const _StatGrid({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final minimum = MediaQuery.textScalerOf(context).scale(100);
+      final columns = constraints.maxWidth >= minimum * children.length
+          ? children.length
+          : constraints.maxWidth >= minimum * 2 && children.length.isEven ? 2 : 1;
+      return Wrap(
+        runSpacing: 12,
+        children: [
+          for (final child in children)
+            SizedBox(width: constraints.maxWidth / columns, child: child),
+        ],
+      );
+    },
+  );
+}
+
 class _Stat extends StatelessWidget {
   const _Stat(this.label, this.value, this.color);
   final String label;
@@ -420,12 +443,22 @@ class _Stat extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-        child: Column(children: [
-          Text('$value', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color)),
-          const SizedBox(height: 2),
-          Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
-        ]),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: .07),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 3),
+            child: Column(children: [
+              Text('$value', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: color)),
+              const SizedBox(height: 2),
+              Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
+            ]),
+          ),
+        ),
       );
 }
 

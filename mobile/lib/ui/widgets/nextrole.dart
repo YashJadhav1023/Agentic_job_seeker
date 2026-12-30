@@ -3,12 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'lucide_icon.dart';
 
-/// Shared NextRole building blocks that mirror the classes of the HTML design
-/// (`.app-card`, `.hero-grad`, `.btn-primary`, `.btn-soft`, `.switch`, the
-/// segmented control and the 21px screen header). Search, Jobs and Runs use
-/// the same pieces.
-
-/// Standard horizontal gutter (`px-4`).
+/// Shared primitives for the workspace and detail screens.
 const nrGutter = 16.0;
 
 /// Screen padding used by every tab body (`px-4 pt-3`), leaving room below
@@ -32,7 +27,7 @@ TextStyle nrText(
   color: color ?? AppTheme.textOf(context),
   // Chrome lays Plus Jakarta Sans out at ~1.5x for line-height: normal.
   height: height ?? 1.5,
-  letterSpacing: letterSpacing,
+  letterSpacing: letterSpacing ?? (size >= 14 ? -size * .024 : 0),
 );
 
 /// `.app-card`: surface, 1px border, radius 22 and the soft shadow.
@@ -45,7 +40,7 @@ class NrCard extends StatelessWidget {
     this.color,
     this.borderColor,
     this.leftAccent,
-    this.radius = 18,
+    this.radius = 20,
     this.semanticLabel,
   });
 
@@ -90,11 +85,7 @@ class NrCard extends StatelessWidget {
       ),
     );
     if (semanticLabel == null) return card;
-    return Semantics(
-      label: semanticLabel,
-      button: onTap != null,
-      child: card,
-    );
+    return Semantics(label: semanticLabel, button: onTap != null, child: card);
   }
 }
 
@@ -104,7 +95,7 @@ class NrHeroCard extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    this.radius = 18,
+    this.radius = 20,
   });
 
   final Widget child;
@@ -133,7 +124,7 @@ class NrGradientButton extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.busy = false,
-    this.height = 46,
+    this.height = 48,
   });
 
   final String label;
@@ -388,54 +379,56 @@ class NrScreenHeader extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (overline != null)
-              Text(
-                overline!,
-                style: nrText(
-                  context,
-                  size: 11.5,
-                  weight: FontWeight.w500,
-                  color: AppTheme.textMutedOf(context),
+  Widget build(BuildContext context) {
+    final home = overline != null;
+    return Row(
+      children: [
+        if (home) ...[
+          const CustomPaint(size: Size.square(38), painter: _BrandMark()),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: nrText(
+                    context,
+                    size: home ? 22 : 25,
+                    weight: FontWeight.w800,
+                    height: 1.22,
+                    letterSpacing: -.95,
+                  ),
                 ),
               ),
-            Semantics(
-              header: true,
-              child: Text(
-                title,
-                style: nrText(
-                  context,
-                  size: 21,
-                  weight: FontWeight.w800,
-                  letterSpacing: -0.5,
+              if (subtitle != null || overline != null) ...[
+                const SizedBox(height: 3),
+                Text(
+                  (overline ?? subtitle)!,
+                  style: nrText(
+                    context,
+                    size: 12,
+                    height: 1.42,
+                    weight: FontWeight.w500,
+                    color: AppTheme.textMutedOf(context),
+                  ),
                 ),
-              ),
-            ),
-            if (subtitle != null)
-              Text(
-                subtitle!,
-                style: nrText(
-                  context,
-                  size: 12,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ),
-          ],
+              ],
+            ],
+          ),
         ),
-      ),
-      if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-    ],
-  );
+        if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+      ],
+    );
+  }
 }
 
 /// Card / section heading (`text-[14px] font-extrabold`).
 class NrSectionTitle extends StatelessWidget {
-  const NrSectionTitle(this.title, {super.key, this.trailing, this.size = 14});
+  const NrSectionTitle(this.title, {super.key, this.trailing, this.size = 15});
   final String title;
   final Widget? trailing;
   final double size;
@@ -591,13 +584,13 @@ class NrSegmented<T> extends StatelessWidget {
 
   Widget _segment(BuildContext context, NrSegment<T> s) {
     final on = s.value == selected;
-    final fg = on ? AppTheme.textOf(context) : AppTheme.textMutedOf(context);
+    final fg = on ? Colors.white : AppTheme.textMutedOf(context);
     return Semantics(
       selected: on,
       button: true,
       child: Material(
         key: s.key,
-        color: on ? AppTheme.surfaceOf(context) : Colors.transparent,
+        color: on ? AppTheme.nextRoleBlue : Colors.transparent,
         elevation: 0,
         shadowColor: Colors.transparent,
         borderRadius: BorderRadius.circular(12),
@@ -669,4 +662,38 @@ InputDecoration nrInputDecoration(
       borderSide: BorderSide(color: AppTheme.primarySkyOf(context), width: 1.8),
     ),
   );
+}
+
+/// Vector version of the app mark for the Home lockup. No asynchronous loading.
+class _BrandMark extends CustomPainter {
+  const _BrandMark();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(bounds, const Radius.circular(10)),
+      Paint()..shader = AppTheme.buttonGradient.createShader(bounds),
+    );
+    final stroke = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 3.1
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(10, 26)
+        ..lineTo(10, 13)
+        ..lineTo(23, 26)
+        ..lineTo(23, 16)
+        ..moveTo(18, 15)
+        ..lineTo(23, 10)
+        ..lineTo(28, 15),
+      stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_BrandMark oldDelegate) => false;
 }

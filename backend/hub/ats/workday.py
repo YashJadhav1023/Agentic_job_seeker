@@ -101,6 +101,46 @@ def _alt_labels(w: dict) -> tuple:
     return ()
 
 
+def _source_selection(scope, loc, opts, aliases, facts, missing_options, path=()):
+    """Return True for a verified chip, a new question for a submenu, or False."""
+    import form_qa
+    hits = [s for s in opts if form_qa.key(s) in aliases]
+    if len(hits) != 1 or not kit.click_option(scope, hits[0]):
+        return False
+    # A parent category changes the list without selecting a value. Wait for
+    # either a chip or stable child options. Never click Enter or guess a leaf.
+    children = []
+    for _ in range(12):
+        kit.pause(scope, 150)
+        selected = _selected(loc)
+        if selected:
+            return form_qa.key(selected) in aliases
+        visible = kit.options(scope)
+        if visible and visible != opts and any(o not in opts for o in visible):
+            if visible == children:
+                break
+            children = visible
+        else:
+            children = []
+    else:
+        return False
+    if len(path) >= 2:
+        return False
+    path = (*path, hits[0].replace("|", " ")[:60])
+    choices = [o for o in children if o not in opts and form_qa.key(o) not in ("", "back", "go back")]
+    if not choices:
+        return False
+    # Keep both the parent and the child answer so the next pass can replay
+    # the path without replacing "Job Board" with a portal name.
+    question = "Which application source under " + " / ".join(path) + "?"
+    missing_options[question] = choices
+    saved = (facts.get("qa") or {}).get(form_qa.answer_key(question))
+    if not saved or not any(form_qa.key(o) == form_qa.key(saved) for o in choices):
+        return question
+    result = _source_selection(scope, loc, children, {form_qa.key(saved)}, facts, missing_options, path)
+    return result or question
+
+
 def _source_prompt(scope, loc, w, F, job, missing_options):
     """Use the owner's answer for this employer, then the profile's source, then the job origin."""
     import form_qa
@@ -124,8 +164,8 @@ def _source_prompt(scope, loc, w, F, job, missing_options):
     aliases = {key}
     if key in {"linkedin", "linked in"}:
         aliases |= {"linked in", "linkedin", "linkedin jobs", "linkedin com"}
-    if key in {"company website", "company career page", "company careers site", "career website"}:
-        aliases |= {"company website", "company career page", "company careers site", "career website"}
+    if key in {"company website", "company career page", "company careers site", "career website", "corporate website"}:
+        aliases |= {"company website", "company career page", "company careers site", "career website", "corporate website"}
     try:
         for typed in (None, source):
             if typed:
@@ -134,13 +174,8 @@ def _source_prompt(scope, loc, w, F, job, missing_options):
             if opts and (not typed or label not in missing_options):
                 missing_options[label] = opts
             hits = [s for s in opts if form_qa.key(s) in aliases]
-            if len(hits) == 1 and kit.click_option(scope, hits[0]):
-                for _ in range(8):
-                    kit.pause(scope, 150)
-                    selected = _selected(loc)
-                    if selected:
-                        return form_qa.key(selected) in aliases
-                break
+            if len(hits) == 1:
+                return _source_selection(scope, loc, opts, aliases, F, missing_options)
             kit.escape(scope)
         if not _selected(loc):
             loc.fill("", timeout=2000)
@@ -254,6 +289,10 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         typed = _prompt_search(w, F)
         if re.search(r"how did you (?:hear|find|learn)|source--source", w["id"] + " " + w["label"], re.I):
             ok = _source_prompt(scope, loc, w, F, job, missing_options)
+            if isinstance(ok, str):
+                if w["required"]:
+                    missing.append(ok)
+                continue
         else:
             ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, typed=typed, enter=bool(typed),
                             alt_labels=_alt_labels(w), depth=3, verify=lambda loc=loc: bool(_selected(loc)),

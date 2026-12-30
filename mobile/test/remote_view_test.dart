@@ -600,7 +600,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('This browser request was skipped.'), findsOneWidget);
-    expect(find.text('Connection hiccup — retrying...'), findsNothing);
+    expect(find.text('Connection interrupted. Retrying...'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -647,7 +647,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Connection hiccup — retrying...'), findsNothing);
+    expect(find.text('Connection interrupted. Retrying...'), findsNothing);
 
     resolveCompleter.complete(
       http.Response(
@@ -709,7 +709,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Connection hiccup — retrying...'), findsNothing);
+    expect(find.text('Connection interrupted. Retrying...'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

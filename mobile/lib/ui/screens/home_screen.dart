@@ -284,7 +284,7 @@ class _HomeHeader extends StatelessWidget {
                           width: 10,
                           height: 10,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF59E0B),
+                            color: AppTheme.warnAccentOf(context),
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: AppTheme.surfaceOf(context),

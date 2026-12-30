@@ -134,8 +134,8 @@ class _NavButton extends StatelessWidget {
                         child: Container(
                           width: 8,
                           height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF59E0B),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warnAccentOf(context),
                             shape: BoxShape.circle,
                           ),
                         ),

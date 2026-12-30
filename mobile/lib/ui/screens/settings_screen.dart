@@ -104,7 +104,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _saveAndTest() async {
-    if (_testing) return;
+    if (_testing || _mutating) return;
     final url = _validUrl(_url.text);
     if (url == null) {
       setState(() {
@@ -142,26 +142,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         savedOrigin != newOrigin &&
         saved.token.isNotEmpty &&
         token == saved.token) {
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Server address changed'),
-          content: Text(
-            'Your saved server changed from $savedOrigin to $newOrigin.\n\n'
-            'For safety, confirm before sending your existing API token to $newOrigin.',
+      setState(() => _mutating = true);
+      final bool? confirm;
+      try {
+        confirm = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Server address changed'),
+            content: Text(
+              'Your saved server changed from $savedOrigin to $newOrigin.\n\n'
+              'For safety, confirm before sending your existing API token to $newOrigin.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Send & connect'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Send & connect'),
-            ),
-          ],
-        ),
-      );
+        );
+      } finally {
+        if (mounted) setState(() => _mutating = false);
+      }
       if (confirm != true || !mounted) return;
     }
     setState(() {

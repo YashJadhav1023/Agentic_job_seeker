@@ -589,6 +589,49 @@ def test_workday_separate_country_phone_code(browser, F, raw, code, expected):
         page.close()
 
 
+@pytest.mark.parametrize("phone,country,existing,aligned", [
+    ("+919876543210", "India", "", True),
+    ("+919876543210", "India", "123456789", False),
+    ("+919876543210", "Australia", "", False),
+    ("9876543210", "India", "", False),
+])
+def test_workday_default_prefix_correction(browser, phone, country, existing, aligned):
+    from ats import workday
+    page = browser.new_page()
+    try:
+        page.set_content("""<div data-automation-id="formField-countryPhoneCode">
+          <div data-automation-id="multiselectInputContainer">
+            <input type=text id="phoneNumber--countryPhoneCode" placeholder="Search">
+          </div>
+          <ul data-automation-id="selectedItemList"><li id=choice>
+            <div data-automation-id="selectedItem">United States of America (+1)
+              <div data-automation-id="DELETE_charm" onclick="choice.innerHTML=''">x</div>
+            </div></li></ul>
+          <div id=items></div></div>
+          <input type=tel id="phoneNumber--phoneNumber">
+          <script>
+          const search=document.getElementById('phoneNumber--countryPhoneCode');
+          search.onclick=()=>items.innerHTML='<div role=option>Argentina (+54)</div>';
+          search.onkeydown=e=>{
+            if (e.key==='Escape')items.innerHTML='';
+            if(e.key==='Enter' && search.value==='India'){
+              items.innerHTML='<div role=option>India (+91)</div>';
+              items.firstChild.onclick=()=>{
+                choice.innerHTML='<div data-automation-id="selectedItem">India (+91)</div>';
+                items.innerHTML='';
+              };
+            }
+          };
+          </script>""")
+        page.locator('#phoneNumber--phoneNumber').fill(existing)
+        widget = {"id": "phoneNumber--countryPhoneCode"}
+        assert workday._align_phone_code(page, widget, {"phone": phone, "country": country}) is aligned
+        assert ("+91" if aligned else "+1") in page.locator("#choice").inner_text()
+        assert page.locator('#phoneNumber--phoneNumber').input_value() == existing
+    finally:
+        page.close()
+
+
 def test_source_category_asks_for_a_child_and_replays_both_levels(browser, F, monkeypatch):
     import form_qa
     from ats import workday

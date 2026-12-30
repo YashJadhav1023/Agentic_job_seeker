@@ -67,6 +67,69 @@ def _selected(loc) -> str:
         return ""
 
 
+def _align_phone_code(scope, w, facts):
+    """Replace a default prefix only when both profile country and phone agree."""
+    from locale_options import calling_code, match_locale_option
+    raw = str(facts.get("phone") or "").strip()
+    country = str(facts.get("country") or "").strip()
+    code = calling_code("+" + raw[2:] if raw.startswith("00") else raw)
+    if not raw.startswith(("+", "00")) or not code or not country or calling_code("", country) != code:
+        return False
+    field_id = w["id"]
+    if not re.fullmatch(r"[\w-]*countryPhoneCode", field_id):
+        return False
+    loc = scope.locator(f'input[id="{field_id}"]')
+    field = loc.locator('xpath=ancestor::*[@data-automation-id="formField-countryPhoneCode"][1]')
+    chip = field.locator('[data-automation-id="selectedItem"]')
+    number = scope.locator(f'input[id="{field_id[:-len("countryPhoneCode")]}phoneNumber"]')
+
+    def matches():
+        return chip.count() == 1 and set(re.findall(r"\+\s*(\d{1,3})(?!\d)", chip.inner_text(timeout=1500))) == {code}
+
+    try:
+        if field.count() != 1 or number.count() != 1:
+            return False
+        if matches():
+            return True
+        existing = number.input_value(timeout=1500).strip()
+        if existing and re.sub(r"\D", "", existing) != re.sub(r"\D", "", raw):
+            return False
+        if chip.count():
+            remove = chip.locator('[data-automation-id="DELETE_charm"]')
+            if chip.count() != 1 or remove.count() != 1:
+                return False
+            remove.click(timeout=3000)
+            chip.wait_for(state="detached", timeout=2500)
+        opts = kit.open_list(scope, loc, typed=country)
+        # Workday keeps the first page of countries on screen until the search
+        # is committed. Never send Enter to a native form or a different field.
+        if (not any(re.search(r"\+\s*" + re.escape(code) + r"(?!\d)", v) for v in opts)
+                and loc.input_value(timeout=1500).strip() == country and loc.evaluate(
+                    """e => document.activeElement === e && !e.form &&
+                      !!e.closest('[data-automation-id=multiselectInputContainer]')""")):
+            loc.press("Enter", timeout=1500)
+            for _ in range(15):
+                kit.pause(scope, 200)
+                opts = kit.options(scope)
+                if opts and any("+" + code in o for o in opts):
+                    break
+        _, index = match_locale_option([{"text": v} for v in opts], f"{country} (+{code})")
+        if index is None or not re.search(r"\+\s*" + re.escape(code) + r"(?!\d)", opts[index]):
+            return False
+        if not kit.click_option(scope, opts[index]):
+            return False
+        for _ in range(12):
+            kit.pause(scope, 150)
+            if matches():
+                kit.mark(loc)
+                return True
+    except Exception:  # A changed widget must never authorize a guessed prefix.
+        return False
+    finally:
+        kit.escape(scope)
+    return False
+
+
 def national_phone_fields(scope, descs, facts):
     """Workday renders a separate calling-code picker but omits tel-national."""
     from locale_options import calling_code
@@ -328,6 +391,9 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
     # search prompts: How Did You Hear About Us, phone code, school, field of study
     for w in kit.widgets(scope, '[data-automation-id=multiselectInputContainer] input, input[placeholder="Search"]'):
         loc = kit.at(scope, w)
+        if w["id"].endswith("countryPhoneCode") and _align_phone_code(scope, w, F):
+            kit.mark(loc)
+            continue
         if _selected(loc):
             kit.mark(loc)
             continue

@@ -209,10 +209,11 @@ COLLECT_JS = r"""() => {
     }
     return false;
   };
-  const promptIn = (box, el) => {
+  const promptIn = (box, el, skipBox) => {
     if (!box) return '';
     for (const q of box.querySelectorAll('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p')) {
       if (el && q.contains(el)) continue;
+      if (skipBox && skipBox.contains(q)) continue;
       if (isOptionLabel(q, box)) continue;
       const t = txt(q);
       if (t) return t;
@@ -233,21 +234,19 @@ COLLECT_JS = r"""() => {
         const gl = document.querySelector('label[for="' + CSS.escape(g.id) + '"]');
         if (gl && txt(gl)) return txt(gl);
       }
-      const iq = promptIn(g, el);
-      if (iq) return iq;
     }
     const own = el.name || el.id;
     let w = (g && g.parentElement) || el.closest('div,li');
     for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
       if (own && [...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
-      const t = promptIn(w, el);
+      const t = promptIn(w, el, g);
       if (t) return t;
     }
     // Lever cards put the question text one or two boxes higher. Go on only while the box holds this question alone,
     // so a group never borrows another field's label.
     for (let i = 0; own && i < 3 && w && w !== document.body; i++, w = w.parentElement) {
       if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
-      const t = promptIn(w, el);
+      const t = promptIn(w, el, g);
       if (t) return t;
     }
     return '';
@@ -854,6 +853,7 @@ UNANSWERED_REQUIRED_JS = r"""() => {
     for (let i = 0; i < 4 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
       for (const q of w.querySelectorAll('legend,label:not(:has(input)),[class*=question],h3,h4,p')) {
         if (base && q.contains(base)) continue;
+        if (g && g.contains(q)) continue;
         if (q.closest('[class*=radio-module_selector],[class*=selector-label],[class*=option-label],[role=option]')) continue;
         const forId = q.tagName === 'LABEL' ? q.getAttribute('for') : '';
         if (forId) {
@@ -896,7 +896,7 @@ UNANSWERED_REQUIRED_JS = r"""() => {
     if (c.disabled || unrelated(c) || c.closest('[hidden],[aria-hidden=true],[inert]')) continue;
     if (!(vis(c) || [...(c.labels || [])].some(vis))) continue;
     const isReq = c.required || c.getAttribute('aria-required') === 'true';
-    if (!isReq || c.checked) continue;
+    if (!isReq || c.checked || c.getAttribute('data-ajs-answered') === 'no') continue;
     const g = c.closest('fieldset,[role=group]');
     const siblings = g ? [...g.querySelectorAll('input[type=checkbox]')].filter(x => !x.disabled) : [];
     const sameName = c.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === c.name && !x.disabled) : [];

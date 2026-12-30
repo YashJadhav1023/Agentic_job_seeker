@@ -2517,8 +2517,15 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
             if loc.get_attribute("role") == "checkbox" and loc.evaluate("e => e.tagName") != "INPUT":
                 if (loc.get_attribute("aria-checked") == "true") != checked:
                     _safe_click(getattr(loc, "page", None), loc, timeout=6000)
-                return (loc.get_attribute("aria-checked") == "true") == checked
-            return _set_native_checked(scope, loc, checked, why)
+                ok = (loc.get_attribute("aria-checked") == "true") == checked
+            else:
+                ok = _set_native_checked(scope, loc, checked, why)
+            if ok:
+                try:
+                    loc.evaluate("(e, v) => e.setAttribute('data-ajs-answered', v)", "yes" if checked else "no")
+                except Exception:  # noqa: BLE001
+                    pass
+            return ok
         elif act == "upload":
             # Dropzone widgets read the file on change and clear the input, or swap the input out for the file name;
             # the file name shown in this input's own widget (never one holding another file input) is the proof.

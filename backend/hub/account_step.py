@@ -666,7 +666,7 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
         return "captcha"
     if gate.get("denied"):
         return "failed"
-    if in_account_recovery(page.url, gate.get("body", "")):
+    if in_account_recovery(getattr(page, "url", "") or "", gate.get("body", "")):
         log(f"  account step: waiting for sign-in on {host} (password_recovery)")
         return "failed"
     sc, fields = _scope(page)

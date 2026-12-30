@@ -3910,6 +3910,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if page not in opened_pages:
                     opened_pages.add(page)
                 if (scope is None and platform == "career" and not res["submission_attempted"]
+                        and res.get("status") not in ("login", "captcha", "already_applied", "applied")
                         and not _stop_requested() and _same_application_origin(entry, page.url)
                         and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
                         and not res.get("resume_action") and not _blockers(page).get("password")):
@@ -3924,6 +3925,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         pass
                 if scope is None:
                     b_after = _blockers(page)
+                    if res.get("status") == "login":
+                        import account_step
+                        if account_step.in_account_recovery(page.url, b_after.get("body", "")):
+                            res["account_issue"] = "password_recovery"
+                        elif b_after.get("password"):
+                            res["account_issue"] = "password_still_present"
                     path_after = urlparse(getattr(page, "url", "") or "").path[:120]
                     res["post_login_note"] = (
                         f"kind={ok} status={res.get('status')} reason_code={res.get('reason_code') or ''} "

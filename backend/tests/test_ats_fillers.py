@@ -539,6 +539,342 @@ def test_list_uses_only_the_matching_job_card(browser, F, tmp_path):
     assert result.get("reason_code") == "ambiguous_posting" and not result.get("submission_attempted"), result
 
 
+def test_workday_date_reply_reopens_unanswered_sections_and_fills_tiny_inputs(browser, F):
+    from ats import workday
+    from datetime import date
+    import form_qa
+    label = "What is your desired start date?*"
+    page = browser.new_page()
+    try:
+        fields = "".join(f'<input role="spinbutton" required data-automation-id="dateSection{part}-input" '
+                         f'id="opaque-{part}" style="width:.09px;border:0;padding:0">' for part in ("Month", "Day", "Year"))
+        page.set_content(f"<fieldset><legend>{label}</legend>{fields}</fieldset>")
+        page.locator("#opaque-Month").fill("2")
+        assert workday.prepare("workday", page, F, {}) == [label]
+        assert page.locator("input:not([data-ajs-skip])").count() == 2
+        year = date.today().year + 1
+        F["qa"][form_qa.answer_key(label)] = f"2/2/{year % 100:02d}"
+        assert workday.prepare("workday", page, F, {}) == []
+        assert page.locator("input").evaluate_all("xs=>xs.map(x=>x.value)") == ["2", "02", str(year)]
+        assert page.locator("input[data-ajs-skip]").count() == 3
+        page.set_content(f'<fieldset><legend>{label}</legend>{fields}</fieldset>')
+        page.locator("#opaque-Day").evaluate("e=>e.oninput=()=>e.value=''")
+        assert workday.prepare("workday", page, F, {}) == [label]
+        assert page.locator("#opaque-Day").get_attribute("data-ajs-skip") is None
+    finally:
+        page.close()
+
+
+def test_workday_start_date_requires_one_valid_interpretation():
+    from ats import workday
+    from datetime import date
+    year = date.today().year + 1
+    for raw in (f"{year}-05-24", f"24/5/{year}", f"05/24/{year}"):
+        assert workday._saved_start_date(raw) == (str(year), "05", "24")
+    for raw in (f"2/3/{year}", f"31/2/{year}", "2001-02-03", "anytime"):
+        assert workday._saved_start_date(raw) is None
+
+
+def test_workday_question_listboxes_use_real_labels_and_explicit_answers(browser, F):
+    from ats import workday
+    page = browser.new_page()
+    try:
+        page.set_content("""
+          <div><label for="a">Are you legally permitted to work in the country where this job is located?*</label>
+            <button id="a" aria-haspopup="listbox" aria-label=" Select One Required">Select One</button></div>
+          <div><label for="s">Will you now or in the future require Sponsorship?*</label>
+            <button id="s" aria-haspopup="listbox" aria-label=" Select One Required">Select One</button></div>
+          <div role="listbox"></div>
+          <script>
+            const box = document.querySelector('[role=listbox]');
+            for (const b of document.querySelectorAll('button')) b.onclick = () => {
+              box.innerHTML = '<div role="option">Yes</div><div role="option">No</div>';
+              for(const opt of box.children) opt.onclick=()=>{b.textContent=opt.textContent;box.innerHTML=''};
+            };
+          </script>""")
+        assert workday.prepare("workday", page, F, {"location": "Pune, India"}) == []
+        assert page.locator("button").all_inner_texts() == ["Yes", "No"]
+    finally:
+        page.close()
+
+
+def test_workday_extension_never_reuses_phone_number(F):
+    from ats import kit
+    from career_apply_decide import decide
+    field = dict(kit.desc("Extension", [], False, kind="text"), id="phoneNumber--extension", type="tel")
+    assert decide(field, F, {}, ask=lambda *a: F["phone"])[0] == "skip"
+    field["required"] = True
+    assert decide(field, F, {}, ask=lambda *a: F["phone"])[0] == "unresolved"
+    F["qa"]["extension"] = "0045"
+    assert decide(field, F, {})[:2] == ("fill", "0045")
+    assert decide(dict(field, value="77"), F, {})[0] == "skip"
+
+
+def test_workday_rejected_continue_is_not_a_possible_submission(browser, F, tmp_path):
+    pages = workday_pages()
+    pages[WD_JOB + "/apply"] = pages[WD_JOB + "/apply"].replace(
+        "function next() {", """function next() {
+        $('err').innerHTML='<h3>Errors Found</h3><div>Error-Please check the required date.</div>';
+        hit('validation'); return;""")
+    result, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert events == ["validation"], (result, events)
+    assert result["status"] == "unresolved" and result["reason_code"] == "input_required", result
+    assert result["submission_attempted"] is False
+
+
+def test_workday_full_journey_reply_validation_and_single_submit(browser, F, tmp_path):
+    from datetime import date
+    year = date.today().year + 1
+    asked = []
+
+    def ask_user(question, options):
+        asked.append((question, options))
+        if "desired start date" in question.lower():
+            return f"2/2/{year % 100:02d}"
+        return ""
+
+    # Step 1: prefilled Month=2, blank Day/Year, tiny spinbuttons, both real-style listboxes,
+    # resume upload persistence on step 2, one simulated validation failure on step 3 before advancing,
+    # then a single Submit on step 6.
+    app_html = r"""<title>Acme Careers</title><div id=app></div>
+<script>
+const hit = p => fetch('/__event/' + p);
+const $ = id => document.getElementById(id);
+let step = 1, valFailed = false;
+const state = {m: '2', d: '', y: '', auth: 'Select One', sponsor: 'Select One', file: ''};
+const footer = (label, fn) => `<div data-automation-id=pageFooter><button data-automation-id=pageFooterNextButton onclick="${fn}">${label}</button></div>`;
+function openYn(btn, key) {
+  const box = $('yn-box');
+  box.innerHTML = '<div role=option>Yes</div><div role=option>No</div>';
+  for (const o of box.children) o.onclick = () => { state[key] = o.textContent; btn.textContent = o.textContent; box.innerHTML = ''; };
+}
+function saveInputs() {
+  if ($('opaque-Month')) state.m = $('opaque-Month').value;
+  if ($('opaque-Day')) state.d = $('opaque-Day').value;
+  if ($('opaque-Year')) state.y = $('opaque-Year').value;
+}
+function next() {
+  saveInputs();
+  if (step === 1 && !(state.m === '2' && Number(state.d) === 2 && state.y === '__YEAR__' && state.auth === 'Yes' && state.sponsor === 'No')) {
+    $('err').innerHTML = '<h3>Errors Found</h3><div>Error-Please complete all required answers.</div>';
+    hit('bad1'); return;
+  }
+  if (step === 2 && !state.file.includes('resume.pdf')) {
+    $('err').innerHTML = '<h3>Errors Found</h3><div>Error-Resume missing.</div>';
+    hit('bad2'); return;
+  }
+  if (step === 3 && !valFailed) {
+    valFailed = true;
+    $('err').innerHTML = '<h3>Errors Found</h3><div>Error-Please confirm the required date.</div>';
+    hit('validation'); return;
+  }
+  hit('accepted' + step); step++; render();
+}
+function onResume(inp) { state.file = inp.files[0].name; $('files').textContent = state.file; hit('uploaded'); }
+function submitFinal() {
+  hit('submitted');
+  $('app').innerHTML = '<h2>Application Submitted</h2><p>Your application has been submitted.</p>';
+}
+function render() {
+  const app = $('app');
+  if (step === 1) {
+    app.innerHTML = `<div data-automation-id=progressBarActiveStep>current step 1 of 6 My Information</div>
+      <h2>My Information</h2>
+      <fieldset><legend>What is your desired start date?*</legend>
+        <input role=spinbutton required data-automation-id=dateSectionMonth-input id=opaque-Month value="${state.m}" style="width:.09px;border:0;padding:0">
+        <input role=spinbutton required data-automation-id=dateSectionDay-input id=opaque-Day value="${state.d}" style="width:.09px;border:0;padding:0">
+        <input role=spinbutton required data-automation-id=dateSectionYear-input id=opaque-Year value="${state.y}" style="width:.09px;border:0;padding:0">
+      </fieldset>
+      <div><label for=a>Are you legally permitted to work in the country where this job is located?*</label>
+        <button type=button id=a aria-haspopup=listbox aria-label=" Select One Required" onclick="openYn(this, 'auth')">${state.auth}</button></div>
+      <div><label for=s>Will you now or in the future require Sponsorship?*</label>
+        <button type=button id=s aria-haspopup=listbox aria-label=" Select One Required" onclick="openYn(this, 'sponsor')">${state.sponsor}</button></div>
+      <div id=yn-box role=listbox></div><div id=err role=alert></div>${footer('Save and Continue', 'next()')}`;
+  } else if (step === 2) {
+    app.innerHTML = `<div data-automation-id=progressBarActiveStep>current step 2 of 6 My Experience</div>
+      <h2>My Experience</h2>
+      <div data-automation-id=resumeSection><h3>Resume/CV*</h3>
+        <input type=file data-automation-id=file-upload-input-ref onchange="onResume(this)">
+        <div id=files>${state.file}</div></div>
+      <div id=err role=alert></div>${footer('Save and Continue', 'next()')}`;
+  } else if (step === 3) {
+    app.innerHTML = `<div data-automation-id=progressBarActiveStep>current step 3 of 6 Application Questions</div>
+      <h2>Application Questions</h2><p>Saved resume: ${state.file}</p>
+      <div id=err role=alert></div>${footer('Save and Continue', 'next()')}`;
+  } else if (step === 4) {
+    app.innerHTML = `<div data-automation-id=progressBarActiveStep>current step 4 of 6 Voluntary Disclosures</div>
+      <h2>Voluntary Disclosures</h2><p>Saved resume: ${state.file}</p>
+      <div id=err role=alert></div>${footer('Save and Continue', 'next()')}`;
+  } else if (step === 5) {
+    app.innerHTML = `<div data-automation-id=progressBarActiveStep>current step 5 of 6 Self Identify</div>
+      <h2>Self Identify</h2><p>Saved resume: ${state.file}</p>
+      <div id=err role=alert></div>${footer('Save and Continue', 'next()')}`;
+  } else {
+    app.innerHTML = `<div data-automation-id=progressBarActiveStep>current step 6 of 6 Review</div>
+      <h2>Review</h2><p>Resume: ${state.file}</p><p>Start date: ${state.m}/${state.d}/${state.y}</p>
+      <div id=err role=alert></div>${footer('Submit', 'submitFinal()')}`;
+  }
+}
+render();
+</script>""".replace("__YEAR__", str(year))
+    pages = {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": app_html}
+    job = {"id": 99, "url": WD_JOB, "title": "DevOps Engineer", "company": "Acme", "location": "Pune, India"}
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    ctx.set_default_timeout(8000)
+    events = []
+
+    def route(r):
+        u = r.request.url
+        if "/__event/" in u:
+            events.append(u.rsplit("/__event/", 1)[1])
+            return r.fulfill(status=204, body="")
+        hit = max((p for p in pages if u.startswith(p)), key=len, default=None)
+        return r.abort() if hit is None else r.fulfill(status=200, content_type="text/html", body=pages[hit])
+
+    ctx.route("**/*", route)
+    try:
+        # First pass replies in-app on the same DOM, uploads the resume, then stops on step 3 validation failure.
+        res1 = ca.apply_one(ctx, job, F, dry=False, ask_user=ask_user, shot_dir=tmp_path / "shots", step_pause_ms=50)
+        assert any("desired start date" in q.lower() for q, _ in asked), asked
+        asked_count = len(asked)
+        assert res1["status"] == "unresolved" and res1["reason_code"] == "input_required", res1
+        assert res1["submission_attempted"] is False and "validation" in events and "submitted" not in events
+        assert "bad1" not in events and "bad2" not in events, events
+        # Resume on same DOM state using a second context with validation now passing, verifying one Submit.
+        pages2 = {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": app_html.replace("let step = 1, valFailed = false;", "let step = 1, valFailed = true;")}
+        ctx2 = browser.new_context(viewport={"width": 1280, "height": 900})
+        ctx2.set_default_timeout(8000)
+        events2 = []
+
+        def route2(r):
+            u = r.request.url
+            if "/__event/" in u:
+                events2.append(u.rsplit("/__event/", 1)[1])
+                return r.fulfill(status=204, body="")
+            hit = max((p for p in pages2 if u.startswith(p)), key=len, default=None)
+            return r.abort() if hit is None else r.fulfill(status=200, content_type="text/html", body=pages2[hit])
+
+        ctx2.route("**/*", route2)
+        try:
+            res2 = ca.apply_one(ctx2, job, F, dry=False, ask_user=ask_user, shot_dir=tmp_path / "shots2", step_pause_ms=50)
+            assert res2["status"] == "applied" and res2["submission_confirmed"] is True, res2
+            assert len(asked) == asked_count, asked
+            assert "bad1" not in events2 and "bad2" not in events2, events2
+            assert events2.count("uploaded") == 1 and events2.count("submitted") == 1, events2
+        finally:
+            ctx2.close()
+    finally:
+        ctx.close()
+
+
+def test_workday_final_submit_timeout_stays_unconfirmed(browser, F, tmp_path):
+    pages = workday_pages()
+    pages[WD_JOB + "/apply"] = pages[WD_JOB + "/apply"].replace(
+        "hit('submitted');document.getElementById('app').innerHTML='<h2>Application Submitted</h2><p>Your application has been submitted.</p>'",
+        "hit('submitted'); /* simulated server timeout: no confirmation rendered */")
+    res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert events.count("submitted") == 1, events
+    assert res["status"] == "unconfirmed" and res["submission_attempted"] is True, res
+    assert not res.get("submission_confirmed"), res
+
+
+def test_workday_validation_guards_final_unnumbered_and_stale_banner(browser, F, tmp_path):
+    from ats import workday
+    page = browser.new_page()
+    try:
+        page.set_content('<div data-automation-id=progressBarActiveStep>current step 6 of 6 Review</div>'
+                         '<h3>Errors Found</h3><div>Error-Stale</div>')
+        assert workday.pending_step(page) == ""
+        assert workday.validation_blocked(page, "", "Errors Found\nError-Stale") is False
+        page.set_content('<div data-automation-id=progressBarActiveStep>Application Questions</div>'
+                         '<h3>Errors Found</h3><div>Error-Stale</div>')
+        assert workday.pending_step(page) == ""
+        page.set_content('<div data-automation-id=progressBarActiveStep>current step 2 of 6 My Experience</div>')
+        step = workday.pending_step(page)
+        assert step == "current step 2 of 6 My Experience"
+        stale = "Errors Found\nError-Old message."
+        assert workday.validation_blocked(page, step, stale, before_body=stale) is False
+        assert workday.validation_blocked(page, step, "Errors Found\nError-New message.", before_body=stale) is True
+    finally:
+        page.close()
+
+    # End-to-end: a stale pre-click Errors Found banner must not abort a Save and Continue that advances after delay.
+    pages = workday_pages()
+    pages[WD_JOB + "/apply"] = pages[WD_JOB + "/apply"].replace(
+        "<div id=err role=alert></div>",
+        "<div id=err role=alert><h3>Errors Found</h3><div>Error-Old message.</div></div>").replace(
+        "function next() {",
+        "function next() { if (step === 1) { hit('delayed'); setTimeout(() => { hit('accepted1'); step++; render(); }, 900); return; }")
+    res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert res["status"] == "applied" and res["submission_confirmed"] is True and events.count("submitted") == 1, (res, events)
+
+
+def test_workday_date_edge_cases_rerender_and_signature_timezone(browser, F):
+    from ats import workday
+    from datetime import date, timedelta
+    import form_qa
+    # 2-digit year 24/5/30 and edge rejections
+    assert workday._saved_start_date("24/5/30") == ("2030", "05", "24")
+    assert workday._saved_start_date("2020-01-01") is None
+    assert workday._saved_start_date("2030-02-30") is None
+    assert workday._saved_start_date("2/3/30") is None
+
+    label = "What is your desired start date?*"
+    year = date.today().year + 1
+    F["qa"][form_qa.answer_key(label)] = f"2/2/{year % 100:02d}"
+    page = browser.new_page()
+    try:
+        fields = "".join(f'<input role="spinbutton" required data-automation-id="dateSection{part}-input" '
+                         f'id="opaque-{part}">' for part in ("Month", "Day", "Year"))
+        # Conflicting prefilled Month must stay unresolved and unmarked.
+        page.set_content(f"<fieldset><legend>{label}</legend>{fields}</fieldset>")
+        page.locator("#opaque-Month").fill("3")
+        assert workday.prepare("workday", page, F, {}) == [label]
+        assert page.locator("#opaque-Month").get_attribute("data-ajs-skip") is None
+
+        # Dynamic rerender clearing input on input event leaves field unmarked so next pass retries it.
+        page.set_content(f"<fieldset><legend>{label}</legend>{fields}</fieldset>")
+        page.locator("#opaque-Day").evaluate("e => e.oninput = () => { e.value = ''; }")
+        assert workday.prepare("workday", page, F, {}) == [label]
+        assert page.locator("#opaque-Day").get_attribute("data-ajs-skip") is None
+
+        # Prefilled signature date within +/-1 day (UTC vs local TZ) is accepted; stale date is rejected.
+        yesterday = date.today() - timedelta(days=1)
+        sig = (f'<fieldset><legend>Date*</legend>'
+               f'<input id="dateSignedOn-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" value="{yesterday.month:02d}">'
+               f'<input id="dateSignedOn-dateSectionDay-input" data-automation-id="dateSectionDay-input" value="{yesterday.day:02d}">'
+               f'<input id="dateSignedOn-dateSectionYear-input" data-automation-id="dateSectionYear-input" value="{yesterday.year}"></fieldset>')
+        page.set_content(sig)
+        assert workday.prepare("workday", page, F, {}) == []
+        stale = date.today() - timedelta(days=10)
+        page.set_content(sig.replace(f'value="{yesterday.month:02d}"', f'value="{stale.month:02d}"')
+                         .replace(f'value="{yesterday.day:02d}"', f'value="{stale.day:02d}"')
+                         .replace(f'value="{yesterday.year}"', f'value="{stale.year}"'))
+        assert workday.prepare("workday", page, F, {}) == ["Date*"]
+    finally:
+        page.close()
+
+
+def test_workday_extension_edge_cases_and_non_phone_guard(F):
+    from ats import kit
+    from career_apply_decide import decide
+    # Optional extension prefilled with a duplicated full phone number must not be overwritten.
+    opt_ext = dict(kit.desc("Extension", [], False, kind="text"), id="phoneNumber--extension", type="tel", value=F["phone"])
+    assert decide(opt_ext, F, {})[0] == "skip"
+    # tel-kind descriptor and numeric/non-numeric string maxlength must enforce limits or fall back safely.
+    tel_ext = dict(kit.desc("Extension", [], True, kind="tel"), id="phoneNumber--extension", type="tel", maxlength="3")
+    assert decide(tel_ext, F, {}, ask=lambda *a: F["phone"])[0] == "unresolved"
+    F["qa"]["extension"] = "1234"
+    assert decide(tel_ext, F, {})[0] == "unresolved"
+    assert decide(dict(tel_ext, maxlength="4"), F, {})[:2] == ("fill", "1234")
+    assert decide(dict(tel_ext, maxlength="abc"), F, {})[:2] == ("fill", "1234")
+    assert decide(dict(tel_ext, maxlength=True), F, {})[:2] == ("fill", "1234")
+    # Bare "Extension" without phone context is not treated as a phone extension.
+    non_phone = dict(kit.desc("Extension", [], True, kind="text"), id="browser_ext", type="text")
+    F["qa"]["extension"] = "v2"
+    assert decide(non_phone, F, {})[:2] == ("fill", "v2")
+
+
 def test_workday_apply_that_opens_no_form_is_needs_review_not_unconfirmed(browser, F, tmp_path):
     pages = {WD_JOB: WD_JOB_PAGE, WD_JOB + "/apply": "<title>Acme Careers</title><p>Loading</p>"}
     res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)

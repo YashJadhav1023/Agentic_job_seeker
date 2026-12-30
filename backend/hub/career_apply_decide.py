@@ -248,6 +248,48 @@ def _authorization_countries(value, profile=False):
     return found
 
 
+def _target_countries(label: str, job: dict, residence: set, has_country: bool) -> tuple[set, str]:
+    """Return (target_countries, error_code) for work_auth and sponsorship checks."""
+    question = fold(label)
+    if _UNSUPPORTED_AUTH_COUNTRY_RX.search(question):
+        return set(), "unsupported"
+    asks_about_residence = bool(_RESIDENCE_AUTH_RX.search(question))
+    if asks_about_residence and re.search(r"\b(?:outside|other than|except|besides|apart from|beyond)\b", question):
+        return set(), "outside_residence"
+    countries = _authorization_countries(label)
+    if countries:
+        return countries, ""
+    if asks_about_residence:
+        return (residence, "") if has_country else (set(), "no_residence")
+    location = str(job.get("location") or "")
+    if any(_authorization_countries(note, profile=True) or _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(note))
+           for note in _BRACKETS_RX.findall(location)):
+        return set(), "unsupported"
+    # Match the entire final component so a state such as New Mexico cannot supply a country.
+    parts = _BRACKETS_RX.sub(" ", location).rsplit(",", 2)
+    last = fold(parts[-1])
+    country = _WORK_MODE_RX.sub(" ", last)
+    if len(parts) > 1 and last and not country.strip():
+        country = _WORK_MODE_RX.sub(" ", fold(parts[-2]))
+    country = " ".join(country.split()).removeprefix("the ")
+    if country in _UNSUPPORTED_AUTH_NAMES and country not in _AMBIGUOUS_COUNTRY_NAMES:
+        return set(), "unsupported"
+    if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):
+        return _authorization_countries(country, profile=True), ""
+    # Only match city-only locations (e.g. "London", "London, Hybrid") so homonyms
+    # with a trailing state/province ("Dublin, CA", "London, ON") stay unresolved.
+    cleaned_parts = [
+        p for p in (
+            " ".join(_WORK_MODE_RX.sub(" ", fold(part)).split()).removeprefix("the ")
+            for part in _BRACKETS_RX.sub(" ", location).split(",")
+        )
+        if p
+    ]
+    if len(cleaned_parts) == 1 and cleaned_parts[0] in _AUTH_CITY_COUNTRY:
+        return {_AUTH_CITY_COUNTRY[cleaned_parts[0]]}, ""
+    return set(), ""
+
+
 # Free-text work authorization is trusted only as a plain positive statement ("Authorized to work in India and the
 # UK", "US citizen"). Wording with any negation, condition or visa term ("not in the UK", "need no sponsorship",
 # "India: yes, UK: no") cannot be read safely, so a question about a country it names is asked, never guessed.
@@ -422,6 +464,34 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if d.get("captcha_answered") and str(d.get("value") or "").strip():
             return ("skip", None, "captcha answered by owner")
         return ("unresolved", None, "captcha requires owner input")
+    # Workday uses phoneNumber--extension. The parent id and type=tel can
+    # otherwise cause a second full phone number to be entered as an extension.
+    ext_full_label = d.get("label") or ""
+    ext_label = ext_full_label.split("|")[0].strip(" *:")
+    phone_ext_id = re.compile(r"(?:.*--)?(?:[a-z0-9_-]*phone(?:Number)?)[-_]*ext(?:ension)?", re.I)
+    if d.get("kind") in ("text", "tel") and (
+            d.get("autocomplete") == "tel-extension"
+            or phone_ext_id.fullmatch(d.get("id") or "")
+            or phone_ext_id.fullmatch(d.get("name") or "")
+            or re.fullmatch(r"(?:phone|telephone)(?: number)? ext(?:ension)?\.?(?: \(optional\))?", ext_label, re.I)
+            or ((d.get("type") == "tel" or re.search(r"\b(?:phone|telephone|tel)\b", ext_full_label, re.I))
+                and re.fullmatch(r"ext(?:ension)?\.?(?: \(optional\))?", ext_label, re.I))):
+        if str(d.get("value") or "").strip():
+            return "skip", None, "prefilled"
+        import form_qa
+        qa = F.get("qa") or {}
+        saved = qa.get(form_qa.answer_key(ext_full_label)) or qa.get(form_qa.answer_key(ext_label))
+        ext = str(saved).strip() if saved is not None else ""
+        raw_max = d.get("maxlength")
+        if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max > 0:
+            max_len = raw_max
+        elif isinstance(raw_max, str) and raw_max.strip().isascii() and raw_max.strip().isdigit() and int(raw_max.strip()) > 0:
+            max_len = int(raw_max.strip())
+        else:
+            max_len = 6
+        if ext and re.fullmatch(r"[0-9]{1,6}", ext) and len(ext) <= max_len:
+            return "fill", ext, "saved extension"
+        return ("unresolved" if d.get("required") else "skip"), None, "phone extension unknown"
     # Checkbox belonging to a multi-select group: check this-run owner choices first, then saved group answer.
     if d.get("kind") == "checkbox" and (d.get("group") or "").strip():
         import form_qa
@@ -992,49 +1062,18 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             want_yes = number(F["notice_days"], 180) == 0
     elif it in ("work_auth", "sponsorship", "adult"):
         want_yes = explicit_bool(F.get(it))
+        residence = _authorization_countries(F.get("country"), profile=True)
         if it == "work_auth":
-            question = fold(label)
-            if _UNSUPPORTED_AUTH_COUNTRY_RX.search(question):
+            countries, err = _target_countries(label, job, residence, bool(F.get("country")))
+            if err == "unsupported":
                 return unresolved("country-specific work authorization unknown")
-            asks_about_residence = _RESIDENCE_AUTH_RX.search(question)
-            if asks_about_residence and re.search(r"\b(?:outside|other than|except|besides|apart from|beyond)\b", question):
+            if err == "outside_residence":
                 return unresolved("work authorization outside the country of residence unknown")
-            residence = _authorization_countries(F.get("country"), profile=True)
-            countries = _authorization_countries(label)
-            if not countries:
-                if asks_about_residence:
-                    if not F.get("country"):
-                        return unresolved("country of residence unknown")
-                    countries = residence
-                else:
-                    location = str(job.get("location") or "")
-                    if any(_authorization_countries(note, profile=True) or _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(note))
-                           for note in _BRACKETS_RX.findall(location)):
-                        return unresolved("country-specific work authorization unknown")
-                    # Match the entire final component so a state such as New Mexico cannot supply a country.
-                    parts = _BRACKETS_RX.sub(" ", location).rsplit(",", 2)
-                    last = fold(parts[-1])
-                    country = _WORK_MODE_RX.sub(" ", last)
-                    if len(parts) > 1 and last and not country.strip():
-                        country = _WORK_MODE_RX.sub(" ", fold(parts[-2]))
-                    country = " ".join(country.split()).removeprefix("the ")
-                    if country in _UNSUPPORTED_AUTH_NAMES and country not in _AMBIGUOUS_COUNTRY_NAMES:
-                        return unresolved("country-specific work authorization unknown")
-                    if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):
-                        countries = _authorization_countries(country, profile=True)
-                    else:
-                        # Only match city-only locations (e.g. "London", "London, Hybrid") so homonyms
-                        # with a trailing state/province ("Dublin, CA", "London, ON") stay unresolved.
-                        cleaned_parts = [
-                            p for p in (
-                                " ".join(_WORK_MODE_RX.sub(" ", fold(part)).split()).removeprefix("the ")
-                                for part in _BRACKETS_RX.sub(" ", location).split(",")
-                            )
-                            if p
-                        ]
-                        if len(cleaned_parts) == 1 and cleaned_parts[0] in _AUTH_CITY_COUNTRY:
-                            countries = {_AUTH_CITY_COUNTRY[cleaned_parts[0]]}
+            if err == "no_residence":
+                return unresolved("country of residence unknown")
             authorization = F.get("work_auth")
+            if countries and want_yes is False and F.get("master_prompt") and not countries <= residence:
+                return unresolved("country-specific work authorization unknown")
             if countries and want_yes is not False:
                 allowed = set()
                 denied = set()
@@ -1057,10 +1096,22 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
                     want_yes = False
                 elif countries <= allowed:
                     want_yes = True
-                elif not allowed or (countries - allowed) & residence:
+                elif not allowed or (countries - allowed) & residence or F.get("master_prompt"):
+                    # A verified Master Profile is not a complete list of
+                    # countries where the applicant has or lacks work rights.
                     want_yes = None
                 else:
                     want_yes = False
+        if it == "sponsorship" and F.get("master_prompt"):
+            if not F.get("country"):
+                return unresolved("country of residence unknown")
+            target, err = _target_countries(label, job, residence, True)
+            if err == "no_residence":
+                return unresolved("country of residence unknown")
+            if err or (target - residence):
+                return unresolved("country-specific sponsorship unknown")
+            if not target and re.search(r"\bcountry where (?:this|the) (?:job|role|position) is located\b", fold(label)):
+                return unresolved("country-specific sponsorship unknown")
         if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
             want_yes = not want_yes if want_yes is not None else None
         if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):

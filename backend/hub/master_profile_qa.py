@@ -231,7 +231,7 @@ def _build_generator_system_prompt() -> str:
             "SOURCE FIDELITY",
             "Never guess missing facts such as salary currency/unit, notice negotiability, relocation, shifts, work authorization, sponsorship, or international onsite experience. Leave them out of claimed facts and list them in missing_items.",
             "any common recruiter fact is absent from all DATA blocks",
-            'CTC is absent -> add "Current & expected CTC (with currency/unit, e.g. INR LPA)" to missing_items and mark "[MISSING: CTC]" cleanly.',
+            'When pay is absent, add "Current & expected CTC with currency and period" to missing_items only.',
             "Assuming INR 0, assuming no sponsorship needed, or inventing years of experience.",
         ),
     )

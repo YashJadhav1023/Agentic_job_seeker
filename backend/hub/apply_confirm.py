@@ -17,6 +17,7 @@ import json
 import re
 import time
 from datetime import datetime, timezone
+from email.utils import parseaddr
 from urllib.parse import urlparse
 
 import core
@@ -113,6 +114,19 @@ def _html_to_text(raw: str) -> str:
     return "\n".join(" ".join(line.split()) for line in unescape(cleaned).splitlines() if line.strip())
 
 
+def _workday_tenant_match(c: dict, sender: str, text: str) -> bool:
+    """A rebranded employer may still send receipts from its old Workday tenant."""
+    if c.get("method") != "career":
+        return False
+    target = re.match(r"^https://([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com/", c.get("target_url", ""), re.I)
+    if not target or parseaddr(sender)[1].lower() != target[1].lower() + "@myworkday.com":
+        return False
+    # No employer name in the message. Require a complete role, never a
+    # substring (e.g. Senior Cloud Engineer) or a generic acknowledgement.
+    named = _named_title(text, c["company"])
+    return bool(named) and named.casefold().split() == c["title"].casefold().split()
+
+
 def _pick(cands: list, mail: dict) -> dict | None:
     """The one attempt this mail confirms, or None when it fits none or more than one."""
     text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
@@ -132,7 +146,14 @@ def _pick(cands: list, mail: dict) -> dict | None:
                    and _names_company(c["company"], text)
                    and " ".join(c["title"].casefold().split()) == title]
         return matches[0] if len(matches) == 1 else None
-    fits = [c for c in cands if mail["sent_at"] >= c["attempt_at"] - SKEW and _from_employer(c, mail["sender"], text)]
+    eligible = [c for c in cands if mail["sent_at"] >= c["attempt_at"] - SKEW]
+    fits = [c for c in eligible if _from_employer(c, mail["sender"], text)]
+    if verify_mail._sender_site(mail["sender"]) == "myworkday.com":
+        tenant = [c for c in eligible if _workday_tenant_match(c, mail["sender"], text)]
+        if not fits:
+            return tenant[0] if len(tenant) == 1 else None
+        if any(c not in fits for c in tenant):
+            return None  # sender and displayed employer point to different tasks
     if not fits:
         return None
     if len(fits) == 1:

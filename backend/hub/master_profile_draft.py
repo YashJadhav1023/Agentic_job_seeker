@@ -1,6 +1,7 @@
 """Reconcile AI drafts with facts the application worker can actually use."""
 from __future__ import annotations
 
+from datetime import date
 import math
 import re
 
@@ -12,6 +13,11 @@ _LABELS = {
     "title": "Current job title", "company": "Current company", "years": "Total experience",
     "city": "Current city", "state": "State", "country": "Country",
     "degree": "Degree", "university": "University", "grad_year": "Graduation year",
+    "degree_level": "Highest qualification", "branch": "Branch",
+    "earliest_start_date": "Earliest start date", "last_working_day": "Last working day",
+    "willing_to_travel_percent": "Willing to travel", "reason_for_change": "Reason for change",
+    "name": "Full name", "headline": "Headline", "linkedin": "LinkedIn",
+    "github": "GitHub", "portfolio": "Portfolio",
     "notice_days": "Notice period", "serving_notice": "Serving notice",
     "notice_negotiable": "Notice negotiable", "can_join_immediately": "Can join immediately",
     "relocate": "Willing to relocate", "work_mode": "Work mode",
@@ -20,6 +26,7 @@ _LABELS = {
     "current_ctc": "Current CTC INR", "expected_ctc": "Expected CTC INR", "min_ctc": "Minimum CTC INR",
 }
 _FLAGS = {"serving_notice", "notice_negotiable", "can_join_immediately", "relocate", "shift_ok", "night_shift_ok"}
+_PROTECTED_CONTACT_FIELDS = frozenset({"phone", "email", "postal_code"})
 
 
 def _duration(n):
@@ -38,6 +45,17 @@ def _format_field(key, value):
     if key == "years":
         n = number(value, 50)
         return _duration(n) if n is not None else None
+    if key == "willing_to_travel_percent":
+        n = number(value, 100)
+        return f"{n:g}%" if n is not None else None
+    if key in {"earliest_start_date", "last_working_day"}:
+        s = str(value).strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return None
+        try:
+            return date.fromisoformat(s).isoformat()
+        except ValueError:
+            return None
     if key == "notice_days" or key.endswith("_ctc"):
         n = number(value, 180 if key == "notice_days" else 999999999)
         if n is None or not n.is_integer():
@@ -82,7 +100,8 @@ def reconcile(draft, profile, existing, brief, resume, additions):
                     continue
                 if not is_resume:
                     explicit[key] = value
-                elif key in {"degree", "university", "grad_year"}:
+                elif key in {"degree", "university", "grad_year", "degree_level", "branch",
+                             "name", "linkedin", "github", "portfolio"}:
                     historical[key] = value if historical.get(key, value) == value else None
 
     verified = {}
@@ -108,17 +127,29 @@ def reconcile(draft, profile, existing, brief, resume, additions):
                     r"\s*[:?]", line.replace("**", ""), re.I):
             continue
         fields, years = parse_master_facts(line)
-        if years:
-            for name in years:
-                if name not in recorded:
-                    missing.append(f"Confirm experience with {name} in years or months.")
-            continue
-        if fields.keys() & _LABELS.keys():
-            for key in fields.keys() & _LABELS.keys():
-                if key not in verified:
-                    missing.append(f"Confirm {_LABELS[key].lower()}.")
-            continue
-        prose.append(raw)
+        segments = [seg.strip() for seg in re.split(r"[;|]", line) if seg.strip()]
+        if (len(segments) >= 2
+                and any(parse_master_facts(seg)[0].keys() & _PROTECTED_CONTACT_FIELDS for seg in segments)):
+            items = [(seg, *parse_master_facts(seg)) for seg in segments]
+        else:
+            items = [(raw, fields, years)]
+        for item_raw, item_fields, item_years in items:
+            # Contact details stay in their existing profile fields. A generated
+            # address or number must never replace the address used for sign-in.
+            stripped_contact = bool(item_fields.keys() & _PROTECTED_CONTACT_FIELDS)
+            if stripped_contact:
+                item_fields = {k: v for k, v in item_fields.items() if k not in _PROTECTED_CONTACT_FIELDS}
+            if item_years:
+                for name in item_years:
+                    if name not in recorded:
+                        missing.append(f"Confirm experience with {name} in years or months.")
+            if item_fields.keys() & _LABELS.keys():
+                for key in item_fields.keys() & _LABELS.keys():
+                    if key not in verified:
+                        missing.append(f"Confirm {_LABELS[key].lower()}.")
+            if stripped_contact or item_years or (item_fields.keys() & _LABELS.keys()):
+                continue
+            prose.append(item_raw)
 
     lines = []
     if verified:

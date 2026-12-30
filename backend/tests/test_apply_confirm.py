@@ -115,6 +115,63 @@ def test_keka_receipt_ambiguous_across_two_requisitions():
     assert not apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([receipt]))["confirmed"]
 
 
+def test_rebranded_workday_requires_exact_tenant_and_named_role():
+    import apply_confirm
+    url = "https://acme.wd5.myworkdayjobs.com/en-US/newname_careers/job/Cloud-Engineer_R1"
+    jid = _task("Cloud Engineer", "Acme", url)
+    subject = "Application Received - Newname"
+    text = "Thank you for applying for Cloud Engineer."
+    sender = "acme@myworkday.com"
+    for frm, body in [
+        ("other@myworkday.com", text),
+        ("acme@myworkday.com.example", text),
+        ("Newname <jobs@myworkday.com>", text),
+        (sender, "Thank you for applying."),
+        (sender, "Thank you for applying for Senior Cloud Engineer."),
+        (sender, text + " Unfortunately, we cannot proceed."),
+    ]:
+        message = _mail(frm, subject, body, T0 + 90)
+        assert not apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([message]))["confirmed"]
+    receipt = _mail(sender, subject, text, T0 + 60)
+    assert apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([receipt]))["confirmed"] == [jid]
+    assert _state(jid)[1]["confirmed_by"] == "email"
+
+
+def test_workday_sender_does_not_select_between_identical_open_roles():
+    import apply_confirm
+    for number in (1, 2):
+        _task("Cloud Engineer", "Acme", f"https://acme.wd5.myworkdayjobs.com/External/job/R{number}")
+    receipt = _mail("acme@myworkday.com", "Application Received - Newname",
+                    "Thank you for applying for Cloud Engineer.", T0 + 60)
+    assert not apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([receipt]))["confirmed"]
+
+
+def test_workday_mixed_fits_and_tenant_or_multiple_tenants_stays_ambiguous():
+    import apply_confirm
+    # Candidate A matches displayed name "Newname" (fits), while B matches sender tenant acme@myworkday.com (tenant).
+    _task("Cloud Engineer", "Newname", "https://other.wd5.myworkdayjobs.com/External/job/R1")
+    _task("Cloud Engineer", "Acme", "https://acme.wd5.myworkdayjobs.com/External/job/R2")
+    receipt = _mail("acme@myworkday.com", "Application Received - Newname",
+                    "Thank you for applying for Cloud Engineer.", T0 + 60)
+    assert not apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([receipt]))["confirmed"]
+
+    # Multiple tenants with identical titles: exact sender selects only its own tenant when name is not competing.
+    _task("Platform Engineer", "Gamma", "https://gamma.wd5.myworkdayjobs.com/External/job/R3")
+    beta_id = _task("Platform Engineer", "Beta", "https://beta.wd5.myworkdayjobs.com/External/job/R4")
+    beta_receipt = _mail("beta@myworkday.com", "Application Received - RebrandedBeta",
+                         "Thank you for applying for Platform Engineer.", T0 + 60)
+    assert apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([beta_receipt]))["confirmed"] == [beta_id]
+
+    # One already-applied role + one open role with the same title on the same tenant stays ambiguous.
+    applied_id = _task("Site Reliability Engineer", "Delta", "https://delta.wd5.myworkdayjobs.com/External/job/R5",
+                       state="applied")
+    open_id = _task("Site Reliability Engineer", "Delta", "https://delta.wd5.myworkdayjobs.com/External/job/R6")
+    delta_receipt = _mail("delta@myworkday.com", "Application Received - DeltaNew",
+                          "Thank you for applying for Site Reliability Engineer.", T0 + 60)
+    out = apply_confirm.reconcile(PROFILE, imap_factory=lambda: FakeImap([delta_receipt]))
+    assert applied_id not in out["confirmed"] and open_id not in out["confirmed"]
+
+
 def test_confirmation_mail_marks_unconfirmed_applied():
     import apply_confirm
     jid = _task("DevOps Engineer", "Acme", "https://careers.acme.com/jobs/1")

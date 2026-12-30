@@ -14,6 +14,24 @@ _SURFACE_HELPERS = r"""
     if (r.width < 2 || r.height < 2 || r.right < 0 || r.left > window.innerWidth + 50) return false;   // off-screen honeypot
     return true;
   };
+  // Styled radio/checkbox inputs (e.g. Eightfold, Oracle, Tailwind sr-only overlays) sit at
+  // opacity:0 over a visible <label aria-hidden="true"> so screen readers read the input while CSS
+  // draws the custom ring. Keep text inputs on strict vis(el).
+  const shownBox = el => {
+    if (!el || el.closest('[hidden],[inert]')) return false;
+    if (!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) return false;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+    const r = el.getBoundingClientRect();
+    return r.width >= 2 && r.height >= 2 && r.right >= 0 && r.left <= window.innerWidth + 50;
+  };
+  const controlVis = el => {
+    if (!el || el.closest('[hidden],[aria-hidden=true],[inert]')) return false;
+    if (vis(el)) return true;
+    const par = el.parentElement;
+    if (shownBox(el) && par && parseFloat(getComputedStyle(par).opacity) !== 0) return true;
+    return [...(el.labels || [])].some(l => shownBox(l) && parseFloat(getComputedStyle(l).opacity) !== 0);
+  };
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
   const known = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[data-test-modal-id="easy-apply-modal"],.apply-form,#apply-form,#application-form,.application-form,.application-modal,.apply-modal';
   const application = e => {
@@ -279,7 +297,7 @@ COLLECT_JS = r"""() => {
     const type = (el.type || 'text').toLowerCase();
     if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
     const visible = vis(el);
-    const labelledControl = ['radio','checkbox'].includes(type) && [...(el.labels || [])].some(vis);
+    const labelledControl = ['radio','checkbox'].includes(type) && controlVis(el);
     const fileLabel = type === 'file' ? labelOf(el) : '';
     const fileHint = /resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|attachment|upload/i.test([fileLabel,el.name,el.id].join(' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' '));
     const labelledFile = type === 'file' && fileHint && (vis(el.parentElement) || [...(el.labels || [])].some(vis));
@@ -334,7 +352,7 @@ COLLECT_JS = r"""() => {
       // show ONE multi-select question instead of separate Yes/No cards. Single boxes (e.g. consent) stay standalone.
       if (type === 'checkbox') {
         const cg = el.closest('fieldset,[role=group]');
-        const sameName = el.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === el.name && !x.disabled && (vis(x) || [...(x.labels || [])].some(vis))) : [];
+        const sameName = el.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === el.name && !x.disabled && controlVis(x)) : [];
         const inFieldsetGroup = cg && cg.querySelectorAll('input[type=checkbox]').length > 1;
         if (inFieldsetGroup || sameName.length > 1) {
           const gq = groupQuestion(el);
@@ -875,7 +893,7 @@ UNANSWERED_REQUIRED_JS = r"""() => {
     byKey.get(k).items.push(r);
   }
   for (const {g, items} of byKey.values()) {
-    const anyVis = items.some(r => vis(r) || [...(r.labels || [])].some(vis));
+    const anyVis = items.some(controlVis);
     if (!anyVis) continue;
     const isReq = items.some(r => r.required || r.getAttribute('aria-required') === 'true')
       || g?.getAttribute('aria-required') === 'true';
@@ -894,7 +912,7 @@ UNANSWERED_REQUIRED_JS = r"""() => {
   }
   for (const c of queryDeep(root, 'input[type=checkbox]')) {
     if (c.disabled || unrelated(c) || c.closest('[hidden],[aria-hidden=true],[inert]')) continue;
-    if (!(vis(c) || [...(c.labels || [])].some(vis))) continue;
+    if (!controlVis(c)) continue;
     const isReq = c.required || c.getAttribute('aria-required') === 'true';
     if (!isReq || c.checked || c.getAttribute('data-ajs-answered') === 'no') continue;
     const g = c.closest('fieldset,[role=group]');

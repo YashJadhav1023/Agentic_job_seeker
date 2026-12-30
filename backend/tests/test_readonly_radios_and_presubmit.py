@@ -188,3 +188,48 @@ def test_presubmit_gate_allows_answered_radio_and_grouped_checkbox(browser, tmp_
         assert page.evaluate(UNANSWERED_REQUIRED_JS) == []
     finally:
         page.close()
+
+
+def test_opacity_zero_radio_with_aria_hidden_label_collected_and_gated(browser):
+    from career_apply_js import UNANSWERED_REQUIRED_JS
+    page = browser.new_page()
+    try:
+        page.set_content("""
+          <form>
+            <div>
+              <label for="ai_grp">AI-Assisted Application Review*</label>
+              <div role="radiogroup" id="ai_grp">
+                <div class="radio-module_selector__tTwv3">
+                  <input id="ai_false" name="ai_opt" type="radio" readonly aria-required="true"
+                         style="opacity:0;width:320px;height:32px;display:block">
+                  <label for="ai_false" aria-hidden="true">
+                    <span class="radio-module_selector-label__jAzDf">Yes, use AI</span>
+                  </label>
+                </div>
+                <div class="radio-module_selector__tTwv3">
+                  <input id="ai_true" name="ai_opt" type="radio" readonly aria-required="true"
+                         style="opacity:0;width:320px;height:32px;display:block">
+                  <label for="ai_true" aria-hidden="true">
+                    <span class="radio-module_selector-label__jAzDf">No, opt out</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div style="display:none">
+              <label for="hid_grp">Hidden Group*</label>
+              <div role="radiogroup" id="hid_grp">
+                <input id="hid_a" name="hid_opt" type="radio" aria-required="true">
+                <label for="hid_a">Hidden opt</label>
+              </div>
+            </div>
+          </form>
+        """)
+        radios = [d for d in cb._collect(page) if d["kind"] == "radio"]
+        assert len(radios) == 1, radios
+        assert radios[0]["name"] == "ai_opt" and radios[0]["required"] is True, radios[0]
+        assert "AI-Assisted Application Review" in radios[0]["label"], radios[0]
+        assert [o["text"] for o in radios[0]["options"]] == ["Yes, use AI", "No, opt out"], radios[0]
+        missed = page.evaluate(UNANSWERED_REQUIRED_JS)
+        assert missed == ["AI-Assisted Application Review*"], missed
+    finally:
+        page.close()

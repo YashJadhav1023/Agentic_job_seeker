@@ -233,7 +233,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
         return;
       }
-      setState(() => _errorText = 'Connection hiccup — retrying...');
+      setState(() => _errorText = 'Connection interrupted. Retrying...');
       nextDelay = const Duration(seconds: 2);
     } finally {
       if (gen == _pollGen) {
@@ -757,7 +757,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                             size: 18,
                           ),
                           label: const Text(
-                            'Done — Continue',
+                            'Done, continue',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),

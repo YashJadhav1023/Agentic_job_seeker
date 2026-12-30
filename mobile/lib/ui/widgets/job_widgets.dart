@@ -1465,7 +1465,7 @@ Future<void> showJobDetails(
               if (job['application_dry_run'] is bool)
                 Text(
                   job['application_dry_run'] == true
-                      ? 'Preview attempt — nothing submitted'
+                      ? 'Preview attempt: nothing submitted'
                       : 'Live attempt',
                 ),
               for (final line in latestAttemptLines(job))

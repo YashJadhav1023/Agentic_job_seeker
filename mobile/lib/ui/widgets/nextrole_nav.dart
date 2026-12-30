@@ -51,23 +51,26 @@ class NextRoleNavBar extends StatelessWidget {
           color: AppTheme.navBgOf(context),
           border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
         ),
-        child: MediaQuery.withClampedTextScaling(
-          maxScaleFactor: 1.15,
-          child: Row(
-            children: [
-              for (var i = 0; i < nextRoleNavItems.length; i++)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 1),
-                    child: _NavButton(
-                      item: nextRoleNavItems[i],
-                      selected: i == selectedIndex,
-                      badge: badgeIndexes.contains(i),
-                      onTap: () => onSelected(i),
+        child: Material(
+          type: MaterialType.transparency,
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.15,
+            child: Row(
+              children: [
+                for (var i = 0; i < nextRoleNavItems.length; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1),
+                      child: _NavButton(
+                        item: nextRoleNavItems[i],
+                        selected: i == selectedIndex,
+                        badge: badgeIndexes.contains(i),
+                        onTap: () => onSelected(i),
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -109,7 +112,9 @@ class _NavButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
                 width: 44,
                 height: 28,
                 decoration: BoxDecoration(
@@ -129,8 +134,8 @@ class _NavButton extends StatelessWidget {
                         child: Container(
                           width: 8,
                           height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF59E0B),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warnAccentOf(context),
                             shape: BoxShape.circle,
                           ),
                         ),

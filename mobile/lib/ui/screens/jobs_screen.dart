@@ -92,7 +92,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     onPressed: () {
       if (_reviewOnly) {
         ref.invalidate(reviewProvider);
-      ref.invalidate(conversionProvider);
+        ref.invalidate(conversionProvider);
       } else {
         ref.invalidate(jobsProvider(filter));
       }
@@ -235,20 +235,27 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                           _reviewStage = key == 'review';
                           _status = status;
                         }),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      count == null ? label : '$label ($count)',
-                      style: nrText(
-                        context,
-                        size: 11.5,
-                        weight: FontWeight.w700,
-                        color: on
-                            ? selectedFg(fill)
-                            : AppTheme.textSecondaryOf(context),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Align(
+                        widthFactor: 1,
+                        alignment: Alignment.center,
+                        child: Text(
+                          count == null ? label : '$label ($count)',
+                          style: nrText(
+                            context,
+                            size: 11.5,
+                            weight: FontWeight.w700,
+                            color: on
+                                ? selectedFg(fill)
+                                : AppTheme.textSecondaryOf(context),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -776,8 +783,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                               key: ValueKey('review-select-all:$need'),
                               style: TextButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                                minimumSize: const Size(0, 32),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                minimumSize: const Size(44, 40),
                               ),
                               onPressed: _busy
                                   ? null
@@ -943,7 +950,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 if (!widget.reviewOnly) ...[
                   const NrScreenHeader(
                     title: 'Jobs Pipeline',
-                    subtitle: 'Answer once — future matches autofill automatically',
+                    subtitle: 'Answer once. Future matches autofill automatically.',
                   ),
                   const SizedBox(height: nrBlockGap),
                 ],
@@ -995,7 +1002,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                       if (!widget.reviewOnly) ...[
                         NrScreenHeader(
                           title: 'Jobs Pipeline',
-                          subtitle: 'Answer once — future matches autofill automatically',
+                          subtitle: 'Answer once. Future matches autofill automatically.',
                         ),
                         const SizedBox(height: 14),
                         _stagePills(),
@@ -1169,8 +1176,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                                     label: Text(label),
                                     selected: _sort == value,
                                     visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
                                     onSelected: _busy
                                         ? null
                                         : (_) => _filterChanged(
@@ -1336,7 +1341,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                     top: BorderSide(color: AppTheme.borderOf(context)),
                   ),
                 ),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 child: ContentFrame(
                   child: Wrap(
                     spacing: 16,

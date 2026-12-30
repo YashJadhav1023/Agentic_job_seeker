@@ -249,7 +249,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: AppTheme.warning.withValues(alpha: 0.15),
+                        color: AppTheme.warnSoftOf(context),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Icon(
@@ -345,7 +345,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                 ),
                 _buildStep(
                   '3',
-                  'Return here and tap "I\'ve Logged In — Continue Application" so your application can resume.',
+                  'Return here and tap "I\'ve Logged In, Continue Application" so your application can resume.',
                 ),
                 const SizedBox(height: 16),
                 SizedBox(
@@ -423,7 +423,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                       Icons.check_circle_outline_rounded,
                       size: 18,
                     ),
-                    label: const Text("I've Logged In — Continue Application"),
+                    label: const Text("I've Logged In, Continue Application"),
                     onPressed: () {
                       Navigator.pop(ctx);
                       _confirmResolved(id);
@@ -582,16 +582,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                 color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: AppTheme.warning.withValues(alpha: 0.5),
+                  color: AppTheme.warnOf(context).withValues(alpha: 0.45),
                   width: 1.2,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppTheme.warning.withValues(alpha: 0.08),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -601,7 +594,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                       Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          color: AppTheme.warning.withValues(alpha: 0.15),
+                          color: AppTheme.warnSoftOf(context),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Icon(
@@ -642,7 +635,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: AppTheme.warning.withValues(alpha: 0.15),
+                          color: AppTheme.warnSoftOf(context),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(

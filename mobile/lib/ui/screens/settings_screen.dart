@@ -58,6 +58,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _testSuccess = false;
   bool _loaded = false;
   bool _uploadingResume = false;
+  bool _mutating = false;
   int _resumeRevision = 0;
   ApiClient? _healthClient;
   Future<Map<String, dynamic>>? _healthFuture;
@@ -103,6 +104,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _saveAndTest() async {
+    if (_testing || _mutating) return;
     final url = _validUrl(_url.text);
     if (url == null) {
       setState(() {
@@ -140,26 +142,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         savedOrigin != newOrigin &&
         saved.token.isNotEmpty &&
         token == saved.token) {
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Server address changed'),
-          content: Text(
-            'Your saved server changed from $savedOrigin to $newOrigin.\n\n'
-            'For safety, confirm before sending your existing API token to $newOrigin.',
+      setState(() => _mutating = true);
+      final bool? confirm;
+      try {
+        confirm = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Server address changed'),
+            content: Text(
+              'Your saved server changed from $savedOrigin to $newOrigin.\n\n'
+              'For safety, confirm before sending your existing API token to $newOrigin.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Send & connect'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Send & connect'),
-            ),
-          ],
-        ),
-      );
+        );
+      } finally {
+        if (mounted) setState(() => _mutating = false);
+      }
       if (confirm != true || !mounted) return;
     }
     setState(() {
@@ -332,6 +340,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   };
 
   Future<void> _selectAiProvider(String currentDisplay, String currentModel) async {
+    if (_mutating) return;
+    setState(() => _mutating = true);
     var selected = _byokPresets.containsKey(currentDisplay.toLowerCase())
         ? currentDisplay.toLowerCase()
         : 'gemini';
@@ -340,66 +350,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ? currentModel
           : _byokPresets[selected]!.model,
     );
-    final result = await showDialog<(String, String)>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setLocal) => AlertDialog(
-          scrollable: true,
-          title: const Text('AI provider (BYOK)'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Pick your provider and model, then save your API key in the row below.',
-                style: TextStyle(fontSize: 12),
+    try {
+      final result = await showDialog<(String, String)>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+          builder: (c, setLocal) => AlertDialog(
+            scrollable: true,
+            title: const Text('AI provider (BYOK)'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Pick your provider and model, then save your API key in the row below.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: selected,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Provider'),
+                  items: _byokPresets.entries
+                      .map(
+                        (e) => DropdownMenuItem(
+                          value: e.key,
+                          child: Text(e.value.label),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setLocal(() {
+                      selected = v;
+                      modelCtrl.text = _byokPresets[v]!.model;
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: modelCtrl,
+                  decoration: const InputDecoration(labelText: 'Model'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('Cancel'),
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: selected,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Provider'),
-                items: _byokPresets.entries
-                    .map(
-                      (e) => DropdownMenuItem(
-                        value: e.key,
-                        child: Text(e.value.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) {
-                  if (v == null) return;
-                  setLocal(() {
-                    selected = v;
-                    modelCtrl.text = _byokPresets[v]!.model;
-                  });
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: modelCtrl,
-                decoration: const InputDecoration(labelText: 'Model'),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, (selected, modelCtrl.text.trim())),
+                child: const Text('Save'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, (selected, modelCtrl.text.trim())),
-              child: const Text('Save'),
-            ),
-          ],
         ),
-      ),
-    );
-    modelCtrl.dispose();
-    if (result == null || !mounted) return;
-    final preset = _byokPresets[result.$1]!;
-    final model = result.$2.isNotEmpty ? result.$2 : preset.model;
-    try {
+      );
+      if (result == null || !mounted) return;
+      final preset = _byokPresets[result.$1]!;
+      final model = result.$2.isNotEmpty ? result.$2 : preset.model;
       await requireClientFrom(ref).patchProfile({
         'llm': {
           'provider': 'openai',
@@ -414,6 +423,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } catch (e) {
       if (!mounted) return;
       _snack('Could not update AI provider: $e');
+    } finally {
+      modelCtrl.dispose();
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
@@ -423,12 +435,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     String help, {
     bool envOverridden = false,
   }) async {
-    final v = await showDialog<String>(
-      context: context,
-      builder: (_) => _SecretInputDialog(title: title, help: help),
-    );
-    if (v == null || v.isEmpty || !mounted) return;
+    if (_mutating) return;
+    setState(() => _mutating = true);
     try {
+      final v = await showDialog<String>(
+        context: context,
+        builder: (_) => _SecretInputDialog(title: title, help: help),
+      );
+      if (v == null || v.isEmpty || !mounted) return;
       await requireClientFrom(ref).setSecret(name, v);
       if (!mounted) return;
       _snack(
@@ -449,31 +463,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } catch (_) {
       if (!mounted) return;
       _snack('Could not save $title.');
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
   Future<void> _unlink(String platform) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Disconnect $platform?'),
-        content: const Text(
-          'The saved login session is deleted from your server. You can link it again any time.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Disconnect'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+    if (_mutating) return;
+    setState(() => _mutating = true);
     try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text('Disconnect $platform?'),
+          content: const Text(
+            'The saved login session is deleted from your server. You can link it again any time.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Disconnect'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
       final r = await requireClientFrom(ref)
           .call('unlink_platform', {'platform': platform});
       if (!mounted) return;
@@ -481,26 +499,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ref.invalidate(statusProvider);
     } catch (e) {
       _snack('$e');
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
   Future<void> _setGmail(String currentUser) async {
-    final res = await showDialog<({String email, String pass})>(
-      context: context,
-      builder: (_) => _GmailLinkDialog(
-        initialEmail: currentUser.contains('example') ? '' : currentUser,
-      ),
-    );
-    if (res == null || res.email.isEmpty || !mounted) return;
+    if (_mutating) return;
+    setState(() => _mutating = true);
     try {
+      final res = await showDialog<({String email, String pass})>(
+        context: context,
+        builder: (_) => _GmailLinkDialog(
+          initialEmail: currentUser.contains('example') ? '' : currentUser,
+        ),
+      );
+      if (res == null || res.email.isEmpty || !mounted) return;
       await requireClientFrom(ref).linkGmail(res.email, res.pass);
       if (!mounted) return;
       _snack(
-        res.pass.isEmpty ? 'Gmail address saved' : 'Gmail linked and login tested',
+        res.pass.isEmpty
+            ? 'Gmail address saved'
+            : 'Gmail linked and login tested',
       );
       ref.invalidate(statusProvider);
     } catch (e) {
       _snack('$e');
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
@@ -618,8 +644,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 color: AppTheme.surfaceOf(context),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: connected
-                      ? AppTheme.success.withValues(alpha: 0.3)
+                  color: verified
+                      ? AppTheme.successOf(context).withValues(alpha: 0.35)
                       : AppTheme.borderOf(context),
                 ),
               ),
@@ -632,17 +658,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: connected
-                              ? AppTheme.success.withValues(alpha: 0.12)
-                              : AppTheme.surfaceOf(context),
+                          color: verified
+                              ? AppTheme.successSoftOf(context)
+                              : AppTheme.softOf(context),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(
-                          connected
+                          verified
                               ? Icons.cloud_done_rounded
                               : Icons.cloud_off_rounded,
                           size: 20,
-                          color: connected
+                          color: verified
                               ? AppTheme.successOf(context)
                               : AppTheme.textMutedOf(context),
                         ),
@@ -672,9 +698,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   : 'Enter your server URL and access token below',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: connected
+                                color: verified
                                     ? AppTheme.successOf(context)
-                                    : AppTheme.textMutedOf(context),
+                                    : AppTheme.textSecondaryOf(context),
                               ),
                             ),
                           ],
@@ -684,8 +710,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         verified
                             ? 'Connected'
                             : connected
-                            ? 'configured'
-                            : 'not connected',
+                            ? 'Configured'
+                            : 'Not connected',
                         isMini: true,
                       ),
                     ],
@@ -796,13 +822,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       decoration: BoxDecoration(
                         color: _testSuccess
-                            ? AppTheme.success.withValues(alpha: 0.12)
-                            : AppTheme.error.withValues(alpha: 0.12),
+                            ? AppTheme.successSoftOf(context)
+                            : AppTheme.errorSoftOf(context),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
                           color: _testSuccess
-                              ? AppTheme.success.withValues(alpha: 0.3)
-                              : AppTheme.error.withValues(alpha: 0.3),
+                              ? AppTheme.successOf(context).withValues(alpha: 0.35)
+                              : AppTheme.errorOf(context).withValues(alpha: 0.35),
                         ),
                       ),
                       child: Row(
@@ -1039,7 +1065,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _LinkedAccountRow(
                     key: const ValueKey('settings-glassdoor'),
                     shortLabel: 'G',
-                    brandColor: const Color(0xFF0CAA41),
+                    brandColor: const Color(0xFF047857),
                     title: 'Glassdoor',
                     subtitle: 'Search only · No sign-in supported',
                     linked: false,
@@ -1051,7 +1077,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _LinkedAccountRow(
                     key: const ValueKey('settings-gmail'),
                     shortLabel: 'M',
-                    brandColor: const Color(0xFFEA4335),
+                    brandColor: const Color(0xFFC5221F),
                     title: 'Gmail',
                     subtitle: creds['gmail_app_password'] == true &&
                             gmailUser.isNotEmpty
@@ -1066,7 +1092,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _LinkedAccountRow(
                     key: const ValueKey('settings-whatsapp'),
                     shortLabel: 'W',
-                    brandColor: const Color(0xFF16A34A),
+                    brandColor: const Color(0xFF15803D),
                     title: 'WhatsApp',
                     subtitle: waLinked
                         ? 'Linked · Instant alerts & outreach'
@@ -1080,7 +1106,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _LinkedAccountRow(
                     key: const ValueKey('settings-telegram'),
                     shortLabel: 'T',
-                    brandColor: const Color(0xFF0284C7),
+                    brandColor: const Color(0xFF0369A1),
                     title: 'Telegram',
                     subtitle: telegramTokenOnly
                         ? 'Token saved \u00B7 add chat ID in profile'
@@ -1153,7 +1179,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     subtitle: Text(
                       llm['ready'] == true
-                          ? 'Ready — helps read job posts, forms, and resumes'
+                          ? 'Ready. Helps read job posts, forms, and resumes.'
                           : '${llm['reason'] ?? 'Not set up'} · Configured in your server profile',
                       style: TextStyle(
                         fontSize: 12,
@@ -1328,7 +1354,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       firecrawlEnv
                           ? (firecrawlCooldown.isNotEmpty
                                 ? '$firecrawlCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env — update .env to replace')
+                                : 'Set in server .env. Update .env to replace.')
                           : firecrawlCooldown.isNotEmpty
                           ? '$firecrawlCooldown · tap to swap key'
                           : creds['firecrawl_api_key'] == true
@@ -1357,7 +1383,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'Firecrawl API key',
                       firecrawlEnv
                           ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
-                          : 'Paste a Firecrawl key (fc-...). When credits run out, swap it here — cooldown lifts automatically.',
+                          : 'Paste a Firecrawl key (fc-...). When credits run out, swap it here to lift cooldown automatically.',
                       envOverridden: firecrawlEnv,
                     ),
                   ),
@@ -1386,7 +1412,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       jinaEnv
                           ? (jinaCooldown.isNotEmpty
                                 ? '$jinaCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env — update .env to replace')
+                                : 'Set in server .env. Update .env to replace.')
                           : jinaCooldown.isNotEmpty
                           ? '$jinaCooldown · tap to swap key'
                           : creds['jina_api_key'] == true
@@ -1414,7 +1440,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'Jina Reader API key',
                       jinaEnv
                           ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
-                          : 'Paste a Jina Reader key (jina_...). When credits run out, swap it here — cooldown lifts automatically.',
+                          : 'Paste a Jina Reader key (jina_...). When credits run out, swap it here to lift cooldown automatically.',
                       envOverridden: jinaEnv,
                     ),
                   ),
@@ -1443,7 +1469,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       openwebninjaEnv
                           ? (openwebninjaCooldown.isNotEmpty
                                 ? '$openwebninjaCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env — update .env to replace')
+                                : 'Set in server .env. Update .env to replace.')
                           : openwebninjaCooldown.isNotEmpty
                           ? '$openwebninjaCooldown · tap to swap key'
                           : creds['openwebninja_api_key'] == true
@@ -1501,7 +1527,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       serpapiEnv
                           ? (serpapiCooldown.isNotEmpty
                                 ? '$serpapiCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env — update .env to replace')
+                                : 'Set in server .env. Update .env to replace.')
                           : serpapiCooldown.isNotEmpty
                           ? '$serpapiCooldown · tap to swap key'
                           : creds['serpapi_api_key'] == true
@@ -1658,7 +1684,7 @@ class _LinkedAccountRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shape = BorderRadius.circular(14);
-    final mutedTile = const Color(0xFF94A3B8);
+    final mutedTile = const Color(0xFF475569);
     return Material(
       color: AppTheme.softOf(context),
       borderRadius: shape,
@@ -1714,7 +1740,7 @@ class _LinkedAccountRow extends StatelessWidget {
                           foreground: linked
                               ? AppTheme.successOf(context)
                               : AppTheme.textMutedOf(context),
-                          fontSize: 9.5,
+                          fontSize: 10.5,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 7,
                             vertical: 2,
@@ -1725,7 +1751,7 @@ class _LinkedAccountRow extends StatelessWidget {
                             extraBadge!,
                             background: AppTheme.primarySoftOf(context),
                             foreground: AppTheme.primaryTextOf(context),
-                            fontSize: 9.5,
+                            fontSize: 10.5,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 7,
                               vertical: 2,

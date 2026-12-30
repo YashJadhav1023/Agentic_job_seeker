@@ -294,10 +294,23 @@ class _Shell extends ConsumerWidget {
                           padding: EdgeInsets.symmetric(
                             vertical: constraints.maxHeight < 520 ? 8 : 20,
                           ),
-                          child: LucideIcon(
-                            'sparkles',
-                            color: AppTheme.primaryOf(context),
-                            size: 26,
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: AppTheme.primarySoftOf(context),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'NR',
+                              style: TextStyle(
+                                fontFamily: AppTheme.fontFamily,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.primaryTextOf(context),
+                              ),
+                            ),
                           ),
                         ),
                         destinations: [

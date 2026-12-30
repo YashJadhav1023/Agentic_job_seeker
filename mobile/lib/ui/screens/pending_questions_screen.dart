@@ -100,7 +100,7 @@ class PendingQuestionsScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Answer once — saved only for the matching company, country, or general field.',
+                        'Answer once. Saved only for the matching company, country, or general field.',
                         style: nrText(
                           context,
                           size: 12,

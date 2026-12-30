@@ -121,6 +121,18 @@ def test_a_block_about_someone_or_something_else(section, entry):
     assert not [q for q, o in FORMS if answer(q, o, section=section, entry=entry) is not None]
 
 
+# A bare noun gets its meaning from what stands around it: an unknown word there costs a question, like one in the label.
+BARE = ["Name", "First name", "Email", "Phone number", "City", "Location", "State", "Country", "Company name", "Job title", "Start date", "Years of experience", "University", "Degree", "Graduation year"]
+
+
+@pytest.mark.parametrize("word", ["Zorblat", "Zorblat details", "Landlord", "Venue", "Docker", "Overseas", "Lebensgef\u00e4hrte"])
+def test_an_unknown_word_around_a_bare_noun_is_never_overlooked(word):
+    asked = [q for q in BARE if answer(q) is not None]
+    assert len(asked) > 10
+    for around in ({"section": word}, {"parent": word}, {"hint": word}, {"peers": [word]}, {"section": f"{word} 1", "entry": 1}):
+        assert not [q for q in asked if answer(q, **around) is not None], around
+
+
 def test_question_of_a_section_is_not_lost_when_the_section_is_neutral():
     for section in ("", "Personal information", "Your details", "Platform Engineer", "Application form", "Contact information", "Step 2"):
         assert not [q for q, o in FORMS if answer(q, o, section=section) != answer(q, o)]

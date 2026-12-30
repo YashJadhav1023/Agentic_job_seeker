@@ -331,6 +331,7 @@ def likely_not_sent(result: dict) -> bool:
     30 Dec 2026 such a refusal was not recognised. It is a hint for the owner (Not sent, then Retry), never proof:
     nothing is retried because of it."""
     return bool(isinstance(result, dict) and result.get("status") == "unconfirmed" and result.get("submission_attempted") is True
+                and not result.get("maybe_sent")  # a request went out, or the form was gone afterwards
                 and not result.get("submission_confirmed") and not result.get("security_code") and result.get("reason_code") in (None, "", "submission_unconfirmed")
                 and _LEFT_BLANK_RX.search(str(result.get("reason") or "")))
 
@@ -870,6 +871,11 @@ def stamp_answers(job: dict | None, result: dict, dry: bool, profile: dict | Non
     if result.get("reason_code") == "answer_pending":
         return  # the form timed out while waiting; an answer saved in that moment was never used by it
     try:
+        if read_at := str(result.get("answers_read_at") or ""):
+            import form_qa
+            with form_qa._db() as c:
+                if c.execute("SELECT 1 FROM form_qa WHERE answer<>'' AND answered_at>=? LIMIT 1", (read_at,)).fetchone():
+                    return  # answered while this attempt was ending: it never used that answer
         result["answers_sig"] = _answers_signature(job, result, profile if profile is not None else core.load_profile())
     except Exception as exc:  # noqa: BLE001 - without the stamp the task may be reopened once too often, never sent twice
         print(f"answers stamp skipped: {type(exc).__name__}", flush=True)

@@ -313,6 +313,12 @@ PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|
                            r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|(?:länder|landes)?vorwahl|"
                            r"c[oó]digo (?:de|do) pa[ií]s|c[oó]digo telef[oó]nico|prefisso(?: internazionale| telefonico)?|"
                            r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
+# Questions about other people: no fact about the candidate answers them ("first degree/blood relatives", "family members").
+_RELATIVES_RX = re.compile(r"\brelatives?\b|\bblood relat|\bfamily members?\b|\bnext of kin\b|\bin-laws?\b")
+# "To what degree", "degree of comfort", "first degree relation": a measure, not an education.
+_NOT_EDUCATION_RX = re.compile(r"\bto (?:what|which|any|some) degree\b|\b(?:first|second|third|1st|2nd|3rd)[ -]degree (?:relat|cousin|connection|kin)\w*|"
+                               r"\bdegree of (?:relat\w*|kinship|travel\w*|comfort|confidence|familiarity|fluency|proficiency|expertise|experience|"
+                               r"knowledge|interest|autonomy|flexibility|involvement|responsibility)\b|\bof course\b")
 _MIN_SALARY = r"(?:min(?:imum)?\.?|lowest)"
 ADULT_RX = re.compile(r"(at least|over|above) (the age of )?18|18 years|legal age|\b18 ?(\+|(or|and) (older|over|above)\b)")
 _ADULT_PHRASE_RX = re.compile(r"\b18\b(?: years?)?(?: old| of age)?(?: ?\+| (?:or|and) (?:older|over|above|up)\b)?(?: years?)?(?: old| of age)?")
@@ -497,8 +503,11 @@ def intent(d: dict) -> str | None:
     has_notice_period = any(rx.search(b_no_legal) for n, rx in RULES if n == "notice")
     if LEGAL_NOTICE_RX.search(b) and CONSENT_RX.search(b) and not has_notice_period:
         return "consent"
+    about_relatives = bool(_RELATIVES_RX.search(label))
     for name, rx in RULES:
-        target = b_no_legal if name == "notice" else b
+        if name != "demographic" and about_relatives:
+            return None
+        target = b_no_legal if name == "notice" else _NOT_EDUCATION_RX.sub(" ", b) if name == "degree" else b
         if name == "email" and d.get("type") == "email":
             return name
         if rx.search(target):

@@ -184,6 +184,8 @@ def _skill_years(label: str) -> str:
             label = read.text
     except Exception:  # noqa: BLE001 - optional: the label is read as written
         pass
+    if re.search(r"\b(?:weeks?|days?|hours?|hrs?|quarters?|semesters?)\b", label or "", re.I):
+        return ""  # the saved number counts years
     for rx in SKILL_YEARS_RX:
         m = rx.search(label or "")
         if m:

@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 
 import core
@@ -367,15 +368,20 @@ MAX_ANSWER = 1000  # the page, the API and this module all use the same length: 
 LATE_ANSWER_GRACE_SEC = 24 * 3600  # an answer after the deadline is still remembered, but only for this long, once
 
 
+_ANSWER_LOCKS = [threading.Lock() for _ in range(16)]
+
+
 def answer(rid: int, value: str) -> bool:
     """The user's answer from the app (an OTP, a form answer). Accepted only while the request is open and not expired."""
     value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return False
-    kept = _keep_answer(rid, value)
-    with _db() as c:
-        n = c.execute("UPDATE attention SET status='done', value=?, resolved_at=? WHERE id=? AND status='open' AND expires>=?",
-                      (value, core.now_iso(), rid, time.time())).rowcount
+    # Two phones can answer at the same moment: only one answer may be saved and delivered, the other one is told so.
+    with _ANSWER_LOCKS[int(rid) % len(_ANSWER_LOCKS)]:
+        kept = _keep_answer(rid, value)
+        with _db() as c:
+            n = c.execute("UPDATE attention SET status='done', value=?, resolved_at=? WHERE id=? AND status='open' AND expires>=?",
+                          (value, core.now_iso(), rid, time.time())).rowcount
     if n:
         delete_image(rid)
     return bool(n) or kept
@@ -402,6 +408,23 @@ def _keep_answer(rid: int, value: str) -> bool:
             return False
         return _remember_answer(r, *checked)
     except Exception:  # noqa: BLE001 - the bot gets the answer in any case
+        return False
+
+
+def _unfit(rid: int, value: str) -> bool:
+    """An answer the form cannot take (no such option, no number) to a question that is still open: it stays open."""
+    r = get(rid)
+    if not r or r["kind"] != "question" or r["status"] != "open" or (r.get("qtype") or "") == "captcha" or _suggestion(r):
+        return False
+    try:
+        if _checked_answer(r, value) != "invalid":
+            return False
+        expect = json.loads(r.get("expect") or "{}")
+        if "max" in expect or expect.get("multi"):
+            return True
+        from career_apply_decide import match_option  # the form filler also takes an answer worded a little differently
+        return match_option([{"text": str(c)} for c in expect["choices"]], value) is None
+    except Exception:  # noqa: BLE001 - the form filler checks the answer in any case
         return False
 
 
@@ -464,6 +487,8 @@ def answer_or_remember(rid: int, value: str) -> dict:
     value = str(value or "").strip()[:MAX_ANSWER]
     if not value:
         return result
+    if _unfit(rid, value):
+        return dict(result, invalid=True)
     if answer(rid, value):
         return dict(result, closed=True)
 

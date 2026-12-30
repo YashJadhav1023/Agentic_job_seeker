@@ -518,6 +518,10 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
         plain = without(data.FIXED, folded)
         for name, (en, foreign) in data.FACTS.items():
             said = plain
+            if name == "past" and re.search(r"\bhave you\b", low) and not re.search(en, low):
+                said = without(data.ALREADY, said)
+            if name == "at most" and re.search(r"\bhighest\b", low):  # "hochster Abschluss" is a degree and no limit
+                said = re.sub(r"\b(?:hochst|maxim|massim|najwyz)\w*", " ", said)
             if name == "consent":
                 if re.search(r"\bauthori[sz](?:ed|ation)\b", low):
                     said = without(data.AUTHORIZED, said)

@@ -2988,10 +2988,13 @@ def _blank_fields(scope, platform: str, form_state=None) -> list[dict]:
 def _refresh_answers(F: dict, job: dict) -> None:
     """Answers saved since the form was opened (a late reply on the phone, another job) join the ones it started with."""
     try:
+        import core
         import form_qa
+        read_at = core.now_iso()
         where = {"aliases": form_qa.greenhouse_company_aliases(job), "location": job.get("location", "")}
         F.setdefault("qa", {}).update(form_qa.answers(job.get("company", ""), **where))
         F.setdefault("qa_context", {}).update(form_qa.answer_contexts(job.get("company", ""), **where))
+        F["_answers_read_at"] = read_at  # selected_apply.stamp_answers: an answer saved after this was not used here
     except Exception as e:  # noqa: BLE001 - the form goes on with the answers it has
         print(f"saved answers not reread: {type(e).__name__}", flush=True)
 
@@ -4392,7 +4395,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         form_states: dict[int, career_apply_upload.FormState] = {}
         resume_sent, resume_refused = False, ""
         ats_rounds: dict[tuple, int] = {}
-        refusals, blank_rounds = blanks.Refusals(), {}
+        refusals, blank_rounds, late_rounds = blanks.Refusals(), {}, 0
 
         def needs_answers(fields: list[dict], reason: str, code: str = "input_required") -> dict:
             """Stop before anything is sent: exactly these fields still need the owner. Retried once they are answered."""
@@ -4624,6 +4627,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         _probe_combobox_options(scope, other_missing)
                     if ask_user is not None and _ask_missing(other_missing, F, job_ctx, ask_user, budget, all_descs=descs):
                         continue  # the user answered in the app: plan this step again with the answers
+                    _refresh_answers(F, job)  # answered a moment too late, or for another job
+                    if late_rounds < 2 and any(_answered_now(d, F, job_ctx) for d in other_missing):
+                        late_rounds += 1
+                        continue
                     try:
                         import form_qa
                         from career_apply_decide import _checkbox_option_text, _group_checkbox_members
@@ -5050,6 +5057,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     reason += "; submit button appeared disabled"
                     res["submit_button_disabled_after"] = True
                 res.update(status="unconfirmed", reason=reason)
+                if press is None or press.maybe_sent():
+                    res["maybe_sent"] = True  # selected_apply.likely_not_sent: the word "required" on this page means nothing
                 if (ROOT / "data" / "STOP").exists():
                     res["reason"] = "kill switch requested after Submit; no emailed code was entered"
                 return res
@@ -5203,6 +5212,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if not res["field_failures"] and not res["submission_confirmed"]:  # never empty while fields stayed blank
             res["field_failures"] = [str(f.get("label") or "")[:120] for f in res.get("missing_fields") or []] or \
                                     [str(q)[:120] for q in res.get("missing_questions") or []]
+        if F.get("_answers_read_at"):
+            res["answers_read_at"] = F["_answers_read_at"]
         traffic.close()
         held.close()
         for p in list(opened_pages):
@@ -5281,7 +5292,15 @@ def make_user_asker(profile: dict, job: dict):
     site = job.get("company") or "A company"
     # Kept with the job, not with this browser: a second pass in the same run (Chromium after Obscura, the visible window)
     # must not put a question to the owner again that he already skipped or let expire.
-    skipped = job.setdefault("_skipped_questions", set())
+    skipped = job.setdefault("_skipped_questions", set())  # (question, its options)
+
+    def was_skipped(question, options) -> bool:
+        """The same question again. Other options make it another question; one pass may also not have read them at all."""
+        mine = tuple(sorted(str(o) for o in options or []))
+        return any(q == question and (not o or not mine or o == mine) for q, o in skipped)
+
+    def skip(question, options) -> None:
+        skipped.add((question, tuple(sorted(str(o) for o in options or []))))
 
     def awaited(meta, question):
         """The question as a form asks it, and its field, for a job that its time limit interrupts."""
@@ -5301,7 +5320,7 @@ def make_user_asker(profile: dict, job: dict):
     def ask_together(questions):
         """Every open question of this page at once: one wait, one deadline (attention.ask_values)."""
         out = [None] * len(questions)
-        todo = [i for i, q in enumerate(questions) if q["shown"] not in skipped]
+        todo = [i for i, q in enumerate(questions) if not was_skipped(q["shown"], q["options"])]
         if not todo or attention.too_late(time_left):
             return out
         waits = [awaited(questions[i]["meta"], questions[i]["shown"]) for i in todo]
@@ -5320,7 +5339,7 @@ def make_user_asker(profile: dict, job: dict):
         for i, value in zip(todo, got):
             out[i] = value
             if not value:
-                skipped.add(questions[i]["shown"])
+                skip(questions[i]["shown"], questions[i]["options"])
         return out
 
     def ask_user(question, options, image: bytes | None = None):
@@ -5329,9 +5348,8 @@ def make_user_asker(profile: dict, job: dict):
         img = image if image is not None else meta.get("image")
         # A reply to another question causes a replan. Don't immediately ask
         # again for a field the owner already skipped in this application.
-        key = question
         ordinary = not img and qtype != "captcha"
-        if ordinary and (key in skipped or attention.too_late(time_left)):
+        if ordinary and (was_skipped(question, options) or attention.too_late(time_left)):
             return None
         reason = question + (f" Options: {' / '.join(options)}" if options else "")
         # Left set if the job limit interrupts the wait: selected_apply.timeout_outcome then knows nothing was sent.
@@ -5344,7 +5362,7 @@ def make_user_asker(profile: dict, job: dict):
         job.pop("_awaiting_answer", None)
         job.pop("_awaiting_field", None)
         if ordinary and not answer:
-            skipped.add(key)
+            skip(question, options)
         return answer
     ask_user.accepts_image = True
     ask_user.many = ask_together

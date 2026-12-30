@@ -79,8 +79,16 @@ _LOOK_JS = "(ids) => {" + HELD_JS + r"""
   for (const id of ids) {
     const e = document.querySelector('[data-ajs="' + id + '"]');
     if (!e) continue;
-    const said = [], seen = new Set();
-    const add = n => { if (n && _vis(n) && !seen.has(n)) { seen.add(n); said.push(...(n.innerText || n.textContent || '').split('\n').map(x => x.trim()).filter(Boolean)); } };
+    const said = [], seen = new Set(), errors = new Set();
+    const lines = n => (n.innerText || n.textContent || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const add = n => {
+      if (!n || !_vis(n) || seen.has(n)) return;
+      seen.add(n); said.push(...lines(n));
+      // The page's own error elements count in every language, not only when a known word is in them.
+      const mark = '[class*=error i],[class*=invalid i],[role=alert]';
+      for (const x of [n, ...n.querySelectorAll(mark)])
+        if (x.matches(mark) && _vis(x) && !x.querySelector('input,select,textarea,label')) lines(x).forEach(t => /\p{L}/u.test(t) && errors.add(t));
+    };
     for (const a of ['aria-errormessage', 'aria-describedby']) (e.getAttribute(a) || '').split(/\s+/).forEach(x => x && add(document.getElementById(x)));
     const group = ['radio', 'checkbox'].includes((e.type || e.getAttribute('role') || '').toLowerCase()) && e.closest('fieldset,[role=radiogroup],[role=group]');
     let box = group ? (group.parentElement && group.parentElement.querySelectorAll('input:not([type=hidden]),select,textarea').length === group.querySelectorAll('input:not([type=hidden]),select,textarea').length
@@ -89,7 +97,7 @@ _LOOK_JS = "(ids) => {" + HELD_JS + r"""
     // An error line put right after the field, in a form without a box per field.
     for (let s = (group || e).nextElementSibling; s && !s.matches('input,select,textarea,button,label,fieldset') && !s.querySelector('input,select,textarea,button'); s = s.nextElementSibling) add(s);
     out[id] = {held: held(e), invalid: e.getAttribute('aria-invalid') === 'true' || !!(group && group.getAttribute('aria-invalid') === 'true'),
-      native: e.validity?.valid === false && !!e.form && !e.form.noValidate, said: [...new Set(said)].filter(x => x.length <= 300 && bad.test(x))};
+      native: e.validity?.valid === false && !!e.form && !e.form.noValidate, said: [...new Set(said)].filter(x => x.length <= 300 && (bad.test(x) || errors.has(x)))};
   }
   return out;
 }"""
@@ -184,6 +192,9 @@ class Traffic:
         self.remote = getattr(getattr(ctx, "browser", None), "via_obscura", False) is True
         try:
             ctx.on("request", self._request)
+            ctx.on("page", self._page)
+            for page in ctx.pages:
+                self._page(page)
             self.on = True
         except Exception:  # noqa: BLE001 - a context without events proves nothing
             self.on = False
@@ -200,6 +211,16 @@ class Traffic:
         except Exception:  # noqa: BLE001 - an unreadable request could be the application
             if self.writes is not None:
                 self.writes.append(None)
+
+    def _page(self, page) -> None:
+        """A form can also be sent over an open socket (Blazor, LiveView): no request shows it, so a sent frame is no proof."""
+        def frame(_data):
+            if self.writes is not None:
+                self.writes.append(None)
+        try:
+            page.on("websocket", lambda ws: ws.on("framesent", frame))
+        except Exception:  # noqa: BLE001 - a browser without this event is judged by its requests
+            pass
 
     def start(self) -> None:
         self.writes, self.pages = [], len(self.ctx.pages)
@@ -221,6 +242,7 @@ class Traffic:
     def close(self) -> None:
         try:
             self.ctx.remove_listener("request", self._request)
+            self.ctx.remove_listener("page", self._page)
         except Exception:  # noqa: BLE001
             pass
 
@@ -239,10 +261,22 @@ class Submission:
             self.token = ""
         traffic.start()
 
+    def maybe_sent(self) -> bool:
+        """Something speaks for a sent application: a request the server did not refuse, a new tab, or the form is gone."""
+        try:
+            if (self.traffic.writes and not self.traffic.nothing_sent()) or len(self.traffic.ctx.pages) > self.traffic.pages:
+                return True
+            if self.page.url.split("#", 1)[0] != self.url or self.token and self.scope.evaluate("() => window.__ajsPressed || ''") != self.token:
+                return True
+            now = {key(d) for d in look(self.scope)}
+            return any(old["held"] is True and k not in now for k, old in self.before.items())
+        except Exception:  # noqa: BLE001 - an unreadable page proves nothing
+            return True
+
     def refused(self, new_text: str = "") -> list[dict]:
         """The fields the page rejected, or [] unless it is certain that nothing was sent: the same document, everything
         that was filled still there, no request that can have carried the form (or the server answered it 400/422), and
-        a field that is empty or marked wrong with the page's own new message on it."""
+        a field that is empty or marked wrong with the page's own new message on it, or a new required field."""
         try:
             if (not self.token or self.page.url.split("#", 1)[0] != self.url
                     or self.scope.evaluate("() => window.__ajsPressed || ''") != self.token or not self.traffic.nothing_sent()):
@@ -257,7 +291,9 @@ class Submission:
         out = []
         for k, d in now.items():
             old = self.before.get(k)
-            if old is None:
+            if old is None:  # a question that only this press brought up
+                if d["held"] is False and name(d) and (d.get("required") or d["invalid"] or d["said"]):
+                    out.append(d)
                 continue
             told = [s for s in d["said"] if s not in old["said"]]
             label = re.sub(r"[\s*:\u2731]+$", "", name(d).split(" | ")[0]).casefold()

@@ -26,7 +26,7 @@ _FORMS = tuple((name, re.compile(rx)) for name, rx in (
     ("sponsorship_now_or_future", rf"(?:will|do|would) you {_NEED} {_VISA}(?: to work in (?:the )?{_COUNTRY})? (?:now or in the future|now or at any time in the future|currently or in the future)"),
     ("sponsorship_now_or_future", rf"do you {_NEED} {_VISA} now or will you {_NEED} (?:it|one|sponsorship) in the future"),
     ("sponsorship_now", rf"do you (?:currently|now|presently) {_NEED} {_VISA}(?: to work in (?:the )?{_COUNTRY})?"),
-    ("relocate", rf"{_WILL} (?:relocate|relocating|move|moving) to (?P<place>[a-z][a-z .]{{1,30}})"),
+    ("relocate", rf"{_WILL} (?:relocate|relocating|move|moving) to (?P<place>[a-z][a-z .]{{1,30}}?)(?: for (?:this|the) (?:role|position|job|opportunity))?"),
     ("night_shifts", rf"{_WILL} (?:work|working) (?:in |on |during )?{_NIGHT}"),
     ("night_shifts", rf"{_WILL} {_NIGHT}"),
     ("hybrid", rf"{_WILL} (?:(?:work|working) )?(?:in |on )?(?:a |the )?hybrid (?:position|role|job|(?:work|working)?(?: ?(?:arrangement|model|setup|mode|environment|schedule|pattern))?)"),
@@ -43,7 +43,7 @@ _NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
 # Salary: every word must be known. What is left out of the tuple would change the amount.
 _PAY_WORDS = {
     "": "what is are your the in a please enter provide mention specify state indicate as of for do you have amount figure",
-    "current": "current currently present", "expected": "expected expecting desired",
+    "current": "current currently present", "expected": "expected expecting expect desired",
     "ctc": "ctc", "salary": "salary", "compensation": "compensation remuneration",
     "year": "annual annually yearly year annum pa", "month": "monthly month", "hour": "hourly hour",
     "gross": "gross", "net": "net", "lpa": "lpa", "lakh": "lakh lakhs lacs", "thousand": "thousand thousands",
@@ -73,6 +73,8 @@ def _pay_form(text: str) -> tuple | None:
     if "lpa" in named:  # lakhs of rupees per annum
         named = (named - {"lpa"}) | {"lakh", "INR", "year"}
         period = named & {"year", "month", "hour"}
+    if "lakh" in named and not re.search(r"\b(?:usd|eur|gbp|pln|chf|cad|aud|sgd|aed)\b|dollar_sign", low):
+        named |= {"INR"}  # only rupees are counted in lakhs
     unit = named - when - noun - period - basis
     if len(when) != 1 or len(noun) != 1 or len(period) > 1 or len(basis) > 1 or not unit:
         return None  # an amount without a currency or unit can mean anything

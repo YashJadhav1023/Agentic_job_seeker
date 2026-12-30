@@ -98,7 +98,7 @@ def test_names_are_read_as_a_set():
 
 @pytest.mark.parametrize("label,negated", [
     ("Are you willing to relocate?", False), ("Are you not willing to relocate?", True), ("Are you unwilling to relocate?", True), ("Do you have a notice period of at least 30 days?", False),
-    ("Are you not unwilling to relocate?", None), ("Are you under 18?", True), ("Is it incorrect that you have a passport?", True), ("Don't you have a passport?", None)])
+    ("Are you not unwilling to relocate?", None), ("Are you under 18?", True), ("Is it incorrect that you have a passport?", True), ("Don't you have a passport?", None), ("Dont you have a passport?", None), ("Cant you join within 30 days?", None)])
 def test_polarity(label, negated):
     assert understand(field(label, YN), JOB).negated is negated
 
@@ -342,3 +342,57 @@ def test_a_fact_keeps_the_conditions_it_was_read_with():
     a = understand(field("Are you legally authorized to work in India?", YN), JOB)
     assert a.scope == Scope(country="IN")
     assert fact_for(a, F, JOB).scope.limit == "without sponsorship"
+
+
+# ------------------------------------------------------------------------------- what stands around the box (found by a second attacker)
+@pytest.mark.parametrize("label,around", [
+    ("Start date", {"peers": ["End date", "Company name"]}), ("Start date", {"peers": ["Course name"]}), ("Location", {"peers": ["Company name", "Job title", "End date"]}), ("Name", {"peers": ["Dosage", "Frequency"]}),
+    ("Email", {"peers": ["Relationship", "Full name of referee"]}), ("Phone number", {"peers": ["School name", "Principal"]}), ("Years of experience", {"peers": ["Tool"]}), ("School", {"peers": ["College name", "Board"]}),
+    ("Country", {"parent": "Do you hold a second nationality?"}), ("Company name", {"parent": "Have you worked for a competitor?"}), ("Total experience", {"parent": "Do you have experience with Docker?"}), ("Notice period", {"parent": "Do you have a second job?"}),
+    ("City", {"section": "Warehouse"}), ("Location", {"section": "Job details"}), ("City", {"section": "Work address"}), ("Years of experience", {"section": "Docker"}), ("Total experience", {"section": "Leadership experience"}),
+    ("Languages", {"section": "Technical skills"}), ("Name", {"section": "Kontaktperson"}), ("Telephone number", {"section": "Notfallkontakt"}), ("Notice period", {"section": "Employer 2"}),
+    ("City", {"hint": "City where you took the exam"}), ("Company name", {"hint": "The company you want to work for"}), ("Start date", {"hint": "Of your current role"}), ("Total experience", {"hint": "In a leadership role only"}),
+    ("Phone number", {"hint": "Alternate number"}), ("Name", {"hint": "Name on the invoice"}), ("Languages", {"hint": "e.g. Java, Python"}), ("Languages (e.g. Java, Python)", {}), ("Expected CTC", {"unit": "per hour"}), ("Notice period", {"unit": "hours"})])
+def test_what_stands_around_a_box_can_make_it_another_question(label, around):
+    assert answer(label, **around) is None
+    assert "e.g." in label or answer(label) is not None
+
+
+@pytest.mark.parametrize("label,options,hint", [
+    ("Can you join within 30 days?", YN, "Answer No if you can join within 30 days"), ("Do you have experience with Docker?", YN, "At least 5 years in production is required"),
+    ("Do you have a valid passport?", YN, "It must be a US passport"), ("Are you willing to relocate?", YN, "To our Berlin office"), ("Are you 18 or older?", YN, "Tick No if you agree")])
+def test_helper_text_can_turn_a_yes_no_question(label, options, hint):
+    assert answer(label, options, hint=hint) is None and answer(label, options, hint="Please select") is not None
+
+
+@pytest.mark.parametrize("label,around,expected", [
+    ("City", {"section": "Address details", "peers": ["Street", "Pin code"]}, "Pune"), ("Location", {"section": "Join the crew", "peers": ["Email", "LinkedIn"]}, "Pune"), ("Location", {"peers": ["Full name", "Email", "Current company"]}, "Pune"),
+    ("First name", {"section": "Pers\u00f6nliche Daten"}, "Mira"), ("Company", {"section": "Work experience", "entry": 1, "peers": ["Title", "Start date", "End date"]}, "Northwind Cloud"),
+    ("Email", {"peers": ["Name", "Phone", "LinkedIn", "Emergency contact name", "Relationship"]}, "mira@example.com"), ("Phone number", {"hint": "We will only call you about this application"}, "+919876543210"),
+    ("Phone number", {"hint": "Do not include country code"}, "9876543210"), ("City", {"hint": "e.g. Mumbai"}, "Pune"), ("Full name", {"hint": "As it appears on your passport"}, "Mira Sen"), ("Notice period", {"hint": "Please enter number of days"}, "30"),
+    ("Current CTC", {"hint": "in LPA"}, "6"), ("Expected CTC", {"unit": "INR / month"}, "75000"), ("Total experience", {"unit": "yrs"}, "4"), ("Notice period", {"parent": "Are you currently employed?"}, "30 days")])
+def test_harmless_surroundings_cost_no_question(label, around, expected):
+    assert answer(label, **around) == expected
+
+
+@pytest.mark.parametrize("label,options", [
+    ("What was your job title?", ()), ("What was your start date?", ()), ("Who was your employer?", ()), ("Were you based in Pune?", YN), ("What is the start date?", ()), ("What is the location?", ()),
+    ("Company name and website", ()), ("University name, city", ()), ("Employer and phone number", ()), ("Have you worked for Fortune 500 companies?", YN), ("Have you worked for Indian clients?", YN), ("Have you worked for Big Four?", YN),
+    ("Experience with Docker", ()), ("School name", ()), ("Highest level", ()), ("Language", ()), ("Remote?", YN), ("Are you willing to relocate to Pune, Texas?", YN), ("Notice period available", ())])
+def test_questions_that_only_look_like_a_stored_fact(label, options):
+    assert answer(label, options) is None
+
+
+def test_experience_in_it_is_the_total_only_of_a_person_who_works_in_it():
+    assert answer("Total IT experience (in years)") == "4"
+    assert answer("Total IT experience (in years)", F={**F, "title": "Management Accountant"}) is None
+
+
+@pytest.mark.parametrize("label,options,expected", [
+    ("Whats your notice period?", (), "30 days"), ("Will you now, or in the future, require sponsorship for employment visa status?", YN, "No"), ("Do you now or will you in the future need visa sponsorship?", YN, "No"),
+    ("Valid passport?", YN, "Yes"), ("Can join within 30 days?", YN, "Yes"), ("5+ years of experience in AWS?", YN, "No"), ("Python: how many years of experience do you have?", (), None), ("Docker: how many years of experience do you have?", (), "2"),
+    ("This role is based in Pune. Are you willing to relocate?", YN, "Yes"), ("This role is based in Berlin. Are you willing to relocate?", YN, None), ("Are you a former employee of Contoso Labs?", YN, "Yes"),
+    ("Your notice period?", ["Less than or equal to 30 days", "More than 30 days"], "Less than or equal to 30 days"), ("Year of graduation", ["2017-2019", "2020-2022"], "2020-2022"),
+    ("Name and total experience in years", (), "Mira Sen, 4"), ("City where you live", (), "Pune"), ("What company do you currently work for?", (), "Northwind Cloud")])
+def test_more_ordinary_wordings(label, options, expected):
+    assert answer(label, options) == expected

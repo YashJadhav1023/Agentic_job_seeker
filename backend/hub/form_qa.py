@@ -206,7 +206,7 @@ _START_DATE_RX = re.compile(
     r"possible|tentative) (?:start|starting|joining) date|(?:what date|on what date|when) (?:can|could|would|will) you (?:be able to )?"
     r"(?:start|join)(?: work(?:ing)?)?|(?:what is )?(?:the )?(?:earliest )?date (?:on which )?(?:you )?(?:can|could|are available to) (?:start|join)|"
     r"(?:when|what date) are you available to (?:start|join)(?: work(?:ing)?)?|(?:from )?(?:which|what) date (?:would|will|are) you (?:be )?available to (?:start|join)|"
-    r"what is the (?:soonest|earliest) (?:possible )?date you (?:can|could) (?:start|join)|(?:earliest possible )?date of (?:joining|start)(?: earliest possible)?")
+    r"what is the (?:soonest|earliest) (?:possible )?date you (?:can|could) (?:start|join)(?: us)?|(?:earliest possible )?date of (?:joining|start)(?: earliest possible)?")
 _BASED_RX = re.compile(r"(?:(?:are you|do you|i am|i) )?(?:currently |presently |now )?(?:based|located|living|live|residing|reside|staying)"
                        r"(?: out)? (?:of|in|at|from) (?:the )?(.+?)(?: city)?(?: currently| now| at present| right now)?")
 _CITY_NAMES = {"bangalore": "bengaluru", "gurgaon": "gurugram", "bombay": "mumbai", "madras": "chennai",
@@ -221,15 +221,16 @@ _LIVE = r"(?:do|are) you (?:currently |presently |now )?(?:live|living|reside|re
 _NAMED_YEARS = r"(?:professional |work |working )*"
 # Facts about the candidate that forms ask for in many fixed ways. Each pattern must cover the whole question.
 _FACT_FORMS = tuple((name, re.compile(rx)) for name, rx in (
-    ("notice_days", r"(?:(?:what is )?(?:your )?(?:current |official |standard )?notice period(?: in)? days|how many days of notice do you have(?: to serve)?|"
+    ("notice_days", r"(?:(?:what is )?(?:your )?(?:current |official |standard )?notice period(?: in)? days|how many days(?: of)? notice (?:do you (?:have|need|must)|must you|are you required)(?: to (?:serve|give))?(?: (?:to )?(?:your )?(?:current )?employer)?|"
                     r"(?:specify |enter )?(?:the )?number of days in your notice period)"),
-    ("city", rf"(?:what is )?(?:your )?current city|(?:in )?(?:which|what) city {_LIVE}|(?:what is )?(?:your )?(?:current )?city of residence"),
+    ("city", rf"(?:what is )?(?:your )?current city|(?:in )?(?:which|what) city {_LIVE}|(?:what is )?(?:your )?(?:current )?city of residence|"
+             r"where are you (?:currently )?(?:based|living|located)(?: (?:currently|now|right now|at the moment))? city"),
     ("country", rf"(?:what is )?(?:your )?current country|(?:in )?(?:which|what) country {_LIVE}|(?:what is )?(?:your )?(?:current )?country of (?:current )?residence"),
     ("degree_level", r"(?:what is )?(?:your |the )?highest (?:level of )?(?:education|(?:education|educational) qualification|qualification|degree)(?: level)?"
                      r"(?: (?:you have )?(?:attained|completed|earned|obtained|achieved))?"),
     ("university", r"(?:what is )?(?:the )?(?:name of )?(?:the |your )?(?:college|university)(?:(?: or| and)? (?:college|university))?(?: name| attended)?|"
                    r"(?:which|what) (?:university|college) did you attend"),
-    ("grad_year", r"(?:what (?:is|was) )?(?:your )?(?:graduation year|year of (?:graduation|passing|completion))|(?:in )?(?:which|what) year did you graduate"),
+    ("grad_year", r"(?:what (?:is|was) )?(?:your )?(?:graduation year|year of (?:grad|graduation|passing|completion))|(?:in )?(?:which|what) year did you graduate"),
     ("major", r"(?:what (?:is|was) )?(?:your )?(?:major|field of study|major field of study)"),
     ("total_years", rf"(?=.*\b(?:total|overall)\b)(?:(?:(?:how many|number of) )?(?:total )?years of (?:total |overall )?{_NAMED_YEARS}experience(?: do you have)?(?: in total)?|"
                     rf"(?:what is )?(?:your )?(?:total|overall) {_NAMED_YEARS}experience(?: in)? years|how many years have you been working (?:professionally )?in total)"),
@@ -248,6 +249,7 @@ _TELLING = [re.compile(rf"\b(?:{words})\b") for words in (
     r"birth|born", r"maiden", r"need", r"like|love|prefer\w*|favou?rite", r"expert\w*|advanced|senior|strong|extensive|deep", r"latest", r"earliest|soonest",
     r"ever", r"revoked|expired|suspended|failed|refused|rejected", r"scale", r"part time", r"full time", r"high school", r"projects?", r"move|moving|relocat\w*",
     r"certif\w*", r"referee|references?", r"marketing", r"previous|former|last", r"manages? you", r"read|write|speak",
+    r"hybrid", r"on ?site|in office", r"remote\w*", r"when did",
     r"pilot|motorcycle|truck|heavy|fork ?lift|crane", r"des|der|osoby|kontakt\w*|vaters|mutter")]
 # The words of these two sets must be equal on both sides.
 _EXACT_RX = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+|father|mother|spouse|partner|wife|husband|"
@@ -407,7 +409,7 @@ def _fits_question(canon: tuple, answer: str, options: list, kind: str) -> str |
 
 def _saved_rows() -> list:
     with _db() as c:
-        return c.execute("SELECT qkey,question,answer,options,company,scope,context,answered_at FROM form_qa "
+        return c.execute("SELECT qkey,question,answer,options,company,scope,context,answered_at,location FROM form_qa "
                          "WHERE answer IS NOT NULL AND TRIM(answer)<>'' ORDER BY answered_at DESC, id DESC").fetchall()
 
 
@@ -437,6 +439,14 @@ def translate_saved_questions(more: list | None = None, seconds: float = 20) -> 
     """English readings for the saved questions (and `more` new ones) that have none yet. Asked for in one request and
     kept permanently, so old rows are translated when they are first needed and never again. -> how many were added."""
     import question_canonical
+    try:  # a job that is nearly out of time needs what is left for the form itself
+        from selected_apply import owner_time_left
+        left = owner_time_left()
+        seconds = seconds if left is None else min(seconds, left - 30)
+    except Exception:  # noqa: BLE001 - outside a job there is no limit
+        pass
+    if seconds <= 0:
+        return 0
     with _db() as c:
         rows = [(r[0], r[1] or "") for r in c.execute("SELECT question,company FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' "
                                                       "ORDER BY answered_at DESC, id DESC LIMIT 1000")]
@@ -472,9 +482,11 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
             saved = canonical_question(text)
         if not saved or not own.same(form, saved, row["answer"]):
             continue
+        # Asked for a job in another country? Only some wordings store the country, so each is compared with itself.
         there = row["scope"] or ""
-        if ("@" in here or "@" in there) and here != there:
-            continue  # asked for a job in another country
+        if ("@" in there and there != scope_for(row["question"], company, location)
+                or "@" in here and here != scope_for(question, company, row["location"] or "")):
+            continue
         answer = str(_said_in_english(row)["answer"]).strip()
         if form[0] == "salary":
             return None if opts or number(answer, 10 ** 9) is None else (answer, row["question"])

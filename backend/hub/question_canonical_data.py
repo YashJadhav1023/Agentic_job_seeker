@@ -185,7 +185,7 @@ unsuccessful unsuccessfully unsuitable unusual unusually unwanted usable valued 
 """.split())
 
 MISSPELLED = {
-    "teh": "the", "adn": "and", "yuo": "you", "yuor": "your", "yoru": "your", "wiht": "with", "waht": "what", "hav": "have",
+    "teh": "the", "adn": "and", "yuo": "you", "yuor": "your", "yoru": "your", "wiht": "with", "waht": "what", "mnay": "many", "hav": "have",
     "nmae": "name", "wrok": "work", "expr": "experience", "expeience": "experience", "recieve": "receive",
     "acheive": "achieve", "beleive": "believe", "definately": "definitely", "seperate": "separate", "adress": "address",
     "occured": "occurred", "lisence": "license", "liscense": "license", "sallary": "salary", "salery": "salary",
@@ -490,7 +490,7 @@ it: [@what] (preavviso|periodo di preavviso)
 nl: [@what] (opzegtermijn|huidige opzegtermijn); hoe lang is @your opzegtermijn
 pl: [@what] (okres wypowiedzenia|aktualny okres wypowiedzenia); jaki masz okres wypowiedzenia; ile wynosi @your okres wypowiedzenia
 hi: [@your] (नोटिस अवधि|नोटिस पीरियड|सूचना अवधि) [क्या है|कितना है|कितनी है|कितने दिन का है]
-hi-Latn: @your [current] notice period [kya|kitna|kitne din ka] [hai]; notice period (kya|kitna|kitne din ka) hai
+hi-Latn: @your [current] notice period [kya|kitna] [hai]; notice period (kya|kitna) hai
 = Notice period in days
 de: [@what] (kündigungsfrist|aktuelle kündigungsfrist) in tagen; wie viele tage beträgt @your kündigungsfrist
 fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis|duree de votre preavis) en jours; (combien de jours de preavis|nombre de jours de preavis) [@have]
@@ -982,6 +982,8 @@ FACTS = {
 
 # Fixed expressions that contain a word of FACTS in another sense: "aviso previo" is a notice period, not something past.
 FIXED = {"fr": "au plus tot|au plus vite", "es": "aviso previo|previo aviso", "pt": "aviso previo|previo aviso", "it": "prima data( utile| possibile)?|prima possibile"}
+# "Already" in "how long have you already worked with ..." is not another time than "have you worked".
+ALREADY = {"de": "bereits|schon", "fr": "deja", "es": "ya", "pt": "ja", "it": "gia", "nl": "al|reeds", "pl": "juz"}
 # "accept" in a question about conditions of work ("Aceita trabalhar a noite?") asks for willingness.
 WILLING = {"de": "akzeptieren sie|akzeptierst du", "fr": "accept(ez|eriez) vous|accept(es|erais) tu", "es": "acepta(s|ria|rias)?", "pt": "aceita(ria)?", "it": "accett(a|i|erebbe|eresti)"}
 # Adjectives of the same root as "to authorize": being authorized is a fact about the candidate, not his consent.

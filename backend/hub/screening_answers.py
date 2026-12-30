@@ -61,8 +61,8 @@ _QUALS = rf"(?:{_QUALIFIER}(?: and|,)? )*"
 _USING = r"(?:with|in|on|using|(?:of )?working (?:with|on|in))"
 _YEARS_PATTERNS = tuple(re.compile(p) for p in (
     rf"how much {_QUALS}experience do you have {_USING} (.+)",
-    r"(?:for )?how (?:long|many years) have you (?:(?:worked|been working) (?:with|in|on)|used|been using) (.+?)(?: \(?in years\)?)?",
-    r"(?:years?|yrs?) you have (?:used|worked with|worked on|been using) (.+)",
+    r"(?:for )?how (?:long|many years) have you (?:(?:worked|been working) (?:with|in|on)|used|been using|(?:programmed|coded|developed|been (?:programming|coding|developing)) (?:with|in)) (.+?)(?: \(?in years\)?)?",
+    r"(?:years?|yrs?) (?:you have (?:used|worked with|worked on|been using)|(?:spent )?(?:working with|using)) (.+)",
     rf"how many years of (.+?) {_QUALS}experience (?:do )?you have",
     r"(.+?) experience (?:in years?|\((?:in )?years?\))",
     rf"(?:how (?:many|much) )?(?:years?|yrs?)(?: of)? {_QUALS}experience(?: do you have)? {_USING} (.+)",
@@ -107,7 +107,8 @@ def _expand_acronym(skill):
 
 
 def _one_skill(skill):
-    skill = _expand_acronym(skill)
+    # "What is your Docker experience in years" is about docker; "... using Docker professionally" as well.
+    skill = re.sub(r"^(?:(?:what is|what's) )?(?:your|the|my) |^what is | (?:professionally|commercially)$", "", _expand_acronym(skill)).strip()
     if skill in ALIASES:
         return ALIASES[skill]
     if all(re.fullmatch(_QUALIFIER, word) for word in re.sub(r"\b(?:and|of|experience)\b", " ", skill).split()):
@@ -181,7 +182,7 @@ def experience_skills(question):
 _PRESENCE_RX = re.compile(
     r"(?P<ask>do you have |have you got |i have )?(?:any |some |prior |previous )?"
     r"(?P<strong>(?:(?:strong|solid|extensive|proven|deep|expert|advanced|in.depth|significant)(?:,| and)? )*)"
-    rf"{_QUALS}experience {_USING} (?P<skills>.+)|(?P<used>have you (?:ever )?(?:worked (?:hands.on )?(?:with|on)|used) |are you experienced (?:in|with) )(?P<more>.+?)(?: before)?")
+    rf"{_QUALS}experience {_USING} (?P<skills>.+)|(?P<used>have you (?:ever )?(?:worked (?:hands.on )?(?:with|on)|used) |are you experienced (?:in|with) )(?P<more>.+?)(?: before| at work| professionally)?")
 
 
 def skill_presence(question):

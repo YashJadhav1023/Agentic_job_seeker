@@ -123,7 +123,10 @@ def english(question, *, allow_model=False):
     if _PRIVATE.search(label):
         return ""
     try:  # one permanent translation serves the display and the search for a saved answer
+        import llm
         import question_canonical
+        if not _approved(llm.cfg()):
+            return ""
         return question_canonical.cached_translation(label) or question_canonical._translate(label)
     except Exception:  # translation is optional and must never prevent a prompt
         return ""

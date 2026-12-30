@@ -225,7 +225,7 @@ def readings(monkeypatch, **by_text):
 
 
 @pytest.mark.parametrize("asked, english, saved, answer", [
-    ("Name der Hochschule", "Name of the university", "Which university did you attend?", "Example Institute"),
+    ("Bezeichnung der besuchten Hochschule", "Name of the university", "Which university did you attend?", "Example Institute"),
     ("Abschlussjahr laut Zeugnis", "Year of graduation", "Graduation year", "2021"),
 ])
 def test_an_uncertain_translation_of_a_known_question_needs_one_tap_once(monkeypatch, asked, english, saved, answer):
@@ -253,7 +253,7 @@ def test_a_translation_that_failed_is_tried_again_later(monkeypatch):
 
 
 def test_saved_foreign_questions_are_translated_a_few_at_a_time(monkeypatch):
-    saved = ["Naam van de hogeschool", "Nome da faculdade", "Nome della facolta"]
+    saved = ["Naam van de hogeschool", "Denominazione della facolta frequentata", "Nome da escola superior cursada"]
     calls = readings(monkeypatch, **{s.replace(" ", "_"): ("Name of the university", .9) for s in saved})
     for i, text in enumerate(saved):
         form_qa.remember(text, "Example Institute", f"Company{i}")

@@ -110,7 +110,7 @@ def test_need_categories_priority_sorting_and_latest_task_only():
               updated_at="2026-12-16T09:20:00+05:30")
 
     # Job 6: company_site (no_form)
-    j6 = _add_job(6)
+    j6 = _add_job(6, title="Site role")
     _add_task(j6, state="needs_review",
               result={"status": "no_form", "reason_code": "company_site_manual", "reason": "Apply on company site"},
               updated_at="2026-12-16T09:25:00+05:30")
@@ -121,7 +121,7 @@ def test_need_categories_priority_sorting_and_latest_task_only():
               updated_at="2026-12-16T09:30:00+05:30")
 
     # Job 8: resume_not_selected is an error (R-24), newer than job 7: newest-first within the same need
-    j8 = _add_job(8)
+    j8 = _add_job(8, title="Fourth role")
     _add_task(j8, state="needs_review",
               result={"status": "error", "reason_code": "resume_not_selected", "reason": "Resume not selected"},
               updated_at="2026-12-16T09:45:00+05:30")

@@ -416,7 +416,11 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 18, color: AppTheme.primaryOf(context)),
+            DecoratedBox(
+              decoration: BoxDecoration(color: AppTheme.primarySoftOf(context), borderRadius: BorderRadius.circular(10)),
+              child: Padding(padding: const EdgeInsets.all(6),
+                child: Icon(icon, size: 18, color: AppTheme.primaryOf(context))),
+            ),
             const SizedBox(width: 8),
           ],
           Expanded(
@@ -554,6 +558,53 @@ class ContentFrame extends StatelessWidget {
   );
 }
 
+/// Context for the controls which follow. Drop the decorative icon first
+/// when space or the user's text scale makes the content column too narrow.
+class NrContextPanel extends StatelessWidget {
+  const NrContextPanel({super.key, required this.icon, required this.children});
+
+  final IconData icon;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final roomForIcon = constraints.maxWidth >= 22 * MediaQuery.textScalerOf(context).scale(15);
+      return Container(
+        decoration: BoxDecoration(
+          color: AppTheme.primarySoftOf(context),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (roomForIcon) ...[
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceOf(context),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(icon, size: 20, color: AppTheme.primaryOf(context)),
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 /// Reusable disconnected state used consistently across all five main tabs.
 /// Opens `/settings` on the root navigator so the active tab stays selected
 /// and Back returns directly to it.
@@ -647,31 +698,36 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: AppTheme.primarySoftOf(context),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(icon, size: 30, color: AppTheme.primaryOf(context)),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: AppTheme.primarySoftOf(context),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Icon(icon, size: 32, color: AppTheme.primaryOf(context)),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            if (action != null) ...[const SizedBox(height: 20), action!],
+          ],
         ),
-        const SizedBox(height: 20),
-        Text(
-          title,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          message,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        if (action != null) ...[const SizedBox(height: 20), action!],
-      ],
+      ),
     ),
   );
 }

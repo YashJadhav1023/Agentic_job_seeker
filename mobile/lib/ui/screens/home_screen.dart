@@ -120,8 +120,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 const SizedBox(height: 24),
                 const NotConnectedCard(
                   title: 'Your next chapter starts here.',
-                  message:
-                      'Connect your server, upload your resume, and start a focused job search.',
+                  message: 'Connect your server, upload your resume, and start a focused job search.',
                 ),
               ],
             ),
@@ -161,55 +160,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         child: ContentFrame(
           maxWidth: 720,
           child: RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: status.when(
-                    skipLoadingOnRefresh: true,
-                    skipLoadingOnReload: true,
-                    loading: () => ListView(
-                      padding: nrScreenPadding,
-                      children: [
-                        header,
-                        const SizedBox(height: 64),
-                        Center(
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: AppTheme.primaryOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                    error: (e, _) => ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: nrScreenPadding,
-                      children: [
-                        header,
-                        ErrorPanel(
-                          error: e,
-                          onRetry: _refresh,
-                        ),
-                      ],
-                    ),
-                    data: (data) => ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: nrScreenPadding,
-                      children: [
-                        header,
-                        const SizedBox(height: nrBlockGap),
-                        _AutopilotHero(data),
-                        const SizedBox(height: nrBlockGap),
-                        const AttentionBanner(),
-                        const QueueBanner(),
-                        _Cooldowns(data),
-                        _DailyCaps(data),
-                        const SizedBox(height: nrBlockGap),
-                        _SetupCard(data),
-                        const SizedBox(height: nrBlockGap),
-                        const _PendingCard(),
-                        const _RunNotices(),
-                      ],
+            onRefresh: _refresh,
+            child: status.when(
+              skipLoadingOnRefresh: true,
+              skipLoadingOnReload: true,
+              loading: () => ListView(
+                padding: nrScreenPadding,
+                children: [
+                  header,
+                  const SizedBox(height: 64),
+                  Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: AppTheme.primaryOf(context),
                     ),
                   ),
-                ),
+                ],
+              ),
+              error: (e, _) => ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: nrScreenPadding,
+                children: [
+                  header,
+                  ErrorPanel(error: e, onRetry: _refresh),
+                ],
+              ),
+              data: (data) => ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: nrScreenPadding,
+                children: [
+                  header,
+                  const SizedBox(height: nrBlockGap),
+                  _AutopilotHero(data),
+                  const SizedBox(height: nrBlockGap),
+                  const AttentionBanner(),
+                  const QueueBanner(),
+                  _Cooldowns(data),
+                  _DailyCaps(data),
+                  const SizedBox(height: nrBlockGap),
+                  const _PendingCard(),
+                  const SizedBox(height: nrBlockGap),
+                  _SetupCard(data),
+                  const _RunNotices(),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -226,9 +222,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         (data['resume'] as Map?)?['exists'] == true &&
         homePlatforms.every((p) => linked.contains(p.$2));
     final hello = first.isEmpty ? 'Hi' : 'Hi $first';
-    return ready
-        ? "$hello, you're all set"
-        : '$hello, finish setup to start';
+    return ready ? "$hello, you're all set" : '$hello, finish setup to start';
   }
 }
 
@@ -275,7 +269,11 @@ class _HomeHeader extends StatelessWidget {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    LucideIcon('bell', size: 18, color: AppTheme.textOf(context)),
+                    LucideIcon(
+                      'bell',
+                      size: 18,
+                      color: AppTheme.textOf(context),
+                    ),
                     if (pending > 0)
                       Positioned(
                         top: 6,
@@ -343,102 +341,177 @@ class _AutopilotHeroState extends ConsumerState<_AutopilotHero> {
     final subtitle = stopped
         ? 'STOP is on · scheduled searches and sending are paused'
         : '$where · Default · ${automation.mode()}'
-          '${linked.contains('Indeed') ? '\nFinish Indeed applications on your phone.' : ''}'
-          '${data['scheduler'] != null ? '\n${automation.nextForHero}' : ''}';
+              '${linked.contains('Indeed') ? '\nFinish Indeed applications on your phone.' : ''}'
+              '${data['scheduler'] != null ? '\n${automation.nextForHero}' : ''}';
     return NrHeroCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      radius: 24,
+      padding: EdgeInsets.zero,
+      child: Stack(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: stopped
-                      ? const Color(0xFFFCD34D)
-                      : const Color(0xFF6EE7B7),
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Autopilot · ${automation.state}',
-                  style: nrText(
-                    context,
-                    size: 15,
-                    weight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _busy
-                  ? const SizedBox(
-                      width: 44,
-                      height: 45,
-                      child: Center(
-                        child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    )
-                  : NrSwitch(
-                      key: const ValueKey('home-autopilot-toggle'),
-                      value: !stopped,
-                      scale: 0.86,
-                      semanticLabel: 'Allow automated runs',
-                      onTrack: Colors.white.withValues(alpha: 0.42),
-                      offTrack: const Color(0x520F172A),
-                      onChanged: _toggle,
-                    ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            // Keep the live mode together even when the preceding time wraps.
-            subtitle.replaceAll('Live sends on', 'Live\u00a0sends\u00a0on'),
-            semanticsLabel: subtitle,
-            style: nrText(
-              context,
-              size: 11,
-              color: Colors.white.withValues(alpha: 0.85),
-              height: 1.375,
+          const Positioned.fill(
+            child: ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(24)),
+              child: CustomPaint(painter: _SummitPainter()),
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _HeroButton(
-                  key: const ValueKey('home-run-cycle'),
-                  label: 'Run Cycle',
-                  icon: 'play',
-                  filled: true,
-                  onTap: () => fullAutopilot.open(context),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: stopped
+                            ? const Color(0xFFFCD34D)
+                            : const Color(0xFF6EE7B7),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Autopilot · ${automation.state}',
+                        style: nrText(
+                          context,
+                          size: 15.5,
+                          weight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _busy
+                        ? const SizedBox(
+                            width: 44,
+                            height: 45,
+                            child: Center(
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          )
+                        : NrSwitch(
+                            key: const ValueKey('home-autopilot-toggle'),
+                            value: !stopped,
+                            scale: 0.86,
+                            semanticLabel: 'Allow automated runs',
+                            onTrack: Colors.white.withValues(alpha: 0.42),
+                            offTrack: const Color(0x520F172A),
+                            onChanged: _toggle,
+                          ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _HeroButton(
-                  key: const ValueKey('home-hero-search'),
-                  label: 'Search Jobs',
-                  icon: 'search',
-                  onTap: () => context.go('/search'),
+                const SizedBox(height: 6),
+                Text(
+                  // Keep the live mode together even when the preceding time wraps.
+                  subtitle.replaceAll(
+                    'Live sends on',
+                    'Live\u00a0sends\u00a0on',
+                  ),
+                  semanticsLabel: subtitle,
+                  style: nrText(
+                    context,
+                    size: 12,
+                    color: Colors.white,
+                    height: 1.375,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _HeroButton(
+                        key: const ValueKey('home-run-cycle'),
+                        label: 'Run Cycle',
+                        icon: 'play',
+                        filled: true,
+                        onTap: () => fullAutopilot.open(context),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _HeroButton(
+                        key: const ValueKey('home-hero-search'),
+                        label: 'Search Jobs',
+                        icon: 'search',
+                        onTap: () => context.go('/search'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
+}
+
+/// A small, non-interactive landscape behind the live control surface.
+class _SummitPainter extends CustomPainter {
+  const _SummitPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final paint = Paint();
+    canvas.drawCircle(
+      Offset(w * .775, h * .34),
+      17,
+      paint..color = const Color(0x29FFF8BE),
+    );
+    void ridge(List<Offset> points, Color color) {
+      final path = Path()..moveTo(0, h);
+      for (final p in points) {
+        path.lineTo(w * p.dx, h * p.dy);
+      }
+      path
+        ..lineTo(w, h)
+        ..close();
+      canvas.drawPath(path, paint..color = color);
+    }
+
+    ridge(const [
+      Offset(0, .75),
+      Offset(.42, .51),
+      Offset(.50, .56),
+      Offset(.66, .31),
+      Offset(.77, .44),
+      Offset(.9, .25),
+      Offset(1, .38),
+    ], const Color(0x1F75CEFF));
+    ridge(const [
+      Offset(0, .94),
+      Offset(.58, .52),
+      Offset(.67, .62),
+      Offset(.83, .36),
+      Offset(.87, .41),
+      Offset(.93, .34),
+      Offset(1, .48),
+    ], const Color(0x590D2972));
+    ridge(const [
+      Offset(0, .84),
+      Offset(.24, .66),
+      Offset(.45, .73),
+      Offset(.55, .61),
+      Offset(.78, .72),
+      Offset(1, .45),
+    ], const Color(0x70102260));
+  }
+
+  @override
+  bool shouldRepaint(_SummitPainter oldDelegate) => false;
 }
 
 class _HeroButton extends StatelessWidget {
@@ -549,34 +622,42 @@ class _DailyCaps extends StatelessWidget {
   Widget build(BuildContext context) {
     final today = data['today'] as Map? ?? const {};
     final caps = today['caps'] as Map? ?? const {};
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: _CapCard(
-              key: const ValueKey('cap:applications'),
-              onTap: () => showTodayActivitySheet(context, 0),
-              label: 'Applied today',
-              value: today['applications'],
-              cap: caps['applications'],
-              accent: AppTheme.primaryDeepOf(context),
-              colors: const [AppTheme.nextRoleSky, AppTheme.nextRoleBlue],
+    return NrCard(
+      padding: EdgeInsets.zero,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _CapCard(
+                key: const ValueKey('cap:applications'),
+                onTap: () => showTodayActivitySheet(context, 0),
+                label: 'Applied today',
+                value: today['applications'],
+                cap: caps['applications'],
+                accent: AppTheme.primaryDeepOf(context),
+                colors: const [AppTheme.nextRoleSky, AppTheme.nextRoleBlue],
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _CapCard(
-              key: const ValueKey('cap:emails'),
-              onTap: () => showTodayActivitySheet(context, 1),
-              label: 'HR emails',
-              value: today['emails_sent'],
-              cap: caps['emails'],
-              accent: AppTheme.successOf(context),
-              colors: const [Color(0xFF10B981), Color(0xFF34D399)],
+            VerticalDivider(
+              width: 1,
+              indent: 16,
+              endIndent: 16,
+              color: AppTheme.borderOf(context),
             ),
-          ),
-        ],
+            Expanded(
+              child: _CapCard(
+                key: const ValueKey('cap:emails'),
+                onTap: () => showTodayActivitySheet(context, 1),
+                label: 'HR emails',
+                value: today['emails_sent'],
+                cap: caps['emails'],
+                accent: AppTheme.successOf(context),
+                colors: const [Color(0xFF10B981), Color(0xFF34D399)],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -605,67 +686,70 @@ class _CapCard extends StatelessWidget {
     final c = cap is num && (cap as num) > 0 ? cap as num : null;
     final ratio = v != null && c != null ? (v / c).clamp(0.0, 1.0) : 0.0;
     final pct = v != null && c != null ? '${(v / c * 100).round()}%' : '';
-    return NrCard(
-      padding: const EdgeInsets.all(14),
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
       onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: nrText(
-                    context,
-                    size: 11,
-                    weight: FontWeight.w700,
-                    color: AppTheme.textMutedOf(context),
-                  ),
-                ),
-              ),
-              Text(
-                pct,
-                style: nrText(
-                  context,
-                  size: 10.5,
-                  weight: FontWeight.w700,
-                  color: accent,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text.rich(
-            TextSpan(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                TextSpan(
-                  text: v == null ? '-' : '$v',
-                  style: nrText(
-                    context,
-                    size: 22,
-                    weight: FontWeight.w800,
-                    height: 1.1,
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(
+                      context,
+                      size: 11.5,
+                      weight: FontWeight.w700,
+                      color: AppTheme.textMutedOf(context),
+                    ),
                   ),
                 ),
-                TextSpan(
-                  text: c == null ? '  no daily cap' : '  / $c',
+                Text(
+                  pct,
                   style: nrText(
                     context,
-                    size: 11,
-                    weight: FontWeight.w600,
-                    color: AppTheme.textMutedOf(context),
-                    height: 1.1,
+                    size: 10.5,
+                    weight: FontWeight.w700,
+                    color: accent,
                   ),
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 10),
-          NrProgressBar(value: ratio.toDouble(), colors: colors),
-        ],
+            const SizedBox(height: 4),
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: v == null ? '-' : '$v',
+                    style: nrText(
+                      context,
+                      size: 25,
+                      weight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                  TextSpan(
+                    text: c == null ? '  no daily cap' : '  / $c',
+                    style: nrText(
+                      context,
+                      size: 11.5,
+                      weight: FontWeight.w600,
+                      color: AppTheme.textMutedOf(context),
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            NrProgressBar(value: ratio.toDouble(), colors: colors),
+          ],
+        ),
       ),
     );
   }
@@ -972,9 +1056,10 @@ class _HomeAlertsSheet extends ConsumerWidget {
     final qCount = ref.watch(pendingQuestionsProvider).value?.length ?? 0;
     final reviewCounts =
         ref.watch(reviewProvider).value?['counts'] as Map? ?? const {};
-    final reviewCount = reviewCounts.values
-        .whereType<num>()
-        .fold<int>(0, (a, b) => a + b.toInt());
+    final reviewCount = reviewCounts.values.whereType<num>().fold<int>(
+      0,
+      (a, b) => a + b.toInt(),
+    );
     final router = GoRouter.of(context);
     final navigator = Navigator.of(context);
     void open(void Function() go) {

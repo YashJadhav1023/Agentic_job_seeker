@@ -132,10 +132,17 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
-        Text(
-          title,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
+        Row(children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+          const SizedBox(width: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(color: badgeColor.withValues(alpha: .10),borderRadius: BorderRadius.circular(10)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Text('${items.length}', style: TextStyle(color: badgeColor, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ]),
         const SizedBox(height: 4),
         Text(
           subtitle,

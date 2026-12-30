@@ -176,7 +176,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
     final topic = '${r['topic']}';
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -237,7 +237,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
       body: ContentFrame(
         maxWidth: 960,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           children: [
           Text(
             'Get a pop-up on this phone when the bot has a question. '

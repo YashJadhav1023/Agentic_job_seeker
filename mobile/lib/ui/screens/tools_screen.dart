@@ -174,12 +174,12 @@ class _ToolTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(18),
       onTap: () => context.push('/tools/${t.name}'),
       child: Container(
         decoration: BoxDecoration(
           color: AppTheme.surfaceOf(context),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppTheme.borderOf(context)),
         ),
         padding: const EdgeInsets.all(14),
@@ -190,28 +190,26 @@ class _ToolTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 5,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Flexible(
-                        child: Text(
-                          t.title,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textOf(context),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      Text(
+                        t.title,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textOf(context),
                         ),
                       ),
-                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: AppTheme.surfaceOf(context),
+                          color: AppTheme.primarySoftOf(context),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(color: AppTheme.borderOf(context)),
                         ),
@@ -219,8 +217,8 @@ class _ToolTile extends StatelessWidget {
                           t.category,
                           style: TextStyle(
                             fontSize: 10.5,
-                            color: AppTheme.textMutedOf(context),
-                            fontWeight: FontWeight.w500,
+                            color: AppTheme.primaryOf(context),
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),

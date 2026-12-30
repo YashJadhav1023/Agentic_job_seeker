@@ -50,7 +50,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppTheme.primary,
         foregroundColor: Colors.white,
-        elevation: 3,
+        elevation: 1,
         onPressed: () =>
             context.push('/tools/send_hr_emails', extra: {'dry_run': true}),
         icon: const Icon(Icons.forward_to_inbox_rounded),
@@ -68,14 +68,24 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FilledButton.tonalIcon(
-                  onPressed: () => context.push('/tools/find_hr_emails'),
-                  icon: const Icon(Icons.person_search_rounded),
-                  label: const Text('Discover HR Contacts'),
-                ),
-                Text(
-                  'Enter a country, state and/or city. Leave industry blank for All Industries.',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondaryOf(context)),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: () => context.push('/tools/find_hr_emails'),
+                      icon: const Icon(Icons.person_search_rounded),
+                      label: const Text('Discover HR Contacts'),
+                    ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 400),
+                      child: Text(
+                        'Enter a country, state and/or city. Leave industry blank for All Industries.',
+                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondaryOf(context)),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -11,7 +11,12 @@ import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart'
-    show editableQuestions, jobDisplay, jobSource, openJobPosting, showJobDetails;
+    show
+        editableQuestions,
+        jobDisplay,
+        jobSource,
+        openJobPosting,
+        showJobDetails;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -620,7 +625,7 @@ class _FilterPill extends StatelessWidget {
     button: true,
     child: Material(
       color: selected
-          ? AppTheme.primaryDeepOf(context)
+          ? AppTheme.nextRoleBlue
           : AppTheme.surfaceOf(context),
       shape: StadiumBorder(
         side: BorderSide(
@@ -1044,7 +1049,7 @@ class _RunCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final phase = runPhase(run);
-    final red = const Color(0xFFDC2626);
+    final red = AppTheme.errorOf(context);
     final (
       String icon,
       Color iconColor,
@@ -1054,14 +1059,14 @@ class _RunCard extends StatelessWidget {
     ) = switch (phase) {
       'running' => (
         'loader',
-        AppTheme.nextRoleSky,
+        AppTheme.primaryOf(context),
         'Running',
         AppTheme.primaryTextOf(context),
         AppTheme.primarySoftOf(context),
       ),
       'queued' => (
         'clock',
-        AppTheme.nextRoleSky,
+        AppTheme.primaryOf(context),
         'Waiting',
         AppTheme.primaryTextOf(context),
         AppTheme.primarySoftOf(context),
@@ -1090,7 +1095,7 @@ class _RunCard extends StatelessWidget {
     };
     final muted = nrText(
       context,
-      size: 11,
+      size: 12,
       color: AppTheme.textMutedOf(context),
     );
     final mode = _runModeLabel(run);
@@ -1102,9 +1107,13 @@ class _RunCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: LucideIcon(icon, size: 16, color: iconColor),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: LucideIcon(icon, size: 18, color: iconColor),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1118,17 +1127,13 @@ class _RunCard extends StatelessWidget {
                   children: [
                     Text(
                       runTitle('${run['kind'] ?? ''}'),
-                      style: nrText(
-                        context,
-                        size: 12.5,
-                        weight: FontWeight.w700,
-                      ),
+                      style: nrText(context, size: 14, weight: FontWeight.w700),
                     ),
                     NrBadge(
                       badge,
                       background: bg,
                       foreground: fg,
-                      fontSize: 9.5,
+                      fontSize: 10.5,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
                         vertical: 1,
@@ -1139,7 +1144,7 @@ class _RunCard extends StatelessWidget {
                         mode,
                         background: AppTheme.softOf(context),
                         foreground: AppTheme.textSecondaryOf(context),
-                        fontSize: 9.5,
+                        fontSize: 10.5,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 1,
@@ -1231,7 +1236,7 @@ class RunsWeekChart extends StatelessWidget {
         if (submitted is num) applied[index] += submitted.toDouble();
       }
     }
-    final red = const Color(0xFFDC2626);
+    final red = AppTheme.errorOf(context);
     return NrCard(
       key: const ValueKey('runs-week-chart'),
       padding: const EdgeInsets.all(14),
@@ -1461,8 +1466,10 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
       final run = value.value;
       if (!value.isLoading &&
           (value.hasError ||
-              run != null && (runIsRunning(run) || runIsQueued(run) ||
-                  _hasActivePostApplications(run)))) {
+              run != null &&
+                  (runIsRunning(run) ||
+                      runIsQueued(run) ||
+                      _hasActivePostApplications(run)))) {
         ref.invalidate(runDetailProvider(widget.runId));
       }
     });
@@ -1729,20 +1736,18 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                                       runSpacing: 8,
                                       children: [
                                         // B46: the backend's state, the same words as Jobs.
-                                        StatusChip(
-                                          () {
-                                            final rawState =
-                                                '${jobDisplay(outcome)?['state'] ?? chipState}';
-                                            if (rawState == 'requires_input' &&
-                                                jobDisplay(outcome) != null &&
-                                                editableQuestions(outcome)
-                                                    .isEmpty &&
-                                                missing.isEmpty) {
-                                              return 'company_site';
-                                            }
-                                            return rawState;
-                                          }(),
-                                        ),
+                                        StatusChip(() {
+                                          final rawState =
+                                              '${jobDisplay(outcome)?['state'] ?? chipState}';
+                                          if (rawState == 'requires_input' &&
+                                              jobDisplay(outcome) != null &&
+                                              editableQuestions(outcome)
+                                                  .isEmpty &&
+                                              missing.isEmpty) {
+                                            return 'company_site';
+                                          }
+                                          return rawState;
+                                        }()),
                                         if (!needsAnswer &&
                                             outcome['state'] == 'error')
                                           const StatusChip('error'),
@@ -1812,10 +1817,8 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Card(
                           child: ListTile(
-                            onTap: () => showJobDetails(
-                              context,
-                              _runJobMap(job),
-                            ),
+                            onTap: () =>
+                                showJobDetails(context, _runJobMap(job)),
                             title: Text('${job['title'] ?? 'Untitled role'}'),
                             subtitle: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1932,9 +1935,11 @@ bool _hasActivePostApplications(Map<String, dynamic> run) {
   final summary = run['outcome_summary'];
   final details = summary is Map ? summary['details'] : null;
   if (details is! Map) return false;
-  return _detailMaps(details['post_findings']).any((finding) =>
-      (finding['application_run_id'] ?? '').toString().isNotEmpty &&
-      const {'queued', 'running'}.contains(finding['apply_status']));
+  return _detailMaps(details['post_findings']).any(
+    (finding) =>
+        (finding['application_run_id'] ?? '').toString().isNotEmpty &&
+        const {'queued', 'running'}.contains(finding['apply_status']),
+  );
 }
 
 List<Map<String, dynamic>> _detailMaps(Object? value) => value is List
@@ -2113,7 +2118,8 @@ class _PostFindingsCard extends StatelessWidget {
           if (childRun.isNotEmpty)
             TextButton.icon(
               icon: const Icon(Icons.open_in_new, size: 18),
-              onPressed: () => context.push('/runs/${Uri.encodeComponent(childRun)}'),
+              onPressed: () =>
+                  context.push('/runs/${Uri.encodeComponent(childRun)}'),
               label: const Text('View application progress'),
             ),
           for (final e in emails)
@@ -2235,17 +2241,15 @@ class _RunApplicationItem extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    StatusChip(
-                      () {
-                        final rawState = '${jobDisplay(item)?['state'] ?? chip}';
-                        if (rawState == 'requires_input' &&
-                            jobDisplay(item) != null &&
-                            editableQuestions(item).isEmpty) {
-                          return 'company_site';
-                        }
-                        return rawState;
-                      }(),
-                    ),
+                    StatusChip(() {
+                      final rawState = '${jobDisplay(item)?['state'] ?? chip}';
+                      if (rawState == 'requires_input' &&
+                          jobDisplay(item) != null &&
+                          editableQuestions(item).isEmpty) {
+                        return 'company_site';
+                      }
+                      return rawState;
+                    }()),
                   ],
                 ),
               ],

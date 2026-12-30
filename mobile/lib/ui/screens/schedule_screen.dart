@@ -28,25 +28,22 @@ class _ScheduleSummary extends ConsumerWidget {
     final summary = AutomationStatus(data, alarms: alarms);
     final today = data['today'] as Map? ?? const {};
     final caps = today['caps'] as Map? ?? const {};
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${summary.state} · Default · ${summary.mode()}',
-                style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 6),
-            Text(summary.nextForHero),
-            for (final interval in summary.intervals) Text(interval),
-            if (caps.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text('Today · ${today['applications'] ?? '–'}/${caps['applications'] ?? '–'} applications'
-                  ' · ${today['emails_sent'] ?? '–'}/${caps['emails'] ?? '–'} emails'),
-            ],
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: NrContextPanel(
+        icon: Icons.calendar_month_rounded,
+        children: [
+          Text('${summary.state} · Default · ${summary.mode()}',
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 6),
+          Text(summary.nextForHero),
+          for (final interval in summary.intervals) Text(interval),
+          if (caps.isNotEmpty) ...[
+            const Divider(height: 20),
+            Text('Today · ${today['applications'] ?? '–'}/${caps['applications'] ?? '–'} applications'
+                ' · ${today['emails_sent'] ?? '–'}/${caps['emails'] ?? '–'} emails'),
           ],
-        ),
+        ],
       ),
     );
   }

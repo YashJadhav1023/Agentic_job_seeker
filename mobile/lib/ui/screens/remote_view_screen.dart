@@ -494,7 +494,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
               ),
             Expanded(
               child: ColoredBox(
-                color: const Color(0xFF0F172A),
+                color: const Color(0xFF0A1328),
                 child: _ended
                     ? _EndedView(
                         message:
@@ -514,7 +514,14 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (!_captureFailed) ...[
-                                const CircularProgressIndicator(color: Colors.white),
+                                const SizedBox.square(
+                                  dimension: 32,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 3,
+                                    color: Colors.white,
+                                    backgroundColor: Color(0xFF233859),
+                                  ),
+                                ),
                                 const SizedBox(height: 12),
                               ],
                               Text(

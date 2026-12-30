@@ -559,10 +559,15 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                'Sign in once; the session stays on your server and is used for searching and applying. '
-                'Your password is typed into the real site and never passes through this app.',
-                style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 13),
+              NrContextPanel(
+                icon: Icons.lock_outline_rounded,
+                children: [
+                  Text(
+                    'Sign in once; the session stays on your server and is used for searching and applying. '
+                    'Your password is typed into the real site and never passes through this app.',
+                    style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 13),
+                  ),
+                ],
               ),
               const SizedBox(height: 14),
               if (_message != null)

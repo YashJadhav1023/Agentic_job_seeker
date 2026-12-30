@@ -146,11 +146,19 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Keep the conversation moving.',
-                  style: Theme.of(context).textTheme.headlineSmall,
+                Row(
+                  children: [
+                    Icon(Icons.forum_outlined, size: 21, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Keep the conversation moving.',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Builder(
                   builder: (context) {
                     final status = ref.watch(statusProvider).value;
@@ -167,7 +175,7 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
                     );
                   },
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,

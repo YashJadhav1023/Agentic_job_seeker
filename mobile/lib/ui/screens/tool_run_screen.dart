@@ -280,27 +280,39 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                t.plainDescription,
-                style: Theme.of(context).textTheme.bodyMedium,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  border: BorderDirectional(
+                    start: BorderSide(color: AppTheme.primaryOf(context), width: 3),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 10),
+                  child: Text(
+                    t.plainDescription,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  if (t.readOnly)
-                    const Chip(
-                      avatar: Icon(Icons.visibility, size: 16),
-                      label: Text('Read-only'),
-                    ),
-                  if (t.destructive)
-                    const Chip(
-                      avatar: Icon(Icons.bolt, size: 16),
-                      label: Text('Can act on your accounts'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
+              if (t.readOnly || t.destructive) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    if (t.readOnly)
+                      const Chip(
+                        avatar: Icon(Icons.visibility, size: 16),
+                        label: Text('Read-only'),
+                      ),
+                    if (t.destructive)
+                      const Chip(
+                        avatar: Icon(Icons.bolt, size: 16),
+                        label: Text('Can act on your accounts'),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 10),
               if (_multiBoard) ...[
                 BoardBar(
                   boards: _boardOptions(t),

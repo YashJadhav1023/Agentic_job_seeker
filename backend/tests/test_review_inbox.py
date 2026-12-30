@@ -83,7 +83,7 @@ def test_reopen_only_for_a_missing_timeout_question_with_proof_of_no_submission(
 
 def test_need_categories_priority_sorting_and_latest_task_only():
     # Job 1: earlier task was failed, latest task is applied -> excluded from inbox
-    j1 = _add_job(1)
+    j1 = _add_job(1, title="Another role")  # the same role applied to elsewhere would be reported on every card
     _add_task(j1, state="failed", result={"status": "error", "reason": "boom"}, updated_at="2026-12-16T08:00:00+05:30", batch_id="b1a")
     _add_task(j1, state="applied", result={"status": "applied"}, updated_at="2026-12-16T09:00:00+05:30", batch_id="b1b")
 
@@ -104,7 +104,7 @@ def test_need_categories_priority_sorting_and_latest_task_only():
               updated_at="2026-12-16T09:15:00+05:30")
 
     # Job 5: check_sent (form_unconfirmed)
-    j5 = _add_job(5)
+    j5 = _add_job(5, title="Third role")
     _add_task(j5, state="form_unconfirmed",
               result={"status": "unconfirmed", "submission_attempted": True, "reason": "No confirmation shown"},
               updated_at="2026-12-16T09:20:00+05:30")

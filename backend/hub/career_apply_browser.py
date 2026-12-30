@@ -2965,7 +2965,8 @@ def _stop_for_answers(res: dict, fields: list[dict], job: dict, reason: str, cod
     _record_unfilled_questions(fields, job)
     res["missing_fields"] = _missing_fields(fields)
     res["field_failures"] += [n[:120] for n in names if n[:120] not in res["field_failures"]]
-    res.update(status="unresolved", reason_code=code, submission_attempted=False, missing_questions=names[:12],
+    res.update(status="unresolved", reason_code=code, submission_attempted=False,
+               missing_questions=list(dict.fromkeys(str(d.get("label") or "").split(" | ")[0].strip()[:300] or _field_name(d) for d in fields))[:12],
                reason=reason + "; ".join(n[:80] for n in names[:6]) + ". Nothing was sent.")
     return res
 
@@ -2993,6 +2994,18 @@ def _refresh_answers(F: dict, job: dict) -> None:
         F.setdefault("qa_context", {}).update(form_qa.answer_contexts(job.get("company", ""), **where))
     except Exception as e:  # noqa: BLE001 - the form goes on with the answers it has
         print(f"saved answers not reread: {type(e).__name__}", flush=True)
+
+
+def _read_foreign_labels(descs: list, job: dict) -> None:
+    """Translate all questions of this page that no local rule can read in one request, before they are decided one by
+    one. Each question is translated once and kept; without the model they are asked as written."""
+    try:
+        import form_qa
+        labels = [(d.get("label"), job.get("company", "")) for d in descs
+                  if d.get("kind") in ("text", "textarea", "radio", "select", "tel") and _field_empty(d)]
+        form_qa.translate_saved_questions(labels)
+    except Exception as e:  # noqa: BLE001 - optional
+        print(f"page questions not translated: {type(e).__name__}", flush=True)
 
 
 def _answered_now(d: dict, F: dict, job: dict) -> bool:
@@ -3533,6 +3546,7 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
                             res.update(status="unresolved", reason_code="naukri_question",
                                        reason="Naukri asked a question nothing could answer: " + "; ".join(q["questions"])[:300]
                                        + " (answer it in the app under form_questions)")
+                            res["field_failures"] += [str(x)[:120] for x in q["questions"]]
                             return page, None, []
                         if q["status"] == "stopped":
                             res.update(status="stopped", reason=q["reason"])
@@ -4377,7 +4391,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         import career_apply_upload
         form_states: dict[int, career_apply_upload.FormState] = {}
         resume_sent, resume_refused = False, ""
-        ats_answered: dict[str, int] = {}
+        ats_rounds: dict[tuple, int] = {}
         refusals, blank_rounds = blanks.Refusals(), {}
 
         def needs_answers(fields: list[dict], reason: str, code: str = "input_required") -> dict:
@@ -4452,26 +4466,28 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 unanswered = ats.prepare(kind, scope, F, job_ctx, ask)
                 if unanswered:
                     opts_map = job_ctx.get("_missing_options") or job.get("_missing_options") or {}
-                    # An answer the page did not take twice is a control problem, not a missing answer.
-                    pending_ats = [lbl for lbl in unanswered if ats_answered.get(lbl, 0) < 2]
-                    if ask_user is not None and pending_ats and budget["left"] > 0:
-                        synthetic = [
-                            {
-                                "kind": "select" if opts_map.get(lbl) else "text",
-                                "label": lbl,
-                                "name": lbl,
-                                "required": True,
-                                "options": [{"text": str(o), "value": str(o)} for o in (opts_map.get(lbl) or [])],
-                            }
-                            for lbl in pending_ats
-                        ]
-                        others = _open_questions(scope, F, job_ctx, ask, pending_ats)  # the whole page in one go
-                        if _ask_missing(synthetic + others, F, job_ctx, ask_user, budget, all_descs=synthetic + others):
-                            for d in synthetic:
-                                if _answered_now(d, F, job_ctx):
-                                    ats_answered[d["label"]] = ats_answered.get(d["label"], 0) + 1
-                            if any(_answered_now(d, F, job_ctx) for d in synthetic):
-                                continue  # re-run the ATS adapter with the owner's answers
+                    synthetic = [
+                        {
+                            "kind": "select" if opts_map.get(lbl) else "text",
+                            "label": lbl,
+                            "name": lbl,
+                            "required": True,
+                            "options": [{"text": str(o), "value": str(o)} for o in (opts_map.get(lbl) or [])],
+                        }
+                        for lbl in unanswered
+                    ]
+                    others = _open_questions(scope, F, job_ctx, ask, unanswered)  # the rest of the page is asked with them
+                    answered = 0
+                    if ask_user is not None and budget["left"] > 0:
+                        answered = _ask_missing(synthetic + others, F, job_ctx, ask_user, budget, all_descs=synthetic + others)
+                    if not answered:
+                        _refresh_answers(F, job)  # a late answer, or one given for another job
+                    known = [d["label"] for d in synthetic if _answered_now(d, F, job_ctx)]
+                    # Run the adapter again with the answers. A set of questions that stays open twice is a control problem.
+                    if (answered or known) and ats_rounds.get(tuple(unanswered), 0) < 2:
+                        ats_rounds[tuple(unanswered)] = ats_rounds.get(tuple(unanswered), 0) + 1
+                        continue
+                    open_now = [d for d in others if not _answered_now(d, F, job_ctx)]
                     try:
                         import form_qa
                         for label in unanswered:
@@ -4480,14 +4496,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                                       job_id=job.get("id"), job_title=job.get("title", ""))
                     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
                         pass
-                    not_taken = [u for u in unanswered if ats_answered.get(u)]
-                    res["field_failures"] += [u[:120] for u in unanswered if u[:120] not in res["field_failures"]]
+                    _record_unfilled_questions(open_now, job)
+                    names = list(unanswered) + [_field_name(d) for d in open_now]
+                    res["field_failures"] += [u[:120] for u in names if u[:120] not in res["field_failures"]]
                     res.update(status="unresolved", reason_code="ats_unanswered",
-                               missing_questions=list(unanswered),
+                               missing_questions=names,
                                missing_fields=[{"label": str(u)[:300], "kind": "select" if opts_map.get(u) else "text",
-                                                "options": [str(o)[:120] for o in opts_map.get(u) or []][:60]} for u in unanswered],
+                                                "options": [str(o)[:120] for o in opts_map.get(u) or []][:60]} for u in unanswered]
+                               + _missing_fields(open_now),
                                reason=f"required {kind.title()} fields not answerable: " + "; ".join(u[:60] for u in unanswered[:5])
-                               + (" (the form did not take your answer to: " + "; ".join(u[:60] for u in not_taken[:5]) + ")" if not_taken else ""))
+                               + (" (the form did not take your answer to: " + "; ".join(u[:60] for u in known[:5]) + ")" if known else ""))
                     return res
             resume_state = resume_states.setdefault(step, {})
             resume_step = _linkedin_resume_step(scope, F, dry, res, resume_state, ask_user=ask_user) if platform == "linkedin" else None
@@ -4526,6 +4544,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 except Exception:  # noqa: BLE001
                     pass
             F_plan = _with_group_saved_yes(F, descs)
+            if ask is not None:
+                _read_foreign_labels(descs, job)
             for d in descs:
                 if resume_step and d.get("linkedin_resume") or platform != "career" and d.get("widget") == "popup_list":
                     continue
@@ -4904,7 +4924,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 _refresh_answers(F, job)
                 blanks.require(scope, {blanks.key(d) for d in blank})
                 continue
-            if blank and final:
+            if blank and (final or platform != "career"):  # LinkedIn and Naukri keep a step with an empty field in place anyway
                 return needs_answers(blank, "Required choices are still unanswered before Submit: ")
             if final and not dry:
                 _wait_resume_settle(page, scope)  # B45 (job 868): a short wait only; Submit follows whatever it shows
@@ -5009,7 +5029,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["after_submit_screenshot"] = str(after_shot)
                 except Exception:  # noqa: BLE001
                     pass
-                if not (ROOT / "data" / "STOP").exists() and not _submit_in_progress(nav_scope, submit, platform, kind):
+                if not _submit_in_progress(nav_scope, submit, platform, kind):  # with STOP on, the loop ends before any second press
                     verdict = refused_again(press, before)
                     if verdict == "again":
                         continue
@@ -5072,6 +5092,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if wd_step and scope.url == signature[0]:
                     body = _body_text(page)
                     if workday.validation_blocked(scope, wd_step, body, before_wd_body) and not submission_evidence("", body):
+                        rejected = [d for d in blanks.look(scope) if d["invalid"] or d.get("required") and d["held"] is False]
+                        if rejected:
+                            needs_answers(rejected, "")
                         res.update(status="unresolved", reason_code="input_required", submission_attempted=prior_attempt,
                                    reason="Workday rejected one or more answers on this step. Review the highlighted fields.")
                         return res
@@ -5129,7 +5152,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                reason="Next/Review did not advance the application"
                                + (": " + "; ".join(dict.fromkeys(errors))[:250] if errors else ""))
                     return res
-                if time.monotonic() >= deadline and press and not prior_attempt and not _stop_requested():
+                if time.monotonic() >= deadline and press and not prior_attempt:
                     verdict = refused_again(press, before)  # a refused Next sends nothing either
                     if verdict == "stop":
                         return res

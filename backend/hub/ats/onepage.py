@@ -228,15 +228,19 @@ def _ashby_comboboxes(scope, F: dict, job: dict, ask) -> list:
     return missing
 
 
-def _ashby_dates(F: dict, scope) -> list:
+def _ashby_dates(F: dict, scope, job: dict | None = None) -> list:
     """Only a recorded YYYY-MM-DD start date (or, when required, the notice period) fills a start date; otherwise optional
-    pickers stay empty and a required one goes to the user."""
+    pickers stay empty and a required one goes to the user, whose saved YYYY-MM-DD answer to this question fills it."""
     missing = []
     for w in kit.widgets(scope, 'input[placeholder="Pick date..."]'):
         loc = kit.at(scope, w)
         kit.mark(loc)
-        parts = kit.start_date_parts(F, bool(w["required"]))
-        if not w["value"] and parts and re.search(START_DATE_RX, w["label"], re.I) and not re.search(r"birth|end|attended", w["label"], re.I):
+        start = re.search(START_DATE_RX, w["label"], re.I) and not re.search(r"birth|end|attended", w["label"], re.I)
+        parts = kit.start_date_parts(F, bool(w["required"])) if start else None
+        if not parts and w["required"] and w["label"]:
+            import form_qa
+            parts = kit.iso_date_parts((F.get("qa") or {}).get(form_qa.answer_key(w["label"])))
+        if not w["value"] and parts:
             kit.type_into(scope, loc, "-".join(parts))
             try:
                 if loc.input_value().strip():
@@ -252,5 +256,5 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
     if kind == "lever":
         return _lever_location(scope, F)
     if kind == "ashby":
-        return _ashby_yes_no(scope, F, job, ask) + _ashby_comboboxes(scope, F, job, ask) + _ashby_dates(F, scope)
+        return _ashby_yes_no(scope, F, job, ask) + _ashby_comboboxes(scope, F, job, ask) + _ashby_dates(F, scope, job)
     return []

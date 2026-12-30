@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import logging
 import re
 from typing import Any
 
@@ -1128,7 +1129,68 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
             "answer": text, "confidence": 1.0, "source_quote": source, "missing_reason": "", "blocked": False}
 
 
-def answer_questions(
+def _through_english(questions: list[dict], company: str) -> tuple[list[dict], dict[int, Any], dict[int, str]]:
+    """The questions with those in another language replaced by their English reading, because every gate and fact rule
+    here knows English words only. -> (questions, {index: reading}, {index: why it can not be answered here})."""
+    from question_canonical import canonical, is_foreign, translate_missing
+    out, readings, refused = [], {}, {}
+    texts = [str(q.get("question") or q.get("label") or "").strip() for q in questions]
+    choices = [[str(o) for o in (q.get("options") or []) if str(o).strip()] for q in questions]
+    foreign = [bool(t) and is_foreign(t, o, company) for t, o in zip(texts, choices)]
+    translate_missing([(t, company) for t, f in zip(texts, foreign) if f])
+    for i, q in enumerate(questions):
+        if foreign[i]:
+            read = canonical(texts[i], choices[i], {"company": company})
+            if not read.usable:
+                refused[i] = "This question is in another language and could not be read with certainty. Answer it yourself."
+            else:
+                meanings = [m or o for m, o in zip(read.options, choices[i])]
+                readings[i] = (read, choices[i], meanings if len(set(meanings)) == len(meanings) else choices[i])
+                q = {**q, "question": read.text, "options": readings[i][2]}
+        out.append(q)
+    return out, readings, refused
+
+
+def _back_to_form(item: dict, reading: tuple) -> dict:
+    """The answer as the form in its own language takes it: its own option, its own yes or no, or a short plain value."""
+    from career_apply_decide import _yes_no_word
+    read, shown, meanings = reading
+    answer = item.get("answer")
+    if item.get("status") != "answered" or answer in (None, ""):
+        return item
+    if shown:
+        picked = answer if isinstance(answer, list) else [answer]
+        if any(meanings.count(a) != 1 for a in picked):
+            return _abstain(item["id"], "Choose one of the listed answers on the application.")
+        own = [shown[meanings.index(a)] for a in picked]
+        return {**item, "answer": own if isinstance(answer, list) else own[0]}
+    if read.language == "hi-Latn":
+        return item
+    if str(answer) in ("Yes", "No"):
+        word = _yes_no_word(str(answer), read.language)
+        return {**item, "answer": word} if word else _abstain(item["id"], "Answer this question in the language of the form.")
+    if len(str(answer).split()) > 4:
+        return _abstain(item["id"], "This answer has to be written in the language of the form.")
+    return item
+
+
+def answer_questions(questions: list[dict], *, job: dict | None = None, **options) -> list[dict[str, Any]]:
+    """Resolve explicit facts first. Send only remaining eligible questions to the model. A question in another language
+    is read in English and answered in its own language, or left to the owner."""
+    company = str((job if isinstance(job, dict) else {}).get("company") or "")
+    try:
+        asked, readings, refused = _through_english(questions, company)
+    except Exception:  # noqa: BLE001 - the reading is optional for English forms
+        logging.getLogger(__name__).warning("Could not read the language of the questions")
+        asked, readings, refused = questions, {}, {}
+    ids = [str(q.get("id") if q.get("id") not in (None, "") else i) for i, q in enumerate(questions)]
+    open_ = [i for i in range(len(asked)) if i not in refused]
+    answers = _answer_english([{**asked[i], "id": ids[i]} for i in open_], job=job, **options) if open_ else []
+    found = {i: _back_to_form(a, readings[i]) if i in readings else a for i, a in zip(open_, answers)}
+    return [found[i] if i in found else _abstain(ids[i], refused[i]) for i in range(len(asked))]
+
+
+def _answer_english(
     questions: list[dict],
     *,
     profile: dict | None = None,
@@ -1138,7 +1200,6 @@ def answer_questions(
     retries: int = 0,
     primary_only: bool = True,
 ) -> list[dict[str, Any]]:
-    """Resolve explicit facts first. Send only remaining eligible questions to the model."""
     prof = profile if profile is not None else core.load_profile()
     mp = str(
         master_prompt if master_prompt is not None else (prof.get("applicant") or {}).get("master_prompt") or ""
@@ -1174,7 +1235,7 @@ def answer_questions(
         if local is not None:
             results[q["id"]] = local
             continue
-        gate = is_hard_gated(q["question"], q["kind"])
+        gate = is_hard_gated(q["question"], q["kind"]) or _respelled_gate(q["question"], q["kind"])
         if gate:
             results[q["id"]] = _abstain(q["id"], gate, blocked=True)
         elif not mp:
@@ -1235,6 +1296,16 @@ def answer_questions(
                         results[item["id"]] = item
 
     return [results[q["id"]] for q in normalized]
+
+
+def _respelled_gate(question: str, kind: str) -> str:
+    """The gate for the question without its typos: 'visa sponsership' is as sensitive as 'visa sponsorship'."""
+    try:
+        from question_canonical import canonical
+        text = canonical(question).text
+    except Exception:  # noqa: BLE001 - optional
+        return ""
+    return is_hard_gated(text, kind) if _norm_text(text) != _norm_text(question) else ""
 
 
 _OWN_WORDS_RX = re.compile(r"\bonly my own words\b|\b(?:use of|using|used|without) (?:any )?(?:generative )?(?:ai|chatgpt)\b"

@@ -285,7 +285,6 @@ def test_foreign_prose_is_never_put_into_an_english_form(monkeypatch):
     readings(monkeypatch, **{ACHIEVED_FR.replace(" ", "_"): (ACHIEVED, .9)})
     form_qa.remember(ACHIEVED_FR, "J'ai réduit de moitié le temps de déploiement.", "Beta")
     guard.read(ACHIEVED_FR, "Beta", allow_model=True)
-    form_qa._UNREAD.clear()
     assert form_qa.equivalent_answer(ACHIEVED, "Delta") is None
     asker = replies("I cut deployment time by half.")
     cad._ask_missing([field(ACHIEVED)], F(), job("Delta", 4), asker, {"left": 3})
@@ -649,6 +648,29 @@ def test_a_timed_out_confirmation_records_only_the_question(monkeypatch):
     form_qa.remember(NOTICE, "15 days")
     cad._ask_missing([field(REWORDED)], F(), j, career_apply_browser.make_user_asker({}, j), {"left": 3})
     assert seen["waiting"] == REWORDED
+
+
+@pytest.mark.parametrize("options, answer, shown", [
+    ((), "Python", [LIVED, "Your favourite editor"]),
+    (("Go", "Python"), "Rust", [LIVED, "Your favourite editor", LIVED_2]),  # the list cannot say Rust: asked after all
+    ((), None, [LIVED, "Your favourite editor"])])
+def test_two_wordings_on_one_page_are_shown_once(options, answer, shown):
+    asked = []
+
+    def ask_user(question, choices):
+        asked.append(question)
+        return "Go" if choices else "Vim"
+
+    def many(questions):
+        asked.extend(q["shown"] for q in questions)
+        return [answer if q["shown"] == LIVED else "Vim" for q in questions]
+    ask_user.many = many
+    page, facts = [field(LIVED), field("Your favourite editor"), field(LIVED_2, options)], F()
+    count = cad._ask_missing(page, facts, job("Acme", 1), ask_user, {"left": 5})
+    assert asked == shown and count == (3 if answer else 1)
+    if answer:
+        act, value, _ = cad.decide(page[2], facts, job("Acme", 1))
+        assert (act, value) == (("select", 0) if options else ("fill", "Python"))
 
 
 def test_naukri_chat_waits_for_the_same_answer(monkeypatch):

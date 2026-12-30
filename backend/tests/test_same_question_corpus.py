@@ -13,6 +13,7 @@ reply shape, extend FakeModel.chat_json, not the corpus. test_report always prin
 import json
 import sqlite3
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from copy import deepcopy
 from pathlib import Path
@@ -46,7 +47,7 @@ class _Memory(sqlite3.Connection):
 
 
 def _bare(text):
-    return " ".join(str(text or "").strip(" *.:?\t\n").split()).casefold()
+    return " ".join(unicodedata.normalize("NFKC", str(text or "")).strip(" *.:?\t\n").split()).casefold()
 
 
 class FakeModel:

@@ -435,7 +435,7 @@ def _equivalent(d: dict, F: dict, job: dict, it):
     import form_qa
     label, opts = d.get("label", ""), d.get("options") or []
     choose = "select" if d["kind"] == "select" else "choose"
-    found = form_qa.equivalent_answer(label, job.get("company", ""), opts, d["kind"])
+    found = form_qa.equivalent_answer(label, job.get("company", ""), opts, d["kind"], location=job.get("location", ""))
     if not found:
         return None
     answer, source = found
@@ -443,8 +443,8 @@ def _equivalent(d: dict, F: dict, job: dict, it):
     if d["kind"] == "checkbox":
         return ("check" if explicit_bool(answer) else "uncheck", None, note)
     if opts:
-        skills = experience_skills(label)
-        i = containing_range(opts, float(answer)) if skills else match_option(opts, answer)
+        amount = experience_skills(label) or form_qa.canonical_question(label) == ("total_years",)
+        i = containing_range(opts, float(answer)) if amount and number(answer, 99) is not None else match_option(opts, answer)
         return (choose, i, note) if i is not None else None
     if d.get("maxlength") and len(answer) > d["maxlength"]:
         return None
@@ -540,20 +540,48 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """decide_as_written(), then the same rules on the question in clean English: a typo, an abbreviation or another
     language must not hide a stored fact. Only a certain reading is used; consent is never read through a translation."""
-    out = decide_as_written(d, F, job, ask)
-    if out[0] == "unresolved" and d.get("kind") in ("text", "textarea", "radio", "select", "tel"):
+    if d.get("kind") not in ("text", "textarea", "radio", "select", "tel"):
+        return decide_as_written(d, F, job, ask)
+    # The rules that keep consent, authorization and similar questions away from a model know English words only.
+    out = decide_as_written(d, F, job, None if _foreign(d, job) else ask)
+    if out[0] == "unresolved":
         english = _in_english(d, job, allow_model=ask is not None)
-        if english:
-            again = decide_as_written(english, F, job, ask)
-            foreign = again[0] == "fill" and english["_language"] not in ("en", "hi-Latn", "")
-            if foreign and again[1] in ("Yes", "No"):
-                word = _yes_no_word(again[1], english["_language"])  # an English Yes is no answer in a Polish text field
-                again = ("fill", word, again[2]) if word else ("unresolved", None, "yes/no in another language")
-            elif foreign and len(str(again[1]).split()) > 4 and re.search(r"[a-z]{3} [a-z]{2}", str(again[1])):
-                again = ("unresolved", None, "a written answer in the language of the form is needed")
-            if again[0] != "unresolved":
-                out = again
+        again = _decide_english(english, F, job, ask) if english else out
+        if again[0] == "unresolved" and ask is not None and _translate_saved():
+            out = decide_as_written(d, F, job, None)  # saved questions in another language can be compared now
+            again = _decide_english(english, F, job, None) if out[0] == "unresolved" and english else out
+        out = again if again[0] != "unresolved" else out
     return (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out
+
+
+def _decide_english(english: dict, F: dict, job: dict, ask) -> tuple:
+    """The answer to the English reading, written the way the form in its own language needs it."""
+    again = decide_as_written(english, F, job, ask)
+    if again[0] != "fill" or english["_language"] in ("en", "hi-Latn", ""):
+        return again
+    if again[1] in ("Yes", "No"):
+        word = _yes_no_word(again[1], english["_language"])  # an English Yes is no answer in a Polish text field
+        return ("fill", word, again[2]) if word else ("unresolved", None, "yes/no in another language")
+    if len(str(again[1]).split()) > 4 and re.search(r"[a-z]{3} [a-z]{2}", str(again[1])):
+        return ("unresolved", None, "a written answer in the language of the form is needed")
+    return again
+
+
+def _foreign(d: dict, job: dict) -> bool:
+    try:
+        from question_canonical import is_foreign
+        return is_foreign(str(d.get("label") or ""), [str(o.get("text") or "") for o in d.get("options") or []], job.get("company", ""))
+    except Exception:  # noqa: BLE001 - optional
+        return False
+
+
+def _translate_saved() -> bool:
+    """Saved questions in another language get their English reading once, all in one request. -> were there any?"""
+    import form_qa
+    try:
+        return form_qa.translate_saved_questions() > 0
+    except Exception:  # noqa: BLE001 - optional: they are compared as written
+        return False
 
 
 def _yes_no_word(answer: str, language: str) -> str:
@@ -717,6 +745,10 @@ def decide_as_written(d: dict, F: dict, job: dict, ask=None) -> tuple:
         import form_qa
         ans = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", ""))) if out[0] == "unresolved" else None
         note = "saved answer for this employer"
+        if out[0] == "unresolved" and not ans and d["kind"] in ("text", "textarea"):
+            same = _equivalent(d, F, job, it)  # the same amount, unit, currency and period in other words
+            if same:
+                return same
         if ans and d.get("options"):
             i = match_option(d["options"], ans)
             return ("select" if d["kind"] == "select" else "choose", i, note) if i is not None else out

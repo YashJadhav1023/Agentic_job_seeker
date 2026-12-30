@@ -61,6 +61,9 @@ def run_one(candidate, monkeypatch, submitted_before_question):
     # B50: the owner's wait pauses the job limit only up to its own budget; past it the job limit fires as before.
     monkeypatch.setattr(selected_apply, "OWNER_WAIT_BUDGET_SEC", 0.5)
     monkeypatch.setattr(selected_apply, "_OWNER_WAIT_USED", 0.0)
+    # A question the owner cannot answer in the time left is not shown at all; this one is, and the limit cuts its wait.
+    monkeypatch.setattr(career_apply_browser, "OWNER_FILL_SEC", 0)
+    monkeypatch.setattr("attention.MIN_ANSWER_SEC", 0.1)
     job_id = add_job("https://www.naukri.com/job-listings-engineer-example-60")
     queued = selected_apply.enqueue(candidate, [job_id], False)
 

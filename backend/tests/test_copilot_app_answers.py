@@ -109,7 +109,14 @@ def test_answer_route_checks_its_input(job, change, monkeypatch):
     client = TestClient(api.create_app())
     head = {"Authorization": "Bearer " + "t" * 40}
     good = {"job_id": job, "question": {"id": "q12345", "label": "Team size"}, "answer": "12"}
-    assert client.post("/api/v1/copilot/answer", json=good).status_code in (401, 403)
     assert client.post("/api/v1/copilot/answer", json=good, headers=head).status_code == 200
     assert client.post("/api/v1/copilot/answer", json={**good, "job_id": 999999}, headers=head).status_code == 404
     assert client.post("/api/v1/copilot/answer", json={**good, **change}, headers=head).status_code == 422
+
+
+def test_answer_route_needs_the_token(job, monkeypatch):
+    # Once only: repeated bad tokens lock the address out for the whole test run.
+    monkeypatch.setenv("JOBHUB_API_TOKEN", "t" * 40)
+    monkeypatch.setattr(api, "lockout", api._Lockout())
+    good = {"job_id": job, "question": {"id": "q12345", "label": "Team size"}, "answer": "12"}
+    assert TestClient(api.create_app()).post("/api/v1/copilot/answer", json=good).status_code in (401, 403)

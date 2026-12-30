@@ -141,6 +141,20 @@ def release(scope) -> int:
         return 0
 
 
+REOPEN_JS = "([attr, labels]) => {" + _VIS + IS_REQ_JS + _LAB_JS + r"""
+  for (const e of document.querySelectorAll('[' + attr + ']')) if (labels.includes(lab(e)[0].slice(0, 300))) e.removeAttribute(attr);
+}"""
+
+
+def reopen(scope, labels: list) -> None:
+    """A question the adapter reported as open is never "handled", also when its control shows a value: the site may have
+    put another choice there than the answer. The next pass compares it again instead of leaving it as it is."""
+    try:
+        scope.evaluate(REOPEN_JS, [SKIP_ATTR, [str(x)[:300] for x in labels if x]])
+    except Exception:  # noqa: BLE001 - frame navigated away
+        pass
+
+
 def options(scope) -> list:
     try:
         return scope.evaluate(OPTIONS_JS)

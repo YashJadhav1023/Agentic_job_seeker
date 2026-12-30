@@ -164,6 +164,9 @@ def apply_to_job(driver, job_card, applied_titles):
                             break
                         fill_field(inp, ans)
                         time.sleep(1)
+                        if (inp.get_attribute("type") or "") not in ("radio", "checkbox", "file", "submit", "button") and not (inp.get_attribute("value") or "").strip():
+                            unanswered.append(q_text)  # the form did not take the answer: never sent empty
+                            break
                     if unanswered:
                         hub_answers.ask_owner([{"label": q} for q in unanswered], title=job_title)
                         raise LookupError("open question")

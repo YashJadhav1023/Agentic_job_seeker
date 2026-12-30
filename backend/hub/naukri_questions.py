@@ -42,12 +42,12 @@ SKILL_YEARS_RX = (
 NOT_A_SKILL_RX = re.compile(r"(?:total|overall|relevant|work|working|professional|industry|it|the|your|experience)\b", re.I)
 NEGATION_RX = re.compile(r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t|unable|failed|could not|cannot)\b", re.I)
 
-OVERALL_SEC = 180.0     # the whole drawer (Morrow uses the same budget)
+OVERALL_SEC = 180.0     # the bot's own work in the whole drawer; the owner's time to answer is not counted in it
 QUESTION_WAIT_SEC = 8.0  # the drawer paints before its question; the next question arrives after Save
 SEND_WAIT_SEC = 6.0      # Save stays disabled until the chat box has processed the answer
 TOAST_WAIT_SEC = 3.0     # 'Applied to "<title>"' shows a moment after the drawer closes
 MAX_QUESTIONS = 25
-MAX_USER_QUESTIONS = 3
+MAX_USER_QUESTIONS = 12  # the drawer shows one question at a time, so they cannot be asked together
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -177,6 +177,13 @@ def _skill_years(label: str) -> str:
     from screening_answers import month_skill, skill_threshold
     if skill_threshold(label) or month_skill(label):
         return ""  # Yes/no cutoffs are not requests for a number, and months are never answered with years.
+    try:  # "totl experience" names no skill
+        from question_canonical import canonical
+        read = canonical(label)
+        if read.usable and read.language == "en":
+            label = read.text
+    except Exception:  # noqa: BLE001 - optional: the label is read as written
+        pass
     for rx in SKILL_YEARS_RX:
         m = rx.search(label or "")
         if m:
@@ -375,8 +382,11 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         decision = _decide(d, F, job, ask)
         if decision is None and ask_user is not None and not dry and asked_user < MAX_USER_QUESTIONS:
             asked_user += 1
+            waited = time.monotonic()
             if _ask_user(d, F, job, ask_user):
                 decision = _decide(d, F, job, ask)
+            if deadline is None:  # an answer given after three minutes is as good as one after ten seconds
+                end += time.monotonic() - waited
         # Never apply an old index after waiting for a person or a model.
         fresh = _state(page)
         if stop():

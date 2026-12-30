@@ -69,7 +69,7 @@ def test_completed_or_skipped_question_is_not_remembered(status):
     rid = request(status=status)
     expire(rid)
     assert attention.answer_or_remember(rid, "30") == {
-        "closed": False, "saved_for_next_time": False}
+        "closed": False, "saved_for_next_time": False, **({"already_answered": True} if status == "done" else {})}
     assert form_qa.all_questions() == []
 
 

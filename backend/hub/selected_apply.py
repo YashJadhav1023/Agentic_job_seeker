@@ -323,6 +323,18 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     return out
 
 
+_LEFT_BLANK_RX = re.compile(r"^no confirmation after Submit: [^\n]*?\b(?:required|please (?:select|enter|fill|provide|complete))\b", re.I)
+
+
+def likely_not_sent(result: dict) -> bool:
+    """An attempt stored as "pressed Submit, no confirmation" while the page still asked for required fields. Before
+    30 Dec 2026 such a refusal was not recognised. It is a hint for the owner (Not sent, then Retry), never proof:
+    nothing is retried because of it."""
+    return bool(isinstance(result, dict) and result.get("status") == "unconfirmed" and result.get("submission_attempted") is True
+                and not result.get("submission_confirmed") and not result.get("security_code") and result.get("reason_code") in (None, "", "submission_unconfirmed")
+                and _LEFT_BLANK_RX.search(str(result.get("reason") or "")))
+
+
 OWNER_WAIT_BUDGET_SEC = 600  # per PROCESS: owner time that does not count against job limits (B50). autopilot runs
 # career_apply.py with a 25 min timeout and launcher.py ends runs at 2700 s, so the pause must stay well below both.
 OWNER_WAIT_FIRED_GRACE_SEC = 30.0  # re-arm after the clock fired inside a wait, so job_deadline's cancel wins

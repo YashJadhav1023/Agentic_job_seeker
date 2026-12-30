@@ -121,6 +121,9 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
         if not n:
             return "The bot needs your answers to finish this form."
         return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
+    if _need_for(state, result) == "check_sent" and selected_apply.likely_not_sent(result):
+        return ("The form still asked for required answers after Submit, so this was most likely not sent. "
+                "Check your mail, then choose Not sent to try again.")
     if _need_for(state, result) == "check_sent" and code == "unsupported_control":
         return "The bot hit an unsupported control and may have submitted — check on the employer site."
     if code == "route_unverified" and (why := _route_reason(result)):
@@ -134,8 +137,9 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
 def missing_labels(result: dict) -> list[str]:
     """The questions the form still needed when the attempt stopped, as the form words them."""
     out = []
-    for field in result.get("missing_fields") or []:
-        label = " ".join(str(field.get("label") or field.get("group") or "").split()) if isinstance(field, dict) else ""
+    for field in result.get("missing_fields") or result.get("missing_questions") or []:
+        text = (field.get("label") or field.get("group")) if isinstance(field, dict) else field
+        label = " ".join(str(text or "").split())
         if label and label not in out:
             out.append(label[:300])
     return out
@@ -438,6 +442,7 @@ def items() -> list[dict]:
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
                 **({"can_reopen_form": True} if reopen else {}),
+                **({"likely_not_sent": True} if need == "check_sent" and selected_apply.likely_not_sent(result) else {}),
                 # B46: the same state, label and next action as Jobs and Runs show for this task.
                 "display": core.application_display(row["state"], result, url=manual_link or row["target_url"] or ""),
                 "reason": copy["message"] if copy else (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))

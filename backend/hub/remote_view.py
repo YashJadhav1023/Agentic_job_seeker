@@ -589,6 +589,18 @@ def _capture_jpeg(page, cdp, *, quality: int = 60, max_width: int = 0) -> bytes 
         return None
 
 
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) from the JPEG header, or None."""
+    at = 2
+    while at + 9 < len(data) and data[at] == 0xFF:
+        marker = data[at + 1]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big")
+        at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    return None
+
+
+PREFS_SETTLE_SEC = 5.0  # two viewers with different wishes must not restart the stream on every request
 # While the page is moving: (max width, JPEG quality), first step whose frames stay under the byte budget.
 _STEPS = ((1280, 55), (960, 50), (800, 45), (640, 40), (480, 35))
 _PROFILES = {  # start step, byte budget while moving, quality / max width / byte budget of the picture at rest
@@ -604,6 +616,7 @@ class _Stream:
     def __init__(self, rid: int, page, cdp):
         self.rid, self.page, self.cdp = rid, page, cdp
         self.prefs, self.prefs_sig = view_prefs(), None
+        self.prefs_before, self.prefs_at = None, -1e9
         self.step, self.sharp_quality = _PROFILES["auto"]["start"], _PROFILES["auto"]["sharp"]
         self.viewing = False
         self.last_input = self.last_change = -1e9
@@ -675,6 +688,13 @@ class _Stream:
                 jpeg = base64.b64decode(data)
             except (TypeError, ValueError):
                 continue
+            size, (width, height) = _jpeg_size(jpeg), _viewport(self.page)
+            if size and abs(size[0] * height - size[1] * width) > 0.03 * size[1] * width:
+                # Not the whole page (a browser window of another size): taps would land beside what the owner sees.
+                print("[remote_view] live stream has another shape than the page; using screenshots", flush=True)
+                self._stop_cast()
+                self.can_cast, self.probe_at = False, now
+                return
             self.cast_seen = True
             digest = hashlib.sha1(jpeg).hexdigest()
             self.held = None
@@ -790,10 +810,13 @@ class _Stream:
             prefs = view_prefs(raw.get("q"), raw.get("w"))
         except (OSError, ValueError, AttributeError):
             return False
+        now = time.monotonic()
+        if prefs != self.prefs and prefs == self.prefs_before and now - self.prefs_at < PREFS_SETTLE_SEC:
+            return False  # looked at again until it has settled
         self.prefs_sig = sig
         if prefs == self.prefs:
             return False
-        self.prefs = prefs
+        self.prefs_before, self.prefs_at, self.prefs = self.prefs, now, prefs
         self.step, self.sharp_quality = _PROFILES[prefs["q"]]["start"], _PROFILES[prefs["q"]]["sharp"]
         return True
 
@@ -938,6 +961,10 @@ def session(rid: int, page):
         while True:
             left = end - time.monotonic()
             if left <= 0:
+                try:
+                    apply_pending()  # text sent just before "I'm done" must not be lost
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[remote_view] input skipped: {type(exc).__name__}", flush=True)
                 return
             try:
                 active = tick()

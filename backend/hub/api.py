@@ -533,6 +533,7 @@ def create_app() -> FastAPI:
             while True:
                 seen = remote_view.frame_signature(rid)  # before reading: a frame written meanwhile ends the wait
                 frame = await run_in_threadpool(remote_view.read_frame, rid, if_none_match=if_none_match, prefs=prefs)
+                prefs = None  # said once: a request held for long must not undo a newer choice
                 if frame is not None and not frame["unchanged"]:
                     break
                 if frame is None:

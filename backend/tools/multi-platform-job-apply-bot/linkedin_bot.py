@@ -805,6 +805,12 @@ def handle_easy_apply_modal(driver, job_title, location=""):
             filled = driver.execute_script(_FILL_JS, _BLOCK_SEL, answers) or 0
             if filled:
                 log.info(f"✍️  Filled {filled} fields at once")
+            # Read back: an answer the step did not take is never sent as an empty required field.
+            kept = driver.execute_script(_LABELS_JS, _BLOCK_SEL) or [] if any(str(a).strip() for a in answers) else []
+            if len(kept) == len(fields):
+                unanswered += [str(f.get("label")).strip() for f, a, k in zip(fields, answers, kept)
+                               if str(a).strip() and isinstance(k, dict) and not k.get("filled") and k.get("kind") != "checkbox"
+                               and str(f.get("label") or "").strip() and "(optional)" not in str(f.get("label")).lower()]
         except Exception as e:
             log.debug(f"Form fill error: {e}")
 

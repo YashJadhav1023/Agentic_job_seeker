@@ -5,6 +5,11 @@ placeholders below are ever inserted, always as JSON. The scripts change form fi
 Next or Save, and never tick a consent box. A click is used solely to choose an answer (radio, checkbox, list option).
 """
 
+# Identity papers and numbers (lower case, accents and punctuation removed). Never filled and never saved.
+ID_WORDS = (r"pan|aadha?ar|passport|uan|ssn|social (?:security|insurance)|national (?:id|identity|identification|insurance)|nino|ni number|"
+            r"tax (?:id|file number|identification)|tfn|voter|driv(?:ing|er s?|ers) ?licen[cs]e|nric|fin number|emirates id|iqama|cnic|cpf|"
+            r"(?:government|govt|state|personal|photo) (?:issued )?id|identity (?:card|number|document|proof)|id (?:card|number|proof|document)")
+
 # Which job a URL belongs to. SITES is made by the server (copilot._job_sites); the page cannot add to it.
 SITE = r"""
   const SITES = __SITES__, TITLE = __TITLE__;
@@ -214,6 +219,12 @@ RESUME_FIND = r"""
     for (const a of ['aria-label', 'name', 'id', 'title', 'data-qa', 'data-testid', 'data-automation-id']) own.push(words(input.getAttribute(a)));
     return fold(own.join(' '));
   };
+  // The field's own visible label, when it names something: "Work samples", but not "Attach" or "Drop your file here".
+  const PLAIN = /\b(?:an?|the|or|and|to|from|your?|here|it|this|is|in|of|for|with|be|no|not|must|should|can|files?|documents?|attach(?:ed|ment)?|upload(?:ed)?|browse|choose|chosen|select(?:ed)?|click|tap|press|drag|drop|add|new|pdf|docx?|rtf|txt|odt|m?b|kb|max(?:imum)?|size|supported|accepted|allowed|types?|formats?|only|less|than|up|under|device|computer|local|dropbox|google|drive|one ?drive|enter|manually|paste|required|optional|replace|change|field|\d+m?k?b?)\b/g;
+  const otherName = input => {
+    const t = fold([...byIds(input, 'aria-labelledby'), ...(input.labels || [])].map(n => textOf(n, null, 'script,style,svg')).join(' '));
+    return !RESUME.test(t) && /\p{L}/u.test(t.replace(PLAIN, ' '));
+  };
   // -> {input, how, box} ; how: found | none | unclear
   const findResume = () => {
     const inputs = find('input[type=file]').filter(i => !i.disabled && !i.closest('header,footer,nav,[inert]'));
@@ -233,6 +244,7 @@ RESUME_FIND = r"""
       const no = NOT_RESUME.test(own) || !RESUME.test(own) && NOT_RESUME.test(near);
       if (!RESUME.test(own) && !RESUME.test(near)) { if (!NOT_RESUME.test(own + ' ' + near)) doubt = true; continue; }
       if (no) { if (RESUME.test(own)) doubt = true; continue; }
+      if (!RESUME.test(own) && otherName(input)) { doubt = true; continue; }  // only the words around it mention a resume
       good.push({input, box, parser: PARSER.test(own + ' ' + near), req: input.required || input.getAttribute('aria-required') === 'true'});
     }
     const real = good.filter(g => !g.parser), must = real.filter(g => g.req);
@@ -246,7 +258,9 @@ RESUME_FIND = r"""
 FILL = r"""(() => {
   const probe = () => (__GUARD__);
 """ + SITE + COMMON + RESUME_FIND + r"""
-  try { window.__nrCopilot && window.__nrCopilot.stop(); } catch (_) {}
+  // What the owner touched stays known to every later script on this page.
+  let known, spent;
+  try { ({touched: known, spent} = window.__nrCopilot); window.__nrCopilot.stop(); } catch (_) {}
   let surface = probe();
   if (surface.state !== 'form') return JSON.stringify({...surface, filled: 0, missing: 0});
   const DATA = __DATA__;
@@ -254,8 +268,10 @@ FILL = r"""(() => {
   DATA.country.names = DATA.country.names.map(fold);
 
   // ---- words that decide what must stay with the owner
-  const PRIVATE = /\b(?:pass ?word|pass ?code|otp|one ?time|verification code|security code|(?:re)?captcha|pan|aadha?ar|passport|form ?16|uan|bank account|account number|ifsc|iban|cvv|card number|ssn|social security|national id|tax id|voter|driving licen[cs]e|driver s? ?licen[cs]e|date of birth|birth ?date|birthday|dob|mother s maiden|signature)\b/;
+  const PRIVATE = /\b(?:pass ?word|pass ?code|otp|one ?time|verification code|security code|(?:re)?captcha|""" + ID_WORDS + r"""|form ?16|bank account|account number|ifsc|iban|cvv|card number|date of birth|birth ?date|birthday|dob|mother s maiden|signature)\b/;
   const CONSENT = /\b(?:agree|agreement|consent|acknowledge|certify|attest|accurate|true and|read and understood|understand|gdpr|polic(?:y|ies)|confirm|declare|declaration|authori[sz]e|privacy|terms|newsletter|marketing|promotions?|promotional|subscribe|sms|text messages?|whatsapp (?:updates|messages)|talent (?:community|network|pool)|contact me|future (?:jobs|roles|openings|opportunities)|updates|communications|notify|alerts?|remember me|opt in|undertake|permission)\b/;
+  // Any choice worded as the owner's own agreement, whatever the question above it says.
+  const I_AGREE = /^(?:yes )?(?:i|we)(?: hereby| do| have)?(?: not)? (?:agree|accept|consent|acknowledge|authori[sz]e|certify|confirm|declare|read)\b|\bby (?:tick|check|click|select|submit)/;
   const NOT_MINE = /\b(?:father|mother|spouse|guardian|parent|nominee|manager|supervisor|references?|referee|referral|referrer|referred|emergency|recruiter|friend|relative|employee id|alternate|secondary|alternative)\b/;
   const IGNORE = /\b(?:search|newsletter|subscribe|job alerts?|extension)\b/;
   const YESNO_Q = /^(?:are|do|does|did|would|will|have|has|had|is|was|were|can|could|may|should)\b/;
@@ -698,7 +714,9 @@ FILL = r"""(() => {
       }
     }
     it.found = opts.length && opts.length <= 150 && !opts.some(o => o.text.length > 160) ? opts : [];
-    if (a && !hit && typable) {
+    const consent = opts.some(o => I_AGREE.test(fold(o.text)));
+    if (consent) hit = null;
+    if (a && !hit && typable && !consent) {
       const terms = [...new Set([String(a.value), ...(a.fact === 'dial' ? ['+' + DATA.country.dial] : [])])].slice(0, 2);
       for (const term of terms) {
         if (term.length > 80) break;
@@ -709,7 +727,7 @@ FILL = r"""(() => {
         if (hit) break;
       }
     }
-    if (hit && !touched.has(el) && live && probe().state === 'form' && press(hit.el)) {
+    if (hit && !kept(it) && live && probe().state === 'form' && press(hit.el)) {
       await wait(150);
       const now = fold(comboText(el)), want = fold(hit.text);
       if (now && (now === want || now.includes(want) || want.includes(now) && now.length > 1) || hit.el.getAttribute('aria-selected') === 'true') {
@@ -717,7 +735,7 @@ FILL = r"""(() => {
         return true;
       }
     }
-    if (typable && el.value && !touched.has(el)) write(el, '');
+    if (typable && el.value && !kept(it)) write(el, '');
     if (isOpen(el) && !typable) press(el);  // the same control closes its own list; Escape could close the whole dialog
     fire(el, 'blur', {kind: 'FocusEvent'}); fire(el, 'focusout', {kind: 'FocusEvent'});
     if (el.blur) el.blur();
@@ -725,13 +743,19 @@ FILL = r"""(() => {
   };
 
   // ---- passes
-  const started = Date.now(), path = location.pathname, touched = new WeakSet(), done = new WeakSet(), tried = new Set();
+  const started = Date.now(), path = location.pathname, touched = known instanceof WeakSet ? known : new WeakSet(), done = new WeakSet(), tried = new Set();
   const filledLabels = [];
   let live = true, busy = false, filled = 0, drafted = 0, passes = 0, timer = 0, last = {}, firstShown = false;
+  // The owner's own answer to a listed question is the one thing that may go into a field he cleared, and only once:
+  // the app runs the same script again for later taps.
+  const used = spent instanceof Set ? spent : new Set(), own = !!DATA.own && !used.has(DATA.own);
+  if (DATA.own) used.add(DATA.own);
+  const kept = it => (it.els || [it.el]).some(e => touched.has(e)) && !(own && it.id in DATA.drafts && !done.has(it.el));
+  let acting = false;  // our own click on an answer also makes a trusted change event
   const watchers = [], listening = new WeakSet();
   const mark = (el, colour, gap) => { const s = (el.offsetWidth < 4 && el.labels && el.labels[0] || el).style; s.outline = '2px solid ' + colour; s.outlineOffset = gap; };
   const finish = () => { live = false; clearTimeout(timer); watchers.forEach(o => o.disconnect()); };
-  const ownerTyped = e => { if (e.isTrusted) { const t = e.composedPath()[0]; if (t) touched.add(t); } };
+  const ownerTyped = e => { if (e.isTrusted && !acting) { const t = e.composedPath()[0]; if (t) touched.add(t); } };
   const pass = () => {
     passes++;
     items = collect();
@@ -745,12 +769,14 @@ FILL = r"""(() => {
     for (const it of order) {
       const t = fold(it.label + ' ' + it.hint + ' ' + (it.kind === 'check' ? it.group : ''));
       if (it.value() || IGNORE.test(t)) continue;
-      const asksConsent = /^(?:check|checks|radio|select|combo)$/.test(it.kind) && CONSENT.test(t.replace(/\bauthori[sz](?:ed|ation) to work\b|\bwork authori[sz]ation\b/g, ''));
+      const asksConsent = /^(?:check|checks|radio|select|combo)$/.test(it.kind) && (
+        CONSENT.test(t.replace(/\bauthori[sz](?:ed|ation) to work\b|\bwork authori[sz]ation\b/g, '')) ||
+        I_AGREE.test(t) || (it.options || seenOptions.get(it.id) || []).some(o => I_AGREE.test(fold(o.text))));
       if (PRIVATE.test(t) || asksConsent) {
         if (it.req || asksConsent) manual.push({id: it.id, label: it.label.slice(0, 120), reason: asksConsent ? 'consent' : 'private'});
         continue;
       }
-      const held = touched.has(it.el) || passes > 1 && it.el.ownerDocument.activeElement === it.el && it.kind !== 'combo' || done.has(it.el);
+      const held = kept(it) || passes > 1 && it.el.ownerDocument.activeElement === it.el && it.kind !== 'combo' || done.has(it.el);
       if (it.kind === 'combo') {
         const key = it.id;
         if (!held && !tried.has(key) && combos.length < 25) { combos.push(it); continue; }
@@ -759,7 +785,9 @@ FILL = r"""(() => {
         const a = answerFor(it);
         if (a) {
           if (it.fact === 'phone' && a.value == null) continue;
-          const ok = apply(it, a);
+          acting = true;
+          let ok;
+          try { ok = apply(it, a); } finally { acting = false; }
           if (ok) {
             filled++; done.add(it.el);
             if (a.from === 'draft') drafted++;
@@ -830,7 +858,7 @@ FILL = r"""(() => {
       let combos = first || pass();
       for (let round = 0; combos.length && live && round < 4; round++) {
         for (const it of combos) {
-          if (!live || !it.el.isConnected || touched.has(it.el) || it.value()) continue;
+          if (!live || !it.el.isConnected || kept(it) || it.value()) continue;
           tried.add(it.id);
           const a = answerFor(it);
           if (await runCombo(it)) {
@@ -858,7 +886,7 @@ FILL = r"""(() => {
       watchers.push(o);
     }
   };
-  Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek}), configurable: true, enumerable: false});
+  Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek, touched, spent: used}), configurable: true, enumerable: false});
   watch();
   const combos = pass();
   if (combos.length) step(combos);

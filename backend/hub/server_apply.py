@@ -229,12 +229,15 @@ def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
 
     observed_by_job: dict[object, list[dict]] = {}
     observed_by_url: dict[str, list[dict]] = {}
+    learned: dict[object, set] = {}  # job id -> what its attempts learned, as selected_apply._job_keys reads it
     for row in db.execute(
         f"SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,{selected_apply._LEARNED_SQL} AS learned,j.url,j.apply_url "
-        "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>0 "
-        "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC"
+        "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>0 ORDER BY t.id DESC"
     ):
         item = dict(row)
+        learned.setdefault(item["job_id"], set()).update(selected_apply._learned(item["learned"]))
+        if item["state"] in ("queued", "running", "reviewed_not_submitted"):
+            continue
         item["_parsed_result"] = parse_result(item["result"])
         observed_by_job.setdefault(item["job_id"], []).append(item)
         for u in selected_apply._task_keys(item):
@@ -264,7 +267,7 @@ def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
         "observed_by_job": observed_by_job,
         "observed_by_url": observed_by_url,
         "vacancy_by_key": vacancy_by_key,
-        "job_keys": lambda job, target: selected_apply._job_keys(db, job, target),
+        "job_keys": lambda job, target: posting_urls(job, target) | learned.get(job.get("id"), set()),
         "applied_elsewhere": selected_apply._applied_elsewhere,
     }
 

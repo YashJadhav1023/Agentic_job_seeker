@@ -256,10 +256,11 @@ def _place_and_phone(fields: dict) -> tuple[dict, dict]:
 
 
 def _build_autofill_js(fields: dict, saved_answers: list[dict], *, posting: str | None = None,
-                       sites: list[dict] | None = None, title: str = "", drafts: dict | None = None) -> str:
+                       sites: list[dict] | None = None, title: str = "", drafts: dict | None = None, own: str = "") -> str:
+    """`own`: a new value for each answer the owner gave himself; it may go into a field he had cleared."""
     guard = _surface_js(posting, sites, title) if posting is not None else _Raw("{state:'form'}")
     country, phone = _place_and_phone(fields)
-    data = {"fields": fields, "answers": saved_answers, "drafts": drafts or {}, "country": country, "phone": phone}
+    data = {"fields": fields, "answers": saved_answers, "drafts": drafts or {}, "own": own, "country": country, "phone": phone}
     return _render(copilot_js.FILL, GUARD=guard, DATA=data, SITES=sites or [], TITLE=title)
 
 
@@ -455,7 +456,8 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
     if save:
         import master_profile_qa
         value = json.dumps(picked, ensure_ascii=False) if multi else picked[0]
-        if master_profile_qa._HARD_BLOCK_RX.search(label) or career_apply_fields.CONSENT_RX.search(label) \
+        if re.search(rf"\b(?:{copilot_js.ID_WORDS})\b", re.sub(r"[^a-z0-9]+", " ", label.lower())) \
+                or master_profile_qa._HARD_BLOCK_RX.search(label) or career_apply_fields.CONSENT_RX.search(label) \
                 or career_apply_fields.is_captcha_text(label):
             note = "This kind of answer is never saved. Fill it in each time."
         elif len(form_qa.key(label)) < 3 or form_qa.is_raw_field_key(label):
@@ -474,7 +476,7 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
     page = _context(job, task)
     js = (_build_autofill_js(_safe_fields(core.load_profile()),
                              _company_answers(job["company"] or "", job["location"] or "", job["url"] or ""),
-                             drafts={qid: picked if multi else picked[0]}, **page) if page["posting"] else "")
+                             drafts={qid: picked if multi else picked[0]}, own=uuid.uuid4().hex, **page) if page["posting"] else "")
     return {"job_id": job["id"], "saved": saved, "note": note, "js": js}
 
 

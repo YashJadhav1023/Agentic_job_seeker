@@ -127,7 +127,11 @@ def is_sensitive(question: str, intent_name: str = "") -> bool:
 
 
 def is_semantic_eligible(question: str, intent_name: str = "") -> bool:
+    question = _TELL_US_RX.sub("Describe", str(question or ""))  # "us" is only the one who asks here
     return bool(question and not is_sensitive(question, intent_name) and not _CONTEXTUAL.search(question))
+
+
+_TELL_US_RX = re.compile(r"^\s*(?:please )?tell us(?: briefly)? about\b", re.I)
 
 
 def guards_pass(query: str, candidate_question: str, query_scope: str, candidate_scope: str) -> bool:
@@ -230,20 +234,24 @@ _FACT_FORMS = tuple((name, re.compile(rx)) for name, rx in (
     ("total_years", rf"(?=.*\b(?:total|overall)\b)(?:(?:(?:how many|number of) )?(?:total )?years of (?:total |overall )?{_NAMED_YEARS}experience(?: do you have)?(?: in total)?|"
                     rf"(?:what is )?(?:your )?(?:total|overall) {_NAMED_YEARS}experience(?: in)? years|how many years have you been working (?:professionally )?in total)"),
     ("github_user", r"(?:what is )?(?:your )?github (?:username|user name|handle)"),
-    ("driving_licence", r"(?:do you (?:currently )?(?:have|hold|possess)|are you in possession of|have you got) a (?:current )?valid (?:driving|driver s?|drivers) licen[cs]e"),
-    ("passport", r"(?:do you (?:currently )?(?:have|hold|possess)|are you in possession of|have you got) a (?:current )?valid passport"),
+    ("team_size", r"how many (?:people|employees|team members|engineers) do you (?:currently )?manage|(?:what is )?(?:the )?size of the team (?:that )?you (?:currently )?manage|"
+                  r"how (?:large|big) is the team (?:that )?you (?:currently )?manage"),
+    ("driving_licence", r"(?:do you (?:currently )?(?:have|hold|possess)|are you in possession of|have you got) (?:a )?(?:current )?valid (?:driving|driver s?|drivers) licen[cs]e"),
+    ("passport", r"(?:do you (?:currently )?(?:have|hold|possess)|are you in possession of|have you got) (?:a )?(?:current )?valid passport"),
 ))
+_TOTAL_YEARS_RX = dict(_FACT_FORMS)["total_years"]
+_DATE_HINT_RX = re.compile(r"\(?\b(?:dd|tt|gg|jj|mm)[./-](?:mm|dd)[./-](?:yy|yyyy|jjjj|aaaa|rrrr)\b\)?", re.I)
 _LANGUAGE_LEVEL_RX = re.compile(
-    r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|what is your level of ([a-z]+)")
+    r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)")
 # One side has such a word and the other does not: never the same question, whatever a model says.
 _TELLING = [re.compile(rf"\b(?:{words})\b") for words in (
     r"birth|born", r"maiden", r"need", r"like|love|prefer\w*|favou?rite", r"expert\w*|advanced|senior|strong|extensive|deep", r"latest", r"earliest|soonest",
     r"ever", r"revoked|expired|suspended|failed|refused|rejected", r"scale", r"part time", r"full time", r"high school", r"projects?", r"move|moving|relocat\w*",
     r"certif\w*", r"referee|references?", r"marketing", r"previous|former|last", r"manages? you", r"read|write|speak",
-    r"pilot|motorcycle|truck|heavy", r"des|der|osoby|kontakt\w*|vaters|mutter")]
+    r"pilot|motorcycle|truck|heavy|fork ?lift|crane", r"des|der|osoby|kontakt\w*|vaters|mutter")]
 # The words of these two sets must be equal on both sides.
 _EXACT_RX = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+|father|mother|spouse|partner|wife|husband|"
-                       r"child\w*|brother|sister|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)\b")
+                       r"\w+(?= licen[cs]e\b)|child\w*|brother|sister|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)\b")
 
 
 def _plain_question(question: str) -> str:
@@ -291,6 +299,8 @@ def canonical_question(question: str) -> tuple | None:
     text = str(question or "").strip()
     if not text or len(text) >= 295 or is_raw_field_key(text):
         return None  # form_qa keeps 300 characters, so a longer question may differ after them
+    if _TOTAL_YEARS_RX.fullmatch(_plain_question(text)):
+        return ("total_years",)  # before the skills: "What is your total experience (years)?" names none
     skills = experience_skills(text)
     if skills:
         return ("skill_years", skills)
@@ -373,6 +383,8 @@ def _fits_question(canon: tuple, answer: str, options: list, kind: str) -> str |
                 return None
             answer = ", ".join(parsed)
     name = canon[0]
+    if name == "team_size" and number(answer, 9999) is None:
+        return None
     if not answer or (kind == "checkbox" and explicit_bool(answer) is None):
         return None
     if name in ("adult", "background_check", "skill_has", "based_in", "worked_at") and explicit_bool(answer) is None:
@@ -421,6 +433,16 @@ def _said_in_english(row) -> dict:
 _FOREIGN_YES_NO = {"tak", "nie", "ja", "nein", "oui", "non", "si", "sì", "sí", "sim", "nee", "haan", "nahi", "não", "nao"}
 
 
+def translate_saved_questions(more: list | None = None, seconds: float = 20) -> int:
+    """English readings for the saved questions (and `more` new ones) that have none yet. Asked for in one request and
+    kept permanently, so old rows are translated when they are first needed and never again. -> how many were added."""
+    import question_canonical
+    with _db() as c:
+        rows = [(r[0], r[1] or "") for r in c.execute("SELECT question,company FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' "
+                                                      "ORDER BY answered_at DESC, id DESC LIMIT 1000")]
+    return question_canonical.translate_missing([*(more or []), *rows], seconds)
+
+
 def _english(question: str, company: str = "") -> str:
     """The question in clean English (typos, abbreviations, other languages) when that reading is certain, else as written."""
     try:
@@ -431,8 +453,39 @@ def _english(question: str, company: str = "") -> str:
     return reading.english if reading.confidence >= .85 and reading.english else question
 
 
+def _own_employer_answer(question: str, company: str, location: str, opts: list, kind: str) -> tuple[str, str] | None:
+    """The answer this same employer already got to this question in other words: work authorization, sponsorship, salary
+    and other questions that are never shared between employers. Only complete closed forms are compared, and the employer
+    and the job's country must be the same."""
+    import question_own_employer as own
+    from career_apply_decide import explicit_bool, match_option
+    form = own.form(question)
+    here = scope_for(question, company, location)
+    if form is None or not key(company) or "__unknown_" in here or kind == "checkbox":
+        return None
+    for row in _saved_rows():  # newest first
+        if key(row["company"]) != key(company) or row["context"] or str(row["answer"]).startswith("["):
+            continue
+        text = _english(row["question"], row["company"])
+        saved = own.form(text)
+        if saved is None and form[0] == "employee_of":
+            saved = canonical_question(text)
+        if not saved or not own.same(form, saved, row["answer"]):
+            continue
+        there = row["scope"] or ""
+        if ("@" in here or "@" in there) and here != there:
+            continue  # asked for a job in another country
+        answer = str(_said_in_english(row)["answer"]).strip()
+        if form[0] == "salary":
+            return None if opts or number(answer, 10 ** 9) is None else (answer, row["question"])
+        if form[0] != "gender" and explicit_bool(answer) is None:
+            return None
+        return (answer, row["question"]) if not opts or match_option(opts, answer) is not None else None
+    return None
+
+
 def equivalent_answer(question: str, company: str = "", options: list | None = None,
-                      kind: str = "text") -> tuple[str, str] | None:
+                      kind: str = "text", location: str = "") -> tuple[str, str] | None:
     """(answer, saved question) of an already answered question that asks exactly the same thing in other words,
     also when another employer asked it. Deterministic; None unless the canonical forms are equal."""
     try:
@@ -443,10 +496,17 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
         confirmed = None
     if confirmed:
         return confirmed  # the owner said this wording asks for that saved answer
+    opts = [o if isinstance(o, dict) else {"text": str(o)} for o in (options or [])]
+    try:
+        own_answer = _own_employer_answer(question, company, location, opts, kind)
+    except Exception:  # noqa: BLE001 - optional, like the aliases
+        logging.getLogger(__name__).warning("Could not compare the questions of one employer")
+        own_answer = None
+    if own_answer:
+        return own_answer
     canon = canonical_question(question)
     if canon is None or (canon[0] == "text" and not is_portable(question, company)):
         return None
-    opts = [o if isinstance(o, dict) else {"text": str(o)} for o in (options or [])]
     if canon[0] == "salutation" and (question.casefold().startswith("how ") or question.strip(" *:").casefold().startswith("title")) and not any(
             str(o.get("text", "")).casefold().strip(". ") in _SALUTATIONS for o in opts):
         return None  # "Title" without salutation choices may be a job title
@@ -455,6 +515,9 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
         rows = [_said_in_english(r) for r in _saved_rows()]
         rows = [r for r in rows if r["asked"] == r["question"] or is_portable(r["asked"], r["company"], r["answer"])
                 or canonical_question(r["question"]) not in (None,) and canonical_question(r["question"])[0] != "text"]
+        import question_guard
+        rows = [r for r in rows if r["asked"] == r["question"] or question_guard._written(  # prose stays in its language
+            r["answer"], r["asked"], r["company"] or "", r["question"], "") is not None]
     except Exception:  # the saved answers are optional here; the caller asks instead
         logging.getLogger(__name__).warning("Could not read saved form answers")
         return None
@@ -650,6 +713,8 @@ def semantic_match(question: str, company: str = "", options: list | None = None
                                row_scope if row_scope != "__unknown_company__" else ""):
                 continue
             answer = r["answer"]
+            if _DATE_HINT_RX.search(question) and not _parse_date(answer):
+                continue  # the field wants a date
             if (str(answer).startswith("[") or (skill_question(question) and number(answer, 50) is None)
                     or (kind == "checkbox" and explicit_bool(answer) is None)
                     or (opts and match_option(opts, answer) is None)):

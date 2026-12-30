@@ -64,7 +64,10 @@ def prepare(kind: str | None, scope, F: dict, job: dict, ask=None) -> list:
     # page cleared, must reach it (live, 30 Dec 2026: two answered dropdowns stayed "Select..." and were submitted).
     from ats import kit
     kit.release(scope)
-    return mod.prepare(kind, scope, F, job, ask) or []
+    missing = mod.prepare(kind, scope, F, job, ask) or []
+    if missing:
+        kit.reopen(scope, missing)
+    return missing
 
 
 def after_submit(kind: str | None, page, scope, code_source=None, ask_code=None, since: float = 0.0) -> bool:

@@ -192,6 +192,7 @@ MISSPELLED = {
     "linkdin": "linkedin", "linkden": "linkedin", "linkedln": "linkedin", "yeers": "years", "yeer": "year", "hve": "have", "totl": "total", "totel": "total", "emial": "email", "phoen": "phone", "adhar": "aadhaar", "aadhar": "aadhaar",
     "yaer": "year", "yaers": "years", "yeras": "years", "yera": "year", "skil": "skill", "skils": "skills",
     "qulification": "qualification", "priviously": "previously", "curent": "current", "currrent": "current",
+    "meny": "many", "nite": "night", "oldr": "older", "yeas": "years", "licens": "license", "salution": "salutation",
 }
 BRITISH = {
     "organisation": "organization", "organisations": "organizations", "organisational": "organizational",
@@ -266,7 +267,7 @@ MACROS = {
            "in": "(com|em|no|na|usando|trabalhando com)"},
     "it": {"have": "(ha|hai|possiede|possiedi|dispone di|disponi di)", "your": "(il suo|la sua|il tuo|la tua|suo|sua|tuo|tua|i tuoi|i suoi)",
            "what": "(qual e|quali sono|indichi|indica|indicare|inserisci) [@your]",
-           "ready": "(e|sei|sarebbe|saresti) (disposto|disposta|disposto a|disponibile) (a|ad)", "exp": "(esperienza|esperienza lavorativa|esperienza professionale|esperienza pratica)",
+           "ready": "(e|sei|sarebbe|saresti) (disposto|disposta|disposto a|disponibile) (a|ad) [a]", "exp": "(esperienza|esperienza lavorativa|esperienza professionale|esperienza pratica)",
            "in": "(con|in|nell uso di|nell utilizzo di|nel campo di)"},
     "nl": {"have": "(heeft u|heb je|heb jij|beschikt u over|beschik je over)", "your": "(uw|je|jouw)",
            "what": "(wat is|wat zijn|vermeld|geef|noem) [@your]",
@@ -274,7 +275,7 @@ MACROS = {
            "in": "(met|in|op het gebied van|in het werken met)"},
     "pl": {"have": "(czy masz|czy posiadasz|czy ma pan pani|czy posiada pan pani|czy ma pan|czy ma pani|posiadasz|masz)", "your": "(twoj|twoja|twoje|pana pani|pani pana|swoj|swoje)",
            "what": "(jaki jest|jaka jest|jakie jest|jakie sa|podaj|prosze podac|prosimy o podanie|wpisz) [@your]",
-           "ready": "(czy jestes|czy jest pan pani|jestes) (gotowy|gotowa|gotow|gotowy a|sklonny|chetny|w stanie|otwarty|otwarta)", "exp": "(doswiadczenie|doswiadczenia|doswiadczenie zawodowe|doswiadczenia zawodowego|praktyczne doswiadczenie)",
+           "ready": "(czy jestes|czy jest pan pani|jestes) (gotowy|gotowa|gotow|gotow gotowa|gotowy gotowa|gotowy a|sklonny|chetny|w stanie|otwarty|otwarta)", "exp": "(doswiadczenie|doswiadczenia|doswiadczenie zawodowe|doswiadczenia zawodowego|praktyczne doswiadczenie)",
            "in": "(z|w|ze|we|w pracy z|w zakresie|w obszarze|w korzystaniu z)"},
     "hi": {"have": "", "your": "(आपका|आपकी|आपके|अपना|अपनी)", "what": "@your", "ready": "", "exp": "(अनुभव|कार्य अनुभव|काम का अनुभव)", "in": "(में|का|के साथ|पर|में काम का)"},
     "hi-Latn": {"have": "", "your": "(aapka|apka|aapki|apki|aapke|apke|apna|apni|tumhara)", "what": "@your", "ready": "",
@@ -490,12 +491,72 @@ nl: [@what] (opzegtermijn|huidige opzegtermijn); hoe lang is @your opzegtermijn
 pl: [@what] (okres wypowiedzenia|aktualny okres wypowiedzenia); jaki masz okres wypowiedzenia; ile wynosi @your okres wypowiedzenia
 hi: [@your] (नोटिस अवधि|नोटिस पीरियड|सूचना अवधि) [क्या है|कितना है|कितनी है|कितने दिन का है]
 hi-Latn: @your [current] notice period [kya|kitna|kitne din ka] [hai]; notice period (kya|kitna|kitne din ka) hai
+= Notice period in days
+de: [@what] (kündigungsfrist|aktuelle kündigungsfrist) in tagen; wie viele tage beträgt @your kündigungsfrist
+fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis|duree de votre preavis) en jours; (combien de jours de preavis|nombre de jours de preavis) [@have]
+es: [@what] (preaviso|periodo de preaviso|plazo de preaviso|tiempo de preaviso) en dias; (dias de preaviso|cuantos dias de preaviso [@have])
+pt: [@what] (aviso previo|periodo de aviso previo|prazo de aviso previo|tempo de aviso previo) em dias; (dias de aviso previo|quantos dias de aviso previo [@have])
+it: [@what] (preavviso|periodo di preavviso) in giorni; (giorni di preavviso|quanti giorni di preavviso [@have])
+nl: [@what] (opzegtermijn|huidige opzegtermijn) in dagen; hoeveel dagen opzegtermijn @have
+pl: [@what] (okres wypowiedzenia|aktualny okres wypowiedzenia|dlugosc okresu wypowiedzenia) w dniach; ile dni [wynosi|trwa] @your okres wypowiedzenia
+hi: [@your] (नोटिस अवधि|नोटिस पीरियड|सूचना अवधि) (दिनों में|कितने दिन की है|कितने दिनों की है|कितने दिन का है|कितने दिनों का है)
+hi-Latn: @your [current] notice period (kitne din|kitne dino|kitne dinon|kitne days) (ka|ki) (hai|h); notice period (kitne din|kitne dino|kitne days) (ka|ki) (hai|h)
+= Notice period in months
+de: [@what] (kündigungsfrist|aktuelle kündigungsfrist) in monaten
+fr: [@what] (preavis|duree de preavis|periode de preavis|delai de preavis) en mois
+es: [@what] (preaviso|periodo de preaviso|plazo de preaviso) en meses
+pt: [@what] (aviso previo|periodo de aviso previo|prazo de aviso previo) em meses
+it: [@what] (preavviso|periodo di preavviso) in mesi
+nl: [@what] (opzegtermijn|huidige opzegtermijn) in maanden
+pl: [@what] (okres wypowiedzenia|aktualny okres wypowiedzenia) w miesiacach
+= Last working day
+de: [@what] (letzter arbeitstag|letzten arbeitstag)
+fr: [@what] (dernier jour de travail|dernier jour travaille)
+es: [@what] (ultimo dia de trabajo|ultimo dia laborable)
+pt: [@what] (ultimo dia de trabalho|ultimo dia util)
+it: [@what] (ultimo giorno di lavoro|ultimo giorno lavorativo)
+nl: [@what] (laatste werkdag)
+pl: [@what] (ostatni dzien pracy)
+hi-Latn: [@your] last working day [kya|kab] [hai]
+= Graduation year
+de: [@what] (abschlussjahr|jahr des abschlusses|studienabschlussjahr); in welchem jahr (haben sie|hast du) (ihr|dein) studium abgeschlossen
+fr: [@what] (annee d obtention du diplome|annee de diplome|annee de fin d etudes); en quelle annee avez vous obtenu votre diplome
+es: [@what] (ano de graduacion|ano de egreso|ano de titulacion); en que ano (se graduo|te graduaste)
+pt: [@what] (ano de formatura|ano de graduacao|ano de conclusao da graduacao); em que ano [voce] (se formou|concluiu a graduacao)
+it: [@what] (anno di laurea|anno di conseguimento della laurea); in che anno (si e laureato|ti sei laureato|si e laureata|ti sei laureata)
+nl: [@what] (afstudeerjaar|jaar van afstuderen); in welk jaar (bent u|ben je) afgestudeerd
+pl: [@what] (rok ukonczenia studiow|rok ukonczenia uczelni); w ktorym roku (ukonczyles|ukonczylas|ukonczyl a pan pani) studia
+hi: [@your] (स्नातक वर्ष|स्नातक का वर्ष|उत्तीर्ण वर्ष) [क्या है]
+hi-Latn: (aapne|apne|tumne) graduation (kis|kaunse|konse) (saal|sal|year) (me|mein|main) (complete kiya|complete ki|pura kiya|khatam kiya|kiya|ki) [hai|tha]
+= Name of the university
+de: [@what] (name der hochschule|name der universität|name ihrer hochschule|name ihrer universität|hochschule|universität)
+fr: [@what] (nom de l universite|nom de votre universite|nom de l etablissement d enseignement superieur|universite)
+es: [@what] (nombre de la universidad|nombre de su universidad|nombre de tu universidad|universidad)
+pt: [@what] (nome da universidade|nome da sua universidade|nome da faculdade|universidade|faculdade)
+it: [@what] (nome dell universita|nome dell ateneo|universita)
+nl: [@what] (naam van de universiteit|naam van uw universiteit|naam van je universiteit|universiteit)
+pl: [@what] (nazwa uczelni|nazwa uczelni wyzszej|nazwa uniwersytetu|uczelnia)
+hi: [@your] (विश्वविद्यालय का नाम|विश्वविद्यालय) [क्या है]
+= Do you have a valid passport?
+de: @have einen (gültigen reisepass|gültigen pass)
+fr: @have un passeport (valide|en cours de validite)
+es: @have [un] pasaporte (valido|vigente)
+pt: @have [um] passaporte valido
+it: @have [un] passaporto valido
+nl: @have een geldig paspoort
+pl: (czy masz|czy posiadasz|czy ma pan pani|czy posiada pan pani) wazny paszport
+hi: क्या आपके पास (वैध पासपोर्ट|मान्य पासपोर्ट) है
+hi-Latn: [kya] (aapke|apke) (paas|pas) valid passport (hai|h) [kya|kia|ya nahi]
+= Current CTC{pay}
+hi-Latn: @your current ctc [kya|kitna|kitni] [hai|h] [{pay}]
+= Expected CTC{pay}
+hi-Latn: @your expected ctc [kya|kitna|kitni] [hai|h] [{pay}]
 = Earliest start date
 de: [@what] (frühestmögliches eintrittsdatum|frühester eintrittstermin|frühestmöglicher eintrittstermin|eintrittsdatum|möglicher eintrittstermin|verfügbar ab|frühestmögliches startdatum|frühester starttermin); (ab wann|wann) (sind sie|bist du) verfügbar; (ab wann|wann) (können sie|könnten sie|kannst du) [frühestens] (anfangen|beginnen|starten|bei uns anfangen); (ab wann|wann) wären sie verfügbar
-fr: [@what] (date de disponibilite|date de debut souhaitee|date de prise de poste|date de demarrage souhaitee|date de disponibilite la plus proche); quand (pouvez vous|pourriez vous|peux tu) (commencer|demarrer|debuter); (a partir de quand|quand) (etes vous|seriez vous) disponible; date de debut au plus tot
+fr: [@what] (date de disponibilite|date de debut possible au plus tot|date de debut la plus proche possible|date de debut souhaitee|date de prise de poste|date de demarrage souhaitee|date de disponibilite la plus proche); quand (pouvez vous|pourriez vous|peux tu) (commencer|demarrer|debuter); (a partir de quand|quand) (etes vous|seriez vous) disponible; date de debut au plus tot
 es: [@what] (fecha de incorporacion|fecha de disponibilidad|fecha de inicio disponible|fecha mas temprana de inicio); (cuando|desde cuando) (podria|podrias|puede|puedes) (empezar|comenzar|incorporarse|incorporarte|iniciar); cuando estaria[s] disponible para (empezar|comenzar)
 pt: [@what] (data de disponibilidade|data de inicio disponivel|data mais proxima de inicio); (quando|a partir de quando) [voce] (pode|poderia) (comecar|iniciar); quando voce estaria disponivel para (comecar|iniciar)
-it: [@what] (data di disponibilita|data di inizio disponibile|prima data di inizio disponibile); (quando|da quando) (potrebbe|potresti|puo|puoi) (iniziare|cominciare)
+it: [@what] (data di disponibilita|data di inizio disponibile|prima data di inizio disponibile|prima data di inizio possibile|prima data utile di inizio); (quando|da quando) (potrebbe|potresti|puo|puoi) (iniziare|cominciare)
 nl: [@what] (vroegst mogelijke startdatum|beschikbaar vanaf|mogelijke startdatum|vroegste startdatum|gewenste startdatum); (wanneer|per wanneer|vanaf wanneer) (kunt u|kun je|kan je) (beginnen|starten); (per wanneer|wanneer|vanaf wanneer) (bent u|ben je) beschikbaar
 pl: [@what] (dostepnosc od|data rozpoczecia pracy|najwczesniejsza data rozpoczecia|mozliwa data rozpoczecia pracy|dostepny od|najwczesniejszy termin rozpoczecia pracy); (kiedy|od kiedy) (mozesz|moglbys|moglabys|moze pan pani) (zaczac|rozpoczac) [prace]; od kiedy (jestes|bylbys|bylabys) (dostepny|dostepna|dyspozycyjny)
 hi: आप कब (से शुरू|शुरू|ज्वाइन|से काम शुरू) कर सकते हैं; आप कब (शामिल|ज्वाइन) हो सकते हैं
@@ -509,7 +570,7 @@ it: [@what] (stipendio attuale|retribuzione attuale) [{pay}]
 nl: [@what] (huidig salaris|huidige salaris) [{pay}]
 pl: [@what] (obecne wynagrodzenie|aktualne wynagrodzenie|obecne zarobki) [{pay}]
 hi: [@your] (वर्तमान वेतन) [कितना है|क्या है]
-hi-Latn: @your current (salary|ctc|package) [kya|kitna|kitni] [hai]
+hi-Latn: @your current (salary|package) [kya|kitna|kitni] [hai|h] [{pay}]
 = Current salary{pay: per year}
 de: [@what] (aktuelles jahresgehalt|derzeitiges jahresgehalt) [{pay}]
 fr: [@what] (salaire annuel actuel) [{pay}]
@@ -524,7 +585,7 @@ it: [@what] (aspettative salariali|aspettativa salariale|pretese economiche|stip
 nl: [@what] (salarisverwachting|salarisverwachtingen|gewenst salaris|salarisindicatie|salariswens) [{pay}]
 pl: [@what] (oczekiwania finansowe|oczekiwania placowe|oczekiwane wynagrodzenie|oczekiwania dotyczace wynagrodzenia) [{pay}]
 hi: [@your] (अपेक्षित वेतन|वेतन अपेक्षा) [कितना है|क्या है]
-hi-Latn: @your expected (salary|ctc|package) [kya|kitna|kitni] [hai]; (aap|tum) kitni salary expect (karte|karti|kar rahe) (hain|ho|hai)
+hi-Latn: @your expected (salary|package) [kya|kitna|kitni] [hai|h] [{pay}]; (aap|tum) kitni salary expect (karte|karti|kar rahe) (hain|ho|hai)
 = Expected salary{pay: per year}
 de: [@what] (jahresgehaltsvorstellung|gewünschtes jahresgehalt|gehaltsvorstellung jährlich) [{pay}]
 fr: [@what] (salaire annuel souhaite|pretentions salariales annuelles) [{pay}]
@@ -572,12 +633,12 @@ hi-Latn: kya (aapke paas|apke paas|aapke pas|apke pas|aapko|apko) {skills} @in @
 = Are you legally authorized to work in {country}?
 de: (sind sie|bist du) [gesetzlich|rechtlich] (berechtigt|befugt) in [der|den] {country} zu arbeiten; (dürfen sie|darfst du) [rechtlich|legal] in [der|den] {country} arbeiten; (haben sie|hast du|besitzen sie|verfügen sie über) (eine|die) arbeitsberechtigung (für|in) [die|der|den] {country}
 fr: etes vous [legalement] autorise[s|e|e e] a travailler (en|au|aux|dans l) {country}; (avez vous|disposez vous d) (le droit de|l autorisation de) travailler (en|au|aux|dans l) {country}
-es: (esta|estas) [usted] [legalmente] autorizado[s|a] [legalmente] (para|a) trabajar en [la|los] {country}
-pt: [voce] esta [legalmente] autorizado[s|a] [legalmente] a trabalhar (no|na|nos|em) {country}; [voce] tem autorizacao [legal] para trabalhar (no|na|nos|em) {country}
-it: (e|sei) [legalmente] autorizzato[s|a] [legalmente] a lavorare (in|negli|nel|nei) {country}
+es: (esta|estas) [usted] [legalmente] autorizado[s|a] [a] [legalmente] (para|a) trabajar en [la|los] {country}
+pt: [voce] esta [legalmente] autorizado[s|a] [a] [legalmente] a trabalhar (no|na|nos|em) {country}; [voce] tem autorizacao [legal] para trabalhar (no|na|nos|em) {country}
+it: (e|sei) [legalmente] autorizzato[s|a] [a] [legalmente] a lavorare (in|negli|nel|nei) {country}
 nl: (mag u|mag je) [legaal|wettelijk] werken in [de|het] {country}; (bent u|ben je) [wettelijk] (gerechtigd|bevoegd|gemachtigd) om in [de|het] {country} te werken
-pl: czy (jestes|jest pan pani) [prawnie] (uprawniony|uprawniona|upowazniony) do pracy (w|na) {country}; czy (masz|posiadasz|ma pan pani) prawo do pracy (w|na) {country}
-hi: क्या आप [कानूनी रूप से] {country} में काम करने के लिए (अधिकृत|पात्र) हैं
+pl: czy (jestes|jest pan pani) [prawnie] (uprawniony|uprawniona|uprawniony uprawniona|uprawniony a|upowazniony) do pracy (w|na) {country}; czy (masz|posiadasz|ma pan pani|posiada pan pani) [legalne] prawo do pracy (w|na) {country}
+hi: क्या आप [कानूनी रूप से] {country} में काम करने के लिए [कानूनी रूप से] (अधिकृत|पात्र) हैं
 hi-Latn: kya aap {country} (me|mein) (kaam|work) karne ke liye (authorized|legally authorized|eligible) (hain|hai|ho)
 = Do you have a valid work permit for {country}?
 de: (haben sie|hast du|besitzen sie|verfügen sie über) eine [gültige] (arbeitserlaubnis|arbeitsgenehmigung) (für|in) [die|der|den] {country}
@@ -606,13 +667,13 @@ pl: czy (potrzebujesz|wymagasz|bedziesz potrzebowac|bedziesz wymagac|potrzebuje 
 hi: क्या आपको वीजा (प्रायोजन|स्पॉन्सरशिप) की (आवश्यकता|जरूरत) है
 hi-Latn: kya (aapko|apko) visa sponsorship (chahiye|ki zaroorat hai|ki jarurat hai|chahiye hogi)
 = Will you now or in the future require visa sponsorship?
-de: (benötigen sie|benötigst du|brauchen sie) (jetzt oder in zukunft|jetzt oder zukünftig|derzeit oder in zukunft|aktuell oder in zukunft) [ein] (visasponsoring|visa sponsoring|visumsponsoring|visum sponsoring)
+de: (benötigen sie|benötigst du|brauchen sie|brauchst du) (jetzt oder in zukunft|jetzt oder zukünftig|derzeit oder in zukunft|aktuell oder in zukunft) [ein] (visasponsoring|visa sponsoring|visumsponsoring|visum sponsoring|visumssponsoring)
 fr: (avez vous|aurez vous) besoin (maintenant ou a l avenir|maintenant ou dans le futur|actuellement ou a l avenir) d un (parrainage|sponsoring) (de|pour un|pour le) visa
 es: (necesita|necesitas|necesitara|necesitaras|requiere|requerira) [usted] (ahora o en el futuro) (patrocinio de visa|patrocinio de visado)
 pt: [voce] (precisa|precisara) (agora ou no futuro) de patrocinio (de|para) visto
 it: (ha|hai|avra|avrai) bisogno ora o in futuro di (sponsorizzazione|una sponsorizzazione) (del visto|per il visto)
 nl: (heeft u|heb je) nu of in de toekomst [een] (visumsponsoring|visum sponsoring) nodig
-pl: czy (teraz lub w przyszlosci|obecnie lub w przyszlosci) (potrzebujesz|bedziesz potrzebowac|bedziesz wymagac) sponsorowania wizy; czy (potrzebujesz|bedziesz potrzebowac|bedziesz wymagac) (teraz lub w przyszlosci|obecnie lub w przyszlosci) sponsorowania wizy
+pl: czy (teraz lub w przyszlosci|obecnie lub w przyszlosci) (potrzebujesz|bedziesz potrzebowac|bedziesz wymagac|potrzebuje pan pani|bedzie pan pani potrzebowac|bedzie pan pani wymagac) sponsorowania wizy; czy (potrzebujesz|bedziesz potrzebowac|bedziesz wymagac|potrzebuje pan pani|bedzie pan pani potrzebowac) (teraz lub w przyszlosci|obecnie lub w przyszlosci) sponsorowania wizy
 = Are you willing to relocate?
 de: @ready (umzuziehen|für diese position umzuziehen|den wohnort zu wechseln); (sind sie|bist du) umzugsbereit; umzugsbereitschaft
 fr: @ready (demenager|relocaliser|relocaliser); (etes vous|seriez vous) mobile geographiquement
@@ -688,7 +749,7 @@ it: @have [la] patente [di guida] [valida]
 nl: @have een [geldig] rijbewijs
 pl: czy (masz|posiadasz|ma pan pani|posiada pan pani) [wazne] prawo jazdy
 hi: क्या आपके पास [वैध] ड्राइविंग लाइसेंस है
-hi-Latn: kya (aapke|apke) (paas|pas) [valid] driving (licence|license) (hai|h)
+hi-Latn: [kya] (aapke|apke) (paas|pas) [valid] driving (licence|license) (hai|h) [kya|kia|ya nahi]
 = How did you hear about this job?
 de: (wie|wo) (haben sie|hast du|sind sie|bist du) (von|auf) (dieser|diese|der) (stelle|stellenanzeige|position|ausschreibung) (erfahren|aufmerksam geworden|gehört); (wie|wodurch) (sind sie|bist du) auf (uns|diese stelle) aufmerksam geworden; woher kennen sie uns
 fr: comment avez vous (entendu parler de|connu|decouvert|eu connaissance de) (ce poste|cette offre|cette offre d emploi|cette opportunite|nous|notre entreprise)
@@ -721,12 +782,12 @@ hi-Latn: kya (aap|tum) (abhi|currently) (job|kaam|naukri) (kar rahe|kar rahi) (h
 = What is your highest level of education?
 de: (was ist|welches ist|nennen sie) [@your|der] (höchster bildungsabschluss|höchste abschluss|höchster abschluss|höchstes bildungsniveau); höchster bildungsabschluss; höchster abschluss
 fr: [@what] (niveau d etudes le plus eleve|plus haut niveau d etudes|plus haut diplome obtenu|diplome le plus eleve)
-es: [@what] (nivel de estudios mas alto|maximo nivel de estudios|nivel mas alto de estudios|nivel educativo mas alto)
+es: [@what] (nivel de estudios mas alto [alcanzado]|maximo nivel de estudios|nivel mas alto de estudios|nivel educativo mas alto)
 pt: [@what] (nivel mais alto de escolaridade|maior nivel de escolaridade|nivel de escolaridade mais alto)
-it: [@what] (titolo di studio piu alto|livello di istruzione piu alto|titolo di studio piu elevato)
+it: [@what] (titolo di studio piu alto [conseguito]|livello di istruzione piu alto|titolo di studio piu elevato)
 nl: [@what] (hoogst genoten opleiding|hoogste opleidingsniveau|hoogst behaalde opleiding)
 pl: [@what] (najwyzszy poziom wyksztalcenia|najwyzsze wyksztalcenie|najwyzszy uzyskany poziom wyksztalcenia)
-hi: [@your] (उच्चतम शिक्षा|उच्चतम योग्यता|सर्वोच्च शैक्षणिक योग्यता) [क्या है]
+hi: [@your] (उच्चतम शिक्षा|उच्चतम योग्यता|उच्चतम शैक्षिक योग्यता|उच्चतम शैक्षणिक योग्यता|सर्वोच्च शैक्षणिक योग्यता) [क्या है]
 hi-Latn: @your (highest qualification|highest education) [kya] [hai]
 = Do you speak {language}?
 de: (sprechen sie|sprichst du) {language}
@@ -797,26 +858,26 @@ OPTIONS = {
            "möchte ich nicht angeben": "Prefer not to say", "sonstige": "Other", "sonstiges": "Other", "andere": "Other", "keine": "None", "muttersprache": "Native",
            "muttersprachlich": "Native", "fließend": "Fluent", "verhandlungssicher": "Business fluent", "grundkenntnisse": "Basic", "gut": "Good", "sehr gut": "Very good", "fortgeschritten": "Advanced",
            "anfänger": "Beginner", "vollzeit": "Full-time", "teilzeit": "Part-time", "bitte wählen": "Select an option", "bitte auswählen": "Select an option", "arbeitsuchend": "Unemployed",
-           "abitur": "High school diploma"},
+           "abitur": "High school diploma", "ausbildung": "Vocational training", "berufsausbildung": "Vocational training", "promotion": "Doctorate", "gute kenntnisse": "Good"},
     "fr": {"oui": "Yes", "non": "No", "jamais": "Never", "immediatement": "Immediately", "immediat": "Immediately", "homme": "Male", "femme": "Female", "masculin": "Male", "feminin": "Female",
            "monsieur": "Mr", "m": "Mr", "madame": "Ms", "mme": "Ms", "mademoiselle": "Miss", "autre": "Other", "autres": "Other", "aucun": "None", "aucune": "None", "non binaire": "Non-binary",
            "je prefere ne pas repondre": "Prefer not to say", "je ne souhaite pas repondre": "Prefer not to say", "ne souhaite pas repondre": "Prefer not to say", "langue maternelle": "Native",
            "courant": "Fluent", "bilingue": "Bilingual", "intermediaire": "Intermediate", "debutant": "Beginner", "avance": "Advanced", "notions": "Basic", "temps plein": "Full-time",
-           "temps partiel": "Part-time", "selectionnez": "Select an option", "veuillez selectionner": "Select an option", "baccalaureat": "High school diploma", "doctorat": "Doctorate"},
+           "temps partiel": "Part-time", "selectionnez": "Select an option", "veuillez selectionner": "Select an option", "baccalaureat": "High school diploma", "licence": "Bachelor's degree", "licence bachelor": "Bachelor's degree", "bac 3": "Bachelor's degree", "bac 5": "Master's degree", "doctorat": "Doctorate"},
     "es": {"si": "Yes", "no": "No", "nunca": "Never", "inmediatamente": "Immediately", "inmediata": "Immediately", "de inmediato": "Immediately", "hombre": "Male", "mujer": "Female", "masculino": "Male",
            "femenino": "Female", "senor": "Mr", "sr": "Mr", "senora": "Ms", "sra": "Ms", "srta": "Miss", "otro": "Other", "otros": "Other", "otra": "Other", "ninguno": "None", "ninguna": "None", "no binario": "Non-binary",
            "prefiero no decirlo": "Prefer not to say", "prefiero no responder": "Prefer not to say", "prefiero no contestar": "Prefer not to say", "nativo": "Native", "lengua materna": "Native", "fluido": "Fluent",
            "intermedio": "Intermediate", "principiante": "Beginner", "avanzado": "Advanced", "basico": "Basic", "tiempo completo": "Full-time", "jornada completa": "Full-time", "medio tiempo": "Part-time",
-           "media jornada": "Part-time", "seleccione": "Select an option", "seleccione una opcion": "Select an option", "doctorado": "Doctorate"},
+           "media jornada": "Part-time", "seleccione": "Select an option", "seleccione una opcion": "Select an option", "bachillerato": "High school diploma", "educacion secundaria": "High school diploma", "grado": "Bachelor's degree", "grado universitario": "Bachelor's degree", "licenciatura": "Bachelor's degree", "maestria": "Master's degree", "doctorado": "Doctorate"},
     "pt": {"sim": "Yes", "nao": "No", "nunca": "Never", "imediatamente": "Immediately", "imediata": "Immediately", "imediato": "Immediately", "homem": "Male", "mulher": "Female", "masculino": "Male",
            "feminino": "Female", "senhor": "Mr", "sr": "Mr", "senhora": "Ms", "sra": "Ms", "outro": "Other", "outros": "Other", "outra": "Other", "nenhum": "None", "nenhuma": "None", "nao binario": "Non-binary",
            "prefiro nao dizer": "Prefer not to say", "prefiro nao responder": "Prefer not to say", "prefiro nao informar": "Prefer not to say", "nativo": "Native", "fluente": "Fluent", "intermediario": "Intermediate",
            "intermedio": "Intermediate", "iniciante": "Beginner", "avancado": "Advanced", "basico": "Basic", "tempo integral": "Full-time", "meio periodo": "Part-time", "selecione": "Select an option",
-           "selecione uma opcao": "Select an option", "doutorado": "Doctorate"},
+           "selecione uma opcao": "Select an option", "ensino medio": "High school diploma", "ensino medio completo": "High school diploma", "bacharelado": "Bachelor's degree", "licenciatura": "Bachelor's degree", "graduacao": "Bachelor's degree", "mestrado": "Master's degree", "doutorado": "Doctorate", "doutoramento": "Doctorate"},
     "it": {"si": "Yes", "no": "No", "mai": "Never", "immediatamente": "Immediately", "immediata": "Immediately", "subito": "Immediately", "uomo": "Male", "donna": "Female", "maschio": "Male", "femmina": "Female",
            "maschile": "Male", "femminile": "Female", "signor": "Mr", "sig": "Mr", "signora": "Ms", "sig ra": "Ms", "altro": "Other", "nessuno": "None", "nessuna": "None", "non binario": "Non-binary",
            "preferisco non rispondere": "Prefer not to say", "preferisco non dirlo": "Prefer not to say", "madrelingua": "Native", "fluente": "Fluent", "intermedio": "Intermediate", "principiante": "Beginner",
-           "avanzato": "Advanced", "base": "Basic", "tempo pieno": "Full-time", "tempo parziale": "Part-time", "seleziona": "Select an option", "seleziona un opzione": "Select an option", "dottorato": "Doctorate"},
+           "avanzato": "Advanced", "base": "Basic", "tempo pieno": "Full-time", "tempo parziale": "Part-time", "seleziona": "Select an option", "seleziona un opzione": "Select an option", "diploma di maturita": "High school diploma", "laurea triennale": "Bachelor's degree", "laurea magistrale": "Master's degree", "dottorato": "Doctorate", "dottorato di ricerca": "Doctorate"},
     "nl": {"ja": "Yes", "nee": "No", "nooit": "Never", "direct": "Immediately", "per direct": "Immediately", "onmiddellijk": "Immediately", "man": "Male", "vrouw": "Female", "de heer": "Mr", "dhr": "Mr", "mevrouw": "Ms",
            "mevr": "Ms", "anders": "Other", "overig": "Other", "geen": "None", "non binair": "Non-binary", "zeg ik liever niet": "Prefer not to say", "wil ik niet zeggen": "Prefer not to say", "moedertaal": "Native",
            "vloeiend": "Fluent", "gemiddeld": "Intermediate", "beginner": "Beginner", "gevorderd": "Advanced", "basis": "Basic", "voltijd": "Full-time", "fulltime": "Full-time", "deeltijd": "Part-time",
@@ -824,11 +885,14 @@ OPTIONS = {
     "pl": {"tak": "Yes", "nie": "No", "nigdy": "Never", "natychmiast": "Immediately", "od zaraz": "Immediately", "mezczyzna": "Male", "kobieta": "Female", "pan": "Mr", "pani": "Ms", "inne": "Other", "inny": "Other",
            "inna": "Other", "zadne": "None", "brak": "None", "osoba niebinarna": "Non-binary", "wole nie odpowiadac": "Prefer not to say", "nie chce podawac": "Prefer not to say", "wole nie podawac": "Prefer not to say",
            "ojczysty": "Native", "jezyk ojczysty": "Native", "biegly": "Fluent", "biegle": "Fluent", "sredniozaawansowany": "Intermediate", "poczatkujacy": "Beginner", "zaawansowany": "Advanced", "podstawowy": "Basic",
-           "pelny etat": "Full-time", "wybierz": "Select an option", "wybierz opcje": "Select an option", "doktorat": "Doctorate"},
+           "pelny etat": "Full-time", "wybierz": "Select an option", "wybierz opcje": "Select an option", "srednie": "High school diploma", "wyksztalcenie srednie": "High school diploma", "licencjat": "Bachelor's degree", "inzynier": "Bachelor's degree", "magister": "Master's degree", "doktorat": "Doctorate"},
     "hi": {"हां": "Yes", "हा": "Yes", "जी हां": "Yes", "नहीं": "No", "जी नहीं": "No", "कभी नहीं": "Never", "तुरंत": "Immediately", "तत्काल": "Immediately", "पुरुष": "Male", "महिला": "Female", "स्त्री": "Female",
-           "श्री": "Mr", "श्रीमती": "Mrs", "सुश्री": "Ms", "अन्य": "Other", "कोई नहीं": "None", "बताना नहीं चाहते": "Prefer not to say", "मातृभाषा": "Native", "चुनें": "Select an option"},
+           "श्री": "Mr", "श्रीमती": "Mrs", "सुश्री": "Ms", "अन्य": "Other", "कोई नहीं": "None", "बताना नहीं चाहते": "Prefer not to say", "मातृभाषा": "Native", "धाराप्रवाह": "Fluent", "मध्यम": "Intermediate", "प्रारंभिक": "Beginner", "12वीं": "High school diploma", "स्नातक": "Bachelor's degree", "स्नातकोत्तर": "Master's degree", "पीएचडी": "Doctorate", "चुनें": "Select an option"},
     "hi-Latn": {"haan": "Yes", "han": "Yes", "ha": "Yes", "haa": "Yes", "ji haan": "Yes", "nahi": "No", "nahin": "No", "nahi ji": "No", "turant": "Immediately", "purush": "Male", "mahila": "Female", "anya": "Other"},
 }
+# Degree names that every European form uses as they are.
+SHARED_OPTIONS = {"bachelor": "Bachelor's degree", "bachelors": "Bachelor's degree", "master": "Master's degree", "masters": "Master's degree",
+                  "mba": "MBA", "phd": "Doctorate", "ph d": "Doctorate"}
 # Yes and No in further languages. Only used when both words of one language are offered together.
 YES_NO = {"sv": ("ja", "nej"), "da": ("ja", "nej"), "no": ("ja", "nei"), "fi": ("kyllä", "ei"), "cs": ("ano", "ne"), "sk": ("áno", "nie"), "hu": ("igen", "nem"), "ro": ("da", "nu"),
           "tr": ("evet", "hayır"), "ru": ("да", "нет"), "uk": ("так", "ні"), "bg": ("да", "не"), "el": ("ναι", "όχι"), "ja": ("はい", "いいえ"), "zh": ("是", "否"), "ko": ("예", "아니요"),
@@ -841,9 +905,11 @@ UNITS = {  # singular/plural, folded -> English singular
     "pt": {"ano": "year", "anos": "year", "mes": "month", "meses": "month", "semana": "week", "semanas": "week", "dia": "day", "dias": "day", "hora": "hour", "horas": "hour"},
     "it": {"anno": "year", "anni": "year", "mese": "month", "mesi": "month", "settimana": "week", "settimane": "week", "giorno": "day", "giorni": "day", "ora": "hour", "ore": "hour"},
     "nl": {"jaar": "year", "jaren": "year", "maand": "month", "maanden": "month", "week": "week", "weken": "week", "dag": "day", "dagen": "day", "uur": "hour", "uren": "hour"},
-    "pl": {"rok": "year", "roku": "year", "lat": "year", "lata": "year", "miesiac": "month", "miesiace": "month", "miesiecy": "month", "tydzien": "week", "tygodnie": "week", "tygodni": "week", "dzien": "day", "dni": "day", "godzin": "hour", "godziny": "hour"},
-    "hi": {"साल": "year", "वर्ष": "year", "वर्षों": "year", "महीना": "month", "महीने": "month", "सप्ताह": "week", "दिन": "day", "घंटे": "hour"},
-    "hi-Latn": {"saal": "year", "sal": "year", "years": "year", "year": "year", "mahina": "month", "mahine": "month", "hafta": "week", "hafte": "week", "din": "day", "ghante": "hour"},
+    "pl": {"rok": "year", "roku": "year", "lat": "year", "lata": "year", "miesiac": "month", "miesiace": "month", "miesiecy": "month", "tydzien": "week", "tygodnie": "week", "tygodni": "week", "dzien": "day", "dni": "day", "godzin": "hour", "godziny": "hour",
+           "latach": "year", "miesiaca": "month", "miesiacach": "month", "tygodniach": "week", "dnia": "day", "dniach": "day", "godzina": "hour", "godzinach": "hour"},
+    "hi": {"साल": "year", "वर्ष": "year", "वर्षों": "year", "महीना": "month", "महीने": "month", "सप्ताह": "week", "दिन": "day", "घंटे": "hour", "सालों": "year", "महीनों": "month", "हफ्ते": "week", "हफ्तों": "week", "दिनों": "day", "घंटा": "hour", "घंटों": "hour"},
+    "hi-Latn": {"saal": "year", "sal": "year", "years": "year", "year": "year", "mahina": "month", "mahine": "month", "hafta": "week", "hafte": "week", "din": "day", "ghante": "hour", "yrs": "year", "yr": "year", "month": "month", "months": "month", "mahino": "month", "week": "week", "weeks": "week",
+                "day": "day", "days": "day", "dino": "day", "dinon": "day", "hours": "hour", "hrs": "hour"},
 }
 MORE = {  # "more than" / "at least" / "less than" / "up to" before or after an amount
     "de": ({"mehr als": "more than", "über": "more than", "mindestens": "at least", "weniger als": "less than", "unter": "less than", "bis zu": "up to", "innerhalb von": "within"}, {"oder mehr": "or more", "und mehr": "or more"}),
@@ -914,6 +980,13 @@ FACTS = {
         "pl": "zgod\\w*|zgadzam|wyrazam|prywatnosci|rodo|oswiadcz\\w*|akceptuj\\w*|potwierdz\\w*|regulamin\\w*", "hi": "सहमत\\w*|गोपनीयता|स्वीकार\\w*|घोषणा|शर्त\\w*", "hi-Latn": "agree|sehmat|sahmat|consent|privacy|manzoor"}),
 }
 
+# Fixed expressions that contain a word of FACTS in another sense: "aviso previo" is a notice period, not something past.
+FIXED = {"fr": "au plus tot|au plus vite", "es": "aviso previo|previo aviso", "pt": "aviso previo|previo aviso", "it": "prima data( utile| possibile)?|prima possibile"}
+# "accept" in a question about conditions of work ("Aceita trabalhar a noite?") asks for willingness.
+WILLING = {"de": "akzeptieren sie|akzeptierst du", "fr": "accept(ez|eriez) vous|accept(es|erais) tu", "es": "acepta(s|ria|rias)?", "pt": "aceita(ria)?", "it": "accett(a|i|erebbe|eresti)"}
+# Adjectives of the same root as "to authorize": being authorized is a fact about the candidate, not his consent.
+AUTHORIZED = {"fr": "autorise(e|s|es)?", "es": "autorizad[oa]s?", "pt": "autorizad[oa]s?|autorizacao", "it": "autorizzat[oaie]"}
+
 AND_OR = {"de": ("und sowie", "oder bzw"), "fr": ("et", "ou"), "es": ("y e", "o u"), "pt": ("e", "ou"), "it": ("e ed", "o oppure od"), "nl": ("en", "of"), "pl": ("i oraz a", "lub albo"),
           "hi": ("और एवं तथा", "या"), "hi-Latn": ("aur and", "ya or"), "en": ("and", "or")}
 FOREIGN_SKILLS = {
@@ -933,7 +1006,7 @@ PAY = {  # what a salary question adds; every part must be known because period,
     "pro monat": "per month", "monatlich": "per month", "im monat": "per month", "par mois": "per month", "mensuel": "per month", "mensual": "per month", "al mes": "per month", "por mes": "per month", "mensal": "per month", "mensile": "per month", "al mese": "per month", "per maand": "per month", "miesiecznie": "per month", "miesieczne": "per month",
     "pro stunde": "per hour", "par heure": "per hour", "por hora": "per hour", "per uur": "per hour", "all ora": "per hour", "na godzine": "per hour",
     "jahr": "per year", "an": "per year", "ano": "per year", "anno": "per year", "jaar": "per year", "rok": "per year", "monat": "per month", "mois": "per month", "mes": "per month", "mese": "per month", "maand": "per month", "miesiac": "per month",
-    "eur": "EUR", "€": "EUR", "euro": "EUR", "euros": "EUR", "in eur": "EUR", "in euro": "EUR", "en euros": "EUR", "en eur": "EUR", "em euros": "EUR", "pln": "PLN", "zl": "PLN", "chf": "CHF", "usd": "USD", "$": "USD", "brl": "BRL", "r$": "BRL", "inr": "INR", "gbp": "GBP", "£": "GBP",
+    "eur": "EUR", "€": "EUR", "euro": "EUR", "euros": "EUR", "in eur": "EUR", "in euro": "EUR", "en euros": "EUR", "en eur": "EUR", "lpa": "LPA", "in lpa": "LPA", "em euros": "EUR", "pln": "PLN", "zl": "PLN", "chf": "CHF", "usd": "USD", "$": "USD", "brl": "BRL", "r$": "BRL", "inr": "INR", "gbp": "GBP", "£": "GBP",
 }
 LANGUAGE_NAMES = {
     "English": "englisch englische englischen anglais ingles inglese engels engelse angielski angielskiego angielsku अंग्रेजी angrezi english",
@@ -951,7 +1024,7 @@ COUNTRY_FORMS = {
     "United Kingdom": "wielka_brytania wielkiej_brytanii uk gran_bretagna gran_bretana grande_bretagne gra_bretanha grossbritannien यूके ब्रिटेन", "United States": "usa us stany_zjednoczone stanach_zjednoczonych etats_unis estados_unidos eeuu ee_uu eua stati_uniti vereinigte_staaten vereinigten_staaten verenigde_staten vs अमेरिका america",
     "European Union": "eu ue europaische_union europaischen_union union_europeenne union_europea uniao_europeia unione_europea europese_unie unia_europejska unii_europejskiej", "Canada": "kanada kanadzie", "Czechia": "czechy czechach", "Belgium": "belgia belgii", "Sweden": "szwecja szwecji", "Ireland": "irlandia irlandii",
 }
-CITY_FORMS = {"munchen": "Munich", "monachium": "Munich", "koln": "Cologne", "wien": "Vienna", "vienne": "Vienna", "viena": "Vienna", "warschau": "Warsaw", "warszawa": "Warsaw", "warszawie": "Warsaw", "warszawy": "Warsaw", "varsovie": "Warsaw",
+CITY_FORMS = {"munchen": "Munich", "monachium": "Munich", "munich": "Munich", "munique": "Munich", "monachio": "Munich", "monaco di baviera": "Munich", "koln": "Cologne", "wien": "Vienna", "vienne": "Vienna", "viena": "Vienna", "warschau": "Warsaw", "warszawa": "Warsaw", "warszawie": "Warsaw", "warszawy": "Warsaw", "varsovie": "Warsaw",
               "krakow": "Krakow", "krakowie": "Krakow", "krakowa": "Krakow", "berlinie": "Berlin", "berlina": "Berlin", "berlino": "Berlin", "londres": "London", "londra": "London", "londyn": "London", "londynie": "London", "londynu": "London", "londen": "London",
               "parigi": "Paris", "parijs": "Paris", "paryz": "Paris", "mailand": "Milan", "milano": "Milan", "milan": "Milan", "roma": "Rome", "rom": "Rome", "lisboa": "Lisbon", "lisbonne": "Lisbon", "lissabon": "Lisbon", "bruxelles": "Brussels", "brussel": "Brussels", "brussel s": "Brussels",
               "genf": "Geneva", "geneve": "Geneva", "zurich": "Zurich", "bangalore": "Bangalore", "bengaluru": "Bangalore", "blr": "Bangalore", "bombay": "Mumbai", "den haag": "The Hague", "praga": "Prague", "prag": "Prague"}

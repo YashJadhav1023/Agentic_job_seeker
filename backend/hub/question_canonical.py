@@ -73,6 +73,8 @@ def _repair_encoding(text: str) -> str:
 
 _REQUIRED_RX = re.compile(r"\((?:required|mandatory|optional|erforderlich|pflichtfeld|optional|obligatoire|facultatif|obligatorio|opcional|"
                           r"obrigat[oó]rio|obbligatorio|facoltativo|verplicht|optioneel|wymagane|pole wymagane|opcjonalne|opcjonalnie|अनिवार्य|वैकल्पिक)\)", re.I)
+# "(TT.MM.JJJJ)" says how to write a date, not what is asked: the words are read without it and it is put back in English.
+_DATE_FORMAT_RX = re.compile(r"\s*\(?\b(dd|tt|gg|jj|mm)([./-])(mm|dd)\2(yyyy|jjjj|aaaa|rrrr|yy|jj|aa|rr)\b\)?", re.I)
 _PLACEHOLDER_RX = re.compile(r"(?:type here|no selection|select(?: an option| one|\.\.\.)?|please select|choose(?: an option)?|enter (?:your )?(?:answer|text)|"
                              r"add new \w+|your answer|n/?a)[ .…]*", re.I)
 
@@ -242,8 +244,10 @@ def _nearest(token: str, vocabulary: _Vocabulary) -> tuple[str, int, bool]:
     for word, its in index.get(token[0], []) + (index.get(token[1], []) if token[1] != token[0] else []):
         if abs(len(word) - n) > limit or len(letters ^ its) > 2 * limit:
             continue
-        if word[0] != token[0] and word[:2] != token[1::-1] or _inflection(token, word):
+        if word[0] != token[0] and word[:2] != token[1::-1]:
             continue
+        if _inflection(token, word) and not (word == token + "s" and n >= 6 and word in _SKILL_WORDS and word not in data.WORDS):
+            continue  # 'Jenkin' is no word of its own, so it can only be the product
         slips = _slips(token, word, limit)
         if slips and n < 7 and len(word) == n and word in _SKILL_WORDS and sorted(word) != sorted(token):
             continue  # a changed letter in a short product name: 'picker' is not 'packer'
@@ -297,6 +301,9 @@ _ABBREVIATIONS = [(re.compile(p, re.I), r) for p, r in (
     (r"^l\.?w\.?d\b\.?", "last working day"), (r"^n\.?p\b\.?(?= *(?:$|\(|in days))", "notice period"),
     (r"\b(?:pls|plz|plse)\b", "please"), (r"\br u\b", "are you"), (r"\bur\b", "your"), (r"\bu\b(?=\.? (?:have|are|willing|ok|currently|know|can|be|join|work))", "you"),
     (r"\b(?:do|does|did|are|have|can|could|would|will|when|how soon can) u\b", lambda m: m[0][:-1] + "you"), (r"\bk8s\b", "Kubernetes"), (r"\bb'?lore\b|\bblr\b", "Bangalore"),
+    (r"\btot\.?(?= (?:work |relevant )?(?:exp\w*|years?|yrs?)\b)", "total"), (r"\bd\.?o\.?j\b\.?", "date of joining"), (r"^y\.?o\.?p\b\.?$", "Graduation year"),
+    (r"\bmob\.? no\b\.?", "mobile number"), (r"\bw\.?f\.?o\b\.?", "working from the office"), (r"\bw\.?f\.?h\b\.?", "working from home"),
+    (r"\bqual\b\.?", "qualification"), (r"\bcost to company \(ctc\)", "CTC"), (r"\bhand on (?=experience|exp)", "hands-on "), (r"\belastic (?:search|serach)\b", "Elasticsearch"),
     (r"\bjava script\b", "JavaScript"), (r"\btype script\b", "TypeScript"), (r"\bpower shell\b", "PowerShell"), (r"\bdev ops\b", "DevOps"),
     (r"\b(?:current|present) (?:organi[sz]ation|org)\b\.?", "current company"), (r"\bpresent (?=(?:company|employer|salary|ctc|location|address)\b)", "current "),
     (r"^(?:what is your )?(?:(?:year|yr) of (?:passing|passout|pass out|graduation|completion)|(?:passing|pass ?out|passed out|graduation) year)[ ?.]*$", "Graduation year"),
@@ -420,6 +427,19 @@ def negated(text: str, language: str = "en") -> bool | None:
     return bool(set(_words(folded)) & set(data.NEGATION[language].split()))
 
 
+def _city(text: str) -> tuple[str, set]:
+    """The text without foreign city names, and those cities in English ('a Monaco di Baviera' names no country)."""
+    folded, found = _fold(text), set()
+    for name in sorted(data.CITY_FORMS, key=len, reverse=True):
+        rx = _marker(re.escape(name))
+        if rx.search(folded):
+            found.add(data.CITY_FORMS[name])
+            folded = rx.sub(" ", folded)
+            if " " in name:
+                text = re.sub(re.escape(name), " ", text, flags=re.I)
+    return text, found
+
+
 def _countries(text: str) -> set:
     _load_countries()
     original = _words(text)
@@ -440,8 +460,29 @@ _COMMON_SKILLS = set("r c go rest safe express shell less flux lambda glue sales
                      "loki mocha soap swift rust ruby rails keras agile nexus cucumber athena oracle flask spark".split())
 
 
-def _named_skills(text: str) -> set:
-    return {ALIASES.get(w, w) for w in re.split(r"[\s,;:()?!/]+", _fold(text)) for w in [w.strip(".'\"")] if w in data.SKILLS and w not in _COMMON_SKILLS}
+# Case endings and particles that a language puts straight onto a product name: "z Dockerem", "Dockerの".
+_CASE_ENDINGS = {"pl": ("em", "iem", "a", "u", "ie", "owi", "om", "ami", "ach"), "cs": ("em", "u", "a", "ech"), "tr": ("de", "da", "te", "ta", "i", "in", "ile")}
+
+
+def _uninflected(word: str, language: str) -> str:
+    """'dockerem' -> 'docker'; the word itself when it is not a known skill with an ending of this language."""
+    if word in data.SKILLS or word in ALIASES or "'" in word[:-1] and (word := word.split("'")[0]) in data.SKILLS:
+        return word
+    stems = {word[:-len(e)] for e in _CASE_ENDINGS.get(language, ()) if word.endswith(e) and len(word) - len(e) >= 4}
+    known = {s for s in stems if (s in data.SKILLS or s in ALIASES) and s not in _COMMON_SKILLS and s not in data.WORDS}
+    return known.pop() if len(known) == 1 and word not in data.WORDS else word
+
+
+def _apart(text: str) -> str:
+    """'Dockerの実務' -> 'Docker の実務': a Latin name ends where another script starts."""
+    return re.sub(r"(?<=[A-Za-z0-9+#])(?=[\u0900-\u097f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])|(?<=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])(?=[A-Za-z0-9])", " ", text)
+
+
+def _named_skills(text: str, language: str = "en") -> set:
+    if language != "en":
+        words = [_uninflected(w.strip(".'\""), language) for w in re.split(r"[\s,;:()?!/]+", _fold(_apart(text)))]
+        return _named_skills(" ".join(words))
+    return {ALIASES.get(w, w) for w in re.split(r"[\s,;:()?!/]+", _fold(text)) for w in [w.strip(".'\"")] if w in data.SKILLS and w not in _COMMON_SKILLS and w not in data.WORDS}
 
 
 def _numbers(text: str) -> list:
@@ -458,9 +499,12 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
         out.append("negation differs")
     if _numbers(source) != _numbers(english):
         out.append("numbers differ")
-    if _countries(source) != _countries(english):
+    without_cities, cities = _city(source)
+    if cities != _city(english)[1]:
+        out.append("cities differ")
+    if _countries(without_cities) != _countries(english):
         out.append("countries differ")
-    if _named_skills(source) != _named_skills(english):
+    if _named_skills(source, language) != _named_skills(english):
         out.append("skills differ")
     if re.findall(r"[€$£₹]", source) != re.findall(r"[€$£₹]", english):
         out.append("currency differs")
@@ -469,15 +513,24 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
         units = {data.UNITS[language][w] for w in _words(folded) if w in data.UNITS[language]}
         if units != {m[1].lower() for m in _EN_UNIT_RX.finditer(english)}:
             out.append("time units differ")
+        def without(table, said):  # a hyphen joins the words of one expression too: "accepteriez-vous"
+            return _marker(table[language].replace(" ", "[ -]")).sub(" ", said) if language in table else said
+        plain = without(data.FIXED, folded)
         for name, (en, foreign) in data.FACTS.items():
-            if bool(re.search(en, low)) != bool(_marker(foreign[language]).search(folded)):
+            said = plain
+            if name == "consent":
+                if re.search(r"\bauthori[sz](?:ed|ation)\b", low):
+                    said = without(data.AUTHORIZED, said)
+                if re.search(r"\b(?:willing|open|ready|prepared) to\b", low):
+                    said = without(data.WILLING, said)
+            if bool(re.search(en, low)) != bool(_marker(foreign[language]).search(said)):
                 out.append(f"'{name}' differs")
     party = {w for w in _words(_fold(company)) if len(w) > 2}
     if party & set(_words(folded)) != party & set(_words(_fold(english))):
         out.append("company differs")
     known = _vocabulary().known
     for w in re.findall(r"(?<=[a-z,] )[A-Z][\w-]+", english):  # a name that is not in the source was invented
-        if w.casefold() not in known and _fold(w) not in _fold(source):
+        if w.casefold() not in known and _fold(w) not in _fold(source) and w not in cities:
             out.append(f"name not in the original: {w}")
     return out
 
@@ -604,6 +657,8 @@ def _skill_slot(value: str, language: str, vocabulary: _Vocabulary) -> str | Non
         name = translated.get(part)
         if not name and (part in data.SKILLS or part in ALIASES or part in vocabulary.named and part in _SKILL_WORDS):
             name = part
+        if not name and (stem := _uninflected(part, language)) != part:
+            name = stem
         if not name and part.isalpha():
             near, _, doubt = _nearest(part, vocabulary)
             name = near if near in _SKILL_WORDS and not doubt else None
@@ -624,7 +679,7 @@ def _pay_slot(value: str) -> list | None:
                 words = words[size:]
                 break
         else:
-            if words[0] not in ("in", "en", "em", "und", "et", "y", "e", "w"):
+            if words[0] not in ("in", "en", "em", "und", "et", "y", "e", "w", "me", "mein"):
                 return None
             words = words[1:]
     return out
@@ -682,6 +737,8 @@ def _lookup(text: str, vocabulary: _Vocabulary, languages=data.LANGUAGES) -> dic
     if len(text) > 400:
         return {}
     text = re.sub(r"(?<=[^\W\d_])(?:\((?:e|a|s|es|in|as|er|r|n)\)|[·*](?:e|in|s)\b)+", "", text)  # both genders: 'autorisé(e)'
+    text = re.sub(r"\b([^\W\d_]+?)(kenntnisse|sprachkenntnisse|sprachniveau|niveau)\b",
+                  lambda m: f"{m[1]} {m[2]}" if any(_fold(m[1]) in names.split() for names in data.LANGUAGE_NAMES.values()) else m[0], text, flags=re.I)
     folded, found = " " + _fold(text), {}
     spaced = re.sub(_GAP, " ", folded)  # same length, so a slot is read from the text with its punctuation
     words = frozenset(spaced.split())
@@ -786,7 +843,7 @@ def option_english(text: str, language: str) -> str:
         return ("Yes", "No")[pair.index(folded)] if folded in pair else ""
     if language not in data.OPTIONS:
         return ""
-    meaning = _option_table(language).get(folded)
+    meaning = _option_table(language).get(folded) or data.SHARED_OPTIONS.get(folded)
     if meaning:
         return meaning
     before, after = data.MORE[language]
@@ -795,6 +852,7 @@ def option_english(text: str, language: str) -> str:
         if rest.startswith(_fold(words) + " "):
             rest, prefix = rest[len(_fold(words)):].strip(), english + " "
             break
+    rest = re.sub(r"^(?:de|da|von|van|od|from) (?=\d+(?:[.,]\d+)? ?(?:-|–|bis|a|do|tot) ?\d)", "", rest)  # "De 3 a 6"
     for words, english in sorted(after.items(), key=lambda x: -len(x[0])):
         if f" {_fold(words)}" in rest:
             rest, suffix = rest.replace(_fold(words), " ").strip(), " " + english
@@ -867,6 +925,9 @@ RETRY_SEC, RETRY_MAX_SEC = 600, 86400
 _READY: set[str] = set()
 
 
+TRANSLATED = [0]  # how many translations this process has added: a reading made before may be better now
+
+
 def _store():
     c = core.db()
     if str(core.DB_PATH) not in _READY:
@@ -891,10 +952,86 @@ def cached_translation(text: str) -> str:
         return ""
 
 
+def _may_send(text: str) -> bool:
+    import question_english
+    return bool(text) and len(text) <= 1200 and not question_english._PRIVATE.search(text)
+
+
+def _keep(c, key: str, model: str, english: str, now: float) -> None:
+    if english:
+        TRANSLATED[0] += 1
+        c.execute("INSERT OR REPLACE INTO question_translation VALUES(?,?,?,?)", (key, model, english, now))
+        c.execute("DELETE FROM question_translation_retry WHERE source_hash=?", (key,))
+    else:
+        c.execute("INSERT INTO question_translation_retry VALUES(?,?,1,?) ON CONFLICT(source_hash) DO UPDATE SET "
+                  "model=excluded.model, tries=tries+1, retry_at=?+MIN(?, ?*(1<<MIN(tries,10)))",
+                  (key, model, now + RETRY_SEC, now, RETRY_MAX_SEC, RETRY_SEC))
+
+
+BATCH, BATCH_CHARS = 20, 5000
+
+
+def translate_missing(questions, seconds: float = 20) -> int:
+    """Translate the questions [(text, company)] that no local rule and no saved translation can read, many in one
+    request. Stops at `seconds`; a failure is retried after RETRY_SEC, so a slow or paused provider is asked once and not
+    once per question. -> how many translations were added."""
+    now, wanted, vocabulary = time.monotonic(), {}, _learned({})
+    for text, company in dict.fromkeys((str(q or ""), str(c or "")) for q, c in questions):
+        for part in (_clean(p) for p in text.split("|")):
+            if len(part) > (2 if part.isascii() else 1) and _may_send(part) and not _PLACEHOLDER_RX.fullmatch(part):
+                result = _segment(part, "", company, vocabulary)
+                if result.source == "none" and result.language != "en":
+                    wanted[source_hash(part)] = part
+    if not wanted:
+        return 0
+    added = 0
+    try:
+        import llm
+        import question_english
+        cfg = llm.cfg()
+        if not question_english._approved(cfg):
+            return 0
+        with _store() as c:
+            known = {r[0] for r in c.execute("SELECT source_hash FROM question_translation UNION SELECT source_hash FROM "
+                                             "question_translation_retry WHERE retry_at>?", (time.time(),))}
+        todo = [part for key, part in wanted.items() if key not in known]
+        while todo and time.monotonic() - now < seconds:
+            size = 1
+            while size < min(BATCH, len(todo)) and sum(map(len, todo[:size + 1])) <= BATCH_CHARS:
+                size += 1
+            batch, todo = todo[:size], todo[size:]
+            if len(batch) == 1:
+                added += bool(_translate(batch[0]))
+                continue
+            try:
+                found, failed = question_english._translate_batch(batch), False
+            except Exception as exc:  # noqa: BLE001
+                _log.info("Question translation failed: %s", type(exc).__name__)
+                found, failed = [""] * len(batch), True
+            found = [en if en and _english_share(en, _vocabulary()) >= .5 else "" for en in found]
+            with _store() as c:
+                for part, english in zip(batch, found):
+                    _keep(c, source_hash(part), str(cfg["model"]), english, time.time())
+            added += sum(map(bool, found))
+            if failed:
+                break
+    except Exception as exc:  # translation is optional and must never stop a form
+        _log.warning("Question translation unavailable: %s", type(exc).__name__)
+    return added
+
+
+def is_foreign(question: str, options=(), company: str = "") -> bool:
+    """Written in a language other than English, also when nobody can say which one."""
+    read = canonical(question, options, {"company": company})
+    if read.language == "en" or read.source == "bilingual":
+        return False
+    return read.language != "und" or any(ch.isalpha() and not ch.isascii() for ch in read.original)
+
+
 def _translate(text: str) -> str:
     """Translate with the model question_english already uses and approves. Only the question text is sent."""
     import question_english
-    if not text or len(text) > 1200 or question_english._PRIVATE.search(text):
+    if not _may_send(text):
         return ""
     key = source_hash(text)
     try:
@@ -917,13 +1054,7 @@ def _translate(text: str) -> str:
         if english and _english_share(english, _vocabulary()) < .5:
             english = ""  # not English: a failed translation
         with _store() as c:
-            if english:
-                c.execute("INSERT OR REPLACE INTO question_translation VALUES(?,?,?,?)", (key, model, english, now))
-                c.execute("DELETE FROM question_translation_retry WHERE source_hash=?", (key,))
-            else:
-                c.execute("INSERT INTO question_translation_retry VALUES(?,?,1,?) ON CONFLICT(source_hash) DO UPDATE SET "
-                          "model=excluded.model, tries=tries+1, retry_at=?+MIN(?, ?*(1<<MIN(tries,10)))",
-                          (key, model, now + RETRY_SEC, now, RETRY_MAX_SEC, RETRY_SEC))
+            _keep(c, key, model, english, now)
         return english
     except Exception as exc:  # translation is optional and must never stop a form
         _log.warning("Question translation unavailable: %s", type(exc).__name__)
@@ -975,10 +1106,16 @@ def canonical(question: str, options=(), context: dict | None = None) -> Canonic
     vocabulary = _learned(context)
     parts = [p.strip() for p in original.split("|")]
     segments = [parts[0], *(p for p in parts[1:] if p and not _PLACEHOLDER_RX.fullmatch(_clean(p)))]
-    results = [_segment(p, hint, company, vocabulary) for p in segments]
+    formats = [_DATE_FORMAT_RX.search(p) for p in segments]
+    results = [_segment(_DATE_FORMAT_RX.sub(" ", p) if m else p, hint, company, vocabulary) for p, m in zip(segments, formats)]
     for i, (segment, result) in enumerate(zip(segments, results)):
-        if result.source == "none" and result.language != "en" and len(_clean(segment)) > 2:
+        if result.source == "none" and result.language != "en" and len(_clean(segment)) > (2 if _clean(segment).isascii() else 1):
             results[i] = _from_translation(result, _clean(segment), company, bool(context.get("allow_model")))
+    for i, m in enumerate(formats):
+        if m and results[i].source != "translation" and not _DATE_FORMAT_RX.search(results[i].text):
+            month_first = m[1].lower() == "mm"
+            shown = m[2].join(("MM", "DD") if month_first else ("DD", "MM")) + m[2] + ("YYYY" if len(m[4]) == 4 else "YY")
+            results[i] = replace(results[i], text=f"{results[i].text} ({shown})".strip())
     first = results[0]
     kind = category(" ".join(r.text for r in results))
     confidence = min(r.confidence for r in results)
@@ -1022,8 +1159,14 @@ def _segment(text: str, hint: str, company: str, vocabulary: _Vocabulary) -> Can
         if likely in found:
             return _checked(base, label, found[likely], likely, "table", 0.9, (), company)
         return replace(base, language="und", confidence=0.4, source="none", reasons=("the words mean different things in different languages",))
-    if english and _english_share(english.text, vocabulary) == 1 and not set(_words(_fold(label))) & _foreign_words():
-        return english
+    if english:  # a word that an abbreviation rule read ("Mob. no.") is no evidence of another language
+        repaired = {w for a, _ in english.corrections for w in _words(_fold(a))}
+        if _english_share(english.text, vocabulary) == 1 and not (set(_words(_fold(label))) - repaired) & _foreign_words():
+            return english
+    if script and len(label) < 30:
+        import question_english
+        if known := question_english.english(label):
+            return _checked(base, label, known, script, "table", 0.9, (), company)
     two = _bilingual(base, label, script, hint, company, vocabulary)
     if two:
         return two

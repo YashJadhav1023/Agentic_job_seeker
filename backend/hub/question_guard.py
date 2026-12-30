@@ -161,6 +161,7 @@ def use_matcher(matcher=None) -> None:
 _READINGS: dict[tuple, Reading] = {}
 # A reading that is not certain is looked at again: a translation can arrive later. key -> (until, with the model, reading)
 _UNSURE: dict[tuple, tuple] = {}
+_READ_AT: dict[tuple, int] = {}  # the translations known at that time; a new one may be the missing one
 _UNSURE_SEC, _UNTRANSLATED_SEC = 60, 600
 _SAVED_TRANSLATIONS = 2  # saved questions in another language that one new question may have translated
 _TRUSTED, _READABLE = .85, .7  # below _TRUSTED the owner confirms, below _READABLE only the original wording counts
@@ -172,7 +173,12 @@ def read(question: str, company: str = "", *, allow_model: bool = False) -> Read
     if key in _READINGS:
         return _READINGS[key]
     until, with_model, held = _UNSURE.get(key, (0.0, False, None))
-    if held and time.monotonic() < until and (with_model or not allow_model):
+    try:
+        from question_canonical import TRANSLATED
+        added = TRANSLATED[0]
+    except Exception:  # noqa: BLE001 - optional
+        added = 0
+    if held and _READ_AT.get(key) == added and time.monotonic() < until and (with_model or not allow_model):
         return held
     try:
         from question_canonical import canonical
@@ -187,7 +193,10 @@ def read(question: str, company: str = "", *, allow_model: bool = False) -> Read
         _UNSURE, (time.monotonic() + (_UNTRANSLATED_SEC if allow_model else _UNSURE_SEC), allow_model, out))
     if len(store) >= 4096:
         store.clear()
+        _READ_AT.clear()
     store[key] = value
+    if store is _UNSURE:
+        _READ_AT[key] = added
     return out
 
 
@@ -797,6 +806,13 @@ def ask_many(ask_user, questions: list[dict], *, job: dict, on_reply=None) -> li
                 out[i] = put([(i, p["shown"], p["options"], p["meta"])])[0]
             tell(i, out[i])
         return out
+    # The same question in two wordings on one page: only the first is shown, its answer fills the other.
+    twins: dict[int, int] = {}
+    for n, i in enumerate(open_):
+        first = next((j for j in open_[:n] if j not in twins and _one_question(prepared[j], prepared[i], job)), None)
+        if first is not None:
+            twins[i] = first
+    open_ = [i for i in open_ if i not in twins]
     raws = put([(i, prepared[i]["first"], prepared[i]["first_options"], prepared[i]["first_meta"]) for i in open_])
     refused = []
     for i, raw in zip(open_, raws):
@@ -809,7 +825,23 @@ def ask_many(ask_user, questions: list[dict], *, job: dict, on_reply=None) -> li
         for i, raw in zip(refused, put([(i, prepared[i]["shown"], prepared[i]["options"], prepared[i]["meta"]) for i in refused])):
             out[i] = raw
             tell(i, raw)
+    for i, first in twins.items():
+        p = prepared[i]
+        if p["covered"] and attention._is_covered(p["covered"], True):
+            out[i] = attention.RELEASED
+        elif str(out[first] or "").strip():  # answered, but this field cannot take that answer
+            out[i], again = _received(p, put([(i, p["first"], p["first_options"], p["first_meta"])])[0], job)
+            if again:
+                out[i] = put([(i, p["shown"], p["options"], p["meta"])])[0]
+        tell(i, out[i])
     return out
+
+
+def _one_question(a: dict, b: dict, job: dict) -> bool:
+    if any(p["meta"].get("group") or p["meta"].get("multi") for p in (a, b)) or not _same_choices(a["own"], b["own"]):
+        return False
+    here = {"company": a["company"], "location": job.get("location") or ""}
+    return compare(Question(b["label"], **here), Question(a["label"], **here)) == SAME
 
 
 def _received(p: dict, raw, job: dict) -> tuple:

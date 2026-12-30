@@ -166,6 +166,9 @@ def test_unverified_route_names_the_page_and_the_detail_that_differs(candidate, 
         assert not db.execute("SELECT apply_url FROM jobs WHERE id=?", (job,)).fetchone()[0]  # only the owner trusts it
         listed = selected_apply.decorate([dict(db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone())])[0]
     assert listed["display"]["url"] == PAGE
+    with core.db() as db:
+        run_id = db.execute("SELECT run_id FROM application_tasks WHERE job_id=?", (job,)).fetchone()[0]
+    assert core.application_outcomes(run_id)[0]["display"]["url"] == PAGE  # Runs opens the same page
 
 
 def test_copilot_opens_and_fills_the_page_the_owner_checks(candidate, monkeypatch):  # noqa: F811
@@ -228,6 +231,7 @@ def test_nothing_sent_lists_the_missing_answers():
     item = review_inbox.items()[0]
     assert item["need"] == "answer" and item["not_sent"] is True and item["missing"] == asked
     assert item["reason"] == "Not sent: 2 answers missing."
+    assert review_inbox.missing_labels({"missing_questions": asked + asked[:1]}) == asked
 
 
 @pytest.fixture

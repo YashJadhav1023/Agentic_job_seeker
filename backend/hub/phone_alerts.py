@@ -161,6 +161,6 @@ def result_page(result: dict) -> str:
         return message_page("This request has expired",
                             "The bot moved on, but your answer is saved for future applications.")
     if result.get("already_answered"):
-        return message_page("Already answered", "An answer to this question was received before. It was not changed.")
+        return message_page("Already answered", "An answer to this question was received before. Nothing was changed.")
     return message_page("This request has expired",
                         "It is already answered or the time ran out. Nothing was changed.")

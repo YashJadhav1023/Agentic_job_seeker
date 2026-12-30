@@ -1318,6 +1318,10 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
             or (r["state"] == "requires_input" and data.get("status") == "unresolved"
                 and code not in ("step_stuck", "resume_not_selected", "mail_challenge_busy") + NOT_SENT_CODES)
         )
+        page = ""
+        if code in _COMPANY_SITE_CODES and data.get("external_evidence"):
+            import selected_apply  # the employer page the board posting names, not the board itself
+            page = selected_apply.advertised_employer_page(r["method"], data, r["target_url"] or "")
         out.append({
             **data,
             "task_id": r["id"],
@@ -1325,7 +1329,7 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
             "title": r["title"] or "",
             "company": r["company"] or "",
             "state": r["state"],
-            "display": application_display(r["state"], data, url=r["target_url"] or ""),
+            "display": application_display(r["state"], data, url=page or r["target_url"] or ""),
             "needs_answer": needs_answer,
             "application_method": r["method"],
             "dry_run": bool(r["dry_run"]),

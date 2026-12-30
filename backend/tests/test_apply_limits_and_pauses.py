@@ -228,6 +228,7 @@ class Form:
     def __init__(self, bot, steps, stuck=False, resume=False):
         self.bot, self.steps, self.at, self.stuck, self.resume = bot, steps, 0, stuck, resume
         self.pressed, self.uploads, self.filled, self.sent = [], 0, [], False
+        self.ignores = ()  # labels of fields the page does not keep an answer in
 
     def execute_script(self, script, *args):
         if script == self.bot._LABELS_JS:
@@ -236,6 +237,8 @@ class Form:
             return {"text": f"step {self.at}{' sent' if self.sent else ''} cv.pdf", "errors": [], "resume": self.resume}
         if script == self.bot._FILL_JS:
             self.filled.append(args[1])
+            for f, a in zip(self.steps[self.at][0], args[1]):
+                f["filled"] = f["filled"] or bool(str(a).strip()) and f["label"] not in self.ignores
         return 0
 
     def find_element(self, by, selector):
@@ -265,6 +268,14 @@ def test_bot_recognises_buttons_by_text_and_uploads_the_resume_once(bot):
     form = Form(bot, [([], "Next"), ([], "Review"), ([], "Submit")])
     assert bot.handle_easy_apply_modal(form, "Engineer @ Example") is True
     assert form.pressed == ["Next", "Review", "Submit"] and form.uploads == 1
+
+
+def test_bot_never_submits_a_field_that_did_not_take_its_answer(bot, monkeypatch):
+    monkeypatch.setattr(bot.hub_answers, "answer", lambda *a: "No")
+    form = Form(bot, [([field("Do you hold any other offers?"), field("Nickname (optional)")], "Submit")])
+    form.ignores = ("Do you hold any other offers?", "Nickname (optional)")
+    assert bot.handle_easy_apply_modal(form, "Engineer @ Example") is False
+    assert form.pressed == ["dismiss"] and bot.reviews == [["Do you hold any other offers?"]]
 
 
 def test_bot_keeps_the_resume_linkedin_already_selected(bot):

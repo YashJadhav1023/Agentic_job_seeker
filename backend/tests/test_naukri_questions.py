@@ -440,3 +440,15 @@ def test_b50_browser_error_after_the_drawer_is_checked_once_on_the_posting(brows
         ctx.close()
     assert r["status"] == "applied" and r["submission_confirmed"], (r["status"], r["reason"])
     assert clicks == "1"
+
+
+def test_an_answer_that_took_longer_than_the_drawer_budget_is_still_sent(page, F, monkeypatch):
+    """Owner time is not the bot's work: a question promises 15 minutes, the drawer budget is three."""
+    monkeypatch.setattr(nq, "OVERALL_SEC", 6.0)
+    page.set_content(drawer_page([{"q": LICENCE_Q, "type": "radio", "options": ["Yes", "No"]}]))
+
+    def slow_owner(question, options):
+        page.wait_for_timeout(7000)
+        return "No"
+    out = nq.answer_drawer(page, F, JOB, ask_user=slow_owner, stop=lambda: False)
+    assert out["status"] == "applied" and page.evaluate("window.sent") == ["No"], out

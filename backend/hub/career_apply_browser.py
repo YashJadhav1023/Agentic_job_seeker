@@ -4061,8 +4061,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if resume_step and d.get("linkedin_resume"):
                     continue
                 act, val, note = decide(d, F_plan, job_ctx, ask)
-                if act == "upload" and intent(d) == "resume" and d.get("resume_done") and _resume_still_held(scope, d, val):
-                    continue  # a dropzone that read the file and cleared itself: a second upload would be judged failed
+                fname = Path(str(val)).name.strip().lower() if val else ""
+                lbl_l = (d.get("label") or "").lower()
+                already_replace = (
+                    not d.get("required")
+                    and bool(fname)
+                    and bool(re.search(rf"(?<![a-z0-9._-]){re.escape(fname)}(?![a-z0-9._-])", lbl_l))
+                    and bool(re.search(r"\breplace\b", lbl_l))
+                )
+                if act == "upload" and intent(d) == "resume" and (d.get("resume_done") or already_replace) and _resume_still_held(scope, d, val):
+                    continue  # a dropzone that already holds the resume (or cleared its input after parsing)
                 if platform == "linkedin" and act == "upload":
                     if resume_step:  # the resume step already chose the resume; a second resume control is unexpected
                         res.update(status="unresolved", reason_code="resume_not_selected",
@@ -4196,6 +4204,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         return res
                     loc = scope.locator(f'[data-ajs="{cd["i"]}"]').first
                     loc.fill(reply, timeout=6000)
+                    try:
+                        loc.evaluate("""e => {
+                          for (const ev of ['input', 'change', 'keyup']) {
+                            e.dispatchEvent(new Event(ev, {bubbles: true}));
+                          }
+                          e.blur();
+                        }""", timeout=2000)
+                        page.wait_for_timeout(200)
+                    except Exception:  # noqa: BLE001
+                        pass
                     if loc.input_value() != reply:
                         res.update(status="captcha", reason_code="captcha_timeout",
                                    reason="Captcha not answered in time")
@@ -4417,7 +4435,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 except Exception:  # noqa: BLE001
                     pass
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
-                res.update(status="unconfirmed", reason="no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else ""))
+                try:
+                    after_btns = _buttons(scope)
+                except Exception:  # noqa: BLE001 - page may have navigated or closed after Submit
+                    after_btns = []
+                submit_disabled_after = any(
+                    _nav_kind(b, platform, kind) == "submit" and b.get("disabled")
+                    and norm(b.get("text")) == norm(submit.get("text"))
+                    for b in after_btns
+                )
+                reason = "no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else "")
+                if submit_disabled_after:
+                    reason += "; submit button appeared disabled"
+                    res["submit_button_disabled_after"] = True
+                res.update(status="unconfirmed", reason=reason)
                 if (ROOT / "data" / "STOP").exists():
                     res["reason"] = "kill switch requested after Submit; no emailed code was entered"
                 return res

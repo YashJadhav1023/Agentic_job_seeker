@@ -674,8 +674,14 @@ FIELD_ERRORS_JS = r"""() => {
         if (grp.boxes.some(x => x.checked)) return '';
         return ('select at least one option for ' + grp.q).slice(0,180);
       }
-      return ((e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.name || e.id || 'field') + ': '
-        + (e.validationMessage || 'invalid value')).slice(0,180); })
+      const ab = (e.getAttribute('aria-labelledby') || '').split(/\s+/)
+        .map(id => { const node = document.getElementById(id); return node ? txt(node) : ''; }).filter(Boolean).join(' ');
+      const wrap = e.closest('fieldset,[class*=form-group],[class*=formField],[data-automation-id*=formField],[class*=field-entry],[class*=fieldWrapper],[class*=field-wrapper]');
+      const soleCtrl = wrap && wrap.querySelectorAll('input:not([type=hidden]),select,textarea').length === 1;
+      const wrapLblNode = soleCtrl ? wrap.querySelector('legend,label:not(:has(input)):not(:has(select)):not(:has(textarea))') : null;
+      const wrapLbl = wrapLblNode ? txt(wrapLblNode) : '';
+      const fieldName = (e.labels?.[0]?.innerText || e.getAttribute('aria-label') || ab || wrapLbl || e.name || e.id || 'field').replace(/\s+/g, ' ').trim();
+      return (fieldName + ': ' + (e.validationMessage || 'invalid value')).slice(0,180); })
     .filter(Boolean)
     .filter((m, i, a) => a.indexOf(m) === i).slice(0,5);
 }

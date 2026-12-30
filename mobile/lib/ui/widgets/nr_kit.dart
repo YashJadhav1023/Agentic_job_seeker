@@ -940,6 +940,35 @@ class NrLink extends StatelessWidget {
   }
 }
 
+/// "Cancel" in a header while jobs are being ticked. It stands in the place of
+/// the icons, so it takes their colour and not the one of a link.
+class NrHeaderCancel extends StatelessWidget {
+  const NrHeaderCancel({super.key, required this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    enabled: onPressed != null,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+      onTap: onPressed,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: s48, minWidth: s48),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text(
+            'Cancel',
+            style: nrType(context, NrType.text, strong: true),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Orange "needs you" dot. The ring in the colour of a card shows it on any
 /// background.
 class NrDot extends StatelessWidget {
@@ -1078,11 +1107,19 @@ class NrSection extends StatelessWidget {
 /// Rows on one card with hairlines between them: [NrListRow], [NrSwitchRow],
 /// [NrDisclosure] or a widget of your own.
 class NrGroup extends StatelessWidget {
-  const NrGroup({super.key, required this.children, this.dividerIndent});
+  const NrGroup({
+    super.key,
+    required this.children,
+    this.dividerIndent,
+    this.band,
+  });
   final List<Widget> children;
 
   /// Start of the hairline. When not set it follows the text of the rows.
   final double? dividerIndent;
+
+  /// Place of a row with its own colour, whose edge needs no hairline.
+  final int? band;
 
   @override
   Widget build(BuildContext context) {
@@ -1108,7 +1145,7 @@ class NrGroup extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var i = 0; i < children.length; i++) ...[
-                if (i > 0)
+                if (i > 0 && i != band && i - 1 != band)
                   Divider(
                     indent: math.min(
                       indentOf(children[i - 1]),
@@ -2156,6 +2193,7 @@ class NrNeedsYou extends StatelessWidget {
     this.onSecondary,
     this.secondaryKey,
     this.titleType = NrType.display,
+    this.quiet = false,
   });
 
   final String title;
@@ -2179,6 +2217,9 @@ class NrNeedsYou extends StatelessWidget {
   /// Pass `title` when something else on the screen has the largest size.
   final NrType titleType;
 
+  /// Pass true while another button on the screen is the filled one.
+  final bool quiet;
+
   @override
   Widget build(BuildContext context) {
     final stack = secondaryLabel == null || nrLargeText(context);
@@ -2187,7 +2228,7 @@ class NrNeedsYou extends StatelessWidget {
       label: actionLabel,
       onPressed: onAction,
       busy: busy,
-      kind: NrButtonKind.needsYou,
+      kind: quiet ? NrButtonKind.needsYouPlain : NrButtonKind.needsYou,
       expand: stack,
     );
     final second = secondaryLabel == null

@@ -299,6 +299,43 @@ void main() {
       expect(find.text('Saved form answers'), findsOne);
     });
 
+    testWidgets('the whole warning can be read on a small phone at 2x', (
+      t,
+    ) async {
+      _size(t, const Size(320, 640));
+      await t.pumpWidget(
+        _app(
+          Consumer(
+            builder: (context, ref, _) => TextButton(
+              onPressed: () => confirmAutomaticModeOff(context, ref),
+              child: const Text('go'),
+            ),
+          ),
+          status: {..._idle, 'runs': null},
+          scale: 2,
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      final window = find.byType(AlertDialog);
+      final words = find.descendant(
+        of: window,
+        matching: find.textContaining('Nothing is applied or emailed'),
+      );
+      expect(words, findsOne);
+      await t.drag(
+        find.descendant(of: window, matching: find.byType(Scrollable)).first,
+        const Offset(0, -2000),
+      );
+      await t.pumpAndSettle();
+      final last = t.getRect(words).bottom;
+      expect(find.text('Keep it on').hitTestable(), findsOne);
+      expect(find.text('Turn off').hitTestable(), findsOne);
+      expect(last, lessThan(t.getRect(find.text('Keep it on')).top));
+      expect(t.takeException(), isNull);
+    });
+
     for (final (name, runs, asks) in [
       (
         'work is running',
@@ -455,6 +492,41 @@ void main() {
       await t.tap(find.descendant(of: choice, matching: find.text('Clear')));
       await t.pumpAndSettle();
       expect(save, findsNothing);
+    });
+
+    testWidgets('one filled button: Save while there is something to save', (
+      t,
+    ) async {
+      _size(t, const Size(390, 844));
+      await t.pumpWidget(_app(const ProfileEditorScreen()));
+      await t.pumpAndSettle();
+      List<NrButtonKind> filled() => [
+        for (final b in t.widgetList<NrButton>(find.byType(NrButton)))
+          if (const {
+            NrButtonKind.primary,
+            NrButtonKind.needsYou,
+          }.contains(b.kind))
+            b.kind,
+      ];
+      expect(filled(), [NrButtonKind.needsYou]);
+
+      final page = find.text('Contact and location');
+      await t.scrollUntilVisible(
+        page,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(t.element(page), alignment: .5);
+      await t.pumpAndSettle();
+      await t.tap(page);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).first, 'Another Person');
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('save-profile')), findsOne);
+      expect(find.byType(NrNeedsYou), findsOne);
+      expect(filled(), [NrButtonKind.primary]);
     });
 
     testWidgets('with large text the answers stand under the question', (

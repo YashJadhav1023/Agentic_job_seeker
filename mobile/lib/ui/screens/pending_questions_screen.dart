@@ -204,6 +204,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Remove question?'),
         content: const Text(
           'Remove this pending question? Use this for a duplicate or leftover row when a country-specific answer already exists.',

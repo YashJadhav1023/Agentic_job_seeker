@@ -101,6 +101,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text('Remove ${doc['label'] ?? docType}?'),
         content: const Text(
           'The file is deleted from your server. You can upload it again later.',

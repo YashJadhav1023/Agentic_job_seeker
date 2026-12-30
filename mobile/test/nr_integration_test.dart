@@ -81,6 +81,28 @@ void main() {
     expect(found, isEmpty);
   });
 
+  test('no window cuts its own warning: every one of them scrolls', () {
+    final cut = <String>[];
+    for (final file in Directory(
+      'lib/ui',
+    ).listSync(recursive: true).whereType<File>()) {
+      final code = file.readAsStringSync();
+      for (final start in RegExp(r'\bAlertDialog\(').allMatches(code)) {
+        var depth = 1;
+        var end = start.end;
+        while (depth > 0) {
+          depth += switch (code[end++]) { '(' => 1, ')' => -1, _ => 0 };
+        }
+        final window = code.substring(start.start, end);
+        if (!window.contains('scrollable: true') &&
+            !window.contains('SingleChildScrollView')) {
+          cut.add('${file.path}: ${window.substring(0, 80)}');
+        }
+      }
+    }
+    expect(cut, isEmpty);
+  });
+
   testWidgets('a label stands above its field and is read with it', (
     tester,
   ) async {
@@ -101,6 +123,20 @@ void main() {
       isSemantics(isTextField: true, label: 'Web address'),
     );
     semantics.dispose();
+  });
+
+  testWidgets('no hairline touches a coloured row', (tester) async {
+    for (final (band, lines) in [(null, 2), (0, 1), (1, 0), (2, 1)]) {
+      await tester.pumpWidget(
+        _page([
+          NrGroup(
+            band: band,
+            children: const [Text('one'), Text('two'), Text('three')],
+          ),
+        ]),
+      );
+      expect(find.byType(Divider), findsNWidgets(lines), reason: '$band');
+    }
   });
 
   testWidgets('a row with a time has no arrow, a row without one has', (

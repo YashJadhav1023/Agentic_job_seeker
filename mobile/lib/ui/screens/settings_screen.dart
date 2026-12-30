@@ -415,6 +415,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: Text('Disconnect ${_siteLabels[platform] ?? platform}?'),
           content: const Text(
             'The saved login session is deleted from your server. You can link it again any time.',
@@ -1714,6 +1715,7 @@ class _ServerFormState extends ConsumerState<_ServerForm> {
         confirm = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
+            scrollable: true,
             title: const Text('Server address changed'),
             content: Text(
               'Your saved server changed from $savedOrigin to $newOrigin.\n\n'

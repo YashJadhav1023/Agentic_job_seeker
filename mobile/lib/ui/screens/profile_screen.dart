@@ -1019,6 +1019,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: const Text('Confirm your application profile'),
           content: const Text(
             'Enable this only after reviewing your resume, contact details, salary and notice period. '
@@ -1062,6 +1063,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: const Text('Send real applications?'),
           content: Text(
             'Full Autopilot will send real applications $every, $limit. '
@@ -1687,6 +1689,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           ? '1 detail is missing'
           : '${missing.length} details are missing',
       titleType: NrType.title,
+      // Save profile is the filled button while there is something to save.
+      quiet: _canSave || _saving,
       message:
           '${total - missing.length} of $total filled in. Job forms often ask for these.',
       actionLabel: useResume
@@ -2546,33 +2550,41 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final internNote = internNames.isNotEmpty
         ? ' (${internYrs.isNotEmpty ? '$internYrs yrs ' : ''}internship: ${internNames.join(', ')})'
         : '';
+    // As far in as the help text of a field.
+    const under = EdgeInsetsDirectional.only(start: s16);
     if (_prefilledExpFromResume && _experienceYearsCtrl.text.trim() == est) {
       return [
         const SizedBox(height: s8),
-        _quiet(
-          'Pre-filled from your resume$internNote. Not saved until you tap Save profile.',
+        Padding(
+          padding: under,
+          child: _quiet(
+            'Pre-filled from your resume$internNote. Not saved until you tap Save profile.',
+          ),
         ),
       ];
     }
     return [
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        children: [
-          _quiet(resumeExperienceLabel(est, internNote)),
-          // Nothing to take over when the field already says the same.
-          if (_experienceYearsCtrl.text.trim() != est)
-            TextButton(
-              style: TextButton.styleFrom(padding: EdgeInsets.zero),
-              onPressed: (_saving || _syncingResume)
-                  ? null
-                  : () => setState(() {
-                      _experienceYearsCtrl.text = est;
-                      _prefilledExpFromResume = false;
-                    }),
-              child: const Text('Use this'),
-            ),
-        ],
+      Padding(
+        padding: under,
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            _quiet(resumeExperienceLabel(est, internNote)),
+            // Nothing to take over when the field already says the same.
+            if (_experienceYearsCtrl.text.trim() != est)
+              TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: (_saving || _syncingResume)
+                    ? null
+                    : () => setState(() {
+                        _experienceYearsCtrl.text = est;
+                        _prefilledExpFromResume = false;
+                      }),
+                child: const Text('Use this'),
+              ),
+          ],
+        ),
       ),
     ];
   }
@@ -2915,6 +2927,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete saved question?'),
         content: Text('Remove the saved answer to "$question"?'),
         actions: [

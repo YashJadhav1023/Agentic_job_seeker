@@ -1172,6 +1172,69 @@ class JobCard extends StatelessWidget {
   }
 }
 
+/// Grey bars in the shape of [JobCard], so that the list does not jump when
+/// the jobs arrive.
+class JobListSkeleton extends StatelessWidget {
+  const JobListSkeleton({super.key, this.rows = 6});
+  final int rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final stacked = nrVeryLargeText(context);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    Widget bar(double line, double factor, {double height = 12}) => SizedBox(
+      height: line * scale,
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: FractionallySizedBox(
+          widthFactor: factor,
+          child: NrSkeleton(height: height),
+        ),
+      ),
+    );
+    return Semantics(
+      container: true,
+      label: 'Loading',
+      child: NrGroup(
+        dividerIndent: JobCard.indentOf(context),
+        children: [
+          for (var i = 0; i < rows; i++)
+            Padding(
+              padding: const EdgeInsets.all(s16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!stacked) ...[
+                    SizedBox(
+                      width: nrLargeText(context) ? s64 : s48,
+                      child: Column(
+                        children: [
+                          bar(24, 1, height: s16),
+                          bar(16, .75),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: s16),
+                  ],
+                  Expanded(
+                    child: Column(
+                      children: [
+                        if (stacked) bar(24, .4, height: s16),
+                        bar(24, i.isEven ? .7 : .85, height: s16),
+                        bar(16, i.isEven ? .85 : .6),
+                        bar(16, i.isEven ? .6 : .7),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A job that needs the owner but came without what is needed: looks it up in
 /// the review list, else says what is known.
 class _JobReviewBridge extends ConsumerWidget {

@@ -1545,6 +1545,11 @@ class _FirstSteps extends StatelessWidget {
       null => _StepLook.unknown,
       false => first ? _StepLook.open : _StepLook.later,
     };
+    final looks = [
+      s == null ? _StepLook.open : _StepLook.done,
+      look(s == null ? false : s.hasResume, s != null),
+      look(s == null ? false : s.hasSite, s != null && s.hasResume != false),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1568,10 +1573,11 @@ class _FirstSteps extends StatelessWidget {
               ? const ValueKey('not-connected-card')
               : const ValueKey('home-setup'),
           dividerIndent: 72,
+          band: looks.indexOf(_StepLook.open),
           children: [
             _StepRow(
               number: 1,
-              look: s == null ? _StepLook.open : _StepLook.done,
+              look: looks[0],
               title: s == null ? 'Connect the app' : 'App connected',
               text: 'You need a web address and an access code from whoever set up your server.',
               later: '',
@@ -1581,19 +1587,8 @@ class _FirstSteps extends StatelessWidget {
                   GoRouter.maybeOf(context)
                       ?.push('/settings?focus=server&from=start'),
             ),
-            _ResumeStep(
-              s,
-              look(s == null ? false : s.hasResume, s != null),
-              onRefresh,
-            ),
-            _SiteStep(
-              s,
-              look(
-                s == null ? false : s.hasSite,
-                s != null && s.hasResume != false,
-              ),
-              onRefresh,
-            ),
+            _ResumeStep(s, looks[1], onRefresh),
+            _SiteStep(s, looks[2], onRefresh),
           ],
         ),
         if (s == null) ...[

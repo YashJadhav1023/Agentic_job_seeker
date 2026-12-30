@@ -107,6 +107,39 @@ void main() {
       expect(find.text('bar'), findsOneWidget);
     });
 
+    testWidgets('what is on a bar stays when the blur comes and goes', (
+      tester,
+    ) async {
+      _phone(tester);
+      const field = TextField(key: ValueKey('on the bar'));
+      Widget page({bool glass = true}) => _page(
+        glass: glass,
+        header: const NrHeader(
+          title: 'Jobs',
+          back: false,
+          actions: [SizedBox(width: 160, child: field)],
+        ),
+      );
+      await tester.pumpWidget(page());
+      await tester.enterText(find.byType(TextField), 'kept');
+      final state = tester.state(find.byType(EditableText));
+      final list = Scrollable.of(tester.element(find.text('row 3'))).position;
+      for (final at in [200.0, 0.0, 200.0]) {
+        list.jumpTo(at);
+        await tester.pump();
+        expect(_blurs(), at == 0 ? 0 : 1);
+        expect(tester.state(find.byType(EditableText)), same(state));
+      }
+      await tester.pumpWidget(page(glass: false));
+      expect(_blurs(), 0);
+      expect(tester.state(find.byType(EditableText)), same(state));
+      expect(find.text('kept'), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode,
+        predicate<FocusNode>((node) => node.hasFocus),
+      );
+    });
+
     testWidgets('a sheet in a tab: two blurs at most and no navigation', (
       tester,
     ) async {

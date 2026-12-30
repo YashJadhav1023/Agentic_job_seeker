@@ -75,6 +75,7 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Dismiss this message?'),
         content: const Text(
           'It will be hidden from your to-review list. Nothing is sent.',

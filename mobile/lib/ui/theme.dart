@@ -583,6 +583,8 @@ class AppTheme {
     );
     OutlineInputBorder field(Color color, [double width = 1]) =>
         OutlineInputBorder(
+          // The label stands above the field, so the words start at 16.
+          gapPadding: 0,
           borderRadius: BorderRadius.circular(radiusObject),
           borderSide: BorderSide(color: color, width: width),
         );

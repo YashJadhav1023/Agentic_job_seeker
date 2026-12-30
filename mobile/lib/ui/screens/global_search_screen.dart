@@ -180,6 +180,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
       await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
+          scrollable: true,
           title: const Text('Apply to new matches automatically?'),
           content: const Text(
             'This search can submit forms and send application emails for matching jobs using your saved resume and profile. You can follow the actual outcome of each application in Progress.',
@@ -1382,8 +1383,7 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
             ? [
                 Padding(
                   padding: const EdgeInsets.only(right: s16),
-                  child: NrLink(
-                    'Cancel',
+                  child: NrHeaderCancel(
                     onPressed: _applying ? null : _leaveSelection,
                   ),
                 ),

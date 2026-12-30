@@ -150,6 +150,24 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             ),
   };
 
+  /// Every group is known to be empty: nothing to choose between and nothing to
+  /// search. False while a number is missing or the server was not reached.
+  bool _nothingAnywhere(
+    Map<String, int?> counts,
+    AsyncValue<Map<String, dynamic>> result,
+  ) {
+    final review = ref.watch(reviewProvider).value;
+    final waiting = review?['counts'];
+    return (_runId ?? '').isEmpty &&
+        result.hasValue &&
+        !result.hasError &&
+        _listIsEmpty(result.value) &&
+        counts.values.every((n) => n == 0) &&
+        // The list can be shorter than its own numbers, or not be there.
+        review?['items'] is List &&
+        !(waiting is Map && waiting.values.any((n) => n is num && n > 0));
+  }
+
   Widget _stageTabs(Map<String, int?> counts) => NrTabs<String>(
     key: const ValueKey('jobs-pipeline-pills'),
     numbers: true,
@@ -271,29 +289,6 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 spacing: s16,
                 children: [start, ?end],
               ),
-      ),
-    ),
-  );
-
-  /// In the place of the icons, so it takes their colour.
-  Widget _headerCancel() => Semantics(
-    container: true,
-    button: true,
-    enabled: !_busy,
-    child: InkWell(
-      key: const ValueKey('jobs-cancel-select'),
-      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
-      onTap: _busy ? null : _leaveSelection,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: s48, minWidth: s48),
-        child: Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: Text(
-            'Cancel',
-            style: nrType(context, NrType.text, strong: true),
-          ),
-        ),
       ),
     ),
   );
@@ -1179,6 +1174,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     );
     final counts = widget.reviewOnly ? null : _stageCounts();
     final lowMatches = _reviewOnly ? _lowMatches(result.value) : 0;
+    final nothing = counts != null && _nothingAnywhere(counts, result);
     return PopScope(
       canPop: !_selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -1205,7 +1201,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
           header: NrHeader(
             title: title,
             back: widget.reviewOnly ? null : false,
-            hint: !widget.reviewOnly && _stage == 'to_apply'
+            hint: !widget.reviewOnly && !nothing && _stage == 'to_apply'
                 ? 'Tap a job to read it and apply'
                 : null,
             scrolledSubtitle: counts == null ? '' : _stageLine(counts),
@@ -1213,25 +1209,29 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 ? [
                     Padding(
                       padding: const EdgeInsets.only(right: s16),
-                      child: _headerCancel(),
+                      child: NrHeaderCancel(
+                        key: const ValueKey('jobs-cancel-select'),
+                        onPressed: _busy ? null : _leaveSelection,
+                      ),
                     ),
                   ]
                 : [
-                    NrIconButton(
-                      key: const ValueKey('jobs-search'),
-                      icon: _searching ? 'x' : 'search',
-                      tooltip: _searching
-                          ? 'Close search'
-                          : 'Search these jobs',
-                      onPressed: () {
-                        final open = !_searching;
-                        _searchChanged(() {
-                          _searchOpen = open;
-                          if (!open) _search.clear();
-                        });
-                        if (open && _scroll.hasClients) _scroll.jumpTo(0);
-                      },
-                    ),
+                    if (!nothing || _searching)
+                      NrIconButton(
+                        key: const ValueKey('jobs-search'),
+                        icon: _searching ? 'x' : 'search',
+                        tooltip: _searching
+                            ? 'Close search'
+                            : 'Search these jobs',
+                        onPressed: () {
+                          final open = !_searching;
+                          _searchChanged(() {
+                            _searchOpen = open;
+                            if (!open) _search.clear();
+                          });
+                          if (open && _scroll.hasClients) _scroll.jumpTo(0);
+                        },
+                      ),
                     _moreMenu(filter, lowMatches),
                   ],
           ),
@@ -1249,9 +1249,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
               ),
               const SizedBox(height: nrBlockGap),
             ],
-            if (counts != null)
-              _stageTabs(counts)
-            else
+            if (counts != null) ...[
+              if (!nothing) _stageTabs(counts),
+            ] else
               Text(
                 'Answer what is missing, sign in where asked, and check anything that was not confirmed.',
                 style: nrType(context, NrType.text),
@@ -1276,20 +1276,25 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 ),
               ),
             // The line under the tabs brings its own room.
-            if (widget.reviewOnly ||
-                (_runId ?? '').isNotEmpty ||
-                result is! AsyncData ||
-                _listIsEmpty(result.value))
+            if (!nothing &&
+                (widget.reviewOnly ||
+                    (_runId ?? '').isNotEmpty ||
+                    result is! AsyncData ||
+                    _listIsEmpty(result.value)))
               const SizedBox(height: s16),
             ...result.when(
               skipLoadingOnRefresh: true,
               data: (data) =>
                   _reviewOnly ? _reviewBlocks(data) : _jobBlocks(data, filter),
               loading: () => [
-                const NrCard(
-                  padding: EdgeInsets.symmetric(horizontal: s16),
-                  child: NrSkeletonList(rows: 6, padding: EdgeInsets.zero),
+                // The room of the line, and of the first heading, above it.
+                SizedBox(
+                  height:
+                      s32 +
+                      (_reviewOnly ? s48 : 0) +
+                      (nrVeryLargeText(context) ? s48 : 0),
                 ),
+                const JobListSkeleton(),
               ],
               error: (error, _) => [
                 ErrorPanel(

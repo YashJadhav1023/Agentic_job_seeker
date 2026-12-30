@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,14 +56,20 @@ class _World {
   List<Map<String, dynamic>> questions = const [];
   List<Map<String, dynamic>> runs = const [];
   List<Map<String, dynamic>> jobs = [for (var i = 1; i < 4; i++) _job(i)];
+  /// Jobs of the Applied group when they are not the same as [jobs].
+  List<Map<String, dynamic>>? applied;
   Set<String> broken = const {};
   bool stopped = false;
+
+  /// The list of jobs never comes.
+  bool wait = false;
   bool resume = true;
   bool real = true;
 
   Future<http.Response> answer(http.Request request) async {
     final path = request.url.path.replaceFirst('/api/v1', '');
     final name = path.split('/').last;
+    if (wait && name == 'list_jobs') return Completer<http.Response>().future;
     if (broken.contains(name)) {
       return http.Response('{"detail":"The server had a problem"}', 400);
     }
@@ -83,12 +90,18 @@ class _World {
         'is_error': false,
         'result': switch (name) {
           'attention_list' => {'requests': const []},
-          'list_jobs' => {
-            'jobs': jobs,
-            'total': jobs.length,
-            'offset': 0,
-            'has_more': false,
-          },
+          'list_jobs' => () {
+            final asked = '${jsonDecode(request.body)['statuses']}';
+            final list = asked == '$jobsAppliedStatuses'
+                ? applied ?? jobs
+                : jobs;
+            return {
+              'jobs': list,
+              'total': list.length,
+              'offset': 0,
+              'has_more': false,
+            };
+          }(),
           _ => _status,
         },
       },
@@ -356,6 +369,110 @@ void main() {
         await _close(tester);
       });
     }
+
+    final tabs = find.byKey(const ValueKey('jobs-pipeline-pills'));
+    final search = find.byKey(const ValueKey('jobs-search'));
+
+    testWidgets('no zeros and no search when there is no job at all', (
+      tester,
+    ) async {
+      await _open(tester, _World()..jobs = [], at: '/jobs');
+      expect(find.text('No jobs to apply to right now'), findsOneWidget);
+      expect(find.text('Find jobs'), findsOneWidget);
+      expect(tabs, findsNothing);
+      expect(search, findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('the tabs stay while another group has jobs', (tester) async {
+      final world = _World()
+        ..jobs = []
+        ..applied = [_job(1, status: 'applied')];
+      await _open(tester, world, at: '/jobs');
+      expect(find.text('No jobs to apply to right now'), findsOneWidget);
+      expect(tabs, findsOneWidget);
+      expect(search, findsOneWidget);
+      await _close(tester);
+    });
+
+    for (final broken in ['list_jobs', 'review']) {
+      testWidgets('the tabs stay when $broken did not load', (tester) async {
+        final world = _World()
+          ..jobs = []
+          ..broken = {broken};
+        await _open(tester, world, at: '/jobs');
+        expect(tabs, findsOneWidget);
+        await _close(tester);
+      });
+    }
+
+    for (final scale in [1.0, 1.3, 2.0]) {
+      testWidgets('grey bars stand where the jobs come at ${scale}x', (
+        tester,
+      ) async {
+        await _open(tester, _World(), at: '/jobs', text: scale);
+        final card = tester.getRect(find.byType(NrGroup).last);
+        await _close(tester);
+
+        await _open(
+          tester,
+          _World()..wait = true,
+          at: '/jobs',
+          text: scale,
+        );
+        final bars = find.byType(JobListSkeleton);
+        expect(bars, findsOneWidget);
+        expect(tester.getRect(bars).topLeft, card.topLeft);
+        if (scale == 1) {
+          final row = find
+              .descendant(of: bars, matching: find.byType(Row))
+              .first;
+          // A job whose title takes one line is 88 high, 16 above and below.
+          expect(tester.getSize(row).height + 32, 88);
+        }
+        expect(tester.takeException(), isNull);
+        await _close(tester);
+        await tester.pump(const Duration(minutes: 5));
+      });
+    }
+
+    testWidgets('a new theme keeps the search, the ticks and the place', (
+      tester,
+    ) async {
+      final world = _World()..jobs = [for (var i = 1; i < 25; i++) _job(i)];
+      await _open(tester, world, at: '/jobs');
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'senior');
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byType(JobCard).first);
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      final place = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final at = place.pixels;
+      expect(at, greaterThan(0));
+      final app = ProviderScope.containerOf(
+        tester.element(find.byType(JobCard).first),
+      );
+      for (final (palette, mode) in [
+        (NrPalette.plum, ThemeMode.dark),
+        (NrPalette.blue, ThemeMode.dark),
+        (NrPalette.plum, ThemeMode.light),
+      ]) {
+        app.read(paletteProvider.notifier).setPalette(palette);
+        app.read(themeModeProvider.notifier).setMode(mode);
+        await tester.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(place.pixels, at);
+      }
+      await tester.drag(find.byType(ListView).first, const Offset(0, 2000));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'senior'), findsOneWidget);
+      await _close(tester);
+    });
 
     testWidgets('Back leaves select mode and keeps the page', (tester) async {
       await _open(tester, _World(), at: '/jobs');

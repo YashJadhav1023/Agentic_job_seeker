@@ -346,6 +346,7 @@ Future<bool> confirmAutomaticModeOff(
   final off = await showDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
+      scrollable: true,
       title: const Text('Turn off automatic mode?'),
       content: const Text(
         'This also stops applications on job sites that are running now and '

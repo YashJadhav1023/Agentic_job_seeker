@@ -34,7 +34,7 @@ enum NrGlassEdge {
 /// Blurred, tinted bar that content slides under, or a solid one where
 /// [NrGlassScope] says so. Only for the four bars of the app; never put one
 /// over another, and never fade one.
-class NrGlass extends StatelessWidget {
+class NrGlass extends StatefulWidget {
   const NrGlass({
     super.key,
     required this.edge,
@@ -53,7 +53,17 @@ class NrGlass extends StatelessWidget {
   final Widget child;
 
   @override
+  State<NrGlass> createState() => _NrGlassState();
+}
+
+class _NrGlassState extends State<NrGlass> {
+  /// Keeps what is on the bar (an open menu, typed text, the reader's place)
+  /// when the blur around it comes and goes.
+  final _body = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
+    final NrGlass(:edge, :tint, :amount, :child) = widget;
     final c = NrColors.of(context);
     final glass = NrGlassScope.of(context);
     final onTop = edge == NrGlassEdge.top;
@@ -65,6 +75,7 @@ class NrGlass extends StatelessWidget {
       color: lineColor.withValues(alpha: lineColor.a * amount),
     );
     Widget body = CustomPaint(
+      key: _body,
       foregroundPainter: _EdgeLine(line.color, onTop),
       child: ColoredBox(
         color: glass

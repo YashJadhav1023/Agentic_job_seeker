@@ -713,6 +713,7 @@ class _AlarmRowState extends ConsumerState<_AlarmRow> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete this alarm?'),
         actions: [
           TextButton(
@@ -1036,6 +1037,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: const Text('Run live every time?'),
           content: const Text(
             'This alarm will send real emails and apply on your accounts each time it fires, within your daily caps. '

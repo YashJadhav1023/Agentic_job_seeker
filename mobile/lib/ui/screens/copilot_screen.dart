@@ -242,6 +242,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Already submitted on the company site?'),
         content: const Text(
           'This only records your submission for receipt checking. It does not send an application.',
